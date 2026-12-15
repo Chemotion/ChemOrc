@@ -1,0 +1,372 @@
+package cli
+
+import (
+	"strings"
+
+	"github.com/Chemotion/chemOrc/core"
+	"github.com/Chemotion/chemOrc/engine"
+	"github.com/Chemotion/chemOrc/engine/backup"
+	"github.com/spf13/cobra"
+)
+
+// The flags of `instance new from-backup --scan`: which instances,
+// and the answers to its questions; quiet mode needs --instances, and one
+// of each pair that applies.
+const (
+	flagScan              = "scan"
+	flagInstances         = "instances"
+	flagRecreateSchedules = "recreate-schedules"
+	flagSkipSchedules     = "skip-schedules"
+	flagCopyBackups       = "copy-backups"
+	flagLeaveBackups      = "leave-backups"
+	flagAdoptInstallation = "adopt-installation"
+)
+
+// singleRestoreFlags are the flags of a restore from named files, which a
+// scan takes none of: it rebuilds each instance under its own name and
+// address, from its own files, and always starts them (the health check).
+var singleRestoreFlags = []string{"db", "data", "folder", "settings", "secrets", "name", "suffix", "address", "use", "start"} // not --key-file: both take it
+
+// Seams of the recovery; tests replace them.
+var (
+	scanForRecovery   = engine.ScanForRecovery
+	recoverySourcesAt = engine.RecoverySourcesAt
+	prepareRecovery   = engine.PrepareRecovery
+	recoverInstance   = engine.RecoverInstance
+	recoverSite       = engine.RecoverSite
+)
+
+// recoverFromScan is `instance new from-backup --scan <folder>`: it lists the
+// instances whose backups folder holds (engine.ScanForRecovery), rebuilds the
+// chosen ones one after the other, a failure not stopping the rest, and
+// ends with one summary; it fails when any instance failed.
+func recoverFromScan(cmd *cobra.Command, folder string) error {
+	if err := rejectSingleRestoreFlags(cmd, flagScan); err != nil {
+		return err
+	}
+	if err := fileValidateDir(folder); err != nil {
+		return err
+	}
+	sources, err := scanForRecovery(folder)
+	if err != nil {
+		return toError("could not scan %s: %w", folder, err)
+	}
+	if len(sources) == 0 {
+		return toError("found no backups in %s: it should hold instances/<name>/backup (full snapshot sets), instances/<name>/archive (with %s) or chemCLI 0.2's backup.sql.gz and backup.data.tar.gz", folder, core.ResticPasswordFilename)
+	}
+	core.ZBoth.Info().Msgf("Found the backups of %d instance(s) in %s:", len(sources), folder)
+	return recoverSources(cmd, sources)
+}
+
+// rejectSingleRestoreFlags refuses the flags of a restore from named files
+// next to flag, which rebuilds each instance from its own files.
+func rejectSingleRestoreFlags(cmd *cobra.Command, flag string) error {
+	for _, f := range singleRestoreFlags {
+		if flagChanged(cmd, f) {
+			return toError("--%s rebuilds each instance under its own name and address from its own files; it takes none of --%s", flag, strings.Join(singleRestoreFlags, ", --"))
+		}
+	}
+	return nil
+}
+
+// recoverFromLocation is `instance new from-backup --archive-location
+// <location>`: the instances whose archives are in a bucket or on a server
+// (engine.RecoverySourcesAt), rebuilt as --scan rebuilds them.
+func recoverFromLocation(cmd *cobra.Command) error {
+	if err := rejectSingleRestoreFlags(cmd, flagArchiveLocation); err != nil {
+		return err
+	}
+	l, err := gatherLocation(cmd, backup.ArchivePlace{}, flagArchiveLocation)
+	if err != nil {
+		return err
+	}
+	password, err := archivePasswordFromFlag(cmd)
+	if err != nil {
+		return err
+	}
+	if password == "" {
+		if quietMode() {
+			return toError("quiet mode needs --%s: the password of the archives at %s", flagArchivePasswordFile, locationOf(l.Location))
+		}
+		if password, err = hiddenInput("Password of the archives at " + locationOf(l.Location) + ":"); err != nil {
+			return err
+		}
+	}
+	sources, err := recoverySourcesAt(l, password)
+	if err != nil {
+		return err // names the location and the reason
+	}
+	if len(sources) == 0 {
+		return toError("found no archives of instances at %s", locationOf(l.Location))
+	}
+	core.ZBoth.Info().Msgf("Found the archives of %d instance(s) at %s:", len(sources), locationOf(l.Location))
+	return recoverSources(cmd, sources)
+}
+
+// recoverSources lists the sources found and rebuilds the chosen ones, one
+// after the other, a failure not stopping the rest; one summary at the end.
+func recoverSources(cmd *cobra.Command, sources []engine.RecoverySource) error {
+	for _, s := range sources {
+		line := "  " + s.Describe()
+		if ok, why := s.Recoverable(); !ok {
+			line += " (can't be rebuilt: " + why + ")"
+		}
+		core.ZBoth.Info().Msg(line)
+	}
+
+	chosen, err := chooseRecoverySources(cmd, sources)
+	if err != nil || len(chosen) == 0 {
+		if err == nil {
+			core.ZBoth.Info().Msg("Nothing chosen; nothing rebuilt.")
+		}
+		return err
+	}
+	// the keys of encrypted sets that the scan did not find
+	var missingKeys []string
+	for _, s := range chosen {
+		missingKeys = append(missingKeys, s.MissingKeys...)
+	}
+	if err := ensureBackupKeys(cmd, missingKeys); err != nil {
+		return err
+	}
+	stamps, err := chooseRecoveryStamps(chosen)
+	if err != nil {
+		return err
+	}
+	opts, err := recoveryChoices(cmd, chosen)
+	if err != nil {
+		return err
+	}
+	names := make([]string, len(chosen))
+	atLocation := map[string]string{}
+	for i, s := range chosen {
+		names[i] = s.GivenName
+		atLocation[s.GivenName] = s.ArchiveLocation
+	}
+	if !quietMode() {
+		ok, err := prompter.Confirm(toSprintf("Rebuild %s here, each under its own name and address, and start it?", strings.Join(names, ", ")), true)
+		if err != nil || !ok {
+			if err == nil {
+				core.ZBoth.Info().Msg("Operation cancelled.")
+			}
+			return err
+		}
+	}
+	flagged := core.ToBool(flagVal(cmd, flagAdoptInstallation))
+	site, err := recoverSite(chosen, engine.SiteRecoveryOptions{
+		Stamps:         stamps,
+		RecoverOptions: opts,
+		Prepare:        prepareRecovery,
+		Rebuild:        recoverInstance,
+		OfferAdoption: func(id string) (bool, string, error) {
+			return askAdoptInstallation(id, flagged)
+		},
+	})
+	if err != nil {
+		return err
+	}
+	type outcome struct {
+		name string
+		res  engine.RecoverResult
+		err  error
+	}
+	var outcomes []outcome
+	for _, o := range site {
+		outcomes = append(outcomes, outcome{name: o.Name, res: o.Result, err: o.Err})
+	}
+	if core.DryRun() {
+		return nil
+	}
+
+	failed := 0
+	core.ZBoth.Info().Msg("Recovery summary:")
+	for _, o := range outcomes {
+		if o.err != nil {
+			failed++
+			core.ZBoth.Error().Str("instance", o.name).Err(o.err).Msgf("  %s: FAILED: %v", o.name, o.err)
+			continue
+		}
+		line := toSprintf("  %s: rebuilt from %s, runs at %s", o.name, o.res.From, o.res.Address)
+		if o.res.BackupsCopied {
+			if at := atLocation[o.name]; at != "" {
+				line += "; its archives stay at " + locationOf(at) + " and it goes on using them"
+			} else {
+				line += "; its backups copied in"
+			}
+		}
+		if o.res.ScheduleRecreated {
+			line += "; its backup schedule set up again"
+		}
+		core.ZBoth.Info().Str("instance", o.name).Msg(line)
+		for _, w := range o.res.Warnings {
+			core.ZBoth.Warn().Str("instance", o.name).Msgf("  %s: %s", o.name, w)
+		}
+	}
+	if failed > 0 {
+		return toError("%d of %d instance(s) could not be recovered (see the summary above and %s)", failed, len(outcomes), core.LogFilename)
+	}
+	return nil
+}
+
+// fileValidateDir checks that path is a folder.
+func fileValidateDir(path string) error {
+	if !core.ExistingDir(path) {
+		return toError("%s is not a folder", path)
+	}
+	return nil
+}
+
+// chooseRecoverySources picks the sources to rebuild: --instances (given
+// names, comma-separated), else interactively (every recoverable one but
+// retired ones preselected); quiet mode needs --instances.
+func chooseRecoverySources(cmd *cobra.Command, sources []engine.RecoverySource) ([]engine.RecoverySource, error) {
+	byName := map[string]engine.RecoverySource{}
+	var recoverable []engine.RecoverySource
+	for _, s := range sources {
+		byName[s.GivenName] = s
+		if ok, _ := s.Recoverable(); ok {
+			recoverable = append(recoverable, s)
+		}
+	}
+	var chosen []engine.RecoverySource
+	reason := "named by --" + flagInstances
+	switch {
+	case flagChanged(cmd, flagInstances):
+		for _, name := range strings.Split(flagVal(cmd, flagInstances), ",") {
+			name = strings.TrimSpace(name)
+			if name == "" {
+				continue
+			}
+			s, ok := byName[name]
+			if !ok {
+				return nil, toError("the backups of %q are not in the folder (found: %s)", name, strings.Join(sourceNames(sources), ", "))
+			}
+			if ok, why := s.Recoverable(); !ok {
+				return nil, toError("%s can't be rebuilt: %s", name, why)
+			}
+			chosen = append(chosen, s)
+		}
+	case quietMode():
+		return nil, toError("quiet mode doesn't choose the instances to rebuild; name them with --%s %s", flagInstances, strings.Join(sourceNames(recoverable), ","))
+	default:
+		reason = "chosen"
+		if len(recoverable) == 0 {
+			return nil, toError("none of them can be rebuilt")
+		}
+		options := make([]string, len(recoverable))
+		selected := make([]bool, len(recoverable))
+		for i, s := range recoverable {
+			options[i] = s.Describe()
+			selected[i] = !s.Retired
+		}
+		picked, err := prompter.MultiSelect("Which instances should be rebuilt here?", options, selected)
+		if err != nil {
+			return nil, err
+		}
+		for _, i := range picked {
+			chosen = append(chosen, recoverable[i])
+		}
+	}
+	for _, s := range chosen {
+		core.LogDecision(s.GivenName, "recover").Str("choice", "rebuild").Str("reason", reason).Msgf("%s is to be rebuilt from the backups found.", s.GivenName)
+	}
+	return chosen, nil
+}
+
+// sourceNames are the given names of sources.
+func sourceNames(sources []engine.RecoverySource) []string {
+	names := make([]string, len(sources))
+	for i, s := range sources {
+		names[i] = s.GivenName
+	}
+	return names
+}
+
+// chooseRecoveryStamps asks, for each source with more than one full set,
+// which set it is rebuilt from (the newest first, as the default);
+// quiet mode takes the newest: no entry.
+func chooseRecoveryStamps(chosen []engine.RecoverySource) (map[string]string, error) {
+	stamps := map[string]string{}
+	if quietMode() {
+		return stamps, nil
+	}
+	for _, s := range chosen {
+		if len(s.Sets) < 2 {
+			continue
+		}
+		options := make([]string, len(s.Sets))
+		for i, set := range s.Sets {
+			options[i] = snapshotChoiceLabel(set, i == 0)
+		}
+		picked, err := prompter.Select(toSprintf("Which snapshot of %s?", s.GivenName), options)
+		if err != nil {
+			return nil, err
+		}
+		stamps[s.GivenName] = strings.Fields(picked)[0]
+	}
+	return stamps, nil
+}
+
+// recoveryChoices asks the questions of a recovery once for all the chosen
+// instances, or reads their answers from the flags: whether the recorded
+// backup schedules are set up again and whether the backups are copied
+// into the new instances (both default yes; each only asked when it
+// applies). Quiet mode refuses unless every choice that applies is given.
+func recoveryChoices(cmd *cobra.Command, chosen []engine.RecoverySource) (engine.RecoverOptions, error) {
+	var opts engine.RecoverOptions
+	var missing []string
+	var scheduled, withBackups, atLocation []string
+	for _, s := range chosen {
+		if s.HasSchedule() {
+			scheduled = append(scheduled, s.GivenName)
+		}
+		if s.KeepsArchiveAt() {
+			atLocation = append(atLocation, s.GivenName)
+		}
+		if s.HasBackupsToCopy() {
+			withBackups = append(withBackups, s.GivenName)
+		}
+	}
+	var err error
+	if len(scheduled) > 0 {
+		if opts.RecreateSchedule, err = pairChoice(cmd, flagRecreateSchedules, flagSkipSchedules,
+			toSprintf("Set up the backup schedules the backups record again (%s)?", strings.Join(scheduled, ", ")), true, &missing); err != nil {
+			return opts, err
+		}
+	}
+	if len(withBackups) > 0 {
+		if opts.CopyBackups, err = pairChoice(cmd, flagCopyBackups, flagLeaveBackups,
+			toSprintf("Copy the backups found (snapshots, the archive and its password) into the new instances, as one continuous history (%s)? The folder scanned is left as it is", strings.Join(withBackups, ", ")), true, &missing); err != nil {
+			return opts, err
+		}
+	}
+	if len(atLocation) > 0 && len(withBackups) == 0 {
+		// the archives at a location stay there: the instance goes on using
+		// them, as one continuous history
+		question := toSprintf("Keep using the archives at their location for the new instances (%s)? They stay where they are; the new instance adds to them and prunes them. Do this only if the old machine no longer archives or prunes there", strings.Join(atLocation, ", "))
+		keep, err := pairChoice(cmd, flagCopyBackups, flagLeaveBackups, question, true, &missing)
+		if err != nil {
+			return opts, err
+		}
+		opts.CopyBackups = opts.CopyBackups || keep
+	}
+	if len(missing) > 0 {
+		return opts, toError("quiet mode doesn't guess the choices of a recovery; give %s", strings.Join(missing, ", "))
+	}
+	core.LogDecision("", "recover").Bool("recreate schedules", opts.RecreateSchedule).Bool("copy backups", opts.CopyBackups).
+		Msgf("Recovery choices: schedules set up again: %v; backups copied: %v.", opts.RecreateSchedule, opts.CopyBackups)
+	return opts, nil
+}
+
+func init() {
+	restoreInstanceRootCmd.Flags().String(flagScan, "", "Rebuild the instances whose backups were copied into this folder (instances/<name>/backup and archive, or chemCLI 0.2's backup files), each under its own name and address")
+	restoreInstanceRootCmd.Flags().String(flagArchiveLocation, "", "Rebuild the instances whose archives are at this location (a bucket or server, restic's way: s3:https://host/bucket/folder); with --"+flagCredentialsFile+", --"+flagStorageKeyFile+" and --"+flagArchivePasswordFile+", else asked")
+	addLocationInputFlags(restoreInstanceRootCmd)
+	restoreInstanceRootCmd.Flags().String(flagInstances, "", "With --scan: the instances to rebuild, comma-separated (quiet mode needs it)")
+	restoreInstanceRootCmd.Flags().Bool(flagRecreateSchedules, false, "With --scan: set up the backup schedules the backups record again")
+	restoreInstanceRootCmd.Flags().Bool(flagSkipSchedules, false, "With --scan: don't set up the recorded backup schedules")
+	restoreInstanceRootCmd.Flags().Bool(flagCopyBackups, false, "With --scan: copy the backups found into the new instances")
+	restoreInstanceRootCmd.Flags().Bool(flagLeaveBackups, false, "With --scan: leave the backups found where they are")
+	// --key-file: added with the flags of a restore from named files
+	restoreInstanceRootCmd.Flags().Bool(flagAdoptInstallation, false, "Take over the identity of the installation that made the backup (into an empty work folder only; asked otherwise, never done in quiet mode without this)")
+}

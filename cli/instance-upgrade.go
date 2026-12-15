@@ -1,0 +1,146 @@
+package cli
+
+import (
+	"github.com/Chemotion/chemOrc/core"
+	"github.com/Chemotion/chemOrc/engine"
+	"github.com/Chemotion/chemOrc/engine/backup"
+	"github.com/Chemotion/chemOrc/engine/compose"
+	"github.com/spf13/cobra"
+)
+
+// snapshotBeforeUpgrade takes the snapshot an upgrade starts with (a seam
+// for tests).
+var snapshotBeforeUpgrade = backup.InstanceSnapshot
+
+var upgradeInstanceRootCmd = &cobra.Command{
+	Use:   "upgrade",
+	Args:  cobra.NoArgs,
+	Short: "Upgrade (the selected) instance of " + core.NameCLI,
+	RunE: func(cmd *cobra.Command, _ []string) error {
+		use := flagVal(cmd, "use")
+		check := !flagChanged(cmd, "use")
+		pull := core.ToBool(flagVal(cmd, "pull-only"))
+		prepare := core.ToBool(flagVal(cmd, "prepare"))
+		onlyUpgrade := core.ToBool(flagVal(cmd, "upgrade-only"))
+		if n := countTrue(pull, prepare, onlyUpgrade); n > 1 {
+			return toError("--pull-only, --prepare and --upgrade-only are alternatives: give at most one")
+		}
+		backup, stop, upgradeOnly := false, false, false
+		upgrade := !pull
+		switch {
+		case prepare:
+			// the interactive "preparation": pull and snapshot, upgrade nothing
+			pull, backup, upgrade = true, true, false
+		case onlyUpgrade:
+			// the interactive "upgrade only": the images and the snapshot are
+			// there from a preparation
+			pull, upgrade, upgradeOnly = false, true, true
+		}
+		staged := pull || onlyUpgrade
+		core.ZLog.Debug().Bool("pull", pull).Bool("backup", backup).Bool("upgrade", upgrade).Bool("upgrade_only", upgradeOnly).Msg("Upgrade stages chosen by flags")
+		currentVersion := core.GetELNVersion(core.CurrentInstance)
+		if inst, errInst := core.GetInstance(core.CurrentInstance); errInst == nil {
+			currentVersion = core.ElnVersionFromImage(inst.Image)
+		}
+		if !staged && !quietMode() {
+			if check {
+				u, e := pickComposeToUse(engine.ComposeForUpgrade, currentVersion, "upgrade to")
+				if e != nil {
+					return e
+				}
+				use = u
+			}
+			warnBeforeUpgrade(currentVersion, use)
+			choice, err := prompter.Select("What do you want to do", []string{"all actions: pull image, backup and upgrade", "preparation: pull image and backup", "upgrade only (if already prepared)", "pull image only", core.ColoredExit})
+			if err != nil {
+				return err
+			}
+			switch choice {
+			case "all actions: pull image, backup and upgrade":
+				pull, backup, stop, upgrade = true, true, true, true
+			case "preparation: pull image and backup":
+				pull, backup, stop, upgrade = true, true, false, false
+			case "upgrade only (if already prepared)":
+				pull, backup, stop, upgrade = false, false, false, true
+				upgradeOnly = true
+			case "pull image only":
+				pull, backup, stop, upgrade = true, false, false, false
+			case core.ColoredExit:
+				return errUserExit
+			}
+		}
+		if quietMode() && upgrade {
+			warnBeforeUpgrade(currentVersion, use)
+		}
+		if pull {
+			compose.ParseAndPullCompose(use)
+		}
+		if backup {
+			if err := snapshotBeforeUpgrade(core.CurrentInstance, core.PortionFull); err != nil {
+				return toError("backup failed during upgrade preparation: %w", err)
+			}
+		}
+		if stop {
+			engine.InstanceStop(core.CurrentInstance)
+		}
+		if upgrade {
+			if status, shutDown := engine.InstanceShutDownStatus(core.CurrentInstance); !shutDown {
+				return toError("cannot upgrade an instance that is not properly shut down (it is %s); turn it off first", status)
+			}
+			// Quiet mode takes the snapshot the interactive "all actions" takes,
+			// once the instance is known to be off (there is no rollback to ELN 3 with chemOrc, so a scripted 3 → 4
+			// upgrade must not run without one); --no-backup skips it.
+			if quietMode() && !core.ToBool(flagVal(cmd, "no-backup")) && !onlyUpgrade {
+				if err := snapshotBeforeUpgrade(core.CurrentInstance, core.PortionFull); err != nil {
+					return toError("snapshot before the upgrade failed, nothing was upgraded (--no-backup skips the snapshot): %w", err)
+				}
+			}
+			// Pull during the upgrade only if nothing pulled yet: quiet mode
+			// goes straight here, while "all actions" pulled above and
+			// "upgrade only" means the images are already there.
+			if err := engine.InstanceUpgrade(core.CurrentInstance, use, !pull && !upgradeOnly); err != nil {
+				return toError("upgrade failed: %w", err)
+			}
+			start := core.ToBool(flagVal(cmd, "start"))
+			if !start && !quietMode() {
+				var err error
+				if start, err = prompter.Confirm("Do you want to start the instance now?", true); err != nil {
+					return err
+				}
+			}
+			if start {
+				engine.InstanceStart(core.CurrentInstance)
+			}
+			noteStaleImages()
+		}
+		return nil
+	},
+}
+
+// countTrue is how many of the flags are set.
+func countTrue(flags ...bool) int {
+	n := 0
+	for _, f := range flags {
+		if f {
+			n++
+		}
+	}
+	return n
+}
+
+// warnBeforeUpgrade shows engine.UpgradeNotice, if any, before the upgrade's
+// action menu (or, in quiet mode, before the upgrade runs).
+func warnBeforeUpgrade(currentVersion, use string) {
+	if notice := engine.UpgradeNotice(currentVersion, engine.ComposeTargetVersion(use)); notice != "" {
+		core.ZBoth.Warn().Msg(notice)
+	}
+}
+
+func init() {
+	upgradeInstanceRootCmd.Flags().String("use", core.ComposeEmbedded, composeUseHelp("upgrade to"))
+	upgradeInstanceRootCmd.Flags().Bool("pull-only", false, "Pull image for use in upgrade, don't do the upgrade")
+	upgradeInstanceRootCmd.Flags().Bool("prepare", false, "Pull the images and take a snapshot, don't do the upgrade (the dashboard's preparation); finish later with --upgrade-only")
+	upgradeInstanceRootCmd.Flags().Bool("upgrade-only", false, "Do the upgrade without pulling or taking a snapshot (after --prepare); the instance must be off")
+	upgradeInstanceRootCmd.Flags().Bool("start", false, "Start the instance once it is upgraded (default: ask, or don't in quiet mode)")
+	upgradeInstanceRootCmd.Flags().Bool("no-backup", false, "In quiet mode, upgrade without taking a snapshot first (by default a quiet upgrade snapshots the stopped instance first)")
+}
