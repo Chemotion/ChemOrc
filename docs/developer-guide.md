@@ -885,7 +885,7 @@ air-gapped side builds a `ParcelRequest` (`BuildParcelRequest`): the services an
 runs at a target ELN version, from `compose.InstanceImagesFor` (the instance's service model
 and compose.orc.yml over the target's compose.yml, `resolveImages` for pins and known-bad
 replacements, unsupported pins left out for an upgrade; `dbupgrade` always), and the engine's
-platform (`core.EnginePlatform`, `docker version --format {{.Server.Os}}/{{.Server.Arch}}`,
+platform (`core.EnginePlatform`, `docker version` with a format of the server's `.Os` and `.Arch`,
 also a dry-run probe). The targets (`RequestTargets`) are this chemOrc's release (the embedded
 compose file, what `parcel upgrade` installs) and the instance's current version (its own
 compose.yml, for `parcel load`); nothing that needs a download. `ExportRequestParcel` refuses a
@@ -1252,7 +1252,7 @@ each one left holds an address pool (Docker's defaults hold about 30 networks), 
 `InstanceStart` calls `compose.PruneStaleNetworks` after `compose up -d`: it lists the project's
 networks (`com.docker.compose.project` label) and removes the link networks not active now,
 Compose's unused `default` and, in per-link mode, `chemotion`; one still in use stays (a
-decision line). The key comes from `{{.Label "com.docker.compose.network"}}`: in `network ls
+decision line). The key comes from the label `com.docker.compose.network` (a `.Label` in the format): in `network ls
 --format`, `.Labels` is one string, and `index .Labels …` fails the template (the first
 version did, and pruned nothing live). `compose down` likewise removes only the current files'
 networks, so `InstanceRemove` (and with it the uninstall) and a failed `InstanceCreate` call
