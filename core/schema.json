@@ -1,0 +1,182 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "chemOrc Config Schema",
+  "type": "object",
+  "properties": {
+    "version": {
+      "type": "string"
+    },
+    "cli_state": {
+      "type": "object",
+      "properties": {
+        "debug": { "type": "boolean" },
+        "quiet": { "type": "boolean" },
+        "dry-run": { "type": "boolean" },
+        "airgap": { "type": "boolean" },
+        "accessible": { "type": "boolean" },
+        "selected": { "type": "string" },
+        "version": { "type": "string" },
+        "first_port": { "type": "integer" },
+        "latest_eln": { "type": "string" },
+        "version_checked_on": { "type": "string" },
+        "github_reached_on": { "type": "string" },
+        "github_failing_since": { "type": "string" },
+        "onboarding": {
+          "type": "object",
+          "properties": {
+            "history": { "type": "string", "enum": ["done", "skipped"] },
+            "glances": { "type": "string", "enum": ["done", "skipped"] },
+            "proxy": { "type": "string", "enum": ["done", "skipped"] },
+            "dozzle": { "type": "string", "enum": ["done", "skipped"] },
+            "goaccess": { "type": "string", "enum": ["done", "skipped"] },
+            "telemetry": { "type": "string", "enum": ["done", "skipped"] }
+          },
+          "additionalProperties": false
+        },
+        "backup_schedule": {
+          "type": "object",
+          "properties": { "snapshot": { "type": "string" }, "snapshot_verify": { "type": "boolean" }, "prune": { "type": "string" }, "archive": { "type": "string" } },
+          "additionalProperties": false
+        },
+        "telemetry": {
+          "type": "object",
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "asked_version": { "type": "string" },
+            "last_sent": { "type": "string" },
+            "failures": { "type": "integer" },
+            "register_asked_version": { "type": "string" },
+            "registered": { "type": "boolean" },
+            "test_install": { "type": "boolean" }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "installation": {
+      "type": "object",
+      "properties": {
+        "alg": { "type": "string" },
+        "id": { "type": "string" },
+        "key": { "type": "string" },
+        "previous_ids": { "type": "array", "items": { "type": "string" } }
+      },
+      "additionalProperties": false
+    },
+    "gui_state": {
+      "type": "object",
+      "properties": {
+        "port": { "type": "integer" },
+        "token": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "history": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "shibboleth": {
+      "type": "object",
+      "properties": {
+        "apache": { "type": "string", "enum": ["", "chemorc", "own", "own-shibboleth"] },
+        "elsewhere": { "type": "boolean" },
+        "idp_metadata": { "type": "string" },
+        "idp_entity_id": { "type": "string" },
+        "contact": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "instances": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "accessaddress": { "type": "string" },
+          "image": { "type": "string" },
+          "name": { "type": "string" },
+          "port": { "type": "integer" },
+          "resticpassword": { "type": "string" },
+          "services": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "properties": {
+                "enabled": { "type": "boolean" },
+                "image": { "type": "string" },
+                "previous_image": { "type": "string" },
+                "unsupported": { "type": "boolean" }
+              },
+              "required": ["enabled"],
+              "additionalProperties": false
+            }
+          },
+          "shibboleth_app_id": { "type": "string" },
+          "shibboleth_registration": {
+            "type": "object",
+            "properties": { "state": { "enum": ["sent", "confirmed"] }, "since": { "type": "string" }, "as": { "type": "string" } },
+            "additionalProperties": false
+          },
+          "local_patches": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "sha": { "type": "string" },
+                "subject": { "type": "string" },
+                "source": { "type": "string" },
+                "added": { "type": "string" }
+              },
+              "required": ["sha"],
+              "additionalProperties": false
+            }
+          },
+          "retired": {
+            "type": "object",
+            "properties": { "since": { "type": "string" }, "replaced_by": { "type": "string" } },
+            "additionalProperties": false
+          },
+          "networks": { "enum": ["shared", "per-link"] },
+          "privileges": { "enum": ["minimal", "standard"] },
+          "backup_encryption": {
+            "type": "object",
+            "properties": {
+              "enabled": { "type": "boolean" },
+              "algorithm": { "type": "string" },
+              "recipient": { "type": "string" },
+              "key_id": { "type": "string" }
+            },
+            "additionalProperties": false
+          },
+          "backup_schedule": {
+            "type": "object",
+            "properties": { "snapshot": { "type": "string" }, "snapshot_verify": { "type": "boolean" }, "prune": { "type": "string" }, "archive": { "type": "string" } },
+            "additionalProperties": false
+          },
+          "backup_retention": {
+            "type": "object",
+            "properties": {
+              "keep_days": { "type": "integer", "minimum": 0 },
+              "keep_weekly": { "type": "integer", "minimum": 0 },
+              "keep_monthly": { "type": "integer", "minimum": 0 }
+            },
+            "additionalProperties": false
+          },
+          "config": {
+            "type": "object",
+            "properties": {
+              "env": { "type": "array", "items": { "type": "string" } }
+            },
+            "additionalProperties": { "type": "array", "items": { "type": "string" } }
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["version", "cli_state"],
+  "additionalProperties": false
+}

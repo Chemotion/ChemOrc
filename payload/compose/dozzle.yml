@@ -1,0 +1,28 @@
+services:
+  dozzle:
+    image: amir20/dozzle:v11.6.1
+    restart: always
+    ports:
+      - "127.0.0.1:24367:8080"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    labels:
+      - net.chemotion.orc.component=dozzle
+      - net.chemotion.orc.managed=true
+    environment:
+      - DOZZLE_BASE=/dozzle
+      # Ready to use: no setup wizard on the first start. No sign-in of its
+      # own: it answers on 127.0.0.1 only, and chemOrc's dashboard serves it
+      # behind the dashboard's sign-in.
+      - DOZZLE_DISABLE_SETUP_WIZARD=true
+      - DOZZLE_AUTH_PROVIDER=none
+      # Dozzle only shows. A read-only mount of the Docker socket doesn't
+      # limit what can be asked of Docker; these do.
+      - DOZZLE_ENABLE_SHELL=false
+      - DOZZLE_ENABLE_ACTIONS=false
+      - DOZZLE_ENABLE_MCP=false
+      # No calls to the outside: chemOrc decides about versions.
+      - DOZZLE_NO_ANALYTICS=true
+      - DOZZLE_RELEASE_CHECK_MODE=manual
+      - DOZZLE_IMAGE_CHECK_MODE=off
+      - DOZZLE_FILTER=label=net.chemotion.orc.managed=true
