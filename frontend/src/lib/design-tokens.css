@@ -1,0 +1,367 @@
+/*
+ * design-tokens.css — single source of truth for the ChemOrc palette & type.
+ *
+ * Imported once from main.js AFTER app.css so these :root values are the
+ * authority (app.css keeps only body/scrollbar/base-element rules now).
+ *
+ * Values come from the Claude Design project "Dashboard.dc.html". Each legacy
+ * variable name the app already styles through is redefined here and mapped to
+ * the design's own token (shown in the trailing comment) so every view and
+ * modal shifts together. The design's vocabulary (--accent, --panel, --ink, …)
+ * is also exposed for the redesigned DashboardView to use directly.
+ *
+ * Dark is the default (:root); [data-theme="light"] is the light palette,
+ * switched by the rail's theme toggle (App.svelte).
+ *
+ * Fonts are self-hosted (public/fonts, SIL OFL licences beside them): the
+ * dashboard must work on air-gapped hosts and makes no request outside the
+ * chemOrc server. Inter is the text face, JetBrains Mono the code face; the
+ * system UI font is the fallback while they load.
+ */
+
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('/fonts/InterVariable.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Inter';
+  font-style: italic;
+  font-weight: 400;
+  font-display: swap;
+  src: url('/fonts/Inter-Italic.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('/fonts/JetBrainsMono-Regular.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url('/fonts/JetBrainsMono-Medium.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url('/fonts/JetBrainsMono-SemiBold.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url('/fonts/JetBrainsMono-Bold.woff2') format('woff2');
+}
+
+:root {
+  /* what the browser draws itself (a list that opens, a date) is dark too */
+  color-scheme: dark;
+
+  /* ---- design vocabulary (dark) ---- */
+  --dc-bg: #11201f;
+  --dc-rail: #0c1817;
+  --dc-panel: #132625;
+  --dc-panel2: #0e1c1b;
+  --dc-line: #1e3230;
+  --dc-ink: #eef5f4;
+  --dc-ink2: #c3d3d0;
+  --dc-mut: #7c918e;
+  --dc-faint: #5f7873;
+  --dc-accent: #2bb3a3;
+  --dc-accent-ink: #0c1817;
+  --dc-accent-soft: #132625;
+  --dc-up: #3fd39a;
+  --dc-warn: #e0b154;
+  --dc-warn-bg: #241f10;
+  --dc-warn-line: #3d3316;
+  --dc-danger: #e0685b;
+  --dc-danger-bg: #2a1512;
+  --dc-danger-line: #4a231d;
+  --dc-toff: #25403d;
+  --dc-toff-knob: #5f7873;
+  --dc-kon: #0c1817;
+  --dc-btn: #132625;
+  --dc-btn-ink: #c3d3d0;
+  --dc-btn-hover: #1a302e;
+
+  /* ---- legacy names mapped to the design (by role, not by lightness) ---- */
+  --bg-primary: var(--dc-bg);          /* design --bg     : app background   */
+  --bg-secondary: var(--dc-panel);     /* design --panel  : card surface     */
+  --bg-tertiary: var(--dc-panel2);     /* design --panel2 : input/inset (intentionally darker than panel) */
+  --border-color: var(--dc-line);      /* design --line                      */
+
+  --color-primary: var(--dc-accent);   /* design --accent                    */
+  --color-primary-hover: #35c4b3;      /* lightened accent for hover         */
+  --color-primary-glow: rgba(43, 179, 163, 0.20);
+
+  --color-success: var(--dc-up);       /* design --up                        */
+  --color-success-glow: rgba(63, 211, 154, 0.20);
+
+  --color-warning: var(--dc-warn);     /* design --warn                      */
+  --color-danger: var(--dc-danger);    /* design --danger                    */
+  --color-danger-glow: rgba(224, 104, 91, 0.20);
+
+  --text-main: var(--dc-ink);          /* design --ink                       */
+  --text-primary: var(--dc-ink);       /* was undefined; now explicit        */
+  --text-color: var(--dc-ink);         /* was undefined; used by modals      */
+  --text-secondary: var(--dc-ink2);    /* design --ink2; was undefined       */
+  --text-muted: var(--dc-mut);         /* design --mut                       */
+  --text-dark: var(--dc-faint);        /* design --faint                     */
+
+  --font-heading: 'Inter', system-ui, -apple-system, sans-serif;
+  --font-body: 'Inter', system-ui, -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+
+  --shadow-sm: 0 1px 2px 0 rgba(0, 0, 0, 0.20);
+  --shadow-md: 0 4px 10px -2px rgba(0, 0, 0, 0.30);
+  --shadow-lg: 0 12px 30px -6px rgba(0, 0, 0, 0.42);
+  --shadow-glow: 0 0 18px 0 var(--color-primary-glow);
+
+  --radius-sm: 6px;
+  --radius-md: 9px;
+  --radius-lg: 12px;
+
+  --transition-fast: 0.15s ease;
+  --transition-normal: 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+
+  /* ---- button roles: colour by what a button does (dark) ----
+     save: writes a value or file · start: starts or creates, begins a
+     process · stop: stops or turns off · apply: changes a setting ·
+     delete: data goes away · neutral: cancel, close, open, scan, view,
+     download. Every text/background pair keeps 4.5:1 or more
+     (design-tokens.test.js checks it). */
+  --btn-save-bg: #2563eb;
+  --btn-save-ink: #ffffff;
+  --btn-save-border: #2563eb;
+  --btn-save-hover-bg: #1d4ed8;
+  --btn-save-hover-ink: #ffffff;
+
+  --btn-start-bg: #15803d;
+  --btn-start-ink: #ffffff;
+  --btn-start-border: #15803d;
+  --btn-start-hover-bg: #166534;
+  --btn-start-hover-ink: #ffffff;
+
+  --btn-stop-bg: #dc2626;
+  --btn-stop-ink: #ffffff;
+  --btn-stop-border: #dc2626;
+  --btn-stop-hover-bg: #b91c1c;
+  --btn-stop-hover-ink: #ffffff;
+
+  --btn-apply-bg: #f2b33d;
+  --btn-apply-ink: #1f1604;
+  --btn-apply-border: #f2b33d;
+  --btn-apply-hover-bg: #e0a22c;
+  --btn-apply-hover-ink: #1f1604;
+
+  --btn-delete-bg: #2a1512;
+  --btn-delete-ink: #ff9b8f;
+  --btn-delete-border: #e0685b;
+  --btn-delete-hover-bg: #a3261c;
+  --btn-delete-hover-ink: #ffffff;
+
+  --btn-neutral-bg: #1a302e;
+  --btn-neutral-ink: #dbe7e5;
+  --btn-neutral-border: #2c4744;
+  --btn-neutral-hover-bg: #24403d;
+  --btn-neutral-hover-ink: #eef5f4;
+
+  /* an instance's name, wherever it is shown */
+  --instance-name: #d2a679;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+
+  --dc-bg: #eef2f1;
+  --dc-rail: #fbfcfc;
+  --dc-panel: #ffffff;
+  --dc-panel2: #f4f7f6;
+  --dc-line: #e2e8e7;
+  --dc-ink: #1c2529;
+  --dc-ink2: #4b585e;
+  --dc-mut: #8b979c;
+  --dc-faint: #9aa5aa;
+  --dc-accent: #0e7a70;
+  --dc-accent-ink: #ffffff;
+  --dc-accent-soft: #e6f2f0;
+  --dc-up: #2f8f5b;
+  --dc-warn: #a86a12;
+  --dc-warn-bg: #f6edd9;
+  --dc-warn-line: #ecd9ab;
+  --dc-danger: #b23b32;
+  --dc-danger-bg: #fbf1f0;
+  --dc-danger-line: #f0d5d1;
+  --dc-toff: #d4dadd;
+  --dc-toff-knob: #ffffff;
+  --dc-kon: #ffffff;
+  --dc-btn: #ffffff;
+  --dc-btn-ink: #4b585e;
+  --dc-btn-hover: #eef3f2;
+
+  --color-primary-hover: #0c665d;
+  --color-primary-glow: rgba(14, 122, 112, 0.18);
+  --color-success-glow: rgba(47, 143, 91, 0.18);
+  --color-danger-glow: rgba(178, 59, 50, 0.18);
+
+  --shadow-sm: 0 1px 2px 0 rgba(20, 40, 38, 0.06);
+  --shadow-md: 0 4px 10px -2px rgba(20, 40, 38, 0.10);
+  --shadow-lg: 0 12px 30px -6px rgba(20, 40, 38, 0.16);
+
+  /* ---- button roles (light) ---- */
+  --btn-save-bg: #1d4ed8;
+  --btn-save-ink: #ffffff;
+  --btn-save-border: #1d4ed8;
+  --btn-save-hover-bg: #1e40af;
+  --btn-save-hover-ink: #ffffff;
+
+  --btn-start-bg: #15803d;
+  --btn-start-ink: #ffffff;
+  --btn-start-border: #15803d;
+  --btn-start-hover-bg: #166534;
+  --btn-start-hover-ink: #ffffff;
+
+  --btn-stop-bg: #c62828;
+  --btn-stop-ink: #ffffff;
+  --btn-stop-border: #c62828;
+  --btn-stop-hover-bg: #a51f1f;
+  --btn-stop-hover-ink: #ffffff;
+
+  --btn-apply-bg: #f2b33d;
+  --btn-apply-ink: #1f1604;
+  --btn-apply-border: #d99a1f;
+  --btn-apply-hover-bg: #e0a22c;
+  --btn-apply-hover-ink: #1f1604;
+
+  --btn-delete-bg: #fff4f3;
+  --btn-delete-ink: #8f1d16;
+  --btn-delete-border: #b42318;
+  --btn-delete-hover-bg: #8f1d16;
+  --btn-delete-hover-ink: #ffffff;
+
+  --btn-neutral-bg: #ffffff;
+  --btn-neutral-ink: #2c3a3f;
+  --btn-neutral-border: #c9d3d1;
+  --btn-neutral-hover-bg: #e9efee;
+  --btn-neutral-hover-ink: #1c2529;
+
+  --instance-name: #8a5a2b;
+}
+
+/* ---- button roles ----
+   A button says what it does by colour and by its verb label (colour is
+   never the only signal). Sizes come from .btn / .btn-sm. */
+.btn-save,
+.btn-start,
+.btn-stop,
+.btn-apply,
+.btn-delete,
+.btn-neutral {
+  border: 1px solid transparent;
+  cursor: pointer;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  transition: background-color var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast);
+}
+.btn-save {
+  color: var(--btn-save-ink);
+  background-color: var(--btn-save-bg);
+  border-color: var(--btn-save-border);
+}
+.btn-save:hover:not(:disabled) {
+  color: var(--btn-save-hover-ink);
+  background-color: var(--btn-save-hover-bg);
+}
+.btn-start {
+  color: var(--btn-start-ink);
+  background-color: var(--btn-start-bg);
+  border-color: var(--btn-start-border);
+}
+.btn-start:hover:not(:disabled) {
+  color: var(--btn-start-hover-ink);
+  background-color: var(--btn-start-hover-bg);
+}
+.btn-stop {
+  color: var(--btn-stop-ink);
+  background-color: var(--btn-stop-bg);
+  border-color: var(--btn-stop-border);
+}
+.btn-stop:hover:not(:disabled) {
+  color: var(--btn-stop-hover-ink);
+  background-color: var(--btn-stop-hover-bg);
+}
+.btn-apply {
+  color: var(--btn-apply-ink);
+  background-color: var(--btn-apply-bg);
+  border-color: var(--btn-apply-border);
+}
+.btn-apply:hover:not(:disabled) {
+  color: var(--btn-apply-hover-ink);
+  background-color: var(--btn-apply-hover-bg);
+}
+/* delete: an outline in a deeper red, filling on hover — unlike the solid
+   red of stop */
+.btn-delete {
+  color: var(--btn-delete-ink);
+  background-color: var(--btn-delete-bg);
+  border-color: var(--btn-delete-border);
+}
+.btn-delete:hover:not(:disabled) {
+  color: var(--btn-delete-hover-ink);
+  background-color: var(--btn-delete-hover-bg);
+}
+.btn-neutral {
+  color: var(--btn-neutral-ink);
+  background-color: var(--btn-neutral-bg);
+  border-color: var(--btn-neutral-border);
+}
+.btn-neutral:hover:not(:disabled) {
+  color: var(--btn-neutral-hover-ink);
+  background-color: var(--btn-neutral-hover-bg);
+}
+/* the chosen one of a group (the console's type): the teal of a selected item */
+.btn-neutral[aria-pressed="true"] {
+  border-color: var(--dc-accent);
+  box-shadow: inset 0 0 0 1px var(--dc-accent);
+}
+.btn-save:focus-visible,
+.btn-start:focus-visible,
+.btn-stop:focus-visible,
+.btn-apply:focus-visible,
+.btn-delete:focus-visible,
+.btn-neutral:focus-visible {
+  outline: 2px solid var(--dc-accent);
+  outline-offset: 2px;
+}
+.btn-save:disabled,
+.btn-start:disabled,
+.btn-stop:disabled,
+.btn-apply:disabled,
+.btn-delete:disabled,
+.btn-neutral:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+/* ▶ before start/on, ■ before stop/off */
+.btn-glyph {
+  font-size: 0.8em;
+  line-height: 1;
+}
+
+/* an instance's name, wherever it is shown */
+.instance-name {
+  color: var(--instance-name);
+  font-style: italic;
+}
