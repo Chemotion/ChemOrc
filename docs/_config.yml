@@ -1,0 +1,5 @@
+# The documentation site on GitHub Pages: built from this folder of the
+# main branch. index.md is its start page; links between the .md files
+# become links between the pages.
+title: chemOrc documentation
+description: Install, run, back up and upgrade Chemotion ELN with chemOrc
