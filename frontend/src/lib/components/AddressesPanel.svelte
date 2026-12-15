@@ -1,0 +1,135 @@
+<script>
+  // The internet addresses that the ELN, its services, the users' browsers,
+  // chemOrc and Docker contact (`system check addresses`), and a test of them.
+  import { onMount } from "svelte";
+  import { loading, selectedInstance } from "../state/app-state.js";
+  import DataState from "./DataState.svelte";
+  import { createLoad, getJSON } from "../state/load-state.svelte.js";
+  import { errorText } from "../util/http-error.js";
+  import { groupAddresses, target, statusWord, statusClass } from "../util/addresses.js";
+
+  let { backendUrl = "" } = $props();
+
+  const read = createLoad();
+  let table = $state(null); // {addresses, airgapped}
+  let tested = $state(null); // {addresses, summary}
+  let testing = $state(false);
+  let testError = $state("");
+
+  const refresh = () => read.load(() => getJSON(`${backendUrl}/api/system/addresses`), (data) => (table = data));
+  onMount(refresh);
+
+  const rows = $derived(tested ? tested.addresses : table?.addresses || []);
+  const groups = $derived(groupAddresses(rows));
+  const reason = $derived(
+    table?.airgapped
+      ? "This installation is air-gapped: it contacts none of these addresses, so there is nothing to test."
+      : !$selectedInstance
+        ? "Select an instance to test from."
+        : ""
+  );
+
+  async function test() {
+    testing = true;
+    testError = "";
+    try {
+      const res = await fetch(`${backendUrl}/api/system/addresses/test`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ instance: $selectedInstance })
+      });
+      let data = null;
+      try {
+        data = await res.json();
+      } catch (e) {
+        data = null;
+      }
+      if (res.status === 409) return; // another operation runs: the page says so
+      if (!res.ok) throw new Error(errorText(data, `The test failed (HTTP ${res.status}).`));
+      tested = data;
+    } catch (e) {
+      testError = (e && e.message) || String(e);
+    } finally {
+      testing = false;
+    }
+  }
+</script>
+
+<!-- Outgoing addresses (system check addresses) -->
+<div class="panel" style="padding: 20px;" data-testid="addresses-panel">
+  <div class="panel-header" style="margin-bottom: 16px; border-bottom: 1px solid var(--border-color, #2d3748); padding-bottom: 10px; display: flex; justify-content: space-between; align-items: center;">
+    <h3 style="margin: 0; font-size: 18px; font-weight: 600;">Outgoing addresses</h3>
+    <button class="btn btn-neutral btn-sm" disabled={read.loading || testing || $loading} onclick={refresh}>Refresh</button>
+  </div>
+  <p style="font-size: 14px; margin-top: 0; color: var(--text-muted, #a0aec0);">
+    The internet addresses that the ELN, its services, the users' browsers, chemOrc and Docker contact. A site with a
+    strict firewall allows these. What an administrator sets up (a mail server, an archive, an identity provider, data
+    collectors) is not in the list.
+  </p>
+
+  <DataState
+    loading={read.loading}
+    error={read.error}
+    empty={table === null}
+    emptyText="The addresses have not been read."
+    failedText="The addresses could not be read."
+    onRetry={refresh}
+  >
+    {#if rows.length === 0}
+      <div class="empty-state-sm">There are none.</div>
+    {/if}
+    {#each groups as group (group.who)}
+      <h4 style="margin: 16px 0 6px; font-size: 14px; font-weight: 600;">{group.title}</h4>
+      <div style="border: 1px solid var(--border-color, #2d3748); border-radius: 6px; overflow: auto;">
+        <table style="width: 100%; border-collapse: collapse; text-align: left; font-size: 13px;">
+          <thead>
+            <tr style="border-bottom: 1px solid var(--border-color, #2d3748);">
+              <th style="padding: 8px;">Address</th>
+              <th style="padding: 8px;">For</th>
+              <th style="padding: 8px;">Without it</th>
+              {#if tested}<th style="padding: 8px;">Result</th>{/if}
+            </tr>
+          </thead>
+          <tbody>
+            {#each group.rows as row (row.host + row.port)}
+              <tr style="border-bottom: 1px solid var(--border-color, #2d3748);" data-testid="address-row">
+                <td style="padding: 8px; font-family: monospace; overflow-wrap: anywhere;">{target(row)}</td>
+                <td style="padding: 8px;">
+                  {row.for}
+                  {#if row.when}<div style="color: var(--text-muted, #a0aec0);">{row.when}</div>{/if}
+                  {#if row.off}<div style="color: var(--text-muted, #a0aec0);">Not contacted here: {row.off}</div>{/if}
+                </td>
+                <td style="padding: 8px;">{row.without}</td>
+                {#if tested}
+                  <td style="padding: 8px;" data-testid="address-result">
+                    {#if row.status}
+                      <span class="badge {statusClass(row.status)}">{statusWord(row.status)}</span>
+                      <div>{row.text}{row.from ? ` (from ${row.from})` : ""}</div>
+                    {/if}
+                  </td>
+                {/if}
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+      </div>
+    {/each}
+
+    <p style="font-size: 13px; margin: 16px 0 8px; color: var(--text-muted, #a0aec0);">
+      Test now contacts the listed addresses once, with a plain request: the ELN's from inside its containers, chemOrc's
+      and Docker's from this machine. An address of a user's browser can't be tried from here.
+    </p>
+    {#if reason}
+      <p style="font-size: 13px; margin: 0 0 8px;" data-testid="addresses-reason">{reason}</p>
+    {/if}
+    <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+      <button class="btn btn-apply" disabled={!!reason || testing || $loading} onclick={test}>
+        {testing ? "Testing…" : "Test now"}
+      </button>
+      {#if tested}<span style="font-size: 13px;" data-testid="addresses-summary">{tested.summary}.</span>{/if}
+    </div>
+    {#if testError}
+      <p class="danger-text" role="alert" style="font-size: 13px;" data-testid="addresses-test-error">The test failed. {testError}</p>
+    {/if}
+  </DataState>
+</div>

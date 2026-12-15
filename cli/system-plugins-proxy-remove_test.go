@@ -1,0 +1,99 @@
+package cli
+
+import (
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/Chemotion/chemOrc/core"
+	"github.com/Chemotion/chemOrc/engine/proxy"
+)
+
+// stubOtherContainers makes names the containers that are not chemOrc's but
+// use Traefik.
+func stubOtherContainers(t *testing.T, names ...string) {
+	t.Helper()
+	orig := proxy.OtherContainers
+	t.Cleanup(func() { proxy.OtherContainers = orig })
+	proxy.OtherContainers = func() ([]string, error) { return names, nil }
+}
+
+// While other containers use Traefik, quiet mode stops or removes it only
+// with --force, and names them.
+func TestProxyStopAndRemoveWithOtherContainers(t *testing.T) {
+	teardown := testSetup(t)
+	defer teardown()
+	rootCmd.SetArgs([]string{"--quiet", "system", "plugins", "proxy", "configure", "--type", "traefik"})
+	if err := rootCmd.Execute(); err != nil {
+		t.Fatalf("configure: %v", err)
+	}
+	stubOtherContainers(t, "wiki-1")
+	for _, sub := range []string{"stop", "remove"} {
+		resetCommandFlagsRecursively(rootCmd)
+		rootCmd.SetArgs([]string{"--quiet", "system", "plugins", "proxy", sub})
+		err := rootCmd.Execute()
+		if err == nil || !strings.Contains(err.Error(), "wiki-1") || !strings.Contains(err.Error(), "--force") {
+			t.Errorf("%s without --force: %v", sub, err)
+		}
+		if !proxy.ProxyConfigured() {
+			t.Fatalf("%s without --force took the proxy away", sub)
+		}
+	}
+	resetCommandFlagsRecursively(rootCmd)
+	rootCmd.SetArgs([]string{"--quiet", "system", "plugins", "proxy", "remove", "--force"})
+	if err := rootCmd.Execute(); err != nil {
+		t.Fatalf("remove --force: %v", err)
+	}
+	if proxy.ProxyConfigured() {
+		t.Error("remove --force left the proxy")
+	}
+}
+
+// Traefik -> nginx is refused, naming `proxy remove`; after the removal,
+// nginx can be set up.
+func TestProxySwitchGoesThroughRemove(t *testing.T) {
+	teardown := testSetup(t)
+	defer teardown()
+	stubOtherContainers(t)
+	run := func(args ...string) error {
+		resetCommandFlagsRecursively(rootCmd)
+		rootCmd.SetArgs(append([]string{"--quiet", "system", "plugins", "proxy"}, args...))
+		return rootCmd.Execute()
+	}
+	if err := run("configure", "--type", "traefik"); err != nil {
+		t.Fatal(err)
+	}
+	if err := run("configure", "--type", "nginx"); err == nil || !strings.Contains(err.Error(), "proxy remove") {
+		t.Errorf("traefik -> nginx: %v", err)
+	}
+	if err := run("remove"); err != nil {
+		t.Fatal(err)
+	}
+	if err := run("configure", "--type", "nginx"); err != nil {
+		t.Errorf("nginx after the removal: %v", err)
+	}
+	if err := run("configure", "--type", "apache"); err != nil {
+		t.Errorf("nginx -> apache: %v", err)
+	}
+}
+
+// The proxy that runs Shibboleth stays.
+func TestProxyRemoveRefusesWithShibboleth(t *testing.T) {
+	teardown := testSetup(t)
+	defer teardown()
+	if err := os.MkdirAll(core.ProxyCompanion.Dir().String(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	content := "name: x\nx-chemorc-settings:\n  type: apache\n  ssl: none\n  shibboleth: true\nservices: {}\n"
+	if err := os.WriteFile(core.ProxyCompanion.ComposePath(), []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	resetCommandFlagsRecursively(rootCmd)
+	rootCmd.SetArgs([]string{"--quiet", "system", "plugins", "proxy", "remove"})
+	if err := rootCmd.Execute(); err == nil || !strings.Contains(err.Error(), "Shibboleth") {
+		t.Errorf("remove with Shibboleth: %v", err)
+	}
+	if !proxy.ProxyConfigured() {
+		t.Error("the proxy went anyway")
+	}
+}

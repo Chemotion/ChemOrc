@@ -1,0 +1,147 @@
+package core
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/rs/zerolog"
+)
+
+// fatalError is what LogFatal raises. Instead of calling os.Exit from deep in the
+// business logic, an unrecoverable core failure panics with this type; the command
+// boundary (cli.Execute / the API server) recovers it into a returned error via
+// FatalToError. This keeps core free of os.Exit and lets failures propagate.
+// It keeps its cause, so the boundary can still errors.Is/As it (a lock
+// conflict, an OpError's exit code) instead of matching text.
+type fatalError struct {
+	msg string
+	err error
+}
+
+func (e *fatalError) Error() string {
+	if e.err == nil {
+		return e.msg
+	}
+	return e.msg + ": " + e.err.Error()
+}
+
+func (e *fatalError) Unwrap() error { return e.err }
+
+// FatalToError converts a recovered panic value into an error if it originated
+// from LogFatal; otherwise it returns nil (the caller should re-panic, since a
+// non-fatal panic is a real bug, not a controlled abort).
+func FatalToError(r any) error {
+	if fe, ok := r.(*fatalError); ok {
+		return fe
+	}
+	return nil
+}
+
+// uiHook hands every line core logs to the interface (NotifyUI), so one call
+// both writes the line and shows it, and the two can't drift apart. It runs
+// only for lines that are written (the level is enabled). The interface gets
+// the error's text after the message; the log keeps the error as data.
+type uiHook struct{ err error }
+
+func (h uiHook) Run(_ *zerolog.Event, level zerolog.Level, message string) {
+	if NotifyUI == nil || level == zerolog.NoLevel || level == zerolog.Disabled {
+		return
+	}
+	if h.err != nil {
+		message += ": " + h.err.Error()
+	}
+	NotifyUI(level.String(), message)
+}
+
+// coreLog is the logger core's helpers write through: the log file, and the
+// interface through uiHook. err is what uiHook appends for the interface.
+func coreLog(err error) *zerolog.Logger {
+	logger := ZLog.Hook(uiHook{err: err})
+	return &logger
+}
+
+func sprintfIfArgs(format string, args []any) string {
+	if len(args) == 0 {
+		return format
+	}
+	return fmt.Sprintf(format, args...)
+}
+
+// LogInstance starts a line about one instance at level, for the log file
+// and the interface: the message is what the user reads, typed fields
+// (`.Str("decision", …)`) give the log the facts. For decisions chemOrc
+// takes on its own (which compose file, which admin file) and the problems
+// it finds in an instance's files.
+func LogInstance(givenName string, level zerolog.Level) *zerolog.Event {
+	logger := WithInstance(givenName).Hook(uiHook{})
+	return logger.WithLevel(level)
+}
+
+// LogDecision starts a line for the log only that records a choice chemOrc
+// made on its own, at info: `decision` names what was decided, `instance`
+// is set when givenName isn't "". Add typed fields — `choice` (what was
+// chosen), `reason` (why), and any facts it rests on — and end with Msg. A
+// decision the user should see goes through LogInstance instead, with the
+// same fields.
+func LogDecision(givenName, decision string) *zerolog.Event {
+	logger := WithInstance(givenName)
+	return logger.Info().Str("decision", decision)
+}
+
+// LogInfo logs an info line to the log file and the interface.
+func LogInfo(format string, args ...any) {
+	coreLog(nil).Info().Msg(sprintfIfArgs(format, args))
+}
+
+// LogWarn logs a warning with the error that explains it, carried as data.
+func LogWarn(err error, format string, args ...any) {
+	coreLog(err).Warn().Err(err).Msg(sprintfIfArgs(format, args))
+}
+
+// LogDebug logs a debug line to the log file and the interface.
+func LogDebug(format string, args ...any) {
+	coreLog(nil).Debug().Msg(sprintfIfArgs(format, args))
+}
+
+// LogDebugErr is LogDebug with the error that explains it, carried as data.
+func LogDebugErr(err error, format string, args ...any) {
+	coreLog(err).Debug().Err(err).Msg(sprintfIfArgs(format, args))
+}
+
+// LogFatal logs at error level and ends the command by panicking a
+// *fatalError, which keeps err as its cause, up to the command boundary.
+func LogFatal(err error, format string, args ...any) {
+	msg := sprintfIfArgs(format, args)
+	coreLog(err).Error().Err(err).Msg(msg)
+	panic(&fatalError{msg: msg, err: err})
+}
+
+// StopCancelled ends the operation like LogFatal, for a download that was
+// cancelled (err): nothing went wrong, so it is no error line.
+func StopCancelled(err error) {
+	panic(&fatalError{msg: "Stopped", err: err})
+}
+
+// Fatal is LogFatal for the interfaces: it logs, notifies, and ends the command
+// by panicking up to the command boundary. Never use zerolog's .Fatal() instead;
+// it calls os.Exit and skips every deferred cleanup, including the config lock.
+func Fatal(err error, format string, args ...any) {
+	LogFatal(err, format, args...)
+}
+
+// InfoWithSecret shows message on the console (unless --quiet) but writes it
+// to the log file with secret replaced by "<redacted>". For messages the user
+// must see that carry a GUI session token (the dashboard URL, the headless
+// connect command): chem_orc.log is served by the dashboard's workspace view
+// and mirrored by `gui connect`, so a token logged there leaks to anyone who
+// can read either.
+func InfoWithSecret(message, secret string) {
+	logged := message
+	if secret != "" {
+		logged = strings.ReplaceAll(message, secret, "<redacted>")
+	}
+	ZLog.Info().Msg(logged)
+	if !Conf.GetBool(JoinKey(StateWord, "quiet")) {
+		fmt.Println(message)
+	}
+}

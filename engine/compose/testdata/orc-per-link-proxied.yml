@@ -1,0 +1,169 @@
+name: net-1
+services:
+  dbupgrade:
+    labels:
+      - net.chemotion.orc.project=net-1
+      - net.chemotion.orc.managed=true
+    network_mode: none
+    networks: !reset null
+  db:
+    labels:
+      - net.chemotion.orc.project=net-1
+      - net.chemotion.orc.managed=true
+    networks: !override
+      link-eln-worker-db: {}
+  msconvert:
+    labels:
+      - net.chemotion.orc.project=net-1
+      - net.chemotion.orc.managed=true
+    networks: !override
+      link-spectra-msconvert: {}
+  spectra:
+    labels:
+      - net.chemotion.orc.project=net-1
+      - net.chemotion.orc.managed=true
+    networks: !override
+      link-eln-worker-spectra: {}
+      link-spectra-msconvert: {}
+  worker:
+    labels:
+      - net.chemotion.orc.project=net-1
+      - net.chemotion.orc.managed=true
+    healthcheck:
+      start_period: 1h
+    environment:
+      - PUBLIC_URL=http://localhost:4000
+      - SECRET_KEY_BASE=skb
+      - OTP_SECRET_KEY=otp
+    volumes:
+      - ./shared/log:/chemotion/app/log
+    networks: !override
+      egress-eln-worker: {}
+      link-eln-worker-db: {}
+      link-eln-worker-ketchersvc: {}
+      link-eln-worker-indigo_service: {}
+      link-eln-worker-spectra: {}
+      link-eln-worker-converter: {}
+      link-eln-worker-pdftext: {}
+  eln:
+    labels:
+      - net.chemotion.orc.project=net-1
+      - net.chemotion.orc.managed=true
+      - traefik.enable=true
+      - dev.dozzle.url=http://localhost:4000
+    healthcheck:
+      start_period: 1h
+    networks: !override
+      chemorc-proxy:
+        aliases:
+          - net-1-eln
+      egress-eln-worker: {}
+      link-eln-worker-db: {}
+      link-eln-worker-ketchersvc: {}
+      link-eln-worker-indigo_service: {}
+      link-eln-worker-spectra: {}
+      link-eln-worker-converter: {}
+      link-eln-worker-pdftext: {}
+    ports: !override
+      - "127.0.0.1:4000:4000"
+    environment:
+      - PUBLIC_URL=http://localhost:4000
+      - SECRET_KEY_BASE=skb
+      - OTP_SECRET_KEY=otp
+    volumes:
+      - ./shared/log:/chemotion/app/log
+      - ./backup:/backup
+  ketchersvc:
+    labels:
+      - net.chemotion.orc.project=net-1
+      - net.chemotion.orc.managed=true
+    networks: !override
+      link-eln-worker-ketchersvc: {}
+  converter:
+    labels:
+      - net.chemotion.orc.project=net-1
+      - net.chemotion.orc.managed=true
+    environment:
+      - SECRET_KEY=conv
+    extra_hosts:
+      - www.w3.org:127.0.0.1
+    networks: !override
+      link-eln-worker-converter: {}
+  pdftext:
+    labels:
+      - net.chemotion.orc.project=net-1
+      - net.chemotion.orc.managed=true
+    networks: !override
+      link-eln-worker-pdftext: {}
+  indigo_service:
+    labels:
+      - net.chemotion.orc.project=net-1
+      - net.chemotion.orc.managed=true
+    networks: !override
+      link-eln-worker-indigo_service: {}
+networks:
+  chemotion:
+    labels:
+      - net.chemotion.orc.project=net-1
+      - net.chemotion.orc.managed=true
+  chemorc-proxy:
+    name: chemorc-proxy-net-1
+    external: true
+  egress-eln-worker:
+    labels:
+      - net.chemotion.orc.project=net-1
+      - net.chemotion.orc.managed=true
+  link-eln-worker-db:
+    internal: true
+    labels:
+      - net.chemotion.orc.project=net-1
+      - net.chemotion.orc.managed=true
+  link-eln-worker-ketchersvc:
+    internal: true
+    labels:
+      - net.chemotion.orc.project=net-1
+      - net.chemotion.orc.managed=true
+  link-eln-worker-indigo_service:
+    internal: true
+    labels:
+      - net.chemotion.orc.project=net-1
+      - net.chemotion.orc.managed=true
+  link-eln-worker-spectra:
+    labels:
+      - net.chemotion.orc.project=net-1
+      - net.chemotion.orc.managed=true
+  link-eln-worker-converter:
+    labels:
+      - net.chemotion.orc.project=net-1
+      - net.chemotion.orc.managed=true
+  link-eln-worker-pdftext:
+    internal: true
+    labels:
+      - net.chemotion.orc.project=net-1
+      - net.chemotion.orc.managed=true
+  link-spectra-msconvert:
+    internal: true
+    labels:
+      - net.chemotion.orc.project=net-1
+      - net.chemotion.orc.managed=true
+volumes:
+  chemotion:
+    name: net-1_chemotion_app
+    labels:
+      - net.chemotion.orc.project=net-1
+      - net.chemotion.orc.managed=true
+  chemotion_data:
+    name: net-1_chemotion_data
+    labels:
+      - net.chemotion.orc.project=net-1
+      - net.chemotion.orc.managed=true
+  chemotion_db:
+    name: net-1_chemotion_db
+    labels:
+      - net.chemotion.orc.project=net-1
+      - net.chemotion.orc.managed=true
+  spectra:
+    name: net-1_chemotion_spectra
+    labels:
+      - net.chemotion.orc.project=net-1
+      - net.chemotion.orc.managed=true

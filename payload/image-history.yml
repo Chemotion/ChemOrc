@@ -1,0 +1,173 @@
+# Every image an ELN compose file of chemCLI 0.2 or chemOrc ever named
+# (GitHub #45).
+# "system maintain cleanup" may offer an image named here, which no container
+# uses and this installation doesn't reference, as a Chemotion image this
+# installation did not use (not selected by default). Embedded, and published
+# with every release like matrix.yml.
+#
+# Generated at release time; do not edit by hand:
+#   go run ./tools/imagehistory -chemcli <chemCLI 0.2 clone>
+# from: chemcli = chemCLI 0.2's payload/docker-compose.yml (all commits),
+#       chemorc = chemOrc's payload/compose.yml, matrix.yml and chemcli/*.yml
+#                 (all commits).
+schema: 1
+images:
+  - {image: complat/chemotion:converter-4.0.1, from: [chemcli, chemorc]}
+  - {image: complat/chemotion:db-4.0.1, from: [chemcli, chemorc]}
+  - {image: complat/chemotion:dbupgrade-4.0.1, from: [chemcli, chemorc]}
+  - {image: complat/chemotion:eln-3.1.4, from: [chemcli]}
+  - {image: complat/chemotion:eln-3.1.5, from: [chemcli, chemorc]}
+  - {image: complat/chemotion:eln-4.0.1, from: [chemcli, chemorc]}
+  - {image: complat/chemotion:eln-4.0.2, from: [chemcli, chemorc]}
+  - {image: complat/chemotion:ketchersvc-4.0.1, from: [chemcli, chemorc]}
+  - {image: complat/chemotion:msconvert-4.0.1, from: [chemcli, chemorc]}
+  - {image: complat/chemotion:pdftext-4.0.1, from: [chemcli, chemorc]}
+  - {image: complat/chemotion:spectra-4.0.1, from: [chemcli, chemorc]}
+  - {image: complat/dev:converter-1.9.3, from: [chemcli]}
+  - {image: complat/dev:db-4.0.1, from: [chemcli]}
+  - {image: complat/dev:dbupgrade-4.0.1, from: [chemcli]}
+  - {image: complat/dev:eln-4.0.1, from: [chemcli]}
+  - {image: complat/dev:ketchersvc-4.0.1, from: [chemcli]}
+  - {image: complat/dev:msconvert-3.0.26121, from: [chemcli]}
+  - {image: complat/dev:pdftext-4.0.1, from: [chemcli]}
+  - {image: complat/dev:spectra-1.6.0, from: [chemcli]}
+  - {image: epmlsop/indigo-service:1.35.0-rc.2, from: [chemcli, chemorc]}
+  - {image: epmlsop/indigo-service:1.46.0, from: [chemcli, chemorc]}
+  - {image: pgautoupgrade/pgautoupgrade:16-bookworm, from: [chemcli]}
+  - {image: postgres:13, from: [chemcli]}
+  - {image: ptrxyz/chemotion:converter-1.10.2, from: [chemcli]}
+  - {image: ptrxyz/chemotion:converter-1.10.5, from: [chemcli]}
+  - {image: ptrxyz/chemotion:converter-1.5.0, from: [chemcli]}
+  - {image: ptrxyz/chemotion:converter-1.5.1, from: [chemcli]}
+  - {image: ptrxyz/chemotion:converter-1.5.2, from: [chemcli]}
+  - {image: ptrxyz/chemotion:converter-1.5.3, from: [chemcli]}
+  - {image: ptrxyz/chemotion:converter-1.5.4, from: [chemcli]}
+  - {image: ptrxyz/chemotion:converter-1.6.0, from: [chemcli]}
+  - {image: ptrxyz/chemotion:converter-1.6.2, from: [chemcli]}
+  - {image: ptrxyz/chemotion:converter-1.7.0, from: [chemcli]}
+  - {image: ptrxyz/chemotion:converter-1.7.2, from: [chemcli]}
+  - {image: ptrxyz/chemotion:converter-1.7.3, from: [chemcli]}
+  - {image: ptrxyz/chemotion:converter-1.8.0, from: [chemcli]}
+  - {image: ptrxyz/chemotion:converter-1.8.1, from: [chemcli]}
+  - {image: ptrxyz/chemotion:converter-1.8.2, from: [chemcli]}
+  - {image: ptrxyz/chemotion:converter-1.9.2, from: [chemcli]}
+  - {image: ptrxyz/chemotion:converter-1.9.3, from: [chemcli]}
+  - {image: ptrxyz/chemotion:converter-2.0.0, from: [chemcli]}
+  - {image: ptrxyz/chemotion:converter-2.0.1, from: [chemcli]}
+  - {image: ptrxyz/chemotion:converter-2.1.1, from: [chemcli]}
+  - {image: ptrxyz/chemotion:converter-2.2.0, from: [chemcli]}
+  - {image: ptrxyz/chemotion:converter-3.0.0, from: [chemcli]}
+  - {image: ptrxyz/chemotion:converter-3.1.1, from: [chemcli]}
+  - {image: ptrxyz/chemotion:converter-3.1.2, from: [chemcli, chemorc]}
+  - {image: ptrxyz/chemotion:db-2.0.0, from: [chemcli]}
+  - {image: ptrxyz/chemotion:db-2.0.1, from: [chemcli]}
+  - {image: ptrxyz/chemotion:db-2.1.1, from: [chemcli]}
+  - {image: ptrxyz/chemotion:db-2.2.0, from: [chemcli]}
+  - {image: ptrxyz/chemotion:db-3.0.0, from: [chemcli]}
+  - {image: ptrxyz/chemotion:db-3.1.1, from: [chemcli]}
+  - {image: ptrxyz/chemotion:db-3.1.2, from: [chemcli, chemorc]}
+  - {image: ptrxyz/chemotion:dbupgrade-2.0.1, from: [chemcli]}
+  - {image: ptrxyz/chemotion:dbupgrade-2.1.1, from: [chemcli]}
+  - {image: ptrxyz/chemotion:dbupgrade-2.2.0, from: [chemcli]}
+  - {image: ptrxyz/chemotion:dbupgrade-3.0.0, from: [chemcli]}
+  - {image: ptrxyz/chemotion:dbupgrade-3.1.1, from: [chemcli]}
+  - {image: ptrxyz/chemotion:dbupgrade-3.1.2, from: [chemcli, chemorc]}
+  - {image: ptrxyz/chemotion:eln-1.10.2, from: [chemcli]}
+  - {image: ptrxyz/chemotion:eln-1.10.5, from: [chemcli]}
+  - {image: ptrxyz/chemotion:eln-1.3.1p220712, from: [chemcli]}
+  - {image: ptrxyz/chemotion:eln-1.5.0, from: [chemcli]}
+  - {image: ptrxyz/chemotion:eln-1.5.1, from: [chemcli]}
+  - {image: ptrxyz/chemotion:eln-1.5.2, from: [chemcli]}
+  - {image: ptrxyz/chemotion:eln-1.5.3, from: [chemcli]}
+  - {image: ptrxyz/chemotion:eln-1.5.4, from: [chemcli]}
+  - {image: ptrxyz/chemotion:eln-1.6.0, from: [chemcli]}
+  - {image: ptrxyz/chemotion:eln-1.6.2, from: [chemcli]}
+  - {image: ptrxyz/chemotion:eln-1.7.0, from: [chemcli]}
+  - {image: ptrxyz/chemotion:eln-1.7.2, from: [chemcli]}
+  - {image: ptrxyz/chemotion:eln-1.7.3, from: [chemcli]}
+  - {image: ptrxyz/chemotion:eln-1.8.0, from: [chemcli]}
+  - {image: ptrxyz/chemotion:eln-1.8.1, from: [chemcli]}
+  - {image: ptrxyz/chemotion:eln-1.8.2, from: [chemcli]}
+  - {image: ptrxyz/chemotion:eln-1.9.2, from: [chemcli]}
+  - {image: ptrxyz/chemotion:eln-1.9.3, from: [chemcli]}
+  - {image: ptrxyz/chemotion:eln-2.0.0, from: [chemcli]}
+  - {image: ptrxyz/chemotion:eln-2.0.1, from: [chemcli]}
+  - {image: ptrxyz/chemotion:eln-2.1.1, from: [chemcli]}
+  - {image: ptrxyz/chemotion:eln-2.2.0, from: [chemcli]}
+  - {image: ptrxyz/chemotion:eln-3.0.0, from: [chemcli]}
+  - {image: ptrxyz/chemotion:eln-3.1.1, from: [chemcli]}
+  - {image: ptrxyz/chemotion:eln-3.1.2, from: [chemcli, chemorc]}
+  - {image: ptrxyz/chemotion:ketchersvc-1.10.2, from: [chemcli]}
+  - {image: ptrxyz/chemotion:ketchersvc-1.10.5, from: [chemcli]}
+  - {image: ptrxyz/chemotion:ketchersvc-1.5.0, from: [chemcli]}
+  - {image: ptrxyz/chemotion:ketchersvc-1.5.1, from: [chemcli]}
+  - {image: ptrxyz/chemotion:ketchersvc-1.5.2, from: [chemcli]}
+  - {image: ptrxyz/chemotion:ketchersvc-1.5.3, from: [chemcli]}
+  - {image: ptrxyz/chemotion:ketchersvc-1.5.4, from: [chemcli]}
+  - {image: ptrxyz/chemotion:ketchersvc-1.6.0, from: [chemcli]}
+  - {image: ptrxyz/chemotion:ketchersvc-1.6.2, from: [chemcli]}
+  - {image: ptrxyz/chemotion:ketchersvc-1.7.0, from: [chemcli]}
+  - {image: ptrxyz/chemotion:ketchersvc-1.7.2, from: [chemcli]}
+  - {image: ptrxyz/chemotion:ketchersvc-1.7.3, from: [chemcli]}
+  - {image: ptrxyz/chemotion:ketchersvc-1.8.0, from: [chemcli]}
+  - {image: ptrxyz/chemotion:ketchersvc-1.8.1, from: [chemcli]}
+  - {image: ptrxyz/chemotion:ketchersvc-1.8.2, from: [chemcli]}
+  - {image: ptrxyz/chemotion:ketchersvc-1.9.2, from: [chemcli]}
+  - {image: ptrxyz/chemotion:ketchersvc-1.9.3, from: [chemcli]}
+  - {image: ptrxyz/chemotion:ketchersvc-2.0.0, from: [chemcli]}
+  - {image: ptrxyz/chemotion:ketchersvc-2.0.1, from: [chemcli]}
+  - {image: ptrxyz/chemotion:ketchersvc-2.1.1, from: [chemcli]}
+  - {image: ptrxyz/chemotion:ketchersvc-2.2.0, from: [chemcli]}
+  - {image: ptrxyz/chemotion:ketchersvc-3.0.0, from: [chemcli]}
+  - {image: ptrxyz/chemotion:ketchersvc-3.1.1, from: [chemcli]}
+  - {image: ptrxyz/chemotion:ketchersvc-3.1.2, from: [chemcli, chemorc]}
+  - {image: ptrxyz/chemotion:msconvert-1.10.2, from: [chemcli]}
+  - {image: ptrxyz/chemotion:msconvert-1.10.5, from: [chemcli]}
+  - {image: ptrxyz/chemotion:msconvert-1.3.1p220712, from: [chemcli]}
+  - {image: ptrxyz/chemotion:msconvert-1.5.0, from: [chemcli]}
+  - {image: ptrxyz/chemotion:msconvert-1.5.1, from: [chemcli]}
+  - {image: ptrxyz/chemotion:msconvert-1.5.2, from: [chemcli]}
+  - {image: ptrxyz/chemotion:msconvert-1.5.3, from: [chemcli]}
+  - {image: ptrxyz/chemotion:msconvert-1.5.4, from: [chemcli]}
+  - {image: ptrxyz/chemotion:msconvert-1.6.0, from: [chemcli]}
+  - {image: ptrxyz/chemotion:msconvert-1.6.2, from: [chemcli]}
+  - {image: ptrxyz/chemotion:msconvert-1.7.0, from: [chemcli]}
+  - {image: ptrxyz/chemotion:msconvert-1.7.2, from: [chemcli]}
+  - {image: ptrxyz/chemotion:msconvert-1.7.3, from: [chemcli]}
+  - {image: ptrxyz/chemotion:msconvert-1.8.0, from: [chemcli]}
+  - {image: ptrxyz/chemotion:msconvert-1.8.1, from: [chemcli]}
+  - {image: ptrxyz/chemotion:msconvert-1.8.2, from: [chemcli]}
+  - {image: ptrxyz/chemotion:msconvert-1.9.2, from: [chemcli]}
+  - {image: ptrxyz/chemotion:msconvert-1.9.3, from: [chemcli]}
+  - {image: ptrxyz/chemotion:msconvert-2.0.0, from: [chemcli]}
+  - {image: ptrxyz/chemotion:msconvert-2.0.1, from: [chemcli]}
+  - {image: ptrxyz/chemotion:msconvert-2.1.1, from: [chemcli]}
+  - {image: ptrxyz/chemotion:msconvert-2.2.0, from: [chemcli]}
+  - {image: ptrxyz/chemotion:msconvert-3.0.0, from: [chemcli]}
+  - {image: ptrxyz/chemotion:msconvert-3.1.1, from: [chemcli]}
+  - {image: ptrxyz/chemotion:msconvert-3.1.2, from: [chemcli, chemorc]}
+  - {image: ptrxyz/chemotion:spectra-1.10.2, from: [chemcli]}
+  - {image: ptrxyz/chemotion:spectra-1.10.5, from: [chemcli]}
+  - {image: ptrxyz/chemotion:spectra-1.3.1p220712, from: [chemcli]}
+  - {image: ptrxyz/chemotion:spectra-1.5.0, from: [chemcli]}
+  - {image: ptrxyz/chemotion:spectra-1.5.1, from: [chemcli]}
+  - {image: ptrxyz/chemotion:spectra-1.5.2, from: [chemcli]}
+  - {image: ptrxyz/chemotion:spectra-1.5.3, from: [chemcli]}
+  - {image: ptrxyz/chemotion:spectra-1.5.4, from: [chemcli]}
+  - {image: ptrxyz/chemotion:spectra-1.6.0, from: [chemcli]}
+  - {image: ptrxyz/chemotion:spectra-1.6.2, from: [chemcli]}
+  - {image: ptrxyz/chemotion:spectra-1.7.0, from: [chemcli]}
+  - {image: ptrxyz/chemotion:spectra-1.7.2, from: [chemcli]}
+  - {image: ptrxyz/chemotion:spectra-1.7.3, from: [chemcli]}
+  - {image: ptrxyz/chemotion:spectra-1.8.0, from: [chemcli]}
+  - {image: ptrxyz/chemotion:spectra-1.8.1, from: [chemcli]}
+  - {image: ptrxyz/chemotion:spectra-1.8.2, from: [chemcli]}
+  - {image: ptrxyz/chemotion:spectra-1.9.2, from: [chemcli]}
+  - {image: ptrxyz/chemotion:spectra-1.9.3, from: [chemcli]}
+  - {image: ptrxyz/chemotion:spectra-2.0.0, from: [chemcli]}
+  - {image: ptrxyz/chemotion:spectra-2.0.1, from: [chemcli]}
+  - {image: ptrxyz/chemotion:spectra-2.1.1, from: [chemcli]}
+  - {image: ptrxyz/chemotion:spectra-2.2.0, from: [chemcli]}
+  - {image: ptrxyz/chemotion:spectra-3.0.0, from: [chemcli]}
+  - {image: ptrxyz/chemotion:spectra-3.1.1, from: [chemcli]}
+  - {image: ptrxyz/chemotion:spectra-3.1.2, from: [chemcli, chemorc]}

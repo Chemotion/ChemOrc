@@ -1,218 +1,424 @@
 package cli
 
 import (
-	"os"
+	"errors"
+	"slices"
+	"sort"
 	"strconv"
 	"strings"
 
 	prompt "charm.land/huh/v2"
+	"github.com/Chemotion/chemOrc/core"
 	color "github.com/mitchellh/colorstring"
 	"github.com/rs/zerolog"
 )
 
+// checkPromptErr funnels the repeated huh prompt-error handling: nil passes,
+// user-abort and other failures end the run with a consistent message.
+func checkPromptErr(err error, what string) {
+	switch {
+	case err == nil:
+	case errors.Is(err, errUserExit):
+		panic(errUserExit)
+	case errors.Is(err, errUserCancelled):
+		panic(err) // the input ended (runForm): cancelled, like Ctrl-C
+	case errors.Is(err, errNoTerminal):
+		core.Fatal(err, "Can't ask for the %s", what)
+	case errors.Is(err, prompt.ErrUserAborted):
+		core.ZLog.Debug().Msgf("The %s prompt was cancelled by the user", what)
+		panic(errUserCancelled) // Ctrl-C or Esc: Execute ends the run quietly
+	default:
+		core.Fatal(err, "Prompt failed! Check log. ABORT!")
+	}
+}
+
+func selectOpt(acceptedOpts []string, msg string) string {
+	return realSelectOpt(acceptedOpts, msg)
+}
+
+// newForm builds a huh form from the groups, in huh's accessible mode (plain
+// prompts that a screen reader can follow, no redrawing) when this run is
+// accessible. Every prompt of chemOrc is built here or by runField.
+func newForm(groups ...*prompt.Group) *prompt.Form {
+	return prompt.NewForm(groups...).WithAccessible(core.AccessibleRun())
+}
+
+// runField runs one huh field (select, confirm, input) as a form of its own,
+// like huh.Run, but in accessible mode when this run is accessible.
+func runField(field prompt.Field) error {
+	return runForm(newForm(prompt.NewGroup(field)).WithShowHelp(false))
+}
+
+// runForm runs a form. huh v2.0.3's accessible prompts panic when their input
+// ends (Ctrl-D, or piped answers running out: Select.RunAccessible indexes -1),
+// which would crash chemOrc with a stack trace; an ended input is the user
+// leaving, so it ends the run like Ctrl-C does: cancelled, exit code
+// ExitCodeCancelled, because what was asked was not done.
+//
+// Without a terminal to answer from, nothing is asked: errNoTerminal.
+func runForm(form *prompt.Form) (err error) {
+	if !stdinIsTerminal() {
+		return errNoTerminal
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			if !core.AccessibleRun() {
+				panic(r)
+			}
+			core.ZLog.Warn().Msgf("The prompt's input ended (%v); leaving", r)
+			err = errInputEnded
+		}
+	}()
+	return form.Run()
+}
+
+// styledOption is a choice whose display text (a label with colour codes)
+// differs from the value that is returned when it is picked.
+type styledOption struct {
+	display, value string
+}
+
 // Prompt to select a value from a given set of values.
-// Also displays the currently selected instance.
-func selectOpt(acceptedOpts []string, msg string) (result string) {
-	zlog.Debug().Msgf("Selection prompt with options %s:", acceptedOpts)
+func realSelectOpt(acceptedOpts []string, msg string) (result string) {
+	options := make([]styledOption, len(acceptedOpts))
+	for i, opt := range acceptedOpts {
+		options[i] = styledOption{opt, opt}
+	}
+	return realSelectStyled(options, msg)
+}
+
+// Prompt to select one of the given choices, each shown as its display text.
+func realSelectStyled(choices []styledOption, msg string) (result string) {
+	values := make([]string, len(choices))
+	for i, c := range choices {
+		values[i] = c.value
+	}
+	core.ZLog.Debug().Msgf("Selection prompt with options %s:", values)
 	if msg == "" {
-		if currentInstance == "" {
+		if core.CurrentInstance == "" {
 			msg = "Select one of the following"
 		} else {
-			msg = color.Color(toSprintf("[green][dim]{%s} ", currentInstance)) + "Select one of the following"
+			msg = color.Color(toSprintf("[green][dim]{%s} ", core.CurrentInstance)) + "Select one of the following"
 		}
 	}
-	options := make([]prompt.Option[string], len(acceptedOpts))
-	for i, opt := range acceptedOpts {
-		options[i] = prompt.NewOption(opt, opt)
+	options := make([]prompt.Option[string], len(choices))
+	for i, c := range choices {
+		options[i] = prompt.NewOption(c.display, c.value)
 	}
-	err := prompt.NewSelect[string]().Title(msg).Options(options...).Value(&result).Run()
-	switch err {
-	case nil:
-		zlog.Debug().Msgf("Selected option: %s", result)
-	case prompt.ErrUserAborted:
-		zboth.Fatal().Err(toError("selection prompt cancelled")).Msgf("Selection cancelled.")
-	default:
-		zboth.Fatal().Err(err).Msgf("Selection failed! Check log. ABORT!")
+	sel := prompt.NewSelect[string]().Title(msg).Options(options...)
+	var err error
+	if core.AccessibleRun() {
+		// No default in accessible mode: bound to a variable (Value), huh's
+		// plain prompt takes an empty answer — or the end of the input — as
+		// the current entry, so Ctrl-D or a stray Enter would run the first
+		// item of a menu. Unbound, an empty answer asks again and the end of
+		// the input ends the run (runForm).
+		err = runField(sel)
+		if v, ok := sel.GetValue().(string); ok {
+			result = v
+		}
+	} else {
+		err = runField(sel.Value(&result))
 	}
-	if result == coloredExit {
-		zboth.Debug().Msgf("Chose to exit")
-		os.Exit(0)
+	checkPromptErr(err, "selection")
+	core.ZLog.Debug().Msgf("Selected option: %s", result)
+	if result == core.ColoredExit {
+		core.ZLog.Debug().Msgf("Chose to exit")
+		// no error return here; raise the sentinel so Execute() unwinds cleanly
+		// (deferred cleanups run, unlike with os.Exit)
+		panic(errUserExit)
 	}
 	return
 }
 
-// A simple yes or no question prompt. Yes = True, No = False.
-func selectYesNo(question string, defValue bool) (result bool) {
-	zlog.Debug().Msgf("Binary question: %s; default is: %t", question, defValue)
-	result = defValue
-	err := prompt.NewConfirm().Title(question).Inline(true).Value(&result).Run()
-	switch err {
-	case nil:
-		zlog.Debug().Msgf("Selected option: %t", result)
-	case prompt.ErrUserAborted:
-		zboth.Fatal().Err(toError("yesno prompt cancelled")).Msgf("Selection cancelled.")
-	default:
-		zboth.Fatal().Err(err).Msgf("Selection failed! Check log. ABORT!")
+// Prompt to pick any number of options (space toggles, enter accepts);
+// selected marks those picked at the start. Returns the indices, ascending.
+func realMultiSelect(msg string, choices []string, selected []bool) (result []int) {
+	core.ZLog.Debug().Msgf("Multiple-choice prompt with options %s:", choices)
+	options := make([]prompt.Option[int], len(choices))
+	for i, c := range choices {
+		on := i < len(selected) && selected[i]
+		options[i] = prompt.NewOption(c, i).Selected(on)
+		if on {
+			result = append(result, i)
+		}
 	}
+	err := runField(prompt.NewMultiSelect[int]().Title(msg).Options(options...).Value(&result))
+	checkPromptErr(err, "multiple-choice")
+	sort.Ints(result)
+	core.ZLog.Debug().Msgf("Selected options: %v", result)
+	return result
+}
+
+// A simple yes or no question prompt. Yes = True, No = False.
+func realSelectYesNo(question string, defValue bool) (result bool) {
+	core.ZLog.Debug().Msgf("Binary question: %s; default is: %t", question, defValue)
+	result = defValue
+	err := runField(prompt.NewConfirm().Title(question).Inline(true).Value(&result))
+	checkPromptErr(err, "yes/no")
+	core.ZLog.Debug().Msgf("Selected option: %t", result)
+	return
+}
+
+// realConfirmDescribed is realSelectYesNo with an explanation under the
+// question. huh's plain (accessible) prompt shows no description, so in
+// accessible mode the explanation is printed as plain lines first.
+func realConfirmDescribed(question, description string, defValue bool) (result bool) {
+	if core.AccessibleRun() {
+		consoleln(description)
+		return realSelectYesNo(question, defValue)
+	}
+	core.ZLog.Debug().Msgf("Binary question: %s; default is: %t", question, defValue)
+	result = defValue
+	err := runField(prompt.NewConfirm().Title(question).Description(description).Value(&result))
+	checkPromptErr(err, "yes/no")
+	core.ZLog.Debug().Msgf("Selected option: %t", result)
+	return
+}
+
+// realSelectDescribed is realSelectOpt with an explanation under the
+// question (printed first in accessible mode, as realConfirmDescribed).
+func realSelectDescribed(msg, description string, options []string) (result string) {
+	if core.AccessibleRun() {
+		consoleln(description)
+		return realSelectOpt(options, msg)
+	}
+	core.ZLog.Debug().Msgf("Selection prompt with options %s:", options)
+	opts := make([]prompt.Option[string], len(options))
+	for i, o := range options {
+		opts[i] = prompt.NewOption(o, o)
+	}
+	err := runField(prompt.NewSelect[string]().Title(msg).Description(description).Options(opts...).Value(&result))
+	checkPromptErr(err, "selection")
+	core.ZLog.Debug().Msgf("Selected option: %s", result)
+	return
+}
+
+// realGetStringDescribed is realGetString with an explanation under the
+// question (printed first in accessible mode, as realConfirmDescribed); the
+// text starts as def and may be empty.
+func realGetStringDescribed(msg, description, def string, validator func(string) error) (result string) {
+	if core.AccessibleRun() {
+		consoleln(description)
+		if def == "" {
+			return realGetString(msg, nil, validator)
+		}
+		return realGetString(msg, []string{def}, validator)
+	}
+	core.ZLog.Debug().Msgf("String prompt with message: %s", msg)
+	result = def
+	err := runField(prompt.NewInput().Title(msg).Description(description).Validate(nonNilValidator(validator)).Value(&result))
+	checkPromptErr(err, "text input")
+	core.ZLog.Debug().Msgf("Given answer: %s", result)
 	return
 }
 
 func emailValidate(input string) (err error) {
-	if err = textValidate(input); err == nil {
-		if strings.Count(input, "@") != 1 || strings.Count(input, ".") < 1 {
-			err = toError("please input a valid email address")
-		} else if strings.Count(input, " ") > 0 {
-			err = toError("email address can not contain any spaces")
-		} else {
-			err = nil
-		}
-	}
-	return
+	return core.EmailValidate(input)
 }
 
 func textValidate(input string) (err error) {
-	if len(strings.ReplaceAll(input, " ", "")) == 0 {
-		err = toError("can not accept empty value")
-	} else if len(strings.Fields(input)) > 1 || strings.ContainsRune(input, ' ') {
-		err = toError("can not have spaces in this input")
-	} else {
-		err = nil
-	}
-	return
+	return core.TextValidate(input)
+}
+
+func passwordValidate(input string) (err error) {
+	return core.PasswordValidate(input)
+}
+
+func nameValidate(input string) (err error) {
+	return core.NameValidate(input)
 }
 
 func instanceValidate(input string) (err error) {
-	if err = textValidate(input); err == nil {
-		if len(getSubHeadings(&conf, joinKey(instancesWord, input))) == 0 {
-			err = toError("there is no instance called %s", input)
-		}
-	}
-	return
+	return core.InstanceValidate(input)
 }
 
 func addressValidate(input string) (err error) {
-	if err = textValidate(input); err == nil {
-		protocol, address, found := strings.Cut(input, "://")
-		if found && ((protocol == "http") || (protocol == "https")) {
-			address, port, portGiven := strings.Cut(address, ":")
-			if err = textValidate(address); err == nil {
-				if portGiven {
-					if p, errConv := strconv.Atoi(port); errConv != nil || p < 1 {
-						err = toError("port must an integer above 0")
-					}
-				}
-			} else {
-				err = toError("address cannot be empty")
-			}
-		} else {
-			err = toError("address must start with protocol i.e. as `http://` or as `https://`")
-		}
-	}
-	return
+	return core.AddressValidate(input)
 }
 
-// validate a path to an existing file; spaces are allowed because they are valid in file paths
-func fileValidate(input string) (err error) {
-	if strings.TrimSpace(input) == "" {
-		err = toError("can not accept empty value")
-	} else if !existingFile(input) {
-		err = toError("this file does not exist")
+// portValidate checks that input is a well-formed TCP port number and that
+// nothing is currently listening on it. It's a best-effort, point-in-time
+// check (not a reservation) — mainly meant to catch an obvious typo/conflict
+// before writing a config, not to guarantee the port will still be free by
+// the time the service actually starts. If the service being configured is
+// itself already bound to that same port (e.g. re-running configure on an
+// already-running Dozzle/proxy without changing the port), this will report
+// it as "in use" even though re-selecting the same port is perfectly valid —
+// stop the service first, or ignore the message and proceed if you're sure.
+func portValidate(input string) (err error) {
+	if err = textValidate(input); err != nil {
+		return err
 	}
-	return
+	port, convErr := strconv.Atoi(input)
+	if convErr != nil {
+		return toError("port must be a number between 1 and %d", core.MaxPort)
+	}
+	return core.CheckPortAvailable(port)
 }
 
-// kind of opposite of instanceValidate
-func newInstanceValidate(input string) (err error) {
-	err = textValidate(input)
-	for _, char := range []rune{'.', '/', '\\', ':'} {
-		if strings.ContainsRune(input, char) {
-			err = toError("cannot have `%c` in an instance name", char)
+// portValidateOwn is portValidate for something that may run already: the
+// ports it holds itself are no collision.
+func portValidateOwn(own []int) func(string) error {
+	return func(input string) error {
+		if port, err := strconv.Atoi(strings.TrimSpace(input)); err == nil && slices.Contains(own, port) {
+			return nil
 		}
+		return portValidate(input)
 	}
-	if toLower(input) != input {
-		err = toError("cannot have an uppercase letter") // because case is not preserved by Viper v1.x
+}
+
+// portNumberValidate checks only that input is a well-formed TCP port
+// number (1 to MaxPort) — unlike portValidate, it does NOT check local
+// availability. Used for values that name a REMOTE port (e.g. --ssh-port)
+// — portValidate's "must be free right now" check doesn't apply to it.
+func portNumberValidate(input string) (err error) {
+	if input == "" {
+		return nil
 	}
-	if err == nil {
-		if exists := instanceValidate(input); exists == nil {
-			err = toError("this value is already taken")
-		} else {
-			err = nil
-		}
+	if err = textValidate(input); err != nil {
+		return err
 	}
-	return
+	port, convErr := strconv.Atoi(input)
+	if convErr != nil || port <= 0 || port > core.MaxPort {
+		return toError("port must be a number between 1 and %d", core.MaxPort)
+	}
+	return nil
+}
+
+// fileValidate accepts the path of an existing file. Spaces and other
+// characters are fine: paths reach engine as argv elements, never through a
+// shell. (textValidate would reject valid paths with
+// spaces, and overwrite the empty-input error with "does not exist".)
+func fileValidate(input string) error {
+	if input == "" {
+		return toError("can not accept empty value")
+	}
+	if !core.ExistingFile(input) {
+		return toError("this file does not exist")
+	}
+	return nil
+}
+
+// newInstanceValidate accepts a name a new instance may take: well-formed,
+// not taken, not reserved (core.NewInstanceNameValidate). A reserved
+// name's refusal is logged as a decision.
+func newInstanceValidate(input string) error {
+	if err := core.NewInstanceNameValidate(input); err != nil {
+		_ = core.RefuseReservedName(input, "command line")
+		return err
+	}
+	return nil
+}
+
+func getString(message string, suggestions []string, validator func(string) error) string {
+	return realGetString(message, suggestions, validator)
+}
+
+// nonNilValidator guards against a nil validator func: huh calls it
+// unconditionally on every submit, and a nil func value there panics inside
+// bubbletea's event loop, which leaves the terminal stuck in raw/alt-screen
+// mode (no output, needs Ctrl+C) since the panic isn't recovered with a
+// terminal restore. Callers with no real validation (e.g. typed-confirmation
+// prompts) pass nil, so this gives it a no-op rather than relying on every
+// call site to remember.
+func nonNilValidator(validator func(string) error) func(string) error {
+	if validator == nil {
+		return func(string) error { return nil }
+	}
+	return validator
 }
 
 // Get user input in form of a string by giving them the message.
-func getString(message string, suggestions []string, validator func(string) error) (result string) {
-	zlog.Debug().Msgf("String prompt with message: %s", message)
+func realGetString(message string, suggestions []string, validator func(string) error) (result string) {
+	core.ZLog.Debug().Msgf("String prompt with message: %s", message)
+	validator = nonNilValidator(validator)
 	var err error
-	if len(suggestions) == 0 {
-		err = prompt.NewInput().Title(message).Inline(true).Validate(validator).Value(&result).Run()
-	} else {
-		err = prompt.NewForm(prompt.NewGroup(prompt.
+	switch len(suggestions) {
+	case 0:
+		err = runField(prompt.NewInput().Title(message).Inline(true).Validate(validator).Value(&result))
+	case 1:
+		// A single "suggestion" is really just a default value to prefill, not a
+		// list to pick from. huh's Value() accessor reads the bound variable's
+		// current content as the initial (editable) input text, so pre-seeding
+		// `result` here shows it as a normal inline default the user can accept
+		// with Enter or overwrite — instead of the multi-option "Suggested
+		// options: ..." description below, which reads oddly with only one entry
+		// (e.g. "Suggested options:\n and 8080.").
+		result = suggestions[0]
+		err = runField(prompt.NewInput().Title(message).Inline(true).Validate(validator).Value(&result))
+	default:
+		err = runForm(newForm(prompt.NewGroup(prompt.
 			NewInput().Title(message).
 			Suggestions(suggestions).
 			Description("Suggested options:\n" + strings.Join(suggestions[:len(suggestions)-1], ", ") + " and " + suggestions[len(suggestions)-1] + ".").
-			Inline(false).Validate(validator).Value(&result))).Run()
+			Inline(false).Validate(validator).Value(&result))))
 	}
-	switch err {
-	case nil:
-		zlog.Debug().Msgf("Given answer: %s", result)
-	case prompt.ErrUserAborted:
-		zboth.Fatal().Err(toError("get string prompt cancelled")).Msgf("Selection cancelled.")
-	default:
-		zboth.Fatal().Err(err).Msgf("Selection failed! Check log. ABORT!")
+	checkPromptErr(err, "text input")
+	if unloggedAnswer(message) {
+		core.ZLog.Debug().Msg("Given answer: " + core.Redacted)
+	} else {
+		core.ZLog.Debug().Msgf("Given answer: %s", result)
 	}
+	return
+}
+
+// unloggedAnswer reports whether the answer to the prompt message stays out
+// of the log: the e-mail address for the mailing list, the logins of a
+// storage for archives.
+func unloggedAnswer(message string) bool {
+	return strings.HasPrefix(message, registerEmailPrompt) || strings.HasPrefix(message, storageLoginPrompt)
+}
+
+// realGetSecret asks for one hidden value (no confirmation, may be empty);
+// the answer is never logged.
+func realGetSecret(message string) (secret string) {
+	core.ZLog.Debug().Msgf("Hidden input prompt with message: %s", message)
+	err := runField(prompt.NewInput().Title(message).EchoMode(prompt.EchoModePassword).Inline(true).Value(&secret))
+	checkPromptErr(err, "hidden input")
+	core.ZLog.Debug().Msg("Given answer: " + core.Redacted)
 	return
 }
 
 // to select an instance, gives a list to select from if 4 or less, else a text input
 func selectInstance(action string) (instance string) {
-	listInstances := allInstances()
+	listInstances := core.AllInstances()
 	if len(listInstances) < 5 {
-		instance = selectOpt(append(listInstances, coloredExit), toSprintf("Please pick the instance to %s:", action))
+		instance = selectOpt(append(listInstances, core.ColoredExit), toSprintf("Please pick the instance to %s:", action))
 	} else {
-		zlog.Debug().Msg("String prompt to select instance")
+		core.ZLog.Debug().Msg("String prompt to select instance")
 		instance = getString("Please name the instance to "+action, listInstances, instanceValidate)
 	}
 	return
 }
 
+func getPassword() string {
+	return realGetPassword()
+}
+
 // to get a new password
-func getPassword() (password string) {
-	if zerolog.GlobalLevel() == zerolog.DebugLevel {
-		zboth.Warn().Err(toError("password in debug mode")).Msg(color.Color("You are gathering password while in debug mode. [red]!!! The password will be stored in the log file as plain-text !!![reset] Exit now to avoid this."))
+func realGetPassword() (password string) {
+	if zerolog.GlobalLevel() <= zerolog.DebugLevel {
+		core.ZBoth.Warn().Err(toError("password in debug mode")).Msg(color.Color("You are gathering password while in debug mode. [red]!!! The password will be stored in the log file as plain-text !!![reset] Exit now to avoid this."))
 	}
 	var confirm string
-	err := prompt.NewInput().Title("Please enter new password").
+	err := runField(prompt.NewInput().Title("Please enter new password").
 		Validate(textValidate).
 		EchoMode(prompt.EchoModePassword).
-		Inline(true).Value(&password).Run()
-	switch err {
-	case nil:
-		zlog.Debug().Msgf("Password, first attempt gathered")
-		confirm = password
-		password = "" // reset value because pointer is used to display default value
-		err = prompt.NewInput().Title("Please re-enter the same password to confirm it").
-			Validate(textValidate).
-			EchoMode(prompt.EchoModePassword).
-			Inline(true).Value(&password).Run()
-		switch err {
-		case nil:
-			zlog.Debug().Msgf("Password, second attempt gathered")
-			if password != confirm {
-				zboth.Warn().Err(toError("password mismatch")).Msgf("The re-entered password does not match, please try again.")
-				password = getPassword()
-			}
-		case prompt.ErrUserAborted:
-			zboth.Fatal().Err(toError("password prompt cancelled")).Msgf("Password prompt cancelled. Can't proceed without.")
-		default:
-			zboth.Fatal().Err(err).Msgf("Password prompt failed! Check log. ABORT!")
-		}
-	case prompt.ErrUserAborted:
-		zboth.Fatal().Err(toError("password prompt cancelled")).Msgf("Prompt cancelled. Can't proceed without.")
-	default:
-		zboth.Fatal().Err(err).Msgf("Password prompt failed! Check log. ABORT!")
+		Inline(true).Value(&password))
+	checkPromptErr(err, "password")
+	core.ZLog.Debug().Msgf("Password, first attempt gathered")
+	confirm = password
+	password = ""
+	err = runField(prompt.NewInput().Title("Please re-enter the same password to confirm it").
+		Validate(textValidate).
+		EchoMode(prompt.EchoModePassword).
+		Inline(true).Value(&password))
+	checkPromptErr(err, "password confirmation")
+	core.ZLog.Debug().Msgf("Password, second attempt gathered")
+	if password != confirm {
+		core.ZBoth.Warn().Err(toError("password mismatch")).Msgf("The re-entered password does not match, please try again.")
+		password = getPassword()
 	}
 	return
 }

@@ -1,0 +1,16 @@
+cli_state:
+    debug: false
+    first_port: 4000
+    latest_eln: 1.7.0
+    quiet: false
+    selected: early
+    version: 0.2.9
+    version_checked_on: 2023-07-14T09:12:01.512339+02:00
+instances:
+    early:
+        accessaddress: http://localhost:4103
+        image: ptrxyz/chemotion:eln-1.7.0
+        kind: production
+        name: early-5e6f7a8b
+        port: 4103
+version: "2.1"

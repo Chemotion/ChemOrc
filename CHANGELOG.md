@@ -1,5 +1,230 @@
 # CHANGELOG of Chemotion CLI tool
 
+## Version 3.0
+
+chemCLI is now **chemOrc**. It does what chemCLI 0.2 did, has a web dashboard, and adds scheduled
+and encrypted backups, restores that can be undone, and a reverse proxy with HTTPS. This section
+compares it with chemCLI 0.2.33, the last release before it. The
+[user guide](docs/user-guide.md) explains each part, and [docs/cli](docs/cli/README.md) lists every
+command and flag.
+
+> **3.0 follows 0.2 directly: there is no version 1 and no version 2.** chemCLI 0.2 was stable and in
+> use for years, and a release called 2.0 would be easy to confuse with it.
+
+### Before you update from chemCLI 0.2
+
+- **Put `chemOrc` into your chemCLI folder and run it there.** It shows what it found and what it
+  will do, stops the instances, archives every file it changes
+  (`migration-from-chemCLI-<date>.tar.gz`) and converts the folder in one step, which is undone
+  completely if anything fails. Instance folders and data volumes stay where they are. Changes you
+  made by hand to chemCLI's compose files are kept; what can't be carried over is named. This needs
+  your confirmation, so it does not run with `-q`. A chemCLI 0.1 folder must be converted with
+  chemCLI 0.2.33 first.
+- **chemOrc manages ELN 4 and newer only.** An instance on an older ELN can still be upgraded,
+  turned off, backed up, listed and removed; everything else asks for `instance upgrade` first.
+  There is no way back to ELN 3 through chemOrc: keep the snapshot that the upgrade takes.
+- **Scripts made for ELN 3's REST API stop working with ELN 4.** Those built on ChemotionApi 31x need
+  ChemotionApi 40x. Check your integrations before you upgrade.
+- **You need Docker Engine 28.3.3 and Docker Compose 2.24, or newer.** Older Engines can open ports
+  to the network that should be reachable from the server only (CVE-2025-54388). chemOrc checks
+  both when it starts.
+- **Commands have moved.** Update your scripts and scheduled jobs:
+
+  | chemCLI 0.2 | chemOrc 3.0 |
+  | --- | --- |
+  | `chemCLI instance new` | `instance new fresh` |
+  | `chemCLI instance restore` | `instance new from-backup` (a new instance), `instance backup restore` (replaces one) |
+  | `chemCLI instance backup` (`--db`) | `instance backup snapshot` (`--db-only`); `--data` is gone |
+  | `chemCLI instance list` | `system instances` |
+  | `chemCLI instance switch` | `switch` |
+  | `chemCLI instance stat`, `chemCLI instance ping` | `instance check status` |
+  | `chemCLI instance log` | `instance check logs` |
+  | `chemCLI instance console` | `instance maintain console` |
+  | `chemCLI instance user` | `instance users` |
+  | `chemCLI instance remove`, `chemCLI instance reset` | `instance maintain remove`, `instance maintain reset` |
+  | `chemCLI advanced info` | `system check info` |
+  | `chemCLI advanced update`, `chemCLI advanced uninstall` | `system maintain update`, `system maintain uninstall` |
+
+  `on`, `off`, `restart` and `instance upgrade` are where they were.
+- **Files have new names.** `chem_cli.yml` is now `chem_orc.yml` (its version is `"3.0"`),
+  `chem_cli.log` is `chem_orc.log`, and the executable is `chemOrc`. Each instance has three
+  compose files: `compose.yml` (the ELN release), `compose.orc.yml` (written by chemOrc) and
+  `compose.override.yml` (yours: chemOrc never changes it, and it has the final say).
+
+### Web dashboard
+
+- **`chemOrc gui` opens a dashboard in your browser** that does what the command line does:
+  instances, services, settings, upgrades, backups and restores, users, logs, consoles, files and
+  plugins. It runs on your computer only (`127.0.0.1`, port 24366), asks for a four-word token, and
+  stops when you don't use it for 5 minutes.
+- **It also works for a server without a screen**: run `chemOrc gui headless` there and
+  `chemOrc gui connect <server>` on your own computer. The connection goes through SSH.
+- **A short onboarding before the first instance**, in the dashboard and on the command line, offers
+  the optional parts of chemOrc, each with what it does and what it costs. You can skip every step.
+- **It shows what a long action is doing**, runs one change at a time, and asks you to type the
+  instance's name before it deletes something.
+- **The dashboard's REST API** is open to your own tools, with the same sign-in.
+
+### Instances and the ELN
+
+- **An upgrade takes a full snapshot first**, also with `-q`, where chemCLI took no backup
+  (`--no-backup` skips it). If the upgrade fails, `instance backup restore` brings the old state back.
+  Preparing first and upgrading later, which keeps the downtime short, now also works in scripts
+  (`--prepare`, `--upgrade-only`).
+- **chemOrc installs the ELN versions it was made for.** The compose file of ELN 4.0.2 is built in,
+  so only the images are downloaded. When a newer ELN is out, chemOrc asks you to update chemOrc first.
+  A compose file of your own still works (`--use`).
+- **A long database migration is not taken for a failed start.** chemCLI gave up after two minutes at
+  most; chemOrc says what the ELN is doing, and waits.
+- **Duplicate an instance** on the same computer, or onto another server over SSH
+  (`instance new duplicate local`, `instance new duplicate remote`).
+- **Services can be turned off** when you don't need them, and one service can move to another version
+  and back without an ELN upgrade (`instance settings services`). When an image of your ELN release
+  turns out to be broken, an update of chemOrc replaces it.
+- **Change an instance's address** with `instance settings address`.
+- **Edit the settings files of the ELN's services key by key** (`instance settings config`); an upgrade
+  carries your keys over to the new release's files.
+- **Set up the ELN's accounts, e-mail and other main settings in plain words** (the form of the
+  `.env` in the dashboard, or the questions of `instance settings config set .env`), and **send a test
+  e-mail** to see that the mail server accepts the ELN's e-mails (`instance settings config test-mail`).
+- **Patches for the ELN code** without waiting for a new image (`instance settings patch`): from the
+  Chemotion team's list, which chemOrc checks once a day, or your own. Nothing is applied unless you
+  ask for it, and a snapshot is taken first. A missing critical patch is announced until you apply it.
+- **Copy files into and out of an instance** (#58) with `instance maintain files in` and
+  `instance maintain files out`.
+- **Fewer privileges and separate networks for the services**, if you want them
+  (`instance settings privileges minimal`, `instance settings networks per-link`).
+- **User statistics** (#61): `instance users list` shows the days since the last sign-in and the disk
+  space of each user; `--inactive <days>` lists those who have not signed in for that long.
+- **Users by abbreviation**: `instance users describe|update|unlock|delete` take `--user`
+  with an email address or an abbreviation (`--email` keeps working), the dashboard and the API
+  accept both, and the dashboard's user list can be searched.
+
+### Backups and restores
+
+- **A snapshot holds everything an instance needs** (#25): the database, the data, the instance's
+  folder, its settings and its keys, in one set of files in the instance's own `backup` folder. A
+  chemCLI backup held the database and the data only. A snapshot is checked when it is made, and
+  `--all-instances` backs up every instance.
+- **Dates in file and folder names have four-digit years** (`20261215-152640`, YYYYMMDD-HHMMSS):
+  snapshots, parcels, support bundles and what is moved aside; a retired instance is called
+  `retired-<name>-20261215`. chemCLI's backups (`backup-261215-152640`) are still read.
+- **Put a backup in the place of an instance** with `instance backup restore`. As with chemCLI, the
+  backup goes into a new instance and nothing is overwritten. New is that this instance takes over the
+  address and, if you agree, the name, the backups and the schedules of the old one, which is kept,
+  turned off. If anything fails, everything is undone.
+- **Users keep two-factor sign-in after a restore.** The ELN encrypts each user's two-factor secret
+  with a key of the instance. A chemCLI backup does not contain that key: the restored instance gets a
+  new one, and ELN 4 then switches two-factor sign-in off for everyone. A chemOrc snapshot contains
+  the key. Backups made with chemCLI still lack it, so take a snapshot soon after you move to chemOrc.
+- **Schedules** for snapshots, archives and pruning (`instance backup schedule`), with cron on Linux
+  and macOS and the Task Scheduler on Windows. A job that failed and backups that are overdue are
+  reported the next time you run chemOrc.
+- **Pruning by age** (`instance backup prune`): by default all of the last 7 days, 2 per week up to 30
+  days, and one per month for 12 months. The newest backup is always kept.
+- **Archives** (`instance backup archive`): incremental and always encrypted, made with restic. They can
+  be kept in a bucket (S3, Azure, Google, Backblaze B2, Swift) or on an SFTP or restic REST server
+  (`instance settings archives`).
+- **Encrypted snapshots**, if you want them (`instance backup encryption on`). **An encrypted backup
+  can only be restored with its key. If the key is lost, the backup is lost, and nobody can recover
+  it**: keep a copy of the key apart from the backups.
+- **Check a backup without restoring it**: `instance check backups`.
+- **Rebuild a lost machine from its backups** (#47): `instance new from-backup --scan <folder>`, or
+  `--archive-location` for archives in a bucket or on a server; the dashboard (Getting started page,
+  Backups area: *Recover Instances*) and the API do the same.
+- **Interrupting is safe**: Ctrl+C during a restore, duplication, upgrade or removal makes chemOrc undo
+  or finish what it began, and then stop.
+- **Free disk space is checked** before a snapshot, an archive, an upgrade or the loading of a parcel.
+
+### Plugins
+
+- **A reverse proxy with HTTPS** (`system plugins proxy`): nginx, Traefik or Apache, with certificates
+  from Let's Encrypt, your own or self-signed ones, and sign-in through Shibboleth with Apache. It
+  follows your instances as you add, change and remove them. The instances' own ports are then
+  closed to other computers. chemOrc checks your own certificate before it uses it, and warns you
+  60 days before it ends and when Let's Encrypt fails to renew one. [docs/shibboleth.md](docs/shibboleth.md) explains the
+  sign-in with your institution's account; if you have a proxy already, see
+  [docs/own-reverse-proxy.md](docs/own-reverse-proxy.md).
+- **Containers of your own behind chemOrc's Traefik**: Traefik routes them by their labels while
+  chemOrc manages it. `system plugins proxy status` and the *Plugins* page name the network and the
+  label they need; before Traefik stops or goes, chemOrc names them and asks you to confirm.
+- **Changing or removing the proxy**: chemOrc changes it from nginx to Traefik or Apache;
+  `system plugins proxy remove` takes it away (its folder is kept aside), which is also the way from
+  Traefik or Apache to another type.
+- **A page that says why the ELN is not there** (switched off, starting, under maintenance, or not
+  reachable) instead of the proxy's error page. It reloads until the ELN is back.
+- **A guided Shibboleth setup** (*Set up Shibboleth sign-in* on the *Plugins* page, and
+  `system plugins sign-in shibboleth`) is a checklist that shows from facts how far you are. It works with
+  chemOrc's own Apache and with one your institution runs, for which it makes the files. It checks
+  your IdP's metadata before it uses it, gives the values and the e-mail for the IdP's administrators,
+  switches the ELN's button on, and runs the checks. It stays right while you wait days for the IdP.
+- **A guided OpenID Connect setup** (*Set up OpenID Connect sign-in* on the *Plugins* page, and
+  `system plugins sign-in oidc`): people sign in to the ELN with an account at your institution's login
+  service, with any reverse proxy. [The guide](docs/oidc.md) says what to ask the provider for.
+- **Dozzle** (`system plugins dozzle`) shows the logs of all containers, and chemOrc's own.
+- **The Network Dashboard** (`system plugins goaccess`) shows who visits your instances.
+- **The System Dashboard** (`system plugins glances`) shows how busy the computer is.
+- Dozzle, both dashboards and Traefik's own open from chemOrc's dashboard, behind its sign-in, also
+  through `gui connect`.
+
+### The installation
+
+- **Find out what went wrong**: an error ends with a reference, and `system check log` or the
+  dashboard's Logs page shows the lines that belong to it. `system maintain support-bundle` packs
+  what a helper needs into one file, with passwords and keys removed. The log is compressed and
+  cleared of old files by itself.
+- **`instance check status` finds trouble that "Up" hides**: a service that stopped, restarts again and
+  again or ran out of memory, background jobs that wait or fail, and a disk that fills up. The
+  dashboard shows the same as *Health* on the Instance page.
+- **`instance check log-dump`** puts all logs of an instance into one archive, with chemOrc's own (#57).
+- **`system check addresses` lists every internet address** that the ELN, its services, users' browsers,
+  chemOrc and Docker contact, for a site with a strict firewall. `--test` tries them. The dashboard has it
+  on the Advanced page.
+- **`system check info` says whether Docker starts at boot** (#40): your instances come back after a
+  reboot only if it does.
+- **Clean up** (#45): `system maintain cleanup` removes containers, volumes and networks that this
+  installation left behind, and offers Chemotion images nobody uses any more. It never touches those
+  of another installation on the same computer.
+- **A history of chemOrc's own files**, if you want it (`system history`, needs git): what changed,
+  when and by which command, and a way back.
+- **Computers without internet access**: `system maintain parcel` packs the images an instance needs
+  into a file you carry over, and `--airgap` keeps chemOrc off the network. See
+  [docs/airgapped.md](docs/airgapped.md).
+- **Uninstalling keeps your backups.** chemCLI deleted them together with the instances.
+
+### On the command line
+
+- **Tab completes** commands, flags and the names of your instances: `system completion enable`.
+- **On Windows**, chemOrc runs in PowerShell and in cmd: scheduled jobs go to the Task Scheduler,
+  Tab completion works in PowerShell, and the commands it suggests (`.\chemOrc.exe …`) run when
+  pasted.
+- **Menu entries are coloured** by what they do: look, upgrade, change, or delete. `--accessible` adds
+  signs, colours for colour-blind users, and plain prompts for screen readers.
+- **`--dry-run`** shows what a command would do and changes nothing.
+- **`-q` prints nothing**, not even Docker's own output: messages and errors are in `chem_orc.log`, and
+  the exit code says whether it worked. A command that would need a yes fails and names the flag to add.
+- **`-i` is for one command only.** In chemCLI it could also change the selected instance for the
+  commands after it; now only `switch` does that.
+- **A download that stands still is cut off** after 30 seconds, instead of waiting without end.
+
+### Security and privacy
+
+- **The files with an instance's keys can be read by their owner only** (on Windows, the work
+  folder's permissions decide). chemCLI left `docker-compose.cli.yml` readable by everyone on the
+  computer.
+- **New instances get stronger keys**; existing ones are not changed.
+- **Names, passwords and addresses never pass through a shell**, so they can't run a command.
+- **Post-quantum cryptography** where it exists, always together with a classical method: the proxy's
+  connections, encrypted snapshots and the installation's own key. See
+  [docs/security.md](docs/security.md).
+- **Telemetry is off unless you agree** (`system telemetry`): once a month, how many instances you run,
+  their ELN versions, addresses and numbers of active users, and the version and platform of chemOrc.
+  No names, e-mail addresses or research data; `system telemetry preview` shows the report. Nothing
+  is asked or sent while the receiver doesn't answer. See
+  [docs/privacy-telemetry.md](docs/privacy-telemetry.md).
+- **A mailing list** for news about the Chemotion ELN, if you want it (`system telemetry register`). The
+  address is sent alone and linked to nothing.
+
 ## Version 0.2
 
 The main changes are as follows:

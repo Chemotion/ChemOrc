@@ -1,142 +1,129 @@
 package cli
 
 import (
-	"fmt"
+	"github.com/Chemotion/chemOrc/core"
 	"os"
-	"strings"
-
-	"github.com/rs/zerolog"
 )
 
-// Initializes logging. Ignores values in the configuration as configuration is loaded after this initialization.
-func initLog() {
-	// lowest level reading of the debug and quiet flags
-	// alas, it works only with command line flags, otherwise
-	// we have to wait for the values to be read in from the config file
-	// this low-level reading has to be done because logging begins before reading the config file.
-	debug := elementInSlice("--debug", &os.Args) > 0
-	quiet := elementInSlice("--quiet", &os.Args) > 0
-	for _, arg := range os.Args[1:] { // only scan the arguments, not the calling-command itself
-		if len(arg) > 1 && arg[0] == '-' && arg[0:2] != "--" {
-			if strings.ContainsRune(arg[1:], 'q') {
-				quiet = true
-			}
-			if strings.ContainsRune(arg[1:], 'd') {
-				debug = true
-			}
-		}
-	}
-	// set debug level, depending on the flag
-	if zerolog.SetGlobalLevel(zerolog.InfoLevel); debug {
-		if !quiet {
-			fmt.Printf("%s started in debug mode! ", nameCLI)
-		}
-		zerolog.SetGlobalLevel(zerolog.DebugLevel)
-		if !quiet {
-			fmt.Println("Logger set to Debug level!")
-		}
-	}
-	// start logging
-	if logFile, err := workDir.Join(logFilename).OpenFile(os.O_APPEND | os.O_CREATE | os.O_WRONLY); err == nil {
-		zlog = zerolog.New(logFile).With().Timestamp().Logger()
-		if quiet {
-			zboth = zlog // in this case, both the loggers point to the same file and there should be no console output
-		} else {
-			console := zerolog.ConsoleWriter{Out: os.Stdout, FieldsExclude: []string{"error"}}
-			multi := zerolog.MultiLevelWriter(logFile, console)
-			zboth = zerolog.New(multi).With().Timestamp().Logger()
-		}
-		zboth.Debug().Msgf("%s started. Successfully initialized logging", nameCLI)
-	} else {
-		// Use a minimalistic console writer
-		fmt.Printf("Can't write log file. ABORTING! Error was:\n%s\n", err)
-	}
-}
-
 func initFlags() {
-	// terminal always overrides config-file
-	zboth.Debug().Msg("Start: initialize flags")
-	// flag 1: instance, i.e. name of the instance to operate upon
-	// default is empty string if no instance exists
-	// default is then the last instance selected (by actively using the CLI)
-	rootCmd.PersistentFlags().StringVarP(&currentInstance, "selected-instance", "i", "", toSprintf("select an existing instance of %s when starting %s", nameProject, nameCLI))
-	// flag 2: quiet, i.e. should the CLI run in interactive mode
-	// default is false
-	rootCmd.PersistentFlags().BoolP("quiet", "q", false, toSprintf("use %s in scripted mode i.e. without an interactive prompt", nameCLI))
-	// flag 3: debug, i.e. should debug messages be logged
-	// default is false
+	core.ZBoth.Debug().Msg("Start: initialize flags")
+	rootCmd.PersistentFlags().StringVarP(&core.CurrentInstance, "selected-instance", "i", "", toSprintf("select an existing instance of %s when starting %s", core.NameProject, core.NameCLI))
+	rootCmd.PersistentFlags().BoolP("quiet", "q", false, toSprintf("use %s in scripted mode i.e. without an interactive prompt", core.NameCLI))
 	rootCmd.PersistentFlags().BoolP("debug", "d", false, "enable logging of debug messages")
-	zboth.Debug().Msg("End: initialize flags")
-}
-
-// Viper is used to load values from config file. Cobra is the basis of our command line interface.
-// This function uses Viper to set flags on Cobra.
-// (See how cool this sounds, make sure you pick fun project names!)
-func initConf() {
-	zboth.Debug().Msg("Start: initialize configuration")
-	zboth.Debug().Msg("Attempting to read configuration file")
-	conf.SetConfigFile(defaultConfigFilepath)
-	configFileFound := existingFile(conf.ConfigFileUsed())
-	if configFileFound {
-		// Try and read the configuration file, then unmarshal it
-		if err := conf.ReadInConfig(); err == nil {
-			switch conf.GetString("version") { // version of the YAML file
-			case "1.0":
-				zboth.Info().Msgf("Your current version of %s is not compatible with the existing configuration file.", nameCLI)
-				if selectYesNo("Would you like to upgrade?", false) {
-					if upgradeThisTool("0.1_to_0.2") {
-						// successful upgrade exits the tool
-					} else {
-						zboth.Fatal().Err(toError("upgrade failed")).Msgf("Upgrade failed! Please contact Chemotion helpdesk.")
-					}
-				} else {
-					zboth.Fatal().Err(toError("version", conf.GetString("version"), "of", conf.ConfigFileUsed(), "incompatible with", nameCLI, versionCLI)).Msgf("Please upgrade %s to continue. Or use %s version 0.1.", nameCLI, nameCLI)
-				}
-			case "2.0", "2.1", "2.2":
-				if conf.IsSet(joinKey(stateWord, selectorWord)) {
-					if currentInstance == "" { // i.e. the flag was not set
-						if errUnmarshal := conf.UnmarshalKey(joinKey(stateWord, selectorWord), &currentInstance); errUnmarshal == nil {
-							if errIV := instanceValidate(currentInstance); errIV != nil { // confirm that the specified current instance is described in the config file
-								zboth.Fatal().Err(errIV).Msgf("Failed to find the description for instance `%s` in the file: %s.", currentInstance, conf.ConfigFileUsed())
-							}
-						} else {
-							zboth.Fatal().Err(errUnmarshal).Msgf("Failed to unmarshal the key %s in the file: %s.", joinKey(stateWord, selectorWord), conf.ConfigFileUsed())
-						}
-					}
-				}
-				if !conf.IsSet(joinKey(stateWord, "version")) {
-					zboth.Fatal().Err(toError("unmarshal failed")).Msgf("Failed to find the mandatory key `%s` in the file: %s.", joinKey(stateWord, "version"), conf.ConfigFileUsed())
-				}
-			default:
-				zboth.Fatal().Err(toError("config file version unsupported.")).Msgf("This version of the configuration file is unsupported. One likely fix is to update %s to the latest!", nameCLI)
-			}
-		} else {
-			zboth.Fatal().Err(err).Msgf("Failed to read configuration file: %s. ABORT!", conf.ConfigFileUsed())
-		}
-	}
-	zboth.Debug().Msgf("End: initialize configuration; Config found?: %t", configFileFound)
+	rootCmd.PersistentFlags().Bool("dry-run", false, "show what commands would be executed without running them")
+	rootCmd.PersistentFlags().Bool("airgap", false, "mark this installation as air-gapped (sticky - persists to chem_orc.yml once passed, even on the very first run): chemOrc will refuse to contact the outside world on every future invocation, with or without this flag")
+	rootCmd.PersistentFlags().Bool("accessible", false, "accessible mode (sticky - persists to chem_orc.yml once passed; --accessible=false turns it off): a marker before each menu item for what it does, a colour-blind-safe palette, and plain prompts for screen readers. It turns on by itself, for that run only, on a terminal without colour (NO_COLOR, TERM=dumb)")
+	core.ZBoth.Debug().Msg("End: initialize flags")
 }
 
 // bind the command line flags to the configuration
+//
+// selected-instance is deliberately NOT bound here (unlike debug/quiet/dry-run
+// below): Viper's WriteConfig() always serializes via AllSettings(), which
+// unconditionally merges in every bound pflag's live value (confirmed against
+// the pinned viper version's source and empirically reproduced) — binding
+// selected-instance would mean any of the ~12 unrelated WriteConfig() call
+// sites elsewhere in the codebase silently persists -i's transient value into
+// chem_orc.yml. core.CurrentInstance is already correctly populated in-memory
+// via initFlags()'s StringVarP; nothing else reads the config key at runtime
+// except InitConf's own guarded load (only fires when CurrentInstance == "",
+// i.e. -i was NOT passed) and the two intentional persist points
+// (engine.InstanceSwitch, WriteConfig's firstRun branch).
 func bindFlags() {
-	zboth.Debug().Msg("Start: bind flags")
-	if err := conf.BindPFlag(joinKey(stateWord, selectorWord), rootCmd.Flag("selected-instance")); err != nil {
-		zboth.Warn().Err(err).Msgf("Failed to bind flag: %s. Will ignore command line input.", "selected-instance")
-		if !existingFile(conf.ConfigFileUsed()) {
-			conf.Set(joinKey(stateWord, selectorWord), currentInstance) // as a backup in case of failure
-		}
+	if core.CompletionRun() {
+		return // the flags of the line being typed are not this run's
 	}
-	for _, flag := range []string{"debug", "quiet"} {
-		if err := conf.BindPFlag(joinKey(stateWord, flag), rootCmd.Flag(flag)); err != nil {
-			zboth.Warn().Err(err).Msgf("Failed to bind flag: %s. Will ignore command line input.", flag)
-			if !existingFile(conf.ConfigFileUsed()) {
-				conf.Set(joinKey(stateWord, flag), false) // as a backup in case of failure
-			}
-			if flag == "debug" {
-				zboth.Info().Msgf("Turning on Debug because flag binding failed")
-				conf.Set(joinKey(stateWord, flag), true)
+	core.ZBoth.Debug().Msg("Start: bind flags")
+	for _, flag := range []string{"debug", "quiet", "dry-run"} {
+		if err := core.Conf.BindPFlag(core.JoinKey(core.StateWord, flag), rootCmd.Flag(flag)); err != nil {
+			// fail closed: a broken binding must not silently enable a mode
+			core.ZBoth.Warn().Err(err).Msgf("Failed to bind flag: %s. Will ignore command line input.", flag)
+			if !core.ExistingFile(core.Conf.ConfigFileUsed()) {
+				core.Conf.Set(core.JoinKey(core.StateWord, flag), false)
 			}
 		}
 	}
-	zboth.Debug().Msg("End: bind flags")
+	// airgap is intentionally NOT bound above (see core.PersistAirgap's doc
+	// comment for why) - persist it explicitly, once, only when the flag was
+	// actually passed on this invocation. Every later invocation reads it
+	// straight back from chem_orc.yml via core.Airgapped(), with or without
+	// the flag. Pass the flag's parsed value, not a hardcoded true: Changed is
+	// set for `--airgap=false` too, so hardcoding inverted that form into
+	// switching air-gap mode ON.
+	if flag := rootCmd.Flag("airgap"); flag != nil && flag.Changed {
+		airgapped, errParse := rootCmd.Flags().GetBool("airgap")
+		if errParse != nil {
+			core.ZBoth.Warn().Err(errParse).Msg("Failed to read the --airgap flag; leaving the air-gap setting unchanged.")
+		} else if !airgapped || core.Airgapped() || confirmAirgap() {
+			if err := core.PersistAirgap(airgapped); err != nil {
+				core.ZBoth.Warn().Err(err).Msg("Failed to persist --airgap to the configuration file; it will only apply to this invocation.")
+			}
+		}
+	}
+	// accessible is stored the same way, and only when the user passes it: the
+	// automatic accessible mode of a terminal without colour (core.AccessibleRun)
+	// is for that run only and never reaches the file.
+	if flag := rootCmd.Flag("accessible"); flag != nil && flag.Changed {
+		accessible, errParse := rootCmd.Flags().GetBool("accessible")
+		if errParse != nil {
+			core.ZBoth.Warn().Err(errParse).Msg("Failed to read the --accessible flag; leaving the accessible setting unchanged.")
+		} else if err := core.PersistAccessible(accessible); err != nil {
+			core.ZBoth.Warn().Err(err).Msg("Failed to persist --accessible to the configuration file; it will only apply to this invocation.")
+		}
+	}
+	core.ZBoth.Debug().Msg("End: bind flags")
+}
+
+// confirmAirgap runs when --airgap would switch an installation to
+// air-gapped for the first time. Air-gapped installations have many
+// limitations and need far more care, so it says so and points to the guide;
+// interactively it asks for confirmation (declining leaves the installation
+// networked), in quiet mode it only warns. Re-passing --airgap on an
+// already air-gapped installation doesn't get here.
+func confirmAirgap() bool {
+	core.ZBoth.Warn().Msgf("Air-gapped installations are tedious: no self-updates, no image pulls, updates only through parcels from an identical %s build, and several features don't work. Use a networked installation unless you truly cannot. Read %s first.", core.NameCLI, core.AirgapGuideURL)
+	if quietMode() {
+		return true
+	}
+	ok, err := prompter.Confirm("Mark this installation as air-gapped anyway?", false)
+	if err != nil || !ok {
+		core.ZBoth.Info().Msg("Not marking the installation as air-gapped.")
+		return false
+	}
+	return true
+}
+
+// startupFreeCommands touch only chemOrc's own log or the user's shell files
+// and need nothing of the
+// normal start: no Docker and Compose check, no configuration (a broken
+// chem_orc.yml is what the admin may be looking into), no locks, no history
+// hook, no welcome. The log is exactly what has to stay readable when those
+// fail. They never set lastCommand, so the deferred cleanups of Execute that
+// touch the configuration don't run for them.
+var startupFreeCommands = map[string]bool{
+	"system check log":          true,
+	"system completion":         true,
+	"system completion enable":  true,
+	"system completion disable": true,
+}
+
+// startupArgs are the command line the start-up check looks at; a variable
+// so tests can name another.
+var startupArgs = func() []string { return os.Args[1:] }
+
+// startupFreeRun reports whether this run is of a startupFreeCommands
+// command. InitConf (a cobra initializer) runs before any command hook and
+// has no command at hand, so it asks the command line.
+func startupFreeRun() bool {
+	found, _, err := rootCmd.Find(startupArgs())
+	return err == nil && found != nil && startupFreeCommands[commandPath(found)]
+}
+
+// initConf is core.InitConf, but not for a start-up-free command: a missing
+// or invalid chem_orc.yml must not stop the log from being read.
+func initConf() {
+	if startupFreeRun() {
+		return
+	}
+	core.InitConf()
 }

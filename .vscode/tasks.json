@@ -1,0 +1,84 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "frontend: install deps",
+      "type": "npm",
+      "script": "install",
+      "path": "frontend",
+      "problemMatcher": [],
+      "detail": "Run once (and again whenever package.json changes) before any frontend task."
+    },
+    {
+      "label": "frontend: build",
+      "type": "npm",
+      "script": "build",
+      "path": "frontend",
+      "problemMatcher": [],
+      "detail": "Produces frontend/dist, which main.go's `//go:embed all:frontend/dist` requires to exist at all — go build/run/debug fails without it."
+    },
+    {
+      "label": "frontend: dev server",
+      "type": "npm",
+      "script": "dev",
+      "path": "frontend",
+      "isBackground": true,
+      "problemMatcher": {
+        // Vite doesn't emit anything worth surfacing as an "error" here —
+        // this pattern intentionally never matches. Only the background
+        // begin/end detection below matters, so VS Code knows when the dev
+        // server is actually ready before "Frontend: Chrome against Vite
+        // dev server" tries to connect.
+        "pattern": {
+          "regexp": "^(never-matches)$"
+        },
+        "background": {
+          "activeOnStart": true,
+          "beginsPattern": "VITE v",
+          "endsPattern": "ready in"
+        }
+      },
+      "detail": "Vite dev server on http://localhost:5173, proxying /api to the GUI backend on :24366. Used as the preLaunchTask for \"Frontend: Chrome against Vite dev server\"."
+    },
+    {
+      "label": "frontend: test (vitest)",
+      "type": "npm",
+      "script": "test",
+      "path": "frontend",
+      "problemMatcher": [],
+      "group": "test"
+    },
+    {
+      "label": "frontend: test:e2e (playwright)",
+      "type": "npm",
+      "script": "test:e2e",
+      "path": "frontend",
+      "problemMatcher": [],
+      "group": "test",
+      "detail": "Real-browser Playwright specs under frontend/e2e/. Run `npx playwright install` once first if browsers aren't installed yet."
+    },
+    {
+      "label": "go: build binary",
+      "type": "shell",
+      "command": "go build -o chemOrc .",
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": ["$go"],
+      "detail": "Standing project convention: leave a fresh binary at the repo root after any change."
+    },
+    {
+      "label": "go: vet",
+      "type": "shell",
+      "command": "go vet ./...",
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": ["$go"]
+    },
+    {
+      "label": "go: test all",
+      "type": "shell",
+      "command": "go test ./...",
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": ["$go"],
+      "group": "test"
+    }
+  ]
+}

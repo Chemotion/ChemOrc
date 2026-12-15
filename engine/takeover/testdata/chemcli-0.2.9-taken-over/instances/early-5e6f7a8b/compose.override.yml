@@ -1,0 +1,12 @@
+# Your own additions to this instance's Docker Compose configuration.
+# chemOrc created this file once and never writes into it. Docker Compose
+# merges it last, after compose.yml (the ELN release) and compose.orc.yml
+# (what chemOrc writes): labels and environment merge by key and your
+# values win; lists such as ports, cap_add and cap_drop are appended to,
+# so tag one with !override to replace it or !reset [] to empty it (but
+# not the top-level networks: chemOrc's Traefik proxy adds its own there).
+# The takeover from chemCLI 0.2 put here what was added to its compose files by hand.
+services:
+  eln:
+    labels:
+      - traefik.enable=true

@@ -1,0 +1,147 @@
+# chemOrc's service matrix: the only list chemOrc acts on of which image may
+# run as which service, per ELN release it supports. Embedded in the binary
+# and published with every release (like compose.yml); chemOrc never reads
+# the ELN repository at run time.
+#
+# ============================================================================
+# AI AGENTS AND DEVELOPERS BUILDING OR UPDATING THIS MATRIX:
+# Before you add a row (a new ELN release) or an image (a new service
+# version), check the environment variables each service needs (required,
+# renamed, removed, new) in its repositories at that version: the ELN repo
+# at the tag, chem-spectra-app, chemotion-converter-app, chemotion-ketchersvc,
+# indigo-service and the bakery. Compare them with what chemOrc writes: the
+# compose.orc.yml generator (engine/compose/services.go),
+# payload/compose.yml's environment, and the config and .env handling
+# (engine/config). If they differ, STOP and show the developer the
+# differences. Do not draft the row silently. Draft rows with
+# `go run ./tools/matrix -tag vX.Y.Z`; docs/developer-guide.md, "The service matrix".
+# ============================================================================
+#
+# Shape, per ELN release (the key) and per service of its compose.yml:
+#   image         the image compose.yml of that release pins (the default)
+#   digest        its sha256 digest (`docker image inspect`); "" = not recorded
+#   product       the product and version inside, where one exists (written
+#                 at release time, e.g. from the ELN repo's
+#                 .service-dependencies; ketchersvc, db, dbupgrade,
+#                 msconvert and pdftext have none)
+#   alternatives  other images allowed for the service with this release:
+#                 {image, digest, product}
+#   known_bad     images that must not run with this release:
+#                 {image, replacement, reason}; chemOrc pins the
+#                 replacement unless the admin pins the image explicitly.
+# Tests (engine/compose/matrix_test.go) keep the row of payload/compose.yml's
+# release in step with it and with core.PrivilegeSets.
+schema: 1
+releases:
+  "4.0.2":
+    services:
+      dbupgrade:
+        image: complat/chemotion:dbupgrade-4.0.1
+        digest: sha256:896038cfcdbab504fdbbb25381452490025bdda1746da0f4f18e551c2dcaed4b
+        alternatives: []
+        known_bad: []
+      db:
+        image: complat/chemotion:db-4.0.1
+        digest: sha256:780e0d574fb4c8334cf383cfe674e899cb0265ad68fdc829590baf0b20613435
+        alternatives: []
+        known_bad: []
+      msconvert:
+        image: complat/chemotion:msconvert-4.0.1
+        digest: sha256:75dae1b4f5a745d2b8814c435059939904e01240bc862ede8d73a30977cc58d2
+        alternatives: []
+        known_bad: []
+      spectra:
+        image: complat/chemotion:spectra-4.0.1
+        digest: sha256:c9641876e3b277dc805df7cc625e779f116428c9c573ab7d7110f630a589c876
+        product: {name: chem-spectra-app, version: 1.6.0}
+        alternatives: []
+        known_bad: []
+      worker:
+        image: complat/chemotion:eln-4.0.2
+        digest: sha256:9dc3ac7fbfe492a74bcca3d3a4c8e6335e58b987afb6c580a51627f11ffd91b9
+        alternatives: []
+        known_bad: []
+      eln:
+        image: complat/chemotion:eln-4.0.2
+        digest: sha256:9dc3ac7fbfe492a74bcca3d3a4c8e6335e58b987afb6c580a51627f11ffd91b9
+        alternatives: []
+        known_bad: []
+      ketchersvc:
+        image: complat/chemotion:ketchersvc-4.0.1
+        digest: sha256:a7e8c6917ff8c00a20bd6c368f6c5efa9066f0272f114cdcebaa44b1a134a134
+        alternatives: []
+        known_bad: []
+      converter:
+        image: complat/chemotion:converter-4.0.1
+        digest: sha256:d1ffd068aa29d78714abcb497d07353293b664fb5134d94759e41d1a645a594e
+        product: {name: chemotion-converter-app, version: 1.9.3}
+        alternatives: []
+        known_bad: []
+      pdftext:
+        image: complat/chemotion:pdftext-4.0.1
+        digest: sha256:ec30d931f790baeba49990284b09810fcb89fea1108701867ae0f516aa4f87d7
+        alternatives: []
+        known_bad: []
+      indigo_service:
+        image: epmlsop/indigo-service:1.46.0
+        digest: sha256:a868674fd902fa6eb28446a02b4a1313051aa858ac39f1e98d058fe5e854924d
+        product: {name: indigo-service, version: 1.46.0}
+        alternatives: []
+        known_bad: []
+  # chemCLI 0.2.31's payload. The eln image's digest was not recorded; the
+  # companions are the images of 4.0.2.
+  "4.0.1":
+    services:
+      dbupgrade:
+        image: complat/chemotion:dbupgrade-4.0.1
+        digest: sha256:896038cfcdbab504fdbbb25381452490025bdda1746da0f4f18e551c2dcaed4b
+        alternatives: []
+        known_bad: []
+      db:
+        image: complat/chemotion:db-4.0.1
+        digest: sha256:780e0d574fb4c8334cf383cfe674e899cb0265ad68fdc829590baf0b20613435
+        alternatives: []
+        known_bad: []
+      msconvert:
+        image: complat/chemotion:msconvert-4.0.1
+        digest: sha256:75dae1b4f5a745d2b8814c435059939904e01240bc862ede8d73a30977cc58d2
+        alternatives: []
+        known_bad: []
+      spectra:
+        image: complat/chemotion:spectra-4.0.1
+        digest: sha256:c9641876e3b277dc805df7cc625e779f116428c9c573ab7d7110f630a589c876
+        product: {name: chem-spectra-app, version: 1.6.0}
+        alternatives: []
+        known_bad: []
+      worker:
+        image: complat/chemotion:eln-4.0.1
+        digest: ""
+        alternatives: []
+        known_bad: []
+      eln:
+        image: complat/chemotion:eln-4.0.1
+        digest: ""
+        alternatives: []
+        known_bad: []
+      ketchersvc:
+        image: complat/chemotion:ketchersvc-4.0.1
+        digest: sha256:a7e8c6917ff8c00a20bd6c368f6c5efa9066f0272f114cdcebaa44b1a134a134
+        alternatives: []
+        known_bad: []
+      converter:
+        image: complat/chemotion:converter-4.0.1
+        digest: sha256:d1ffd068aa29d78714abcb497d07353293b664fb5134d94759e41d1a645a594e
+        product: {name: chemotion-converter-app, version: 1.9.3}
+        alternatives: []
+        known_bad: []
+      pdftext:
+        image: complat/chemotion:pdftext-4.0.1
+        digest: sha256:ec30d931f790baeba49990284b09810fcb89fea1108701867ae0f516aa4f87d7
+        alternatives: []
+        known_bad: []
+      indigo_service:
+        image: epmlsop/indigo-service:1.46.0
+        digest: sha256:a868674fd902fa6eb28446a02b4a1313051aa858ac39f1e98d058fe5e854924d
+        product: {name: indigo-service, version: 1.46.0}
+        alternatives: []
+        known_bad: []

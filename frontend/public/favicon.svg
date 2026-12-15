@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="164" height="164" viewBox="0 0 164 164" role="img" aria-label="Chemotion orchestrator">
+  <!-- The three nested C arcs are redrawn as paths from the Chemotion favicon
+       (https://github.com/Chemotion/WebsiteFront, public/images/favicon.png),
+       on a white tile so they read on light and dark browser tabs; the note
+       marks the orchestrator. -->
+  <rect width="164" height="164" rx="30" fill="#ffffff"/>
+  <g fill="none" stroke-linecap="round">
+    <path d="M126.7 35.3A66 66 0 1 0 126.7 128.7" stroke="#4a4f55" stroke-width="14"/>
+    <path d="M108.3 48.3A44 44 0 1 0 108.3 115.7" stroke="#2f9bd8" stroke-width="13"/>
+    <path d="M89.6 70.5A15 15 0 1 0 89.6 93.5" stroke="#e04b4b" stroke-width="9"/>
+  </g>
+  <g stroke-linejoin="round" stroke-linecap="round">
+    <g id="note" fill="#0c1817" stroke="#ffffff" stroke-width="10" paint-order="stroke">
+      <ellipse cx="119" cy="130" rx="15" ry="11" transform="rotate(-20 119 130)"/>
+      <path d="M128 125V70h6v55z"/>
+      <path d="M134 70c2 16 20 14 22 34-9-9-15-9-22-9z"/>
+    </g>
+  </g>
+</svg>

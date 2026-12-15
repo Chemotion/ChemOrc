@@ -30,8 +30,28 @@ POSSIBILITY OF SUCH DAMAGE.
 */
 package main
 
-import "github.com/Chemotion/ChemCLI/cli"
+import (
+	"embed"
+	"os"
+
+	"github.com/Chemotion/chemOrc/api"
+	"github.com/Chemotion/chemOrc/cli"
+	"github.com/Chemotion/chemOrc/engine/config"
+)
+
+//go:embed all:frontend/dist
+var frontendDist embed.FS
+
+//go:embed payload/compose.yml payload/matrix.yml payload/image-history.yml payload/compose/*.yml payload/chemcli/*.yml payload/proxy/apache-shib/*
+var defaultConfigs embed.FS
+
+func init() {
+	api.FrontendDistFS = frontendDist
+	config.DefaultConfigsFS = defaultConfigs
+}
 
 func main() {
-	cli.Execute()
+	if err := cli.Execute(); err != nil {
+		os.Exit(cli.ExitCode(err))
+	}
 }

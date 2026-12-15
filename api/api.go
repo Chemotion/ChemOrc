@@ -1,0 +1,879 @@
+package api
+
+import (
+	"bufio"
+	"bytes"
+	"crypto/subtle"
+	"embed"
+	"encoding/json"
+	"io/fs"
+	"net"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/Chemotion/chemOrc/core"
+	"github.com/Chemotion/chemOrc/engine/dozzle"
+	"github.com/Chemotion/chemOrc/engine/glances"
+	"github.com/Chemotion/chemOrc/engine/goaccess"
+	"github.com/Chemotion/chemOrc/engine/history"
+	"github.com/Chemotion/chemOrc/engine/proxy"
+	"github.com/gomarten/marten"
+	"github.com/gomarten/marten/middleware"
+	"github.com/rs/zerolog"
+)
+
+// FrontendDistFS is set by the main package to serve static files
+var FrontendDistFS embed.FS
+
+// reqIDKey is where requestLog keeps the request's id in the marten context.
+const reqIDKey = "chemorc.req"
+
+// requestLog gives every request a reference and writes one line for it.
+//
+// The reference: a short id (`req`), returned as "<run>/<req>" in the
+// RefHeader header and as `ref` in a JSON error body, which the dashboard
+// shows with the error. A mutating request is an operation (the gate below
+// makes the id current), so the lines written while it runs carry it as `op`.
+//
+// The line: method, path, status and duration — never the query string,
+// which can carry the token. A failed /api request (status 400 and above,
+// except 401, 409 and 429, which are logged where they are decided or are
+// routine) is at info; every other request at trace, written only with
+// --debug and dropped when the log rotates.
+func requestLog(next marten.Handler) marten.Handler {
+	return func(c *marten.Ctx) error {
+		start := time.Now()
+		id := core.NewOpID()
+		ref := core.RunID() + "/" + id
+		c.Set(reqIDKey, id)
+		c.Writer.Header().Set(core.RefHeader, ref)
+		// a proxied tool's error bodies are its own (and may be streamed)
+		rw := &refWriter{ResponseWriter: c.Writer, ref: ref, api: strings.HasPrefix(c.Request.URL.Path, "/api")}
+		c.Writer = rw
+		err := next(c)
+		status := c.StatusCode()
+		if status == 0 {
+			status = rw.status // written past marten: a proxied tool's response
+		}
+		if status == 0 {
+			status = http.StatusOK
+		}
+		level := zerolog.TraceLevel
+		if status >= http.StatusBadRequest && strings.HasPrefix(c.Request.URL.Path, "/api") &&
+			status != http.StatusUnauthorized && status != http.StatusConflict && status != http.StatusTooManyRequests {
+			level = zerolog.InfoLevel
+		}
+		core.ZLog.WithLevel(level).Err(err).Str("req", id).Str("method", c.Request.Method).Str("path", c.Request.URL.Path).
+			Int("status", status).Int64("duration_ms", time.Since(start).Milliseconds()).Msg("GUI request")
+		return err
+	}
+}
+
+// refWriter puts the request's reference into a JSON error body: the first
+// write of a response with status 400 or above that is one JSON object gets
+// `"ref":"<run>/<req>"` as its first member, and `"cancelled":true` when it
+// tells of a cancelled download (marten's c.JSON and the raw
+// error writes in this package write the body in one call); only for /api
+// requests. It passes Flush and Hijack through (streamed output, the
+// console's WebSocket, the proxied tools).
+type refWriter struct {
+	http.ResponseWriter
+	ref     string
+	api     bool
+	status  int
+	written bool
+}
+
+func (w *refWriter) WriteHeader(code int) {
+	if w.status == 0 {
+		w.status = code
+	}
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *refWriter) Write(body []byte) (int, error) {
+	if w.status == 0 {
+		w.status = http.StatusOK
+	}
+	if !w.written {
+		w.written = true
+		if w.api && w.status >= http.StatusBadRequest {
+			out := body
+			if bytes.Contains(body, []byte(core.ErrPullCancelled.Error())) {
+				if marked, ok := jsonWithMember(body, "cancelled", true); ok {
+					out = marked
+				}
+			}
+			if withRef, ok := jsonWithMember(out, "ref", w.ref); ok {
+				if _, err := w.ResponseWriter.Write(withRef); err != nil {
+					return 0, err
+				}
+				return len(body), nil
+			}
+		}
+	}
+	return w.ResponseWriter.Write(body)
+}
+
+func (w *refWriter) Flush() {
+	if flusher, ok := w.ResponseWriter.(http.Flusher); ok {
+		flusher.Flush()
+	}
+}
+
+func (w *refWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	if hijacker, ok := w.ResponseWriter.(http.Hijacker); ok {
+		return hijacker.Hijack()
+	}
+	return nil, nil, http.ErrNotSupported
+}
+
+// Unwrap lets http.ResponseController reach the server's writer.
+func (w *refWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+// jsonWithMember is body, one JSON object without the member name, with it
+// added as its first one; ok is false for any other body.
+func jsonWithMember(body []byte, name string, value any) ([]byte, bool) {
+	trimmed := bytes.TrimSpace(body)
+	if len(trimmed) < 2 || trimmed[0] != '{' || !json.Valid(trimmed) {
+		return nil, false
+	}
+	var members map[string]json.RawMessage
+	if json.Unmarshal(trimmed, &members) != nil {
+		return nil, false
+	}
+	if _, has := members[name]; has {
+		return nil, false
+	}
+	quoted, _ := json.Marshal(value)
+	member := append(append([]byte(`{"`+name+`":`), quoted...), ',')
+	rest := bytes.TrimSpace(trimmed[1:])
+	if len(rest) > 0 && rest[0] == '}' {
+		member[len(member)-1] = '}'
+		rest = rest[1:]
+	}
+	out := append(member, rest...)
+	if bytes.HasSuffix(body, []byte("\n")) {
+		out = append(out, '\n')
+	}
+	return out, true
+}
+
+// bodyLimitFor is the most a request's body may hold: none for what is not
+// the API, and none for the two uploads (a file into an instance, which may
+// be large, and patches, which keep a limit of their own); any other route,
+// multipart or not, has the API's limit.
+func bodyLimitFor(r *http.Request) int64 {
+	path := r.URL.Path
+	switch {
+	case !strings.HasPrefix(path, "/api"):
+		return 0
+	case strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") && isUploadPath(path):
+		return 0
+	case path == "/api/auth/exchange":
+		return core.APIAuthBodyMaxBytes
+	case path == "/api/workspace/file":
+		return core.APIFileSaveMaxBytes
+	}
+	return core.APIBodyMaxBytes
+}
+
+// isUploadPath: /api/instances/<name>/copy/in or …/patches/add.
+func isUploadPath(path string) bool {
+	parts := strings.Split(strings.Trim(path, "/"), "/")
+	if len(parts) != 5 || parts[0] != "api" || parts[1] != "instances" {
+		return false
+	}
+	return parts[3]+"/"+parts[4] == "copy/in" || parts[3]+"/"+parts[4] == "patches/add"
+}
+
+// limitBody caps how much of a request's body is ever read.
+func limitBody(next marten.Handler) marten.Handler {
+	return func(c *marten.Ctx) error {
+		if limit := bodyLimitFor(c.Request); limit > 0 && c.Request.Body != nil {
+			c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, limit)
+		}
+		return next(c)
+	}
+}
+
+// NewServer configures and returns the Marten HTTP router
+func NewServer() *marten.App {
+	app := marten.New()
+
+	app.Use(requestLog)
+	app.Use(middleware.RecoverJSON)
+	app.Use(middleware.SecureDefault)
+	// every check below asks for a path's prefix: only plain paths get there
+	app.Use(plainPathOnly)
+	// own origin, Host and CSRF-header checks (csrf.go), before authentication
+	app.Use(requestGuard)
+	app.Use(limitBody)
+
+	// API Token Authentication middleware to protect endpoints from CSRF and CSWSH
+	app.Use(func(next marten.Handler) marten.Handler {
+		return func(c *marten.Ctx) error {
+			if APIToken == "" || c.Request.Method == "OPTIONS" {
+				return next(c)
+			}
+
+			path := c.Request.URL.Path
+			// the proxied tools (tool-proxy.go) need the session too
+			tool := proxiedToolFor(path)
+			if (!strings.HasPrefix(path, "/api") && tool == nil) || path == "/api/auth/exchange" || isGoAccessSocket(c.Request) {
+				// static assets are public; the exchange handler does its own
+				// lockout/expiry checks
+				return next(c)
+			}
+
+			// Lockout and expiry come first for every /api path, shutdown
+			// included: checking a token before them let /api/shutdown answer
+			// a correct guess during a lockout, an unlimited-rate oracle.
+			ip := clientIP(c.Request.RemoteAddr)
+			if authLocked(ip) {
+				if tool != nil {
+					return toolPlain(c, http.StatusTooManyRequests, "Too many failed authentication attempts; try again later.")
+				}
+				c.Status(http.StatusTooManyRequests)
+				_, _ = c.Writer.Write([]byte(`{"error":"Too many failed authentication attempts; try again later"}`))
+				return nil
+			}
+			if tokenExpired() {
+				if tool != nil {
+					return toolUnauthorized(c, tool, "The dashboard's session token has expired; restart the GUI server.")
+				}
+				c.Status(401)
+				_, _ = c.Writer.Write([]byte(`{"error":"Unauthorized: session token expired; restart the GUI server"}`))
+				return nil
+			}
+
+			// bearer/query carry the pairing token; the cookie carries the
+			// distinct session id issued at /api/auth/exchange (a client that
+			// only exchanged the pairing token has nothing else after a
+			// reload, and Logout relies on /api/shutdown)
+			token := ""
+			authHeader := c.Request.Header.Get("Authorization")
+			if strings.HasPrefix(authHeader, "Bearer ") {
+				token = strings.TrimPrefix(authHeader, "Bearer ")
+			}
+			if token == "" {
+				token = c.Request.URL.Query().Get("token")
+			}
+			authorized := token != "" && subtle.ConstantTimeCompare([]byte(token), []byte(APIToken)) == 1
+			if session := currentSessionCookieToken(); !authorized && session != "" {
+				// the page that just signed in sends the session id as a
+				// bearer too: some browsers keep no Secure cookie of a local
+				// http address
+				authorized = token != "" && subtle.ConstantTimeCompare([]byte(token), []byte(session)) == 1
+				if cookie, err := c.Request.Cookie("chemorc_session"); !authorized && err == nil {
+					authorized = subtle.ConstantTimeCompare([]byte(cookie.Value), []byte(session)) == 1
+				}
+			}
+			if !authorized {
+				if tool != nil {
+					// A tool's page (a log stream reconnecting, say) keeps
+					// asking with a stale cookie after the dashboard
+					// restarted: counted as failures, it would lock its own
+					// user out. Only a token guess counts; the session id is
+					// 128 random bits.
+					if token != "" {
+						recordAuthFailure(ip)
+					}
+					return toolUnauthorized(c, tool, "You are not signed in to the dashboard.")
+				}
+				// Only a presented token is a guess. A page that loads
+				// before its user signs in asks several things at once
+				// with no token at all; counting those locked the user
+				// out before they could type the token.
+				if token != "" {
+					recordAuthFailure(ip)
+				}
+				c.Status(401)
+				_, _ = c.Writer.Write([]byte(`{"error":"Unauthorized: Invalid API Token"}`))
+				return nil
+			}
+			resetAuthFailures(ip)
+
+			if path == "/api/shutdown" {
+				// only the dashboard's own POST: a link or an image on
+				// another local page can't end the dashboard
+				if c.Request.Method != http.MethodPost {
+					return c.JSON(http.StatusMethodNotAllowed, marten.M{"error": "shutdown needs a POST"})
+				}
+				core.ZBoth.Warn().Msg("Shutdown requested via API. Shutting down chemOrc server gracefully...")
+				go func() {
+					time.Sleep(100 * time.Millisecond)
+					// Shutdown makes ListenAndServe return ErrServerClosed, so
+					// Start() returns nil and the caller's deferred cleanups run
+					// (no os.Exit — that would skip them).
+					Shutdown()
+				}()
+				return c.JSON(http.StatusOK, marten.M{"status": "shutting down"})
+			}
+			return next(c)
+		}
+	})
+
+	// Dozzle and Traefik's dashboard under the dashboard's origin
+	// (tool-proxy.go), once authenticated.
+	app.Use(toolProxy)
+
+	// An instance below ELN 4 may only be upgraded, stopped, backed up or
+	// removed (eln-guard.go); refused before the operation gate.
+	app.Use(elnGuard)
+
+	// Middleware to track user activity
+	app.Use(func(next marten.Handler) marten.Handler {
+		return func(c *marten.Ctx) error {
+			path := c.Request.URL.Path
+
+			// Exclude reconnect ping (/api/instances)
+			if path != "/api/instances" {
+				recordActivity()
+			}
+			return next(c)
+		}
+	})
+
+	// ?dry-run=true: this request runs dry, the gate's bookkeeping included;
+	// requests answered meanwhile don't (handlers.go).
+	app.Use(dryRunPerRequest)
+
+	// Single-operation gate: one mutating request at a time (see operations.go).
+	// Reads (GET), preflight, auth exchange and shutdown are exempt — reads
+	// must always stay live so the dashboard doesn't freeze while a long
+	// operation (start/stop/upgrade/...) streams. This gate exists to keep
+	// mutating docker operations from overlapping each other; it is NOT what
+	// protects core.Conf from concurrent access (that's SafeViper, see
+	// core/safe-viper.go — a RWMutex scoped to the actual Conf access, not to
+	// whole-request duration, so a slow read does not block unrelated
+	// requests; gating GETs too would make the dashboard report "connection
+	// lost" while one slow read runs).
+	app.Use(func(next marten.Handler) marten.Handler {
+		return func(c *marten.Ctx) error {
+			method := c.Request.Method
+			path := c.Request.URL.Path
+			if !strings.HasPrefix(path, "/api") || method == "GET" || method == "OPTIONS" ||
+				path == "/api/auth/exchange" || path == LoginCodePath || path == "/api/shutdown" || path == "/api/system/cron-failures/clear" || path == "/api/system/known-bad-images/clear" ||
+				path == "/api/system/client-log" || path == cancelPullPath { // only a private file or memory, or one log line, under their own locks
+				return next(c)
+			}
+			release, ok := beginTitledOperation(method+" "+path, operationTitle(method, path))
+			if !ok {
+				label, _, _ := currentOperation()
+				title := currentOperationTitle()
+				if label == "" {
+					// The gate was free; a chemOrc command outside the
+					// dashboard holds the operation lock.
+					label, title = externalOperationLabel, externalOperationLabel
+				}
+				core.ZBoth.Debug().Msgf("Operation gate busy: %s %s rejected while %q is running", method, path, label)
+				return c.JSON(http.StatusConflict, marten.M{
+					"status":    "busy",
+					"error":     "another operation is in progress",
+					"operation": label,
+					"title":     title,
+				})
+			}
+			label := method + " " + path
+			// The request is the operation: every line written while it
+			// runs carries its id as `op` (actions inside: `parent_op`).
+			// A concurrent GET's lines can carry it too (a known limit).
+			popOp := core.PushOp(c.GetString(reqIDKey))
+			defer popOp()
+			// History of chemOrc's files (no-op while it is off): hand
+			// edits first, then this operation's own changes, recorded
+			// before the operation releases the gate.
+			history.HistoryBeforeAction(historyIfaceGUI)
+			// The gate and the lock are released even when what follows
+			// panics: deferred first, released last.
+			defer release()
+			var errNext error
+			defer func() {
+				// A panic is recorded as a failure, then goes on to the
+				// server's recovery, which answers the request.
+				r := recover()
+				// The proxy follows changed instances (see proxy.RefreshProxy).
+				proxy.RefreshProxy()
+				failed := r != nil || errNext != nil || c.StatusCode() >= 400
+				history.HistoryRecord(label, historyIfaceGUI, failed)
+				if r != nil {
+					panic(r)
+				}
+			}()
+			errNext = next(c)
+			return errNext
+		}
+	})
+
+	// API router/group
+	api := app.Group("/api")
+
+	// GET /api/operations/current -> the operation currently holding the gate, if any
+	api.GET("/operations/current", handleCurrentOperation)
+
+	// POST /api/operations/current/cancel-pull -> stop the download it runs
+	api.POST("/operations/current/cancel-pull", handleCancelPull)
+
+	// GET /api/instances -> list of all instances
+	api.GET("/instances", handleListInstances)
+
+	// POST /api/auth/exchange -> exchange one-time token for httpOnly session cookie
+	api.POST("/auth/exchange", handleExchangeToken)
+	api.POST("/auth/login-code", handleLoginCode)
+
+	// GET /api/instances/selected -> get active instance name
+	api.GET("/instances/selected/name", handleGetSelectedInstance)
+
+	// POST /api/instances/:name/switch -> switch active instance
+	api.POST("/instances/:name/switch", handleSwitchInstance)
+
+	// POST /api/instances -> create new instance
+	api.POST("/instances", handleCreateInstance)
+
+	// DELETE /api/instances/:name -> remove instance (the selected one may go: another is selected after it succeeded)
+	api.DELETE("/instances/:name", handleDeleteInstance)
+
+	// GET /api/system/info -> host statistics
+	api.GET("/system/info", handleGetSystemInfo)
+
+	// GET /api/system/compose-sources?for=new|upgrade&instance= -> the compose files an instance can be created or upgraded with
+	api.GET("/system/compose-sources", handleGetComposeSources)
+
+	// POST /api/system/client-log -> an error the dashboard's page met, into the log
+	api.POST("/system/client-log", handleClientLog)
+
+	// GET /api/system/addresses -> {addresses: [{host, port, who, for, without,
+	// when, off}], airgapped}: the internet addresses chemOrc and the ELN contact
+	api.GET("/system/addresses", handleGetAddresses)
+	// POST /api/system/addresses/test {instance} -> {addresses: [... status, text,
+	// from], summary}: tries each address once; refused when air-gapped
+	api.POST("/system/addresses/test", handleTestAddresses)
+	// GET /api/system/log -> the filtered log (run, op, instance, level, since, limit)
+	api.GET("/system/log", handleGetLog)
+
+	// POST /api/system/cron-failures/clear -> forget the failed scheduled jobs shown
+	api.POST("/system/cron-failures/clear", handleClearCronFailures)
+	// POST /api/system/known-bad-images/clear -> forget the known-bad image notices shown
+	api.POST("/system/known-bad-images/clear", handleClearKnownBadImages)
+
+	// GET /api/system/proxy/status -> proxy status
+	api.GET("/system/proxy/status", handleGetProxyStatus)
+
+	// POST /api/system/proxy/start -> start proxy
+	api.POST("/system/proxy/start", handleStartProxy)
+
+	// POST /api/system/proxy/stop {force} -> stop proxy; 409 {otherContainers}
+	// as for remove
+	api.POST("/system/proxy/stop", handleStopProxy)
+
+	// POST /api/system/proxy/remove {force} -> take the proxy away; 409
+	// {otherContainers} while containers that are not chemOrc's use Traefik
+	// and force is not set
+	api.POST("/system/proxy/remove", handleRemoveProxy)
+
+	// POST /api/system/proxy/configure -> configure proxy
+	api.POST("/system/proxy/configure", handleConfigureProxy)
+
+	// POST /api/system/proxy/certificate/check {certificate, key, chain} -> what
+	// the certificate is and what browsers will complain about; 400 when the
+	// proxy can't use it. Stores nothing.
+	api.POST("/system/proxy/certificate/check", handleCheckProxyCertificate)
+
+	// The guided Shibboleth setup (engine/signin/shibboleth-setup.go).
+	// GET /api/system/sign-in/shibboleth -> its steps, and those of each instance
+	api.GET("/system/sign-in/shibboleth", handleGetShibboleth)
+	// POST /api/system/sign-in/shibboleth/idp/check {source | content} -> what the
+	// IdP's metadata says, or 400 with the reason it can't be used. Stores nothing.
+	api.POST("/system/sign-in/shibboleth/idp/check", handleCheckIdp)
+	// POST /api/system/sign-in/shibboleth/apache {apache, elsewhere} -> the Apache
+	// the browsers reach; {restartInstances}
+	api.POST("/system/sign-in/shibboleth/apache", handleShibbolethApache)
+	// POST /api/system/sign-in/shibboleth/off -> take Shibboleth off the Apache;
+	// {stillOn}: the instances whose ELN still shows the button
+	api.POST("/system/sign-in/shibboleth/off", handleShibbolethOff)
+	// POST /api/system/sign-in/shibboleth/idp {source | content, contact, keyBits} -> make
+	// the proxy an Apache with Shibboleth for this IdP and start it, or make the
+	// files for an Apache of the institution
+	api.POST("/system/sign-in/shibboleth/idp", handleSetIdp)
+	// GET /api/instances/:name/sign-in/shibboleth/metadata -> the SP metadata, as a file for the IdP
+	api.GET("/instances/:name/sign-in/shibboleth/metadata", handleGetSPMetadata)
+	// POST /api/instances/:name/sign-in/shibboleth/registration {state: sent | confirmed | ""}
+	api.POST("/instances/:name/sign-in/shibboleth/registration", handleShibbolethRegistration)
+	// POST /api/instances/:name/sign-in/shibboleth {enable, label, uid, email, first_name, last_name}
+	api.POST("/instances/:name/sign-in/shibboleth", handleShibbolethSignIn)
+	// POST /api/instances/:name/sign-in/shibboleth/app-id {appId}
+	api.POST("/instances/:name/sign-in/shibboleth/app-id", handleShibbolethAppID)
+	// POST /api/instances/:name/sign-in/shibboleth/check -> {checks: [{title, ok, text}]}
+	api.POST("/instances/:name/sign-in/shibboleth/check", handleCheckShibboleth)
+
+	// The guided OpenID Connect sign-in (engine/signin/oidc-setup.go). The client secret
+	// comes only in the body of a request, and is in no answer.
+	// GET /api/system/sign-in/oidc -> its steps and texts for each instance
+	api.GET("/system/sign-in/oidc", handleGetOIDC)
+	// POST /api/instances/:name/sign-in/oidc {label, issuer, clientId, secret} ->
+	// {changed}; an empty secret keeps the stored one
+	api.POST("/instances/:name/sign-in/oidc", handleOIDCSignIn)
+	// POST /api/instances/:name/sign-in/oidc/disable -> {changed}
+	api.POST("/instances/:name/sign-in/oidc/disable", handleOIDCDisable)
+	// POST /api/instances/:name/sign-in/oidc/test -> {checks: [{title, ok, text}]}
+	api.POST("/instances/:name/sign-in/oidc/test", handleOIDCTest)
+
+	// GET /api/system/dozzle/status -> dozzle status
+	api.GET("/system/dozzle/status", handleWebToolStatus(dozzle.Tool, nil))
+
+	// POST /api/system/dozzle/start -> start dozzle
+	api.POST("/system/dozzle/start", handleWebToolAction(dozzle.Tool, dozzle.Tool.Start))
+
+	// POST /api/system/dozzle/stop -> stop dozzle
+	api.POST("/system/dozzle/stop", handleWebToolAction(dozzle.Tool, dozzle.Tool.Stop))
+
+	// POST /api/system/dozzle/configure -> configure dozzle
+	api.POST("/system/dozzle/configure", handleConfigureDozzle)
+
+	// The Network Dashboard (GoAccess), with the same four endpoints
+	api.GET("/system/goaccess/status", handleWebToolStatus(goaccess.Tool, func() marten.M { return marten.M{"anonymize": goaccess.Anonymizes()} }))
+	api.POST("/system/goaccess/start", handleWebToolAction(goaccess.Tool, goaccess.Tool.Start))
+	api.POST("/system/goaccess/stop", handleWebToolAction(goaccess.Tool, goaccess.Tool.Stop))
+	api.POST("/system/goaccess/configure", handleConfigureGoAccess)
+
+	// The System Dashboard (Glances), likewise
+	api.GET("/system/glances/status", handleWebToolStatus(glances.Tool, func() marten.M { return marten.M{"limited": glances.Limited()} }))
+	api.POST("/system/glances/start", handleWebToolAction(glances.Tool, glances.Tool.Start))
+	api.POST("/system/glances/stop", handleWebToolAction(glances.Tool, glances.Tool.Stop))
+	api.POST("/system/glances/configure", handleConfigureGlances)
+
+	// GET /api/system/telemetry -> state and the report that would be sent
+	api.GET("/system/telemetry", handleGetTelemetry)
+
+	// POST /api/system/telemetry/enable -> agree to the monthly report
+	api.POST("/system/telemetry/enable", handleEnableTelemetry)
+
+	// POST /api/system/telemetry/disable -> withdraw (sends the notice)
+	api.POST("/system/telemetry/disable", handleDisableTelemetry)
+
+	// POST /api/system/telemetry/register -> send an e-mail address, alone, for the mailing list
+	api.POST("/system/telemetry/register", handleRegisterMailingList)
+
+	// GET /api/system/cleanup/stale -> list stale resources
+	api.GET("/system/cleanup/stale", handleListStaleResources)
+
+	// POST /api/system/cleanup/prune -> prune stale resources ({"ids": [...]}: only those of the shown IDs that are still stale; no ids: all)
+	api.POST("/system/cleanup/prune", handlePruneStaleResources)
+
+	// GET /api/system/cleanup/images -> image cleanup candidates (tracked, untracked, kept)
+	api.GET("/system/cleanup/images", handleListImageCandidates)
+
+	// GET /api/system/cleanup/retired -> the retired instances, with the space removing them frees
+	api.GET("/system/cleanup/retired", handleListRetired)
+
+	// POST /api/system/cleanup/images/remove -> remove the images named by ID ({"ids": [...]})
+	api.POST("/system/cleanup/images/remove", handleRemoveImages)
+
+	// POST /api/instances/:name/replace -> restore by replacement:
+	// a full snapshot (stamp) or an archive (archiveId) becomes a new
+	// instance in place of this one, which is retired
+	api.POST("/instances/:name/replace", handleReplaceInstance)
+
+	// GET /api/system/backups/schedule -> the "all instances" backup schedule
+	api.GET("/system/backups/schedule", handleGetAllInstancesSchedule)
+
+	// POST /api/system/backups/schedule -> set the "all instances" backup schedule
+	api.POST("/system/backups/schedule", handleSetAllInstancesSchedule)
+
+	// POST /api/system/backups/run -> snapshot, archive or prune every instance ({"job": ...})
+	api.POST("/system/backups/run", handleRunAllInstances)
+
+	// GET /api/instances/:name -> get instance status
+	api.GET("/instances/:name", handleGetInstance)
+
+	// POST /api/instances/:name/start -> start instance
+	api.POST("/instances/:name/start", handleStartInstance)
+
+	// POST /api/instances/:name/stop -> stop instance
+	api.POST("/instances/:name/stop", handleStopInstance)
+
+	// POST /api/instances/:name/restart -> restart instance
+	api.POST("/instances/:name/restart", handleRestartInstance)
+
+	// GET /api/instances/:name/ping -> ping instance
+	api.GET("/instances/:name/ping", handlePingInstance)
+
+	// POST /api/instances/:name/reset -> reset the ELN's code (the app volume), data stays
+	api.POST("/instances/:name/reset", handleResetInstance)
+
+	// GET /api/instances/:name/patches -> the patches of the instance (`chemotion patch list`)
+	api.GET("/instances/:name/patches", handleListPatches)
+
+	// POST /api/instances/:name/patches/add -> add patches (JSON path or repoUrl+shas, or uploaded files)
+	api.POST("/instances/:name/patches/add", handleAddPatch)
+
+	// GET /api/instances/:name/patches/available -> the feed patches for the instance (tree)
+	api.GET("/instances/:name/patches/available", handleAvailablePatches)
+
+	// POST /api/instances/:name/patches/feed -> apply a feed patch with what it requires
+	api.POST("/instances/:name/patches/feed", handleAddFeedPatch)
+
+	// POST /api/instances/:name/patches/revert -> revert one patch
+	api.POST("/instances/:name/patches/revert", handleRevertPatch)
+
+	// POST /api/instances/:name/patches/reset -> remove all patches
+	api.POST("/instances/:name/patches/reset", handleResetPatches)
+
+	// POST /api/instances/:name/patches/restart -> restart eln and worker to apply patch changes
+	api.POST("/instances/:name/patches/restart", handleRestartAfterPatch)
+
+	// POST /api/instances/:name/backup -> backup instance
+	api.POST("/instances/:name/backup", handleBackupInstance)
+
+	// POST /api/instances/:name/restore -> a new instance named :name from backup files (`instance new from-backup`)
+	api.POST("/instances/:name/restore", handleRestoreInstance)
+
+	// POST /api/instances/:name/duplicate -> duplicate instance
+	api.POST("/instances/:name/duplicate", handleDuplicateInstance)
+
+	// POST /api/instances/:name/upgrade -> upgrade instance ({"use", "action", "startAfter", "noBackup"})
+	api.POST("/instances/:name/upgrade", handleUpgradeInstance)
+
+	// POST /api/instances/:name/copy/in -> upload/copy file into instance
+	api.POST("/instances/:name/copy/in", handleUploadFile)
+
+	// GET /api/instances/:name/copy/out -> download/copy file out of instance
+	api.GET("/instances/:name/copy/out", handleDownloadFile)
+
+	// GET /api/instances/:name/logs -> get service logs
+	api.GET("/instances/:name/logs", handleGetServiceLogs)
+
+	// GET /api/instances/:name/logs/dump -> download logs dump
+	api.GET("/instances/:name/logs/dump", handleDownloadLogsDump)
+
+	// GET /api/instances/:name/services -> list instance services and status
+	api.GET("/instances/:name/services", handleListServices)
+
+	// GET /api/instances/:name/parcel-request/targets -> the ELN versions a parcel request can name
+	api.GET("/instances/:name/parcel-request/targets", handleParcelRequestTargets)
+	// GET /api/instances/:name/parcel-request?eln_version= -> the parcel request file (`system maintain parcel request`)
+	api.GET("/instances/:name/parcel-request", handleParcelRequest)
+
+	// GET /api/instances/:name/console/ws -> websocket console attachment
+	api.GET("/instances/:name/console/ws", handleConsoleWebSocket)
+
+	// POST /api/instances/:name/services/:service/toggle -> toggle (enable/disable) an instance service
+	api.POST("/instances/:name/services/:service/toggle", handleToggleService)
+	// POST /api/instances/:name/services/:service/version -> {target, unsupported}: another image for one service
+	api.POST("/instances/:name/services/:service/version", handleServiceVersion)
+	// POST /api/instances/:name/services/:service/rollback -> back to previous_image
+	api.POST("/instances/:name/services/:service/rollback", handleServiceRollback)
+
+	// Air-gap parcels (`system maintain parcel`; the request is under /instances/:name/parcel-request).
+	// The files are paths on this machine: a parcel is too big to upload.
+	api.GET("/system/parcel/suggest", handleSuggestParcel)
+	api.POST("/system/parcel/load", handleLoadParcel)
+	api.POST("/system/parcel/import", handleImportParcel)
+	api.POST("/system/parcel/export", handleExportParcel)
+	api.POST("/system/parcel/image", handleExportImageParcel)
+	api.POST("/instances/:name/parcel/upgrade", handleUpgradeFromParcel)
+
+	// The onboarding before the first instance (engine/onboarding.go):
+	// GET -> its steps and whether to offer it; POST /:step {"choice": "do"|"skip"}
+	// (step: history, dozzle, proxy (skip only), or all (skip only: "Set up later")).
+	api.GET("/system/onboarding", handleGetOnboarding)
+	api.POST("/system/onboarding/:step", handleOnboardingStep)
+
+	// GET /api/system/support-bundle -> `system maintain support-bundle` as a download
+	api.GET("/system/support-bundle", handleDownloadSupportBundle)
+
+	// Whole-site recovery (`instance new from-backup --scan`, `--archive-location`):
+	// GET /api/system/recovery/storages -> the storages an archive location can be at, for the form
+	api.GET("/system/recovery/storages", handleRecoveryStorages)
+	// POST /api/system/recovery/scan -> {folder} or {location, variables, keyFile, password}: the instances found, nothing changed
+	api.POST("/system/recovery/scan", handleRecoveryScan)
+	// POST /api/system/recovery/run -> the same place again, with {instances, stamps, recreateSchedules, copyBackups, keyPaths, adoptInstallation}
+	api.POST("/system/recovery/run", handleRecoveryRun)
+
+	// The history of chemOrc's own files (`system history`)
+	api.GET("/system/history", handleGetHistory)
+	api.GET("/system/history/show", handleShowHistory)
+	api.GET("/system/history/diff", handleDiffHistory)
+	api.POST("/system/history/enable", handleEnableHistory)
+	api.POST("/system/history/disable", handleDisableHistory)
+	api.POST("/system/history/prune", handlePruneHistory)
+	api.POST("/system/history/restore", handleRestoreHistory)
+
+	// GET /api/instances/:name/address -> the address the instance is reached at
+	api.GET("/instances/:name/address", handleGetAddress)
+
+	// POST /api/instances/:name/address -> {address}: change it (`instance settings address`)
+	api.POST("/instances/:name/address", handleSetAddress)
+
+	// GET /api/instances/:name/health -> services, background jobs, disk, and the problems found (`instance check status`)
+	api.GET("/instances/:name/health", handleGetHealth)
+
+	// GET /api/instances/:name/privileges -> minimal or standard (instances.<name>.privileges; the keys in compose.orc.yml)
+	api.GET("/instances/:name/privileges", handleGetPrivileges)
+
+	// POST /api/instances/:name/privileges -> {level: minimal|standard}: record it and write compose.orc.yml
+	api.POST("/instances/:name/privileges", handleSetPrivileges)
+
+	// GET /api/instances/:name/networks -> shared or per-link (instances.<name>.networks)
+	api.GET("/instances/:name/networks", handleGetNetworks)
+
+	// POST /api/instances/:name/networks -> {mode: shared|per-link}: switch and write compose.orc.yml
+	api.POST("/instances/:name/networks", handleSetNetworks)
+
+	// GET /api/instances/:name/backups -> get list of backups with retention info
+	// (?type=archive: the restic snapshots; ?type=restorable: the complete
+	// snapshots a rollback can restore, newest first)
+	api.GET("/instances/:name/backups", handleGetBackups)
+
+	// GET /api/instances/:name/backups/verify -> the recorded results of the last verifications, by key
+	api.GET("/instances/:name/backups/verify", handleGetBackupVerifications)
+
+	// POST /api/instances/:name/backups/verify -> {target}: read a snapshot set or the archive through; the result
+	api.POST("/instances/:name/backups/verify", handleVerifyBackup)
+
+	// POST /api/instances/:name/backups/prune -> prune older backups matching retention policy
+	api.POST("/instances/:name/backups/prune", handlePruneBackups)
+
+	// GET /api/instances/:name/backups/schedule -> get backup schedule configuration
+	api.GET("/instances/:name/backups/schedule", handleGetBackupSchedule)
+
+	// POST /api/instances/:name/backups/schedule -> set backup schedule configuration
+	api.POST("/instances/:name/backups/schedule", handleSetBackupSchedule)
+
+	// GET /api/instances/:name/backups/retention -> what a prune keeps, and the defaults
+	api.GET("/instances/:name/backups/retention", handleGetBackupRetention)
+
+	// POST /api/instances/:name/backups/retention -> {keepDays, keepWeekly, keepMonthly}
+	api.POST("/instances/:name/backups/retention", handleSetBackupRetention)
+
+	// GET /api/instances/:name/backups/encryption -> on or off, the key id, whether the key is here, the key-loss warning
+	api.GET("/instances/:name/backups/encryption", handleGetBackupEncryption)
+
+	// POST /api/instances/:name/backups/encryption -> {enabled, newKey, iUnderstandKeyLoss}: switch it on or off
+	api.POST("/instances/:name/backups/encryption", handleSetBackupEncryption)
+
+	// GET /api/instances/:name/backups/location -> where the archives are, and the storages to choose from
+	api.GET("/instances/:name/backups/location", handleGetArchiveLocation)
+
+	// POST /api/instances/:name/backups/location/test -> {location, variables, keyFile, password}: try it, change nothing
+	api.POST("/instances/:name/backups/location/test", handleTestArchiveLocation)
+
+	// POST /api/instances/:name/backups/location -> the same, with takeOver: keep the archives there; 409 + confirm when they are another instance's
+	api.POST("/instances/:name/backups/location", handleSetArchiveLocation)
+
+	// DELETE /api/instances/:name/backups/location -> keep the archives in the instance's folder again
+	api.DELETE("/instances/:name/backups/location", handleArchiveLocationLocal)
+
+	// GET /api/instances/:name/configs -> list the editable configuration files (the files of the optional services, and .env) and their status
+	api.GET("/instances/:name/configs", handleListConfigs)
+
+	// GET /api/instances/:name/configs/file -> get content of a configuration file
+	api.GET("/instances/:name/configs/file", handleGetConfig)
+
+	// POST /api/instances/:name/configs/file -> save a configuration file
+	api.POST("/instances/:name/configs/file", handleSaveConfig)
+
+	// DELETE /api/instances/:name/configs/file -> delete a configuration file
+	api.DELETE("/instances/:name/configs/file", handleDeleteConfig)
+
+	// GET /api/instances/:name/config/:kind -> get structured config (one of
+	// spectra/converter/ketcher_service/indigo_service/sds_text_service/env;
+	// any other kind is a 400)
+	api.GET("/instances/:name/config/:kind", handleGetStructuredConfig)
+
+	// GET /api/instances/:name/env-settings -> the known settings of .env in
+	// groups, each with its title, explanation, allowed values and what the
+	// file has now (never a password), and warnings about what doesn't fit
+	api.GET("/instances/:name/env-settings", handleGetEnvSettings)
+
+	// POST /api/instances/:name/env-settings -> {values: {NAME: value}} save
+	// several of them; nothing is saved when one can't be used (400)
+	api.POST("/instances/:name/env-settings", handleSetEnvSettings)
+
+	// POST /api/instances/:name/env-settings/test-mail -> {to, values} send a
+	// test e-mail with the saved mail settings and the values given over them;
+	// nothing is saved. 422 with the reason when it was not sent
+	api.POST("/instances/:name/env-settings/test-mail", handleTestMail)
+
+	// GET /api/instances/:name/config/:kind/sections -> {"shared": {...},
+	// "production": {...}}: a YAML file's two sections side by side (.env: 400)
+	api.GET("/instances/:name/config/:kind/sections", handleGetConfigSections)
+
+	// GET /api/instances/:name/config/:kind/image-keys -> {"keys": [...],
+	// "shared": [...], "production": [...]}: the keys the image's own file has,
+	// in all and per section (the others have nothing to be reset to)
+	api.GET("/instances/:name/config/:kind/image-keys", handleGetImageKeys)
+
+	// POST /api/instances/:name/config/:kind -> {key, value, section?} set one
+	// key within a structured config kind, in a chosen section (shared or
+	// production; a bad section is a 400)
+	api.POST("/instances/:name/config/:kind", handleSetStructuredConfig)
+
+	// DELETE /api/instances/:name/config/:kind?key=<dottedKey>[&section=<name>]
+	// -> give one key of a structured config kind the image's value back, in
+	// all sections or only the one named
+	api.DELETE("/instances/:name/config/:kind", handleDeleteStructuredConfig)
+
+	// GET /api/workspace/files -> list all files in workspace (an instance folder's entries carry "instance", the name the copy routes take)
+	api.GET("/workspace/files", handleListWorkspaceFiles)
+
+	// GET /api/workspace/file -> get content of a workspace file
+	api.GET("/workspace/file", handleGetWorkspaceFile)
+
+	// POST /api/workspace/file -> save a workspace file
+	api.POST("/workspace/file", handleSaveWorkspaceFile)
+
+	// GET /api/instances/:name/users -> list users
+	api.GET("/instances/:name/users", handleListUsers)
+
+	// POST /api/instances/:name/users -> create user
+	api.POST("/instances/:name/users", handleCreateUser)
+
+	// The :user of the routes below is the email address or the abbreviation
+	// of an existing user (an address when it has an "@"); 404 when no user
+	// of the instance has it, 409 with the "matches" when several do.
+	//
+	// GET /api/instances/:name/users/:user -> get user details
+	api.GET("/instances/:name/users/:user", handleGetUserDetails)
+
+	// PUT /api/instances/:name/users/:user -> update user details
+	api.PUT("/instances/:name/users/:user", handleUpdateUser)
+
+	// POST /api/instances/:name/users/:user/unlock -> unlock user
+	api.POST("/instances/:name/users/:user/unlock", handleUnlockUser)
+	// POST /api/instances/:name/users/:user/reset-2fa -> switch off two-factor sign-in
+	api.POST("/instances/:name/users/:user/reset-2fa", handleResetTwoFactor)
+
+	// DELETE /api/instances/:name/users/:user -> delete user
+	api.DELETE("/instances/:name/users/:user", handleDeleteUser)
+
+	// If FrontendDistFS is set and contains files, register fallback handler for static files
+	subFS, err := fs.Sub(FrontendDistFS, "frontend/dist")
+	if err == nil {
+		if _, errOpen := subFS.Open("index.html"); errOpen == nil {
+			fileServer := http.FileServer(http.FS(subFS))
+			app.NotFound(func(c *marten.Ctx) error {
+				if strings.HasPrefix(c.Request.URL.Path, "/api") {
+					return c.NotFound("API endpoint not found")
+				}
+				path := strings.TrimPrefix(c.Request.URL.Path, "/")
+				if path == "" {
+					path = "index.html"
+				}
+				f, errFile := subFS.Open(path)
+				if errFile != nil {
+					// Fallback to index.html for SPA client-side routing
+					c.Request.URL.Path = "/"
+				} else {
+					f.Close()
+				}
+				fileServer.ServeHTTP(c.Writer, c.Request)
+				return nil
+			})
+		}
+	}
+
+	return app
+}

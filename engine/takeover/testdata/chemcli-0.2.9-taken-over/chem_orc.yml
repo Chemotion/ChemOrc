@@ -1,0 +1,32 @@
+cli_state:
+    debug: false
+    quiet: false
+    selected: early
+    version: <chemOrc version>
+installation:
+    alg: mldsa44-ed25519
+    id: <random>
+    key: <random>
+    previous_ids: []
+instances:
+    early:
+        accessaddress: http://localhost:4103
+        image: ptrxyz/chemotion:eln-1.7.0
+        name: early-5e6f7a8b
+        port: 4103
+        services:
+            converter:
+                enabled: true
+            db:
+                enabled: true
+            eln:
+                enabled: true
+            ketchersvc:
+                enabled: true
+            msconvert:
+                enabled: true
+            spectra:
+                enabled: true
+            worker:
+                enabled: true
+version: "3.0"

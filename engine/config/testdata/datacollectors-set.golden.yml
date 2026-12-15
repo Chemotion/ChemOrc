@@ -1,0 +1,20 @@
+shared:
+  :services:
+    - :name: mailcollector
+    - :name: folderwatchersftp
+      :every: 5
+    - :name: folderwatcherlocal
+    - :name: filewatchersftp
+    - :name: filewatcherlocal
+  :mailcollector:
+    :server: imap.example.org
+    :port: 993
+  :keydir: config/data_collector_keys
+  :sftpusers:
+    - :user: lab1
+      :password: secret1
+    - :user: lab2
+      :password: secret2
+  :localcollectors:
+    - :path: /data/collect
+production: null

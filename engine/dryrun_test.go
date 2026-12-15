@@ -1,0 +1,614 @@
+package engine
+
+import (
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/Chemotion/chemOrc/core"
+	"github.com/Chemotion/chemOrc/core/coretest"
+	"github.com/Chemotion/chemOrc/engine/backup"
+	"github.com/Chemotion/chemOrc/engine/compose"
+	"github.com/Chemotion/chemOrc/engine/config"
+	"github.com/Chemotion/chemOrc/engine/dozzle"
+	parcelpkg "github.com/Chemotion/chemOrc/engine/parcel"
+	"github.com/Chemotion/chemOrc/engine/patch"
+	"github.com/Chemotion/chemOrc/engine/proxy"
+	"github.com/chigopher/pathlib"
+	"github.com/rs/zerolog"
+)
+
+// TestDryRunInstanceRemove proves that --dry-run leaves an instance fully
+// intact: no folder deletion, no config-entry removal, no config persist.
+func TestDryRunInstanceRemove(t *testing.T) {
+	coretest.CoreTestFixture(t)
+	origCallVirtualizerDir := core.CallVirtualizerDir
+	origZBoth := core.ZBoth
+	defer func() {
+		core.CallVirtualizerDir = origCallVirtualizerDir
+		core.ZBoth = origZBoth
+	}()
+
+	core.ZBoth = zerolog.New(os.Stderr).With().Timestamp().Logger()
+	core.Conf.SetConfigFile(core.WorkDir.Join(core.DefaultConfigFilepath).String())
+
+	var virtualizerCalls [][]string
+	core.CallVirtualizerDir = func(dir string, args []string) error {
+		virtualizerCalls = append(virtualizerCalls, args)
+		return nil
+	}
+
+	given := "victim"
+	internal := "victim-123"
+	core.Conf.Set(core.JoinKey(core.InstancesWord, given, "name"), internal)
+	core.Conf.Set(core.JoinKey(core.StateWord, "dry-run"), true)
+
+	instDir := core.WorkDir.Join(core.InstancesWord, internal)
+	if err := instDir.MkdirAll(); err != nil {
+		t.Fatalf("failed to create instance dir: %v", err)
+	}
+	if err := instDir.Join("compose.yml").WriteFile([]byte("services: {}\n")); err != nil {
+		t.Fatalf("failed to write compose file: %v", err)
+	}
+
+	if err := InstanceRemove(given, true); err != nil {
+		t.Fatalf("dry-run InstanceRemove returned error: %v", err)
+	}
+
+	if exists, _ := instDir.Exists(); !exists {
+		t.Errorf("dry-run removed the instance folder %s", instDir.String())
+	}
+	if core.Conf.GetString(core.JoinKey(core.InstancesWord, given, "name")) != internal {
+		t.Errorf("dry-run removed the config entry for %s", given)
+	}
+	if exists, _ := core.WorkDir.Join(core.DefaultConfigFilepath).Exists(); exists {
+		t.Errorf("dry-run persisted the configuration file")
+	}
+}
+
+// TestDryRunExecCommand proves the ExecCommand seam does not execute anything in dry-run.
+func TestDryRunExecCommand(t *testing.T) {
+	origConf := core.Conf
+	origZBoth := core.ZBoth
+	defer func() {
+		core.Conf = origConf
+		core.ZBoth = origZBoth
+	}()
+
+	core.Conf = core.NewSafeViper()
+	core.ZBoth = zerolog.New(os.Stderr).With().Timestamp().Logger()
+	core.Conf.Set(core.JoinKey(core.StateWord, "dry-run"), true)
+
+	marker := pathlib.NewPath(t.TempDir()).Join("marker")
+	if _, err := core.ExecCommand(nil, "touch", marker.String()); err != nil {
+		t.Fatalf("dry-run ExecCommand returned error: %v", err)
+	}
+	if exists, _ := marker.Exists(); exists {
+		t.Errorf("dry-run ExecCommand actually executed the command")
+	}
+}
+
+// TestDryRunInstanceConfig proves --dry-run leaves an instance's optional
+// config files untouched: WriteInstanceConfig/DeleteInstanceConfig back
+// raw-file and structured per-key config editing, so this is the single
+// choke point for both.
+func TestDryRunInstanceConfig(t *testing.T) {
+	coretest.CoreTestFixture(t)
+	core.Conf.Set(core.JoinKey(core.StateWord, "dry-run"), true)
+
+	given := "victim"
+	internal := "victim-123"
+	core.Conf.Set(core.JoinKey(core.InstancesWord, given, "name"), internal)
+
+	existing := core.WorkDir.Join(core.InstancesWord, internal, "shared", "pullin", "config", "spectra.yml")
+
+	if err := config.WriteInstanceConfig(given, "config/spectra.yml", "production:\n  key: value\n"); err != nil {
+		t.Fatalf("dry-run WriteInstanceConfig returned error: %v", err)
+	}
+	if exists, _ := existing.Exists(); exists {
+		t.Errorf("dry-run WriteInstanceConfig actually wrote a file")
+	}
+
+	// Write a real file outside dry-run, then confirm dry-run delete leaves it alone.
+	core.Conf.Set(core.JoinKey(core.StateWord, "dry-run"), false)
+	if err := config.WriteInstanceConfig(given, "config/spectra.yml", "production:\n  key: value\n"); err != nil {
+		t.Fatalf("real WriteInstanceConfig returned error: %v", err)
+	}
+	if exists, _ := existing.Exists(); !exists {
+		t.Fatalf("setup: expected the real (non-dry-run) write to have created the file")
+	}
+	core.Conf.Set(core.JoinKey(core.StateWord, "dry-run"), true)
+	if err := config.DeleteInstanceConfig(given, "config/spectra.yml"); err != nil {
+		t.Fatalf("dry-run DeleteInstanceConfig returned error: %v", err)
+	}
+	if exists, _ := existing.Exists(); !exists {
+		t.Errorf("dry-run DeleteInstanceConfig actually deleted the file")
+	}
+}
+
+// TestDryRunConfigureProxy proves --dry-run never writes any proxy
+// configuration file or starts anything - ConfigureProxy's real body has
+// ~15 file-write/remove call sites; a single top-level check is used
+// instead of gating each one individually.
+func TestDryRunConfigureProxy(t *testing.T) {
+	coretest.CoreTestFixture(t)
+	core.Conf.Set(core.JoinKey(core.StateWord, "dry-run"), true)
+
+	if err := proxy.ConfigureProxy("nginx", 80, 443, "none", "", false, "", 0); err != nil {
+		t.Fatalf("dry-run ConfigureProxy returned error: %v", err)
+	}
+	if exists, _ := core.WorkDir.Join("proxy").Exists(); exists {
+		t.Errorf("dry-run ConfigureProxy actually created the proxy directory")
+	}
+}
+
+// TestDryRunConfigureDozzle proves --dry-run never writes Dozzle's compose
+// file or starts it.
+func TestDryRunConfigureDozzle(t *testing.T) {
+	coretest.CoreTestFixture(t)
+	core.Conf.Set(core.JoinKey(core.StateWord, "dry-run"), true)
+	origDefaultConfigsFS := config.DefaultConfigsFS
+	config.DefaultConfigsFS = os.DirFS(".")
+	defer func() { config.DefaultConfigsFS = origDefaultConfigsFS }()
+
+	if err := dozzle.ConfigureDozzle(8090, true); err != nil {
+		t.Fatalf("dry-run ConfigureDozzle returned error: %v", err)
+	}
+	if exists, _ := core.WorkDir.Join("dozzle").Exists(); exists {
+		t.Errorf("dry-run ConfigureDozzle actually created the dozzle directory")
+	}
+}
+
+// Dry runs of the file writers that had no dry-run check of their own must
+// change nothing on disk. HOME points inside WorkDir so the harness also sees
+// writes to the home folder.
+
+// dryRunGapsFixture loads the baseline config and points HOME into WorkDir.
+func dryRunGapsFixture(t *testing.T) {
+	t.Helper()
+	coretest.ConfigBaselineFixture(t)
+	home := core.WorkDir.Join("home")
+	if err := home.MkdirAll(); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home.String())
+}
+
+func TestDryRunCopyFileChangesNothing(t *testing.T) {
+	dryRunGapsFixture(t)
+	src := core.WorkDir.Join("source.yml").String()
+	if err := os.WriteFile(src, []byte("services: {}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	assertDryRunNoChanges(t, func() error { return core.CopyFile(src, core.WorkDir.Join("copy.yml").String()) })
+}
+
+func TestDryRunParcelImportAndUpgradeChangeNothing(t *testing.T) {
+	dryRunGapsFixture(t)
+	loadCalled := parcelTestStubDocker(t)
+	// a real, valid parcel (and its checksum file) to import from
+	compose := core.WorkDir.Join("compose-in.yml").String()
+	if err := os.WriteFile(compose, []byte(parcelTestComposeBody), 0600); err != nil {
+		t.Fatal(err)
+	}
+	parcel := core.WorkDir.Join("p.tar").String()
+	if err := parcelpkg.ExportParcel(compose, parcel, "", ""); err != nil {
+		t.Fatalf("failed to build the test parcel: %v", err)
+	}
+	*loadCalled = false
+
+	details := map[string]string{"givenName": "gamma", "name": "gamma-0a0b0c", "accessAddress": "http://localhost"}
+	assertDryRunNoChanges(t, func() error { return ImportParcel(parcel, details) })
+	assertDryRunNoChanges(t, func() error { return UpgradeFromParcel(parcel, "alpha") })
+	if *loadCalled {
+		t.Error("a dry-run parcel import/upgrade ran docker load")
+	}
+}
+
+func TestDryRunExportParcelChangesNothing(t *testing.T) {
+	dryRunGapsFixture(t)
+	parcelTestStubDocker(t)
+	assertDryRunNoChanges(t, func() error {
+		return parcelpkg.ExportParcel("embedded", core.WorkDir.Join("p.tar").String(), "", "")
+	})
+}
+
+// TestDryRunProxyCertificatesNotWritten: generateSelfSignedCert is only
+// reached through ConfigureProxy and RefreshProxy, which must not write it
+// under dry-run - not even when the certificate is missing.
+func TestDryRunProxyCertificatesNotWritten(t *testing.T) {
+	dryRunGapsFixture(t)
+	// the real configure below would make the routed instances' networks
+	orig := core.ExecCommand
+	t.Cleanup(func() { core.ExecCommand = orig })
+	core.ExecCommand = func(stdin io.Reader, name string, args ...string) ([]byte, error) { return nil, nil }
+	assertDryRunNoChanges(t, func() error {
+		return proxy.ConfigureProxy("nginx", 80, 443, "self-signed", "", false, "", 0)
+	})
+
+	if err := proxy.ConfigureProxy("nginx", 80, 443, "self-signed", "", false, "", 0); err != nil {
+		t.Fatalf("failed to configure the proxy: %v", err)
+	}
+	cert := core.WorkDir.Join("proxy", "ssl", "cert.pem").String()
+	if !core.ExistingFile(cert) {
+		t.Fatalf("the proxy configuration did not write %s", cert)
+	}
+	if err := os.Remove(cert); err != nil {
+		t.Fatal(err)
+	}
+	assertDryRunNoChanges(t, func() error { proxy.RefreshProxy(); return nil })
+}
+
+// TestDryRunResticCommandChangesNothing: runResticCommand creates neither
+// the repository folder nor the password file under dry-run.
+func TestDryRunResticCommandChangesNothing(t *testing.T) {
+	dryRunGapsFixture(t)
+	orig := core.ExecCommand
+	t.Cleanup(func() { core.ExecCommand = orig })
+	core.ExecCommand = func(stdin io.Reader, name string, args ...string) ([]byte, error) { return nil, nil }
+	assertDryRunNoChanges(t, func() error {
+		_, err := backup.RunResticCommand("beta", []string{"snapshots", "--json"}, nil)
+		return err
+	})
+}
+
+// stubDockerSeams records every docker call and answers `ps` as exited.
+func stubDockerSeams(t *testing.T) *[]string {
+	t.Helper()
+	origCV, origCVD, origEC, origECD := core.CallVirtualizer, core.CallVirtualizerDir, core.ExecCommand, core.ExecCommandDir
+	t.Cleanup(func() {
+		core.CallVirtualizer, core.CallVirtualizerDir, core.ExecCommand, core.ExecCommandDir = origCV, origCVD, origEC, origECD
+	})
+	var calls []string
+	core.CallVirtualizer = func(args []string) error { calls = append(calls, strings.Join(args, " ")); return nil }
+	core.CallVirtualizerDir = func(dir string, args []string) error { calls = append(calls, strings.Join(args, " ")); return nil }
+	core.ExecCommand = func(stdin io.Reader, name string, args ...string) ([]byte, error) {
+		if len(args) > 0 && args[0] == "ps" {
+			return []byte("Exited alpha-a1b2c3-eln-1"), nil
+		}
+		calls = append(calls, strings.Join(args, " "))
+		return nil, nil
+	}
+	core.ExecCommandDir = func(dir string, stdin io.Reader, name string, args ...string) ([]byte, error) {
+		calls = append(calls, strings.Join(args, " "))
+		return nil, nil
+	}
+	return &calls
+}
+
+// writeAlphaCompose gives instance alpha a folder with a compose file.
+func writeAlphaCompose(t *testing.T) {
+	t.Helper()
+	instDir := core.WorkDir.Join(core.InstancesWord, "alpha-a1b2c3")
+	if err := instDir.MkdirAll(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(instDir.Join(core.ComposeFilename).String(), []byte("services:\n  eln:\n    image: complat/chemotion:eln-4.0.2\n    ports:\n      - \"4000:4000\"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// InstanceUpgrade writes and renames compose files and runs docker; under
+// dry-run it must do none of it.
+func TestDryRunInstanceUpgradeChangesNothing(t *testing.T) {
+	dryRunGapsFixture(t)
+	calls := stubDockerSeams(t)
+	writeAlphaCompose(t)
+	target := core.WorkDir.Join("target-compose.yml").String()
+	if err := os.WriteFile(target, []byte("services:\n  eln:\n    image: complat/chemotion:eln-4.1.0\n    ports:\n      - \"4000:4000\"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	assertDryRunNoChanges(t, func() error { return InstanceUpgrade("alpha", target, true) })
+	if len(*calls) > 0 {
+		t.Errorf("a dry-run upgrade ran docker: %q", *calls)
+	}
+}
+
+// InstanceSnapshot goes through TakeSnapshot, which returns early under
+// dry-run: nothing is written and docker is not asked.
+func TestDryRunInstanceSnapshotChangesNothing(t *testing.T) {
+	dryRunGapsFixture(t)
+	calls := stubDockerSeams(t)
+	writeAlphaCompose(t)
+	assertDryRunNoChanges(t, func() error { return backup.InstanceSnapshot("alpha", core.PortionFull) })
+	if len(*calls) > 0 {
+		t.Errorf("a dry-run snapshot ran docker: %q", *calls)
+	}
+}
+
+// RestoreDB verifies the dump (read-only), then restoreDBFromFile stops at
+// its dry-run line before any docker call or write.
+func TestDryRunRestoreDBChangesNothing(t *testing.T) {
+	dryRunGapsFixture(t)
+	calls := stubDockerSeams(t)
+	writeAlphaCompose(t)
+	dumpDir := core.WorkDir.Join(core.InstancesWord, "alpha-a1b2c3", core.InstanceBackupFolder)
+	if err := dumpDir.MkdirAll(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dumpDir.Join("db.sql.gz").String(), coretest.RestoreActiveTestMockGzBytes(coretest.RestoreActiveTestDump), 0600); err != nil {
+		t.Fatal(err)
+	}
+	assertDryRunNoChanges(t, func() error {
+		return backup.RestoreDBFromFile("alpha", core.WorkDir.Join(core.InstancesWord, "alpha-a1b2c3", core.InstanceBackupFolder, "db.sql.gz").String())
+	})
+	if len(*calls) > 0 {
+		t.Errorf("a dry-run database restore ran docker: %q", *calls)
+	}
+}
+
+// parseComposeWithPull may write a temp compose file into the working
+// directory (embedded/URL sources) but removes it again before it returns;
+// its pull runs through the virtualizer seam, which only logs under dry-run.
+func TestDryRunParseComposeWithPullChangesNothing(t *testing.T) {
+	dryRunGapsFixture(t)
+	stubDockerSeams(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("services:\n  eln:\n    image: complat/chemotion:eln-4.1.0\n"))
+	}))
+	t.Cleanup(srv.Close)
+	t.Chdir(core.WorkDir.String())
+	assertDryRunNoChanges(t, func() error {
+		compose.ParseAndPullCompose(srv.URL + "/compose.yml")
+		return nil
+	})
+}
+
+// InstanceStart creates host folders, rewrites compose.orc.yml and the
+// Traefik routing and runs `compose up -d`: under dry-run none of it.
+func TestDryRunInstanceStartChangesNothing(t *testing.T) {
+	dryRunGapsFixture(t)
+	calls := stubDockerSeams(t)
+	writeAlphaCompose(t)
+	assertDryRunNoChanges(t, func() error { InstanceStart("alpha"); return nil })
+	if len(*calls) > 0 {
+		t.Errorf("a dry-run start ran docker: %q", *calls)
+	}
+}
+
+// DumpInstanceLogs would create the archive file; under dry-run it must not.
+func TestDryRunDumpInstanceLogsWritesNothing(t *testing.T) {
+	dryRunGapsFixture(t)
+	stubDockerSeams(t)
+	writeAlphaCompose(t)
+	dest := core.WorkDir.Join("dump.tar.gz").String()
+	assertDryRunNoChanges(t, func() error { return DumpInstanceLogs("alpha", dest) })
+}
+
+// This dry-run test of the patch operations lives in engine, next to the other
+// dry-run tests, because it needs assertDryRunNoChanges (the dry-run harness
+// stays in engine). patchDryFake and patchDryRunSetup are copies of the
+// fixtures in engine/patch/patch_test.go, which engine cannot import.
+
+// patchDryFake stands in for docker: `compose ps --services` answers with the
+// running services, `chemotion patch ...` with the given output/error per
+// subcommand. It records every chemotion argv and, for `add`, what was
+// staged on the host at that moment.
+type patchDryFake struct {
+	running  string            // compose ps --status running --services
+	outputs  map[string]string // by patch subcommand (list, add, revert, reset)
+	errs     map[string]error
+	calls    [][]string
+	staged   []string // files in the staging folder during `add`
+	snapshot int
+}
+
+func patchDryRunSetup(t *testing.T, f *patchDryFake) (instanceDir string) {
+	t.Helper()
+	coretest.CoreTestFixture(t)
+	core.Conf.Set(core.JoinKey(core.InstancesWord, "inst1", "name"), "inst1-123")
+	core.Conf.Set(core.JoinKey(core.InstancesWord, "inst1", "image"), "complat/chemotion:eln-4.0.2")
+	instanceDir = core.WorkDir.Join(core.InstancesWord, "inst1-123").String()
+	if err := os.MkdirAll(instanceDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	origExec, origCall, origSnap := core.ExecCommandDir, core.CallVirtualizerDir, patch.PatchSnapshot
+	t.Cleanup(func() {
+		core.ExecCommandDir, core.CallVirtualizerDir, patch.PatchSnapshot = origExec, origCall, origSnap
+	})
+	patch.PatchSnapshot = func(string, string) error { f.snapshot++; return nil }
+	core.CallVirtualizerDir = func(dir string, args []string) error {
+		f.calls = append(f.calls, args)
+		return nil
+	}
+	core.ExecCommandDir = func(dir string, _ io.Reader, _ string, args ...string) ([]byte, error) {
+		joined := strings.Join(args, " ")
+		if strings.Contains(joined, "ps --status running --services") {
+			return []byte(f.running), nil
+		}
+		i := strings.Index(joined, "chemotion patch ")
+		if i < 0 {
+			t.Fatalf("unexpected command: %s", joined)
+		}
+		f.calls = append(f.calls, args)
+		sub := strings.Fields(joined[i+len("chemotion patch "):])[0]
+		if sub == "add" {
+			_ = filepath.WalkDir(filepath.Join(dir, core.PatchStagingFolder), func(p string, d os.DirEntry, err error) error {
+				if err == nil && !d.IsDir() {
+					rel, _ := filepath.Rel(filepath.Join(dir, core.PatchStagingFolder), p)
+					f.staged = append(f.staged, filepath.ToSlash(rel))
+				}
+				return nil
+			})
+		}
+		return []byte("bash: cannot set terminal process group (-1): Inappropriate ioctl for device\nbash: no job control in this shell\n" + f.outputs[sub]), f.errs[sub]
+	}
+	return instanceDir
+}
+
+// Under --dry-run an add stages nothing on the host.
+func TestDryRunNoChanges_AddPatch(t *testing.T) {
+	patchDryRunSetup(t, &patchDryFake{})
+	// The real exec seam honours dry-run; no docker runs.
+	core.ExecCommandDir = func(string, io.Reader, string, ...string) ([]byte, error) {
+		t.Fatal("dry-run reached a command") // replaced below
+		return nil, nil
+	}
+	core.ExecCommandDir = dryRunExecForPatch
+	src := t.TempDir()
+	_ = os.WriteFile(filepath.Join(src, "0001-a.patch"), []byte("From x\n\ndiff --git a/x b/x\n"), 0644)
+	assertDryRunNoChanges(t, func() error { _, err := patch.AddPatchFromPath("inst1", src, false); return err })
+	assertDryRunNoChanges(t, func() error { _, err := patch.ResetPatches("inst1"); return err })
+}
+
+// dryRunExecForPatch answers like ExecCommandDir does under dry-run.
+func dryRunExecForPatch(string, io.Reader, string, ...string) ([]byte, error) {
+	if !core.DryRun() {
+		return nil, errors.New("not a dry run")
+	}
+	return []byte("accepting connections"), nil
+}
+
+// Dry runs of the config and state writers must change
+// nothing on disk. HOME points inside WorkDir so the harness also sees
+// writes to ~/.chemorc_state (and the real one is never touched).
+
+func TestDryRunClearGUIStateChangesNothing(t *testing.T) {
+	coretest.ConfigBaselineFixture(t)
+	cfgPath := core.Conf.ConfigFileUsed()
+	content := coretest.BaselineConfigYAML + "gui_state:\n  port: 24366\n  token: alpha-beta-gamma-delta\n"
+	if err := os.WriteFile(cfgPath, []byte(content), 0600); err != nil {
+		t.Fatal(err)
+	}
+	assertDryRunNoChanges(t, core.ClearGUIState)
+}
+
+func TestDryRunStateFileWritersChangeNothing(t *testing.T) {
+	coretest.ConfigBaselineFixture(t)
+	home := core.WorkDir.Join("home")
+	if err := home.MkdirAll(); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home.String())
+	if err := os.WriteFile(core.ChemOrcStateFilePath(), []byte("dozzle_state:\n  port: 8080\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	assertDryRunNoChanges(t, func() error { return core.WriteStateSection("gui_state", map[string]any{"port": 1}) })
+	assertDryRunNoChanges(t, func() error { core.RemoveStateSection("dozzle_state"); return nil })
+}
+
+func TestDryRunInstanceCreateChangesNothing(t *testing.T) {
+	coretest.ConfigBaselineFixture(t)
+	compose := core.WorkDir.Join("my-compose.yml").String()
+	if err := os.WriteFile(compose, []byte("services:\n  eln:\n    image: eln:1\n    ports:\n      - \"4000:4000\"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	details := map[string]string{
+		"givenName":     "gamma",
+		"name":          "gamma-0a0b0c",
+		"accessAddress": "http://localhost",
+		"use":           compose,
+	}
+	assertDryRunNoChanges(t, func() error { return InstanceCreate(details) })
+	if core.Conf.IsSet(core.JoinKey(core.InstancesWord, "gamma")) {
+		t.Error("a dry-run instance new left the instance in the in-memory config")
+	}
+}
+
+// assertDryRunNoChanges is the harness for "this operation honours
+// --dry-run". The caller prepares WorkDir/Conf (e.g. via
+// coretest.ConfigBaselineFixture plus whatever instance files the op touches); the
+// harness then enables cli_state.dry-run, snapshots the whole WorkDir tree,
+// runs op, snapshots again and fails listing every created/modified/deleted
+// path. allow lists path.Match patterns (relative to WorkDir, slash
+// separated) that may change — only for documented-safe temp files. Dry-run
+// is switched back off afterwards.
+//
+// Use it for every operation that claims dry-run support, and add a test
+// whenever an operation is fixed to honour dry-run.
+//
+//	coretest.ConfigBaselineFixture(t)
+//	assertDryRunNoChanges(t, func() error { return PersistAirgap(true) })
+func assertDryRunNoChanges(t *testing.T, op func() error, allow ...string) {
+	t.Helper()
+	dryKey := core.JoinKey(core.StateWord, "dry-run")
+	core.Conf.Set(dryKey, true)
+	defer core.Conf.Set(dryKey, false)
+
+	root := core.WorkDir.String()
+	before := coretest.SnapshotTree(t, root)
+	if err := op(); err != nil {
+		t.Errorf("operation under dry-run returned error: %v", err)
+	}
+	if changes := coretest.DiffTrees(before, coretest.SnapshotTree(t, root), allow); len(changes) > 0 {
+		t.Errorf("dry-run changed %d path(s) under %s:", len(changes), root)
+		for _, c := range changes {
+			t.Errorf("  %s", c)
+		}
+	}
+}
+
+func TestDiffTrees(t *testing.T) {
+	before := map[string]coretest.TreeEntry{
+		"keep":      {Mode: 0644, Size: 1, Hash: "a"},
+		"edit":      {Mode: 0644, Size: 1, Hash: "a"},
+		"chmod":     {Mode: 0644, Size: 1, Hash: "a"},
+		"gone":      {Mode: 0644, Size: 1, Hash: "a"},
+		"tmp/x.tmp": {Mode: 0644, Size: 1, Hash: "a"},
+	}
+	after := map[string]coretest.TreeEntry{
+		"keep":  {Mode: 0644, Size: 1, Hash: "a"},
+		"edit":  {Mode: 0644, Size: 1, Hash: "b"},
+		"chmod": {Mode: 0600, Size: 1, Hash: "a"},
+		"new":   {Mode: 0644, Size: 1, Hash: "a"},
+	}
+	got := coretest.DiffTrees(before, after, []string{"tmp/*.tmp"})
+	want := []string{"created:  new", "deleted:  gone", "modified: chmod", "modified: edit"}
+	if len(got) != len(want) {
+		t.Fatalf("DiffTrees = %q, want %q", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("DiffTrees[%d] = %q, want %q", i, got[i], want[i])
+		}
+	}
+}
+
+// TestDryRunNoChanges_ConfigWrites: WriteConfig returns before touching
+// disk (not even its .lock file) under dry-run, so the pure config writers
+// built on it must leave the tree untouched.
+func TestDryRunNoChanges_ConfigWrites(t *testing.T) {
+	coretest.ConfigBaselineFixture(t)
+	assertDryRunNoChanges(t, func() error { return core.WriteConfig(false) })
+	assertDryRunNoChanges(t, func() error { return core.PersistAirgap(true) })
+	assertDryRunNoChanges(t, func() error { InstanceSwitch("beta"); return nil })
+}
+
+// TestDryRunNoChanges_StructuredConfig: SetStructuredConfigValue/
+// DeleteStructuredConfigKey persist only via WriteConfig and the pulled-in
+// file write, both dry-run guarded, and read the eln image only outside a
+// dry run, so setting or deleting a key on an instance with an existing
+// spectra.yml must change nothing on disk.
+//
+// Uses SpectraConfigTestFixture (instance registered via Conf.Set) rather
+// than coretest.ConfigBaselineFixture (instance loaded from file): with a file-loaded
+// instance, the Conf.Set of instances.<name>.config.<kind> shadows the
+// instance's other file keys in Viper, so GetInternalName fails with "No
+// such instance" — a separate, known bug unrelated to dry-run.
+func TestDryRunNoChanges_StructuredConfig(t *testing.T) {
+	givenName := "configdry"
+	coretest.SpectraConfigTestFixture(t, givenName, "configdry-123", "complat/chemotion:eln-4.0.2")
+	// Seed a real spectra.yml so the import path is exercised too.
+	if err := config.WriteInstanceConfig(givenName, "config/spectra.yml", "production:\n  :chemspectra:\n    :url: http://0.0.0.0:3007\n"); err != nil {
+		t.Fatalf("failed to seed spectra.yml: %v", err)
+	}
+
+	assertDryRunNoChanges(t, func() error {
+		_, err := config.SetStructuredConfigValue(givenName, "spectra", "chemspectra.url", "http://spectra:4000/", "")
+		return err
+	})
+	assertDryRunNoChanges(t, func() error {
+		_, err := config.DeleteStructuredConfigKey(givenName, "spectra", "chemspectra", "")
+		return err
+	})
+	assertDryRunNoChanges(t, func() error {
+		_, err := config.SetStructuredConfigValue(givenName, "indigo_service", "indigo_service_url", "http://custom-indigo/", "")
+		return err
+	})
+}

@@ -32,171 +32,532 @@ POSSIBILITY OF SUCH DAMAGE.
 package cli
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
-	"testing"
+	"time"
 
-	"github.com/chigopher/pathlib"
+	spinner "charm.land/huh/v2/spinner"
+	"github.com/Chemotion/chemOrc/core"
+	"github.com/Chemotion/chemOrc/engine"
+	"github.com/Chemotion/chemOrc/engine/backup"
+	"github.com/Chemotion/chemOrc/engine/patch"
+	"github.com/Chemotion/chemOrc/engine/proxy"
+	"github.com/charmbracelet/x/term"
 	color "github.com/mitchellh/colorstring"
 	"github.com/rs/zerolog"
 	"github.com/spf13/cobra"
-	"github.com/spf13/viper"
 )
 
-const (
-	nameProject              = "Chemotion ELN"
-	nameCLI                  = "chemCLI"
-	versionConfig            = "2.2"
-	logFilename              = "chem_cli.log"
-	defaultConfigFilepath    = "chem_cli.yml"
-	chemotionComposeFilename = "docker-compose.yml"
-	cliComposeFilename       = "docker-compose.cli.yml"
-	stateWord                = "cli_state"
-	selectorWord             = "selected"  // key that is expected in the configFile to figure out the selected instance
-	instancesWord            = "instances" // the folder/key in which chemotion expects to find all the instances
-	patchWord                = "patches"   // key for patches that have been applied
-	virtualizer              = "docker"
-	addressDefault           = "http://localhost"
-	minimumVirtualizer       = "20.10.10" // so as to support docker compose files version 3.9 and forcing Docker Desktop >= 4
-	maxInstancesOfKind       = 63
-	repositoryGH             = "https://github.com/Chemotion/ChemCLI"
-	composeURL               = repositoryGH + "/releases/latest/download/docker-compose.yml"
-	backupshURL              = repositoryGH + "/releases/latest/download/backup.sh"
-	rollNum                  = 1 // the default index number assigned by virtualizer to every container
-	primaryService           = "eln"
-	// Shutdown timeout for every stop or down that keeps the data. Given on the command line because the stop
-	// before an upgrade still runs with the old compose file, which may not set the db's stop_grace_period:
-	// a large database needs this long for its shutdown checkpoint; killed earlier, dbupgrade skips its
-	// maintenance on the next start. A timeout is a maximum: services that stop faster are not held up.
-	stopTimeoutSeconds = "120"
-	composeStop        = "stop --timeout " + stopTimeoutSeconds
-	composeDown        = "down --timeout " + stopTimeoutSeconds
-)
-
-// configuration and logging
 var (
-	// version number, here to allow override
-	versionCLI = "0.2.33"
-	// current shell
-	shell string
-	// currently selected instance
-	currentInstance string
-	// stores the configuration of the CLI
-	conf viper.Viper = *viper.New()
-	// off-screen logger, initialized in initLog()
-	zlog zerolog.Logger
-	// off-screen + on-screen logger, initialized in initLog()
-	zboth zerolog.Logger
-	// path of the working directory: it is expected that all files and folders are relative to this path.
-	// at the moment this cannot be changed; in future, we might make it customizable, so that the user can specify this.
-	workDir pathlib.Path = *pathlib.NewPath(".")
-	// how the executable was called
-	commandForCLI string = os.Args[0]
-	// call for the compose file -- it calls two file together
-	composeCall = toSprintf("compose -f %s -f %s ", chemotionComposeFilename, cliComposeFilename) // extra space at end is on purpose
-	// to have exit where required
-	coloredExit = color.Color("[red]exit")
-	// patches to apply
-	patches = []string{}
-	// patches that are deprecated (used to be applied in older versions)
-	deprecatedPatches = []string{"fix-173-ketcher"}
+	toSprintf = fmt.Sprintf
+	toError   = fmt.Errorf
 )
-
-// data type that maps a string to corresponding cobra command
-type cmdTable map[string]func(*cobra.Command, []string)
-
-var rootCmdTable = make(cmdTable)
 
 // rootCmd represents the base command when called without any subcommands
 var rootCmd = &cobra.Command{
-	Use:     toSprintf("%s", commandForCLI),
+	Use:     "", // set in init(), once CommandForCLI is known
 	Short:   "CLI for Chemotion ELN",
-	Long:    "Chemotion ELN is an Electronic Lab Notebook solution.\nDeveloped for researchers, the software aims to work for you.\nSee, https://www.chemotion.net.",
-	Version: versionCLI,
+	Long:    "Chemotion ELN is an Electronic Lab Notebook solution.\nDeveloped for researchers, the software aims to work for you.\nSee, " + core.WebsiteProject + ".",
+	Version: core.VersionCLI,
 	Args:    cobra.NoArgs,
-	// The following lines are the action associated with a bare application run i.e. without any arguments
-	PersistentPreRun: func(cmd *cobra.Command, args []string) {
-		if zerolog.SetGlobalLevel(zerolog.InfoLevel); conf.GetBool(joinKey(stateWord, "debug")) {
-			zerolog.SetGlobalLevel(zerolog.DebugLevel)
-			zboth.Debug().Msgf("Backing up current configuration to disk as chem_cli.debug.yml if possible")
-			_ = conf.WriteConfigAs(workDir.Join("chem_cli.debug.yml").String())
-			logwhere()
+	// The following lines are the action associated with a bare application run i.e. without any arguments.
+	// With cobra.EnableTraverseRunHooks this fires for every command (root -> leaf); the menuDepth guard
+	// keeps its expensive/user-visible work to once per top-level invocation (menu re-dispatch re-enters
+	// root.Execute, and must not re-run the welcome / version check / virtualizer confirmation).
+	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
+		if core.CompletionRun() {
+			return nil
 		}
-		confirmVirtualizer(minimumVirtualizer)
-		zboth.Info().Msgf("Welcome to %s!", nameCLI)
-		if currentInstance != "" {
-			if err := instanceValidate(currentInstance); err == nil {
-				zboth.Info().Msgf("The instance you are currently managing is %s.", color.Color(toSprintf("[green]%s", currentInstance)))
+		if startupFreeCommands[commandPath(cmd)] {
+			return nil // reads only its own files: see startupFreeCommands
+		}
+		lastCommand = cmd
+		// Before the menuDepth guard: a command picked from a menu runs through a
+		// nested Execute and must be checked too (the lock is taken once per
+		// process and released when the top-level Execute returns).
+		if err := lockConfigFor(cmd); err != nil {
+			return err
+		}
+		// Under the locks: commit hand edits before an action (no-op
+		// while the history of chemOrc's files is off).
+		historyBeforeCommand(cmd)
+		if menuDepth > 0 {
+			return elnGuardFor(cmd)
+		}
+		if clientOnlyCommands[commandPath(cmd)] {
+			// Runs on a machine that may hold no installation at all: no
+			// Docker check, no identity key, no telemetry or image questions.
+			core.LogRunHeader()
+			core.ZLog.Debug().Msgf("`%s` is a client of another machine's installation: skipping the installation start-up", commandPath(cmd))
+			core.ZBoth.Info().Msgf("Welcome to %s!", core.NameCLI)
+			return nil
+		}
+		// Docker and Compose first: what a pending migration writes needs them
+		// (Compose's !override and !reset tags).
+		if err := core.ConfirmVirtualizer(core.MinimumVirtualizer); err != nil {
+			return err
+		}
+		if err := core.ConfirmCompose(core.MinimumCompose); err != nil {
+			return err
+		}
+		core.LogRunHeader() // once per run: version, Docker, modes, the command line
+		// InitConf (OnInitialize) flags but does not run config migrations; confirm
+		// and perform any pending one here before the command proceeds.
+		migrated := false
+		if core.PendingMigration != "" {
+			if err := handlePendingMigration(); err != nil {
+				return err
+			}
+			migrated = true
+		}
+		if zerolog.SetGlobalLevel(zerolog.InfoLevel); core.Conf.GetBool(core.JoinKey(core.StateWord, "debug")) {
+			zerolog.SetGlobalLevel(zerolog.TraceLevel) // --debug: debug and trace lines too
+			core.ZBoth.Debug().Msgf("Backing up current configuration to disk as chem_orc.debug.yml if possible")
+			debugCopy := core.WorkDir.Join("chem_orc.debug.yml").String()
+			// The copy holds the settings, so it is private before it is written.
+			if os.WriteFile(debugCopy, nil, core.PrivateFileMode) == nil && core.RestrictToOwner(debugCopy) == nil {
+				_ = core.Conf.WriteConfigAs(debugCopy)
+			}
+			core.LogWhere()
+		}
+		core.ZBoth.Info().Msgf("Welcome to %s!", core.NameCLI)
+		announceCronFailures()
+		announceStaleBackups()
+		if err := announceKnownBadImages(); err != nil {
+			return err
+		}
+		installationAtStart(cmd)
+		// What this installation references before the command runs goes
+		// into the image record; Execute records again after it.
+		engine.RecordImageReferences()
+		if err := offerImageOneOff(cmd); err != nil {
+			return err
+		}
+		if core.CurrentInstance != "" {
+			if err := core.InstanceValidate(core.CurrentInstance); err == nil {
+				core.ZBoth.Info().Msgf("The instance you are currently managing is %s.", color.Color(toSprintf("[green]%s", core.CurrentInstance)))
 			} else {
-				zboth.Fatal().Err(err).Msg(err.Error())
+				return err
 			}
 		}
-		if autoCheckUpdate() {
-			zboth.Info().Msg(color.Color(toSprintf("[yellow][bold]There is a new version of %s available.", nameCLI)))
+		if engine.AutoCheckUpdate() {
+			core.ZBoth.Info().Msg(color.Color(toSprintf("[yellow][bold]There is a new version of %s available.", core.NameCLI)))
 		}
-		if toUpgrade := upgradeRequired(); len(toUpgrade) > 0 {
-			zboth.Info().Msg(color.Color(toSprintf("[red][bold]The following instance(s) can be upgraded: %s.", strings.Join(toUpgrade, ", "))))
+		announceCriticalPatches()
+		announceCertificates()
+		if toUpgrade := engine.UpgradeRequired(); len(toUpgrade) > 0 {
+			core.ZBoth.Info().Msg(color.Color(toSprintf("[red][bold]The following instance(s) can be upgraded: %s.", strings.Join(toUpgrade, ", "))))
 		}
+		if !migrated { // the migration has just named them
+			warnBelowMinimumELN()
+		}
+		if err := telemetryAtStart(cmd); err != nil {
+			return err
+		}
+		return elnGuardFor(cmd)
 	},
-	Run: func(cmd *cobra.Command, args []string) {
-		isInteractive(true)
-		var acceptedOpts []string
-		if currentInstance == "" {
-			acceptedOpts = append(acceptedOpts, "install - "+nameProject)
-			rootCmdTable["install - "+nameProject] = newInstanceRootCmd.Run
-		} else {
-			for _, patch := range patches {
-				if success := applyPatch(patch); !success {
-					zboth.Warn().Msgf("Failed to apply patch: %s. Please contact support.", patch)
+	RunE: func(cmd *cobra.Command, _ []string) error {
+		var items []menuItem
+		if core.CurrentInstance == "" {
+			takeoverHint()
+			if menuDepth == 0 {
+				if err := offerOnboarding(); err != nil {
+					return err
 				}
 			}
-			status := instanceStatus(currentInstance)
-			switch status {
-			case "Up":
-				acceptedOpts = []string{"off", "restart"}
-				rootCmdTable["off"] = offRootCmd.Run
-				rootCmdTable["restart"] = restartRootCmd.Run
-			case "Exited", "Created":
-				acceptedOpts = []string{"on"}
-				rootCmdTable["on"] = onRootCmd.Run
+			items = append(items, menuItem{"install - " + core.NameProject, []string{"instance", "new", "fresh"}})
+		} else {
+			switch core.InstanceStatus(core.CurrentInstance) {
+			case core.StatusUp:
+				items = append(items, menuItem{"off", []string{"off"}}, menuItem{"restart", []string{"restart"}})
+			case core.StatusExited, core.StatusCreated:
+				items = append(items, menuItem{"on", []string{"on"}})
 			default:
-				acceptedOpts = []string{"on", "off", "restart"}
-				rootCmdTable["on"] = onRootCmd.Run
-				rootCmdTable["off"] = offRootCmd.Run
-				rootCmdTable["restart"] = restartRootCmd.Run
+				items = append(items, menuItem{"on", []string{"on"}}, menuItem{"off", []string{"off"}}, menuItem{"restart", []string{"restart"}})
 			}
-			rootCmdTable["instance"] = instanceRootCmd.Run
-			acceptedOpts = append(acceptedOpts, "instance")
+			if len(core.AllInstances()) > 1 {
+				items = append(items, menuItem{"switch", []string{"switch"}})
+			}
+			items = append(items, menuItem{"instance - " + core.CurrentInstance, []string{"instance"}})
 		}
-		acceptedOpts = append(acceptedOpts, []string{"advanced", coloredExit}...)
-		rootCmdTable["advanced"] = advancedRootCmd.Run
-		rootCmdTable[selectOpt(acceptedOpts, "")](cmd, args)
+		items = append(items, menuItem{"system - the whole installation", []string{"system"}}, menuItem{"gui - the dashboard", []string{"gui"}})
+		return runMenu(cmd, items, "")
 	},
 }
 
-// This is called by main.main(). It only needs to happen once.
-func Execute() {
-	if err := rootCmd.Execute(); err == nil {
-		zlog.Debug().Msgf("%s exited gracefully", nameCLI)
+// Execute is called by main.main(). It runs the root command and returns any
+// error; main owns the single os.Exit. Errors are logged once here (cobra is
+// silenced via SilenceErrors/SilenceUsage) rather than printed by cobra. A engine
+// logFatal (which panics rather than calling os.Exit) is recovered here into a
+// returned error; any other panic is re-raised as a genuine bug.
+func Execute() (err error) {
+	if core.CompletionRun() {
+		return answerCompletion()
+	}
+	menuDepth = 0 // fresh top-level invocation: ensure the root pre-run guard is open
+	lastCommand = nil
+	started := time.Now()
+	defer core.ReleaseConfigLock()
+	defer core.ReleaseOpsLock()
+	// Record the last command's changes while the locks are still held,
+	// after the recover below has turned a fatal into err.
+	defer func() { historyAfterCommand(err) }()
+	// A background telemetry send (Windows) gets a short while to end.
+	defer engine.WaitTelemetryBackground(core.TelemetryExitWait)
+	// A scheduled job's summary, after the recover below has set err.
+	defer func() { cronJobEnded(lastCommand, err, started) }()
+	// The images the command left referenced, into the image record
+	// (after the recover below; nothing before a pre-run ran).
+	defer func() {
+		if lastCommand != nil {
+			engine.RecordImageReferences()
+		}
+	}()
+	defer func() {
+		if r := recover(); r != nil {
+			if e, ok := r.(error); ok && errors.Is(e, errUserExit) {
+				// user chose exit in a prompt without an error return; clean exit
+				err = nil
+				core.ZLog.Debug().Msgf("%s exited gracefully at user's request", core.NameCLI)
+				return
+			}
+			if e, ok := r.(error); ok && errors.Is(e, errUserCancelled) {
+				err = errUserCancelled
+				announceCancelled()
+				return
+			}
+			if fatal := core.FatalToError(r); fatal != nil {
+				if errors.Is(fatal, core.ErrPullCancelled) {
+					err = errUserCancelled
+					announceCancelled()
+					return
+				}
+				err = core.WithoutSecretArgs(fatal, os.Args[1:])
+				logCommandFailure(lastCommand, err)
+				return
+			}
+			panic(r) // not a controlled engine fatal — a real bug
+		}
+	}()
+	var cmd *cobra.Command
+	cmd, err = rootCmd.ExecuteC()
+	err = core.WithoutSecretArgs(err, os.Args[1:])
+	if cmd != nil {
+		lastCommand = cmd
+	}
+	if err != nil {
+		if errors.Is(err, errUserExit) {
+			core.ZLog.Debug().Msgf("%s exited gracefully at user's request", core.NameCLI)
+			return nil
+		}
+		if errors.Is(err, errUserCancelled) || errors.Is(err, core.ErrPullCancelled) {
+			announceCancelled()
+			return errUserCancelled
+		}
+		logCommandFailure(cmd, err)
 	} else {
-		zboth.Fatal().Err(err).Msgf("%s exited abruptly, check log file if necessary. ABORT!", nameCLI)
+		core.LogRunHeader() // help, --version: no pre-run
+		core.ZLog.Debug().Msgf("%s exited gracefully", core.NameCLI)
+	}
+	return err
+}
+
+// ExitCode is what the process ends with after Execute returned err: 0
+// without one, ExitCodeCancelled when the user cancelled, the code of the
+// signal when one interrupted the operation, else 1.
+func ExitCode(err error) int {
+	var interrupted *core.InterruptedError
+	switch {
+	case err == nil:
+		return 0
+	case errors.Is(err, errUserCancelled):
+		return core.ExitCodeCancelled
+	case errors.As(err, &interrupted):
+		return interrupted.ExitCode()
+	}
+	return 1
+}
+
+// announceCancelled is the whole report of a cancelled prompt or download: one info line
+// (the console, and the log unless quiet), no op reference.
+func announceCancelled() {
+	core.ZBoth.Info().Msg("Cancelled.")
+}
+
+// lastCommand is the command running, for the final error line when a
+// fatal is recovered (cobra returns no command then); nil before the first
+// pre-run.
+var lastCommand *cobra.Command
+
+// logCommandFailure writes the final line of a failed run: the command, the
+// reference a user quotes ("<run>/<op>", see core.ReferenceFor) and
+// where the details are, with the error after it. Nothing on the console in
+// a quiet run (ZBoth is the file only then).
+func logCommandFailure(cmd *cobra.Command, err error) {
+	if cmd == nil {
+		cmd = rootCmd
+		if found, _, errFind := rootCmd.Find(os.Args[1:]); errFind == nil && found != nil {
+			cmd = found
+		}
+	}
+	core.LogRunHeader() // a no-op when the pre-run wrote it
+	ref := core.ReferenceFor(err)
+	core.ZBoth.Error().Err(err).Str("ref", ref).Msgf("`%s` failed (reference %s); details in %s", cmd.CommandPath(), ref, core.LogFilename)
+}
+
+// cronJobEnded writes the one summary line of a scheduled job (a run with
+// InvokedByEnv=cron): which job, for which instance, its result, how long it
+// took and its reference. A failure is remembered until the next
+// interactive run or dashboard visit says it (core.RecordCronFailure);
+// a success forgets an earlier failure of the same job. Other runs: nothing.
+func cronJobEnded(cmd *cobra.Command, err error, started time.Time) {
+	if os.Getenv(core.InvokedByEnv) != core.IfaceCron {
+		return
+	}
+	if errors.Is(err, errUserExit) {
+		err = nil
+	}
+	if cmd == nil {
+		cmd = rootCmd
+		if found, _, errFind := rootCmd.Find(os.Args[1:]); errFind == nil && found != nil {
+			cmd = found
+		}
+	}
+	job := strings.TrimSpace(strings.TrimPrefix(cmd.CommandPath(), rootCmd.Name()))
+	instance := core.CurrentInstance
+	if flag := cmd.Flags().Lookup(core.AllInstancesFlag); flag != nil && flag.Changed && flag.Value.String() == "true" {
+		instance = core.AllInstancesLabel
+	} else if flag := cmd.Flags().Lookup("name"); flag != nil && flag.Changed {
+		instance = flag.Value.String()
+	} else if job == "system telemetry send" || job == "system maintain check-installation" {
+		instance = "" // the installation's own jobs
+	}
+	ref := core.ReferenceFor(err)
+	event := core.ZLog.Info().Str("job", job).Str("instance", instance).Int64("duration_ms", time.Since(started).Milliseconds()).Str("ref", ref)
+	if err != nil {
+		event.Str("result", "failed").Err(err).Msgf("Scheduled job failed: %s", job)
+		if errRecord := core.RecordCronFailure(job, instance, ref, err); errRecord != nil {
+			core.ZLog.Warn().Err(errRecord).Msgf("Could not remember the failure in %s", core.CronFailuresFilename)
+		}
+		return
+	}
+	event.Str("result", "done").Msgf("Scheduled job done: %s", job)
+	if errClear := core.ClearCronFailure(job, instance); errClear != nil {
+		core.ZLog.Warn().Err(errClear).Msgf("Could not update %s", core.CronFailuresFilename)
 	}
 }
 
-func init() {
-	// under `go test`, skip the start-up that needs a real run: initLog would write chem_cli.log next to the tests
-	// and read the test binary's own flags (e.g. -test.testlogfile=/tmp/go-build…) as -d/-q, and determineShell
-	// would abort without $SHELL; the loggers stay silent instead
-	underTest := testing.Testing()
-	if underTest {
-		zlog, zboth = zerolog.Nop(), zerolog.Nop()
-	} else {
-		initLog() // initialize logging
+// announceCronFailures tells, once, about the scheduled jobs that failed
+// since the last interactive run, and forgets them. Not in a quiet run
+// (nothing is printed; they wait for the next interactive one), nor in a
+// scheduled job itself.
+func announceCronFailures() {
+	if core.QuietRun() || os.Getenv(core.InvokedByEnv) == core.IfaceCron {
+		return
 	}
+	failures, err := core.TakeCronFailures()
+	if err != nil {
+		core.ZLog.Debug().Err(err).Msgf("Could not read %s", core.CronFailuresFilename)
+		return
+	}
+	for _, failure := range failures {
+		core.ZBoth.Warn().Str("job", failure.Job).Str("instance", failure.Instance).Str("ref", failure.Ref).Msg(core.CronFailureMessage(failure))
+	}
+}
+
+// announceCriticalPatches prints one red line per critical feed patch an
+// instance lacks, on every interactive run, as for overdue backups. Quiet
+// runs and scheduled jobs say nothing here (the daily job logs them).
+// Patches of lower severity show only in `instance check status`, `patch
+// available` and the dashboard.
+func announceCriticalPatches() {
+	if core.QuietRun() || os.Getenv(core.InvokedByEnv) == core.IfaceCron {
+		return
+	}
+	for _, c := range patch.CriticalPatches() {
+		core.ZBoth.Warn().Str("check", "patch feed").Str("instance", c.Instance).Str("patch", c.ID).Msg(color.Color("[red][bold]" + c.Message))
+	}
+}
+
+// announceCertificates prints what is wrong with the proxy's certificates
+// (proxy.CertificateWarnings), an expired one as an error, on every
+// interactive run. The daily job logs the same.
+func announceCertificates() {
+	if core.QuietRun() || os.Getenv(core.InvokedByEnv) == core.IfaceCron {
+		return
+	}
+	for _, w := range proxy.CertificateWarnings(time.Now()) {
+		event := core.ZBoth.Warn()
+		if w.Expired {
+			event = core.ZBoth.Error()
+		}
+		event.Str("check", "certificates").Msg(w.Message)
+	}
+}
+
+// announceStaleBackups says, in one line, which instances have backups
+// older than their schedule promises (twice its interval), or older than
+// core.BackupStaleDays without a schedule (backup.StaleBackupsWarning). It
+// sits beside announceCronFailures: a failed job says so there; a job that
+// never runs shows only here. As there: not in a quiet run, nor in a
+// scheduled job itself.
+func announceStaleBackups() {
+	if core.QuietRun() || os.Getenv(core.InvokedByEnv) == core.IfaceCron {
+		return
+	}
+	if warning := backup.StaleBackupsWarning(time.Now()); warning != "" {
+		core.ZBoth.Warn().Str("check", "backup freshness").Msg(warning)
+	}
+}
+
+// announceKnownBadImages tells, once, about the services a newer service
+// matrix moved off a known-bad image (engine.ApplyKnownBadImages, which has
+// already written the replacement into compose.orc.yml), and offers to
+// restart each running instance so that it uses the replacement. Quiet
+// mode and cron say nothing and change nothing: the next start applies it.
+func announceKnownBadImages() error {
+	if core.QuietRun() || os.Getenv(core.InvokedByEnv) == core.IfaceCron || core.PendingMigration != "" {
+		return nil
+	}
+	for _, applied := range applyKnownBadImages() {
+		for _, c := range applied.Changes {
+			core.ZBoth.Warn().Str("instance", applied.Instance).Str("service", c.Service).Str("image", c.Image).Str("known_bad", c.Current).
+				Msgf("%s of %s: %s is known to be bad with this ELN release (%s); %s now uses %s instead.", c.Service, applied.Instance, c.Current, c.Reason, core.NameCLI, c.Image)
+		}
+		status := core.InstanceStatus(applied.Instance)
+		if core.ElementInSlice(status, &[]string{core.StatusExited, core.StatusCreated}) != -1 {
+			core.ZBoth.Info().Msgf("%s is not running: it uses the replacement from its next start.", applied.Instance)
+			continue
+		}
+		restart, err := prompter.Confirm("Restart "+applied.Instance+" now to use the replacement?", true)
+		if err != nil {
+			return err
+		}
+		if !restart {
+			core.ZBoth.Info().Msgf("%s uses the replacement after `%s restart -i %s`.", applied.Instance, core.CommandForCLI, applied.Instance)
+			continue
+		}
+		restartInstance(applied.Instance)
+	}
+	return nil
+}
+
+// commandForCLI is how chemOrc names itself in the commands it suggests:
+// as it was started (arg0). On Windows that is often the full path, with
+// spaces that break a pasted command; there it is `.\chemOrc.exe` when the
+// program is in the current folder (which runs in PowerShell and in cmd),
+// and otherwise a path with spaces is quoted for PowerShell.
+func commandForCLI(goos, arg0, wd string) string {
+	if goos != "windows" {
+		return arg0
+	}
+	dir, base := filepathWindowsSplit(arg0)
+	if dir == "" || (wd != "" && strings.EqualFold(strings.TrimRight(dir, `\/`), strings.TrimRight(wd, `\/`))) {
+		return `.\` + base
+	}
+	if strings.ContainsAny(arg0, " \t") {
+		return `& "` + arg0 + `"`
+	}
+	return arg0
+}
+
+// filepathWindowsSplit splits a Windows path into folder and name, whatever
+// the platform this runs on (so that it can be tested anywhere).
+func filepathWindowsSplit(p string) (dir, base string) {
+	i := strings.LastIndexAny(p, `\/`)
+	if i < 0 {
+		return "", p
+	}
+	return p[:i], p[i+1:]
+}
+
+// applyKnownBadImages is engine.ApplyKnownBadImages; tests replace it.
+var applyKnownBadImages = engine.ApplyKnownBadImages
+
+func init() {
+	// Initialize engine global state
+	wd, _ := os.Getwd()
+	core.CommandForCLI = commandForCLI(runtime.GOOS, os.Args[0], wd)
+	// rootCmd is built before init() runs, so its Use cannot read CommandForCLI.
+	// cobra takes the command's name from Use's first word.
+	rootCmd.Use = core.CommandForCLI
+	if strings.ContainsAny(rootCmd.Use, " \t") {
+		rootCmd.Use = filepath.Base(os.Args[0])
+	}
+	core.ColoredExit = color.Color("[red]exit")
+
+	// Set up the output callbacks engine uses (progress + notifications). Engine does
+	// not prompt for input — all interaction lives in the CLI (prompter).
+	core.StartSpinner = runWithSpinner
+	core.NotifyUI = func(level string, message string) {
+		if core.QuietRun() {
+			return
+		}
+		if level == "debug" && !core.Conf.GetBool(core.JoinKey(core.StateWord, "debug")) {
+			return
+		}
+		console := core.NewConsoleWriter(os.Stdout)
+		logger := zerolog.New(console).With().Timestamp().Logger()
+		switch level {
+		case "debug":
+			logger.Debug().Msg(message)
+		case "info":
+			logger.Info().Msg(message)
+		case "warn":
+			logger.Warn().Msg(message)
+		case "error", "fatal":
+			// Never zerolog's .Fatal(): it would os.Exit here, before
+			// logFatal's panic reaches Execute's recover and deferred cleanups.
+			logger.Error().Msg(message)
+		}
+		// trace (GUI polling, spinner chatter) is never shown on the console
+	}
+
+	// Run persistent pre-run hooks for every command in the chain (root -> leaf),
+	// not just the closest one. This lets root's setup run for the instance/manage
+	// subtrees without each parent manually chaining, and keeps it firing after the
+	// menu re-dispatches through cobra. The menuDepth guard prevents re-running it.
+	cobra.EnableTraverseRunHooks = true
+	// We log errors ourselves in Execute(); don't let cobra print errors or usage on RunE failures.
+	rootCmd.SilenceErrors = true
+	rootCmd.SilenceUsage = true
+
+	core.InitLog()                          // initialize logging
 	initFlags()                             // initialize flags
 	cobra.OnInitialize(initConf, bindFlags) // initialize configuration // bind the flag
-	rootCmd.SetVersionTemplate(toSprintf("%s version %s\n", nameCLI, versionCLI))
-	if !underTest {
-		shell = determineShell()
+	rootCmd.SetVersionTemplate(toSprintf("%s version %s\n", core.NameCLI, core.VersionCLI))
+}
+
+// stdioIsTerminal reports whether stdin and stdout are both terminals; a
+// variable so tests can simulate either case.
+var stdioIsTerminal = func() bool {
+	return term.IsTerminal(os.Stdin.Fd()) && term.IsTerminal(os.Stdout.Fd())
+}
+
+// stdinIsTerminal reports whether stdin is a terminal, so that a question
+// can be answered; a variable so tests can simulate either case.
+var stdinIsTerminal = func() bool { return term.IsTerminal(os.Stdin.Fd()) }
+
+// runWithSpinner runs action with a progress spinner when there is a terminal
+// to draw it on, and directly otherwise. Without a terminal (cron, scripts,
+// a dashboard started under nohup or systemd) the spinner fails at once with
+// "could not open TTY" and never runs the action — `chemOrc -q on` then
+// reported a ping timeout although the instance had come up.
+func runWithSpinner(title string, action func(context.Context) error, ctx context.Context) error {
+	if !stdioIsTerminal() {
+		core.ZLog.Trace().Msg(strings.TrimSpace(title)) // progress: trace, the action's own lines say what happened
+		return action(ctx)
 	}
+	return newSpinner(title).ActionWithErr(action).Context(ctx).Run()
+}
+
+// newSpinner builds the progress spinner, static (accessible mode) when this
+// run is accessible.
+func newSpinner(title string) *spinner.Spinner {
+	return spinner.New().Title(title).Type(spinner.Points).WithAccessible(core.AccessibleRun())
 }

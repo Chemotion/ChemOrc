@@ -1,0 +1,76 @@
+name: proxied-91c4d2ab
+services:
+    converter:
+        environment:
+            - SECRET_KEY=s3cr3tf0rth3c0nv3rt3rm41n1nst4nc
+        labels:
+            - net.chemotion.cli.project=proxied-91c4d2ab
+    db:
+        labels:
+            - net.chemotion.cli.project=proxied-91c4d2ab
+    dbupgrade:
+        labels:
+            - net.chemotion.cli.project=proxied-91c4d2ab
+    eln:
+        environment:
+            - PUBLIC_URL=https://eln.example.org
+            - SECRET_KEY_BASE=8d2f4b6a0c1e3f5a7b9d2c4e6f8a0b1d3e5f7a9c2b4d6e8f0a1c3e5b7d9f2a4c6e8b0d1f3a5c7e9b2d4f6a8c0e2b4d6f8a1c
+            - OTP_SECRET_KEY=KRUGS4ZANFZSAYJAONSXI4TFOIQGC3TE
+        labels:
+            - net.chemotion.cli.project=proxied-91c4d2ab
+    executor:
+        depends_on:
+            - db
+        environment:
+            - PUBLIC_URL=https://eln.example.org
+            - SECRET_KEY_BASE=8d2f4b6a0c1e3f5a7b9d2c4e6f8a0b1d3e5f7a9c2b4d6e8f0a1c3e5b7d9f2a4c6e8b0d1f3a5c7e9b2d4f6a8c0e2b4d6f8a1c
+            - OTP_SECRET_KEY=KRUGS4ZANFZSAYJAONSXI4TFOIQGC3TE
+        image: complat/chemotion:eln-4.0.2
+        networks:
+            - chemotion
+        profiles:
+            - execution
+        volumes:
+            - ./shared/pullin:/shared
+            - ./shared/backup:/backup
+            - chemotion_data:/chemotion/data/
+            - chemotion:/chemotion/app
+    indigo_service:
+        labels:
+            - net.chemotion.cli.project=proxied-91c4d2ab
+    ketchersvc:
+        labels:
+            - net.chemotion.cli.project=proxied-91c4d2ab
+    msconvert:
+        labels:
+            - net.chemotion.cli.project=proxied-91c4d2ab
+    pdftext:
+        labels:
+            - net.chemotion.cli.project=proxied-91c4d2ab
+    spectra:
+        labels:
+            - net.chemotion.cli.project=proxied-91c4d2ab
+    worker:
+        environment:
+            - PUBLIC_URL=https://eln.example.org
+            - SECRET_KEY_BASE=8d2f4b6a0c1e3f5a7b9d2c4e6f8a0b1d3e5f7a9c2b4d6e8f0a1c3e5b7d9f2a4c6e8b0d1f3a5c7e9b2d4f6a8c0e2b4d6f8a1c
+            - OTP_SECRET_KEY=KRUGS4ZANFZSAYJAONSXI4TFOIQGC3TE
+        labels:
+            - net.chemotion.cli.project=proxied-91c4d2ab
+volumes:
+    chemotion:
+        labels:
+            - net.chemotion.cli.project=proxied-91c4d2ab
+        name: proxied-91c4d2ab_chemotion_app
+    chemotion_data:
+        labels:
+            - net.chemotion.cli.project=proxied-91c4d2ab
+        name: proxied-91c4d2ab_chemotion_data
+    chemotion_db:
+        labels:
+            - net.chemotion.cli.project=proxied-91c4d2ab
+        name: proxied-91c4d2ab_chemotion_db
+    spectra:
+        labels:
+            - net.chemotion.cli.project=proxied-91c4d2ab
+        name: proxied-91c4d2ab_chemotion_spectra

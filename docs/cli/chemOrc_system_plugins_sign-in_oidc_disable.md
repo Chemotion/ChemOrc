@@ -1,0 +1,36 @@
+## chemOrc system plugins sign-in oidc disable
+
+Switch the OpenID Connect sign-in off; what is saved stays, so that it can be switched on again
+
+### Synopsis
+
+Switch the OpenID Connect button off in the ELN. The issuer, the client ID and the client secret stay saved, and
+other sign-in services stay as they are. The ELN reads the setting when it starts, so the instance has to restart; you
+are asked.
+
+```
+chemOrc system plugins sign-in oidc disable [flags]
+```
+
+### Options
+
+```
+  -h, --help[=true|false]   help for disable
+  -n, --name string         Name of the instance
+```
+
+### Options inherited from parent commands
+
+```
+      --accessible[=true|false]    accessible mode (sticky - persists to chem_orc.yml once passed; --accessible=false turns it off): a marker before each menu item for what it does, a colour-blind-safe palette, and plain prompts for screen readers. It turns on by itself, for that run only, on a terminal without colour (NO_COLOR, TERM=dumb)
+      --airgap[=true|false]        mark this installation as air-gapped (sticky - persists to chem_orc.yml once passed, even on the very first run): chemOrc will refuse to contact the outside world on every future invocation, with or without this flag
+  -d, --debug[=true|false]         enable logging of debug messages
+      --dry-run[=true|false]       show what commands would be executed without running them
+  -q, --quiet[=true|false]         use chemOrc in scripted mode i.e. without an interactive prompt
+  -i, --selected-instance string   select an existing instance of Chemotion ELN when starting chemOrc
+```
+
+### SEE ALSO
+
+* [chemOrc system plugins sign-in oidc](chemOrc_system_plugins_sign-in_oidc.md)	 - Set up the OpenID Connect sign-in step by step: register the ELN, save the sign-in, test it
+
