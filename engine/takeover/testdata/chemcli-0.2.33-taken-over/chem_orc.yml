@@ -1,0 +1,88 @@
+cli_state:
+    debug: false
+    quiet: false
+    selected: main
+    version: <chemOrc version>
+installation:
+    alg: mldsa44-ed25519
+    id: <random>
+    key: <random>
+    previous_ids: []
+instances:
+    legacy:
+        accessaddress: http://localhost:4101
+        image: complat/chemotion:eln-3.1.4
+        name: legacy-2b7c9e1f
+        port: 4101
+        services:
+            converter:
+                enabled: true
+            db:
+                enabled: true
+            dbupgrade:
+                enabled: true
+            eln:
+                enabled: true
+            indigo_service:
+                enabled: true
+            ketchersvc:
+                enabled: true
+            msconvert:
+                enabled: true
+            spectra:
+                enabled: true
+            worker:
+                enabled: true
+    main:
+        accessaddress: https://eln.example.org
+        image: complat/chemotion:eln-4.0.2
+        name: main-6ea3802f
+        port: 4100
+        services:
+            converter:
+                enabled: true
+            db:
+                enabled: true
+            dbupgrade:
+                enabled: true
+            eln:
+                enabled: true
+            indigo_service:
+                enabled: true
+            ketchersvc:
+                enabled: true
+            msconvert:
+                enabled: true
+            pdftext:
+                enabled: true
+            spectra:
+                enabled: true
+            worker:
+                enabled: true
+    proxied:
+        accessaddress: https://proxied.eln.example.org
+        image: complat/chemotion:eln-4.0.2
+        name: proxied-91c4d2ab
+        port: 4102
+        services:
+            converter:
+                enabled: true
+            db:
+                enabled: true
+            dbupgrade:
+                enabled: true
+            eln:
+                enabled: true
+            indigo_service:
+                enabled: true
+            ketchersvc:
+                enabled: true
+            msconvert:
+                enabled: true
+            pdftext:
+                enabled: true
+            spectra:
+                enabled: true
+            worker:
+                enabled: true
+version: "3.0"

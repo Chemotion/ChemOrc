@@ -1,0 +1,73 @@
+name: legacy-2b7c9e1f
+services:
+    converter:
+        environment:
+            - SECRET_KEY=c0nv3rt3rs3cr3tc0nv3rt3rs3cr3t12
+        labels:
+            - net.chemotion.cli.project=legacy-2b7c9e1f
+    db:
+        labels:
+            - net.chemotion.cli.project=legacy-2b7c9e1f
+    dbupgrade:
+        labels:
+            - net.chemotion.cli.project=legacy-2b7c9e1f
+    eln:
+        environment:
+            - PUBLIC_URL=http://eln.lab.example.org:4101
+            - SECRET_KEY_BASE=3f9a1c7e5b2d4f8a6c0e1b3d5f7a9c2e4b6d8f0a1c3e5b7d9f2a4c6e8b0d1f3a5c7e9b2d4f6a8c0e2b4d6f8a1c3e5b7d9f0a
+            - OTP_SECRET_KEY=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP
+        labels:
+            - net.chemotion.cli.project=legacy-2b7c9e1f
+    executor:
+        depends_on:
+            - db
+        environment:
+            - PUBLIC_URL=http://localhost:4101
+            - SECRET_KEY_BASE=3f9a1c7e5b2d4f8a6c0e1b3d5f7a9c2e4b6d8f0a1c3e5b7d9f2a4c6e8b0d1f3a5c7e9b2d4f6a8c0e2b4d6f8a1c3e5b7d9f0a
+            - OTP_SECRET_KEY=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP
+        image: complat/chemotion:eln-3.1.4
+        networks:
+            - chemotion
+        profiles:
+            - execution
+        volumes:
+            - ./shared/pullin:/shared
+            - ./shared/backup:/backup
+            - chemotion_data:/chemotion/data/
+            - chemotion:/chemotion/app
+    indigo_service:
+        labels:
+            - net.chemotion.cli.project=legacy-2b7c9e1f
+    ketchersvc:
+        labels:
+            - net.chemotion.cli.project=legacy-2b7c9e1f
+    msconvert:
+        labels:
+            - net.chemotion.cli.project=legacy-2b7c9e1f
+    spectra:
+        labels:
+            - net.chemotion.cli.project=legacy-2b7c9e1f
+    worker:
+        environment:
+            - PUBLIC_URL=http://localhost:4101
+            - SECRET_KEY_BASE=3f9a1c7e5b2d4f8a6c0e1b3d5f7a9c2e4b6d8f0a1c3e5b7d9f2a4c6e8b0d1f3a5c7e9b2d4f6a8c0e2b4d6f8a1c3e5b7d9f0a
+            - OTP_SECRET_KEY=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP
+        labels:
+            - net.chemotion.cli.project=legacy-2b7c9e1f
+volumes:
+    chemotion:
+        labels:
+            - net.chemotion.cli.project=legacy-2b7c9e1f
+        name: legacy-2b7c9e1f_chemotion_app
+    chemotion_data:
+        labels:
+            - net.chemotion.cli.project=legacy-2b7c9e1f
+        name: legacy-2b7c9e1f_chemotion_data
+    chemotion_db:
+        labels:
+            - net.chemotion.cli.project=legacy-2b7c9e1f
+        name: legacy-2b7c9e1f_chemotion_db
+    spectra:
+        labels:
+            - net.chemotion.cli.project=legacy-2b7c9e1f
+        name: legacy-2b7c9e1f_chemotion_spectra

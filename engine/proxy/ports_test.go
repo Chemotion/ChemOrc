@@ -1,0 +1,174 @@
+package proxy
+
+import (
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/Chemotion/chemOrc/core"
+	"github.com/Chemotion/chemOrc/core/coretest"
+	"github.com/Chemotion/chemOrc/engine/webtool"
+)
+
+// The proxy's ports are refused before anything is written when they are out
+// of range, equal, in use or a web tool's; the ones a running proxy holds
+// itself are no collision, and the tools keep clear of the proxy's.
+func TestCheckPortsRefusals(t *testing.T) {
+	coretest.CoreTestFixture(t)
+	ln, err := net.Listen("tcp", ":0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	busy := ln.Addr().(*net.TCPAddr).Port
+	if busy > 60000 {
+		t.Skip("no room above the port that is in use")
+	}
+	tool := webtool.Register(&webtool.Tool{
+		Companion:   &core.Companion{Name: "portstool", Folder: "portstool", ComposeFile: core.ComposeFilename},
+		Title:       "Portstool",
+		DefaultPort: busy + 10,
+		PortPattern: regexp.MustCompile(`"127\.0\.0\.1:(\d+):80"`),
+	})
+	_ = tool
+	running := false
+	orig := core.ExecCommand
+	t.Cleanup(func() { core.ExecCommand = orig })
+	core.ExecCommand = func(io.Reader, string, ...string) ([]byte, error) {
+		if running {
+			return []byte(core.StatusUp), nil
+		}
+		return nil, nil
+	}
+
+	cases := []struct {
+		http, https, dashboard int
+		ssl, want              string
+	}{
+		{0, 0, 0, core.SSLNone, "between"},
+		{busy + 1, 70000, 0, core.SSLSelfSigned, "between"},
+		{busy, 0, 0, core.SSLNone, "in use"},
+		{busy + 10, 0, 0, core.SSLNone, "Portstool"},
+		{busy + 1, busy + 1, 0, core.SSLSelfSigned, "differ"},
+		{busy + 1, 0, busy + 1, core.SSLNone, "differ"},
+		{busy + 1, 0, busy + 10, core.SSLNone, "Portstool"},
+		{busy + 1, 0, busy, core.SSLNone, "in use"},
+	}
+	for _, c := range cases {
+		if err := CheckPorts("traefik", c.http, c.https, c.dashboard, c.ssl); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%+v: %v, want a refusal with %q", c, err, c.want)
+		}
+	}
+	// no HTTPS, no check of its port
+	if err := CheckPorts("nginx", busy+1, 0, 0, core.SSLNone); err != nil {
+		t.Errorf("http only: %v", err)
+	}
+	// the dashboard's port counts for Traefik only, and 0 asks for none
+	if err := CheckPorts("nginx", busy+1, 0, busy, core.SSLNone); err != nil {
+		t.Errorf("a dashboard port with nginx: %v", err)
+	}
+	if err := CheckPorts("traefik", busy+1, 0, 0, core.SSLNone); err != nil {
+		t.Errorf("no dashboard port asked for: %v", err)
+	}
+
+	// a configured proxy: its ports are the tools' no-go, and its own while it runs
+	if err := writeProxyCompose(core.ProxyCompanion.Dir().String(), "services: {}\n", ProxySettings{Type: "nginx", HTTPPort: busy, HTTPSPort: busy + 2, SSL: core.SSLSelfSigned}); err != nil {
+		if mkErr := core.ProxyCompanion.Dir().MkdirAll(); mkErr != nil {
+			t.Fatal(mkErr)
+		}
+		if err := writeProxyCompose(core.ProxyCompanion.Dir().String(), "services: {}\n", ProxySettings{Type: "nginx", HTTPPort: busy, HTTPSPort: busy + 2, SSL: core.SSLSelfSigned}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tool.CheckPort(busy + 2); err == nil || !strings.Contains(err.Error(), "proxy") {
+		t.Errorf("a tool was given the proxy's port: %v", err)
+	}
+	if err := CheckPorts("nginx", busy, busy+2, 0, core.SSLSelfSigned); err == nil {
+		t.Error("the port in use was allowed while the proxy is stopped")
+	}
+	running = true
+	if err := CheckPorts("nginx", busy, busy+2, 0, core.SSLSelfSigned); err != nil {
+		t.Errorf("the ports the running proxy holds: %v", err)
+	}
+}
+
+// A change of the proxy's type names the running instances it routes, and
+// only those.
+func TestInstancesToRestartAfterATypeChange(t *testing.T) {
+	coretest.CoreTestFixture(t)
+	orig := instanceStatus
+	t.Cleanup(func() { instanceStatus = orig })
+	states := map[string]string{"web": core.StatusUp, "off": core.StatusExited, "local": core.StatusUp}
+	instanceStatus = func(name string) string { return states[name] }
+	for name, addr := range map[string]string{"web": "http://eln.example.org", "off": "http://off.example.org", "local": "http://localhost:4100"} {
+		core.Conf.Set(core.JoinKey(core.InstancesWord, name, "name"), name+"-1")
+		core.Conf.Set(core.JoinKey(core.InstancesWord, name, "accessAddress"), addr)
+	}
+	if err := core.ProxyCompanion.Dir().MkdirAll(); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeProxyCompose(core.ProxyCompanion.Dir().String(), "services: {}\n", ProxySettings{Type: "traefik", HTTPPort: 80, SSL: core.SSLNone}); err != nil {
+		t.Fatal(err)
+	}
+	if got := InstancesToRestart("nginx"); len(got) != 1 || got[0] != "web" {
+		t.Errorf("after nginx to traefik: %v, want [web]", got)
+	}
+	for _, old := range []string{"traefik", ""} {
+		if got := InstancesToRestart(old); got != nil {
+			t.Errorf("from %q: %v, want none", old, got)
+		}
+	}
+}
+
+// Traefik's dashboard is on the default port, or the next free one that is
+// no tool's; the tools keep clear of it, and it is stored and read back.
+func TestTraefikDashboardPort(t *testing.T) {
+	coretest.CoreTestFixture(t)
+	stubDockerForProxyTest(t)
+	if core.TraefikDashboardDefaultPort != core.DashboardPort+4 {
+		t.Fatalf("default %d, want %d", core.TraefikDashboardDefaultPort, core.DashboardPort+4)
+	}
+	if got := TraefikDashboardPort(); got != core.TraefikDashboardDefaultPort {
+		t.Errorf("without a proxy: %d", got)
+	}
+	// a tool sits on the default port, as when its own are taken
+	tool := webtool.Register(&webtool.Tool{
+		Companion:   &core.Companion{Name: "dashtool", Folder: "dashtool", ComposeFile: core.ComposeFilename},
+		Title:       "Dashtool",
+		DefaultPort: core.TraefikDashboardDefaultPort,
+		PortPattern: regexp.MustCompile(`"127\.0\.0\.1:(\d+):80"`),
+	})
+	if err := ConfigureProxy("traefik", 80, 443, core.SSLNone, "", false, "", 0); err != nil {
+		t.Fatal(err)
+	}
+	port := TraefikDashboardPort()
+	if port == core.TraefikDashboardDefaultPort || port >= core.TraefikDashboardDefaultPort+core.ToolPortTries {
+		t.Errorf("the dashboard got %d, the port of a tool or out of range", port)
+	}
+	content, _ := os.ReadFile(core.ProxyCompanion.ComposePath())
+	if !strings.Contains(string(content), fmt.Sprintf("\"127.0.0.1:%d:%d\"", port, core.TraefikInnerPort)) {
+		t.Errorf("the compose file does not publish the dashboard on %d:\n%s", port, content)
+	}
+	if free, err := tool.FreePort(); err != nil || free == port {
+		t.Errorf("a tool was offered the dashboard's port %d (%v)", free, err)
+	}
+	// configuring again keeps it; asking for another one moves it
+	if err := ConfigureProxy("traefik", 80, 443, core.SSLNone, "", false, "", 0); err != nil || TraefikDashboardPort() != port {
+		t.Errorf("kept %d, want %d (%v)", TraefikDashboardPort(), port, err)
+	}
+	if err := ConfigureProxyAt(port+100, "traefik", 80, 443, core.SSLNone, "", false, "", 0, "", nil); err != nil || TraefikDashboardPort() != port+100 {
+		t.Errorf("moved to %d, want %d (%v)", TraefikDashboardPort(), port+100, err)
+	}
+	// nginx has none
+	forgetProxySettings(t) // a switch of the type goes through removing the proxy
+	if err := ConfigureProxy("nginx", 80, 443, core.SSLNone, "", false, "", 0); err != nil {
+		t.Fatal(err)
+	}
+	if settings, _ := ReadProxySettings(); settings.DashboardPort != 0 {
+		t.Errorf("nginx stored the dashboard port %d", settings.DashboardPort)
+	}
+}

@@ -1,0 +1,8 @@
+shared:
+  :chemspectra:
+    :url: http://spectra:4000/
+  :nmriumwrapper:
+    :url: /nmrium/default/
+production:
+  :nmriumwrapper:
+    :url: /nmrium/v1.2.0/

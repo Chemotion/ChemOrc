@@ -1,0 +1,5 @@
+# chemOrc: this installation's identity key, a copy of the `installation` section of chem_orc.yml.
+# Keep this file private. chemOrc restores either copy from the other.
+alg: mldsa44-ed25519
+id: <random>
+key: <random>

@@ -1,0 +1,16 @@
+# Site settings for spectra, kept by hand
+development:
+  :chemspectra:
+    :url: 'http://0.0.0.0:3007'
+shared:
+  # the ChemSpectra service of this instance
+  :chemspectra:
+    :url: 'http://spectra.example.org/' # set by the admin
+  :nmriumwrapper:
+    :url: '/nmrium/default/'
+production:
+  :nmriumwrapper:
+    :url: '/nmrium/v1.2.0/'
+  :limit: 10
+  :enabled: false
+  :port: '5002'

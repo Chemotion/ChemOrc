@@ -1,0 +1,3 @@
+# Sender address of the ELN
+production:
+  sender: eln@example.org

@@ -1,0 +1,16 @@
+shared:
+  :url: http://converter:4000/
+  :profile: chemotion
+  :secret_key: chemotion
+  :timeout: 300
+  :ext:
+    - .aif
+    - .brml
+    - .csv
+    - .jdx
+production:
+  :ext:
+    - .aif
+    - .brml
+test:
+  :url:

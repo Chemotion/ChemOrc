@@ -1,0 +1,106 @@
+name: early-5e6f7a8b
+networks:
+    chemotion:
+        labels:
+            net:
+                chemotion:
+                    cli:
+                        project: early-5e6f7a8b
+services:
+    converter:
+        environment:
+            - SECRET_KEY=e4rlyc0nv3rt3rs3cr3t0123456789ab
+        labels:
+            net:
+                chemotion:
+                    cli:
+                        project: early-5e6f7a8b
+    db:
+        labels:
+            net:
+                chemotion:
+                    cli:
+                        project: early-5e6f7a8b
+    eln:
+        environment:
+            - PUBLIC_URL=http://localhost:4103
+            - SECRET_KEY_BASE=9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f9a8b
+        labels:
+            net:
+                chemotion:
+                    cli:
+                        project: early-5e6f7a8b
+            traefik:
+                enable: "true"
+    executor:
+        depends_on:
+            - db
+        environment:
+            - PUBLIC_URL=http://localhost:4103
+            - SECRET_KEY_BASE=9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f9a8b
+        image: ptrxyz/chemotion:eln-1.7.0
+        networks:
+            - chemotion
+        profiles:
+            - execution
+        volumes:
+            - ./shared/pullin:/shared
+            - ./shared/backup:/backup
+            - chemotion_data:/chemotion/data/
+            - chemotion:/chemotion/app
+    ketchersvc:
+        labels:
+            net:
+                chemotion:
+                    cli:
+                        project: early-5e6f7a8b
+    msconvert:
+        labels:
+            net:
+                chemotion:
+                    cli:
+                        project: early-5e6f7a8b
+    spectra:
+        labels:
+            net:
+                chemotion:
+                    cli:
+                        project: early-5e6f7a8b
+    worker:
+        environment:
+            - PUBLIC_URL=http://localhost:4103
+            - SECRET_KEY_BASE=9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f9a8b
+        labels:
+            net:
+                chemotion:
+                    cli:
+                        project: early-5e6f7a8b
+volumes:
+    chemotion:
+        labels:
+            net:
+                chemotion:
+                    cli:
+                        project: early-5e6f7a8b
+        name: early-5e6f7a8b_chemotion_app
+    chemotion_data:
+        labels:
+            net:
+                chemotion:
+                    cli:
+                        project: early-5e6f7a8b
+        name: early-5e6f7a8b_chemotion_data
+    chemotion_db:
+        labels:
+            net:
+                chemotion:
+                    cli:
+                        project: early-5e6f7a8b
+        name: early-5e6f7a8b_chemotion_db
+    spectra:
+        labels:
+            net:
+                chemotion:
+                    cli:
+                        project: early-5e6f7a8b
+        name: early-5e6f7a8b_chemotion_spectra

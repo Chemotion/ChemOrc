@@ -1,0 +1,12 @@
+shared:
+  :services:
+    - :name: mailcollector
+    - :name: folderwatchersftp
+    - :name: folderwatcherlocal
+    - :name: filewatchersftp
+    - :name: filewatcherlocal
+  :mailcollector: null
+  :keydir: config/data_collector_keys
+  :sftpusers: null
+  :localcollectors: null
+production: null

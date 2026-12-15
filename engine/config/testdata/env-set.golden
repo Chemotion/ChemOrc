@@ -1,0 +1,9 @@
+# Environment for the ELN
+SECRET_KEY_BASE="it's"
+export SMTP_HOST=smtp.example.org # relay
+DEVISE_SENDER="Lab \"ELN\" <\$USER@example.org>"
+this line is not a variable
+
+# PUBLIC_URL='http://localhost:4000'
+PUBLIC_URL='https://eln.example.org'
+SMTP_PORT='0587'

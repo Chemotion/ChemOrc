@@ -1,0 +1,90 @@
+name: net-1
+services:
+  dbupgrade:
+    labels:
+      - net.chemotion.orc.project=net-1
+      - net.chemotion.orc.managed=true
+  db:
+    labels:
+      - net.chemotion.orc.project=net-1
+      - net.chemotion.orc.managed=true
+  msconvert:
+    labels:
+      - net.chemotion.orc.project=net-1
+      - net.chemotion.orc.managed=true
+  spectra:
+    labels:
+      - net.chemotion.orc.project=net-1
+      - net.chemotion.orc.managed=true
+  worker:
+    labels:
+      - net.chemotion.orc.project=net-1
+      - net.chemotion.orc.managed=true
+    healthcheck:
+      start_period: 1h
+    environment:
+      - PUBLIC_URL=http://localhost:4000
+      - SECRET_KEY_BASE=skb
+      - OTP_SECRET_KEY=otp
+    volumes:
+      - ./shared/log:/chemotion/app/log
+  eln:
+    labels:
+      - net.chemotion.orc.project=net-1
+      - net.chemotion.orc.managed=true
+      - dev.dozzle.url=http://localhost:4000
+    healthcheck:
+      start_period: 1h
+    environment:
+      - PUBLIC_URL=http://localhost:4000
+      - SECRET_KEY_BASE=skb
+      - OTP_SECRET_KEY=otp
+    volumes:
+      - ./shared/log:/chemotion/app/log
+      - ./backup:/backup
+  ketchersvc:
+    labels:
+      - net.chemotion.orc.project=net-1
+      - net.chemotion.orc.managed=true
+  converter:
+    labels:
+      - net.chemotion.orc.project=net-1
+      - net.chemotion.orc.managed=true
+    environment:
+      - SECRET_KEY=conv
+    extra_hosts:
+      - www.w3.org:127.0.0.1
+  pdftext:
+    labels:
+      - net.chemotion.orc.project=net-1
+      - net.chemotion.orc.managed=true
+  indigo_service:
+    labels:
+      - net.chemotion.orc.project=net-1
+      - net.chemotion.orc.managed=true
+networks:
+  chemotion:
+    labels:
+      - net.chemotion.orc.project=net-1
+      - net.chemotion.orc.managed=true
+volumes:
+  chemotion:
+    name: net-1_chemotion_app
+    labels:
+      - net.chemotion.orc.project=net-1
+      - net.chemotion.orc.managed=true
+  chemotion_data:
+    name: net-1_chemotion_data
+    labels:
+      - net.chemotion.orc.project=net-1
+      - net.chemotion.orc.managed=true
+  chemotion_db:
+    name: net-1_chemotion_db
+    labels:
+      - net.chemotion.orc.project=net-1
+      - net.chemotion.orc.managed=true
+  spectra:
+    name: net-1_chemotion_spectra
+    labels:
+      - net.chemotion.orc.project=net-1
+      - net.chemotion.orc.managed=true
