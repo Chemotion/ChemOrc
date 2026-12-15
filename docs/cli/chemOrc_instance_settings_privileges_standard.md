@@ -1,0 +1,50 @@
+## chemOrc instance settings privileges standard
+
+Run the services with the images' own privileges (the default)
+
+### Synopsis
+
+Run the services of an instance with minimal Linux privileges, or with the images'
+own settings (standard, the default).
+
+minimal writes into the instance's compose.orc.yml that every service drops all Linux
+capabilities, may not gain new ones (no-new-privileges) and gets back only those it was
+found to need. Switch it on when you want less exposure, for example after a
+vulnerability in one of the images is disclosed. standard takes those keys out again.
+
+Your compose.override.yml is merged last and has the final say. Docker Compose adds the
+cap_add, cap_drop and security_opt entries there to chemOrc's: a plain
+"cap_add: [NET_ADMIN]" under a service gives it one more capability; to drop fewer or to
+lift no-new-privileges, tag the key "!override" (replace the list) or "!reset []" (empty
+it). The status names your keys and warns what they take away.
+
+Containers take the change when they are created again: chemOrc asks whether to restart
+a running instance (--restart does it without asking, also in quiet mode).
+
+```
+chemOrc instance settings privileges standard [flags]
+```
+
+### Options
+
+```
+  -h, --help[=true|false]      help for standard
+  -n, --name string            Name of the instance
+      --restart[=true|false]   Restart the instance afterwards if it is running, so that its services take the new privileges (default: ask, or no in quiet mode)
+```
+
+### Options inherited from parent commands
+
+```
+      --accessible[=true|false]    accessible mode (sticky - persists to chem_orc.yml once passed; --accessible=false turns it off): a marker before each menu item for what it does, a colour-blind-safe palette, and plain prompts for screen readers. It turns on by itself, for that run only, on a terminal without colour (NO_COLOR, TERM=dumb)
+      --airgap[=true|false]        mark this installation as air-gapped (sticky - persists to chem_orc.yml once passed, even on the very first run): chemOrc will refuse to contact the outside world on every future invocation, with or without this flag
+  -d, --debug[=true|false]         enable logging of debug messages
+      --dry-run[=true|false]       show what commands would be executed without running them
+  -q, --quiet[=true|false]         use chemOrc in scripted mode i.e. without an interactive prompt
+  -i, --selected-instance string   select an existing instance of Chemotion ELN when starting chemOrc
+```
+
+### SEE ALSO
+
+* [chemOrc instance settings privileges](chemOrc_instance_settings_privileges.md)	 - Run the services with minimal Linux privileges, or with the images' own (standard)
+

@@ -1,0 +1,33 @@
+## chemOrc instance new duplicate local
+
+Duplicate an instance of chemOrc on this host
+
+```
+chemOrc instance new duplicate local [flags]
+```
+
+### Options
+
+```
+      --external[=true|false]   Include the instance folder (configuration: .env, shared/, services/) and its configuration keys in the duplicate (asked when not given; included in quiet mode)
+  -h, --help[=true|false]       help for local
+      --key-file string         A backup key file (age identity) for encrypted snapshots whose key is not in backup-keys/; used for this run only (more keys are asked for)
+  -n, --name string             Name for the new duplicate instance
+      --start[=true|false]      Start the new instance after the copy (default: ask, or no in quiet mode)
+```
+
+### Options inherited from parent commands
+
+```
+      --accessible[=true|false]    accessible mode (sticky - persists to chem_orc.yml once passed; --accessible=false turns it off): a marker before each menu item for what it does, a colour-blind-safe palette, and plain prompts for screen readers. It turns on by itself, for that run only, on a terminal without colour (NO_COLOR, TERM=dumb)
+      --airgap[=true|false]        mark this installation as air-gapped (sticky - persists to chem_orc.yml once passed, even on the very first run): chemOrc will refuse to contact the outside world on every future invocation, with or without this flag
+  -d, --debug[=true|false]         enable logging of debug messages
+      --dry-run[=true|false]       show what commands would be executed without running them
+  -q, --quiet[=true|false]         use chemOrc in scripted mode i.e. without an interactive prompt
+  -i, --selected-instance string   select an existing instance of Chemotion ELN when starting chemOrc
+```
+
+### SEE ALSO
+
+* [chemOrc instance new duplicate](chemOrc_instance_new_duplicate.md)	 - Duplicate an instance of chemOrc (local/remote)
+

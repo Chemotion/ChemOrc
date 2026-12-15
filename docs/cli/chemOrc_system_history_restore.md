@@ -1,0 +1,33 @@
+## chemOrc system history restore
+
+Put chemOrc's files back as they were in a record (files only, not data)
+
+### Synopsis
+
+Put chemOrc's files back as they were in a record of the history, and record that as a new entry. Only files are restored: volumes, images and containers are not, so this refuses while an instance it touches is running. A compose file from before an upgrade does not fit the upgraded database: roll back with `instance backup restore` instead. Files that did not exist then are left as they are.
+
+```
+chemOrc system history restore <id> [flags]
+```
+
+### Options
+
+```
+  -h, --help[=true|false]   help for restore
+```
+
+### Options inherited from parent commands
+
+```
+      --accessible[=true|false]    accessible mode (sticky - persists to chem_orc.yml once passed; --accessible=false turns it off): a marker before each menu item for what it does, a colour-blind-safe palette, and plain prompts for screen readers. It turns on by itself, for that run only, on a terminal without colour (NO_COLOR, TERM=dumb)
+      --airgap[=true|false]        mark this installation as air-gapped (sticky - persists to chem_orc.yml once passed, even on the very first run): chemOrc will refuse to contact the outside world on every future invocation, with or without this flag
+  -d, --debug[=true|false]         enable logging of debug messages
+      --dry-run[=true|false]       show what commands would be executed without running them
+  -q, --quiet[=true|false]         use chemOrc in scripted mode i.e. without an interactive prompt
+  -i, --selected-instance string   select an existing instance of Chemotion ELN when starting chemOrc
+```
+
+### SEE ALSO
+
+* [chemOrc system history](chemOrc_system_history.md)	 - Keep a history of chemOrc's own files (off by default)
+

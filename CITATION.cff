@@ -1,8 +1,11 @@
 cff-version: 1.2.0
-title: ChemCLI
+title: chemOrc
+version: 3.0.0
 message: >-
   If you use this software, please cite it using the
-  metadata from this file.
+  metadata from this file. Update `version` here (and add
+  `date-released`) at each actual release - see core.VersionCLI in
+  core/constants.go for the current source of truth.
 type: software
 authors:
   - given-names: Shashank Shekhar
@@ -19,15 +22,16 @@ identifiers:
     description: >-
       This is the collection of archived snapshots of all
       versions starting from version 0.2.16.
-repository-code: "https://github.com/Chemotion/ChemCLI"
+repository-code: "https://github.com/Chemotion/chemOrc"
 url: "https://chemotion.net/docs"
 abstract: >-
-  ChemCLI, short for Chemotion CLI, is a tool to help you
+  ChemOrc, short for Chemotion Orchestrator, is a tool to help you
   manage Chemotion ELN on a machine. The goal is to make
   installation, maintenance and upgradation of (multiple
   instances of) Chemotion as easy as possible.
 keywords:
   - CLI
+  - GUI
   - Software
   - Chemistry
   - ELN
