@@ -1,60 +1,122 @@
-name: Release Chemotion CLI
+name: Release Chemotion Orchestrator
 
 on:
   push:
+    # releases only: 3.0.0, 3.0.0-rc.1, …
     tags:
-      - "*"
+      - "[0-9]+.[0-9]+.[0-9]+"
+      - "[0-9]+.[0-9]+.[0-9]+-*"
 
+# the docs commit and the release need to write; nothing needs packages
 permissions:
   contents: write
-  packages: write
 
 jobs:
-  build-release-binary:
+  test:
+    uses: ./.github/workflows/test.yml
+
+  update-docs:
+    needs: test
+    # Full releases only: a pre-release (3.0.0-rc.1) is tagged on its own
+    # branch, and main stays on the last full release until it is merged.
+    if: ${{ !contains(github.ref_name, '-') }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-go@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # Regenerate against the default branch, not the tag's detached
+          # HEAD, so the committed docs land somewhere a normal push can
+          # update. Release tags are cut from this branch, so the generated
+          # command reference matches the tagged CLI surface either way.
+          ref: main
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: "go.mod"
+      - name: Regenerate Cobra command-reference docs
+        run: go run ./tools/gendocs
+      - name: Commit regenerated docs if changed
+        env:
+          # the tag reaches the shell as a variable, never as script text
+          TAG: ${{ github.ref_name }}
+        run: |
+          if git diff --quiet -- docs/cli; then
+            echo "docs/cli unchanged; nothing to commit"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add docs/cli
+          git commit -m "docs: regenerate CLI command reference for $TAG"
+          git push origin HEAD:main
+
+  build-release-binary:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: "go.mod"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version-file: ".tool-versions"
+          cache: "npm"
+          cache-dependency-path: "frontend/package-lock.json"
+      # main.go's `//go:embed all:frontend/dist` bakes the dashboard into the
+      # binary at compile time - without this step `go build` would either
+      # fail outright (frontend/dist doesn't exist, it's gitignored) or, if a
+      # stale/partial dist somehow ended up on the runner, silently ship a
+      # binary whose GUI server 404s every page load (checked at runtime too,
+      # see api.checkEmbeddedFrontend, but this is what makes a real release
+      # build correct in the first place).
+      - name: Build frontend (embedded via go:embed)
+        working-directory: frontend
+        run: |
+          npm ci
+          npx vite build
       - name: Build Go for all OSes
         env:
           VERSION: ${{ github.ref_name }}
         run: |
-          cp   payload/docker-compose.yml .
-          cp   payload/backup.sh .
-          go   mod        verify
-          # the -X path must be the Go module path from go.mod (github.com/Chemotion/ChemCLI), not the
-          # repository name (Chemotion/ChemOrc): Go silently ignores -X for a package that does not exist
-          LDFLAGS="-s -w -X $(go list -m)/cli.versionCLI=${VERSION}"
-          CGO_ENABLED=0   GOOS=linux    GOARCH=amd64  go  build -trimpath -ldflags="${LDFLAGS}" -o chemCLI
-          CGO_ENABLED=0   GOOS=darwin   GOARCH=arm64  go  build -trimpath -ldflags="${LDFLAGS}" -o chemCLI.arm.osx
-          CGO_ENABLED=0   GOOS=darwin   GOARCH=amd64  go  build -trimpath -ldflags="${LDFLAGS}" -o chemCLI.amd.osx
-          CGO_ENABLED=0   GOOS=windows  GOARCH=amd64  go  build -trimpath -ldflags="${LDFLAGS}" -o chemCLI.exe
+          cp  payload/compose.yml .
+          cp  payload/matrix.yml .
+          cp  payload/image-history.yml .
+          go  mod         verify
+          # The -X path must be the Go module path from go.mod: Go silently
+          # ignores -X for a package that doesn't exist (0.2.x shipped
+          # binaries with the hardcoded version after a repository rename).
+          LDFLAGS="-s -w -X $(go list -m)/core.VersionCLI=${VERSION}"
+          CGO_ENABLED=0   GOOS=linux    GOARCH=amd64  go  build -trimpath -ldflags="${LDFLAGS}" -o chemOrc
+          CGO_ENABLED=0   GOOS=darwin   GOARCH=arm64  go  build -trimpath -ldflags="${LDFLAGS}" -o chemOrc.arm.osx
+          CGO_ENABLED=0   GOOS=darwin   GOARCH=amd64  go  build -trimpath -ldflags="${LDFLAGS}" -o chemOrc.amd.osx
+          CGO_ENABLED=0   GOOS=windows  GOARCH=amd64  go  build -trimpath -ldflags="${LDFLAGS}" -o chemOrc.exe
       - name: Check that the binary reports the tag as its version
         env:
           VERSION: ${{ github.ref_name }}
         run: |
-          # Only the linux binary can run here; all four builds share the same LDFLAGS.
-          # cobra answers --version before its initializers (initConf, bindFlags) and before any Docker or
-          # network check, so only the package init() functions run: they need $SHELL, and they must not print
-          # anything to stdout at info level, or the comparison below fails.
-          reported="$(SHELL=/bin/bash ./chemCLI --version)"
+          # Only the linux binary runs here; all four builds share LDFLAGS.
+          # cobra answers --version before any config, Docker or network work.
+          reported="$(./chemOrc --version)"
           echo "${reported}"
-          if [ "${reported}" != "chemCLI version ${VERSION}" ]; then
-            echo "::error::binary reports '${reported}', expected 'chemCLI version ${VERSION}'"
+          if [ "${reported}" != "chemOrc version ${VERSION}" ]; then
+            echo "::error::binary reports '${reported}', expected 'chemOrc version ${VERSION}'"
             exit 1
           fi
-          rm -f chem_cli.log
+          rm -f chem_orc.log
       - name: Release Binaries
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3
         if: startsWith(github.ref, 'refs/tags/')
         with:
           files: |
-            chemCLI
-            chemCLI.arm.osx
-            chemCLI.amd.osx
-            chemCLI.exe
-            docker-compose.yml
-            backup.sh
+            chemOrc
+            chemOrc.arm.osx
+            chemOrc.amd.osx
+            chemOrc.exe
+            compose.yml
+            matrix.yml
+            image-history.yml
+          # A tag with a hyphen (3.0.0-rc.1) is a pre-release. GitHub then
+          # doesn't make it the latest release, which is what installations
+          # are offered as an update.
+          prerelease: ${{ contains(github.ref_name, '-') }}
           token: "${{ secrets.GITHUB_TOKEN }}"

@@ -1,0 +1,188 @@
+{
+  // chemOrc debug configurations.
+  //
+  // Go configs require the "Go" extension (golang.go) — it drives Delve
+  // under the hood. Frontend Node/Chrome configs need no extra extension:
+  // both the "node" and "pwa-chrome" debug types are bundled with VS Code
+  // (js-debug), just Node.js itself needs to be installed.
+  //
+  // IMPORTANT: main.go embeds the built frontend via
+  // `//go:embed all:frontend/dist` — this is resolved at COMPILE time, so
+  // frontend/dist must exist (even from a stale build) before any Go config
+  // below will build at all. Run the "frontend: build" task once first if
+  // it's missing (see .vscode/tasks.json).
+  //
+  // All chemOrc processes below run with cwd = ${workspaceFolder}, so the
+  // config file/instances they create land as chem_orc.yml / instances/ /
+  // backups/ at the repo root — all already gitignored. Delete them anytime.
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Go: Debug chemOrc gui",
+      "type": "go",
+      "request": "launch",
+      "mode": "debug",
+      "program": "${workspaceFolder}",
+      "cwd": "${workspaceFolder}",
+      "args": ["gui"],
+      "showLog": true
+    },
+    {
+      "name": "Go: Debug chemOrc gui headless",
+      "type": "go",
+      "request": "launch",
+      "mode": "debug",
+      "program": "${workspaceFolder}",
+      "cwd": "${workspaceFolder}",
+      "args": ["gui", "headless"],
+      "showLog": true
+    },
+    {
+      "name": "Go: Debug chemOrc gui (custom host/port/token)",
+      "type": "go",
+      "request": "launch",
+      "mode": "debug",
+      "program": "${workspaceFolder}",
+      "cwd": "${workspaceFolder}",
+      "args": [
+        "gui",
+        "--host",
+        "${input:guiHost}",
+        "--port",
+        "${input:guiPort}"
+      ],
+      "showLog": true
+    },
+    {
+      "name": "Go: Debug chemOrc (edit args below)",
+      "type": "go",
+      "request": "launch",
+      "mode": "debug",
+      "program": "${workspaceFolder}",
+      "cwd": "${workspaceFolder}",
+      // Cobra's whole command tree hangs off here, e.g.:
+      //   ["instance", "list"]
+      //   ["manage", "nmrium", "status", "-n", "myinstance"]
+      //   ["advanced", "proxy", "configure", "--type=nginx", "--quiet"]
+      //   ["--debug", "advanced", "info"]
+      "args": [],
+      "showLog": true
+    },
+    {
+      "name": "Go: Attach to running chemOrc process",
+      "type": "go",
+      "request": "attach",
+      "mode": "local",
+      "processId": "${command:pickProcess}"
+    },
+    {
+      "name": "Go: Debug core package tests",
+      "type": "go",
+      "request": "launch",
+      "mode": "test",
+      "program": "${workspaceFolder}/core",
+      "args": ["-test.v"]
+    },
+    {
+      "name": "Go: Debug cli package tests",
+      "type": "go",
+      "request": "launch",
+      "mode": "test",
+      "program": "${workspaceFolder}/cli",
+      "args": ["-test.v"]
+    },
+    {
+      "name": "Go: Debug api package tests",
+      "type": "go",
+      "request": "launch",
+      "mode": "test",
+      "program": "${workspaceFolder}/api",
+      "args": ["-test.v"]
+    },
+    {
+      "name": "Go: Debug tests in current file's package",
+      "type": "go",
+      "request": "launch",
+      "mode": "test",
+      "program": "${fileDirname}",
+      // Add -test.run=SomeTestName to narrow to a single test, e.g.
+      // ["-test.v", "-test.run", "TestConfigureProxyApacheShibboleth"].
+      "args": ["-test.v"],
+      "showLog": true
+    },
+    {
+      "name": "Go: Debug opt-in Docker integration test (core)",
+      "type": "go",
+      "request": "launch",
+      "mode": "test",
+      "program": "${workspaceFolder}/core",
+      "args": ["-test.v", "-test.run", "Integration"],
+      "buildFlags": "-tags=integration",
+      // engine/integration-docker_test.go actually creates/starts a real
+      // instance via Docker Compose against payload/compose.yml — needs
+      // Docker running and takes ~2 minutes. Not run by default `go test`.
+      "showLog": true
+    },
+    {
+      "name": "Frontend: Debug Vitest tests",
+      "type": "node",
+      "request": "launch",
+      "cwd": "${workspaceFolder}/frontend",
+      "program": "${workspaceFolder}/frontend/node_modules/vitest/vitest.mjs",
+      "args": ["run"],
+      "console": "integratedTerminal",
+      "smartStep": true,
+      "skipFiles": ["<node_internals>/**"]
+    },
+    {
+      "name": "Frontend: Debug Playwright e2e tests",
+      "type": "node",
+      "request": "launch",
+      "cwd": "${workspaceFolder}/frontend",
+      "program": "${workspaceFolder}/frontend/node_modules/@playwright/test/cli.js",
+      "args": ["test", "--headed"],
+      "env": { "PWDEBUG": "1" },
+      "console": "integratedTerminal",
+      "skipFiles": ["<node_internals>/**"]
+    },
+    {
+      "name": "Frontend: Chrome against Vite dev server",
+      "type": "pwa-chrome",
+      "request": "launch",
+      "url": "http://localhost:5173",
+      "webRoot": "${workspaceFolder}/frontend/src",
+      "sourceMapPathOverrides": {
+        "/src/*": "${webRoot}/*"
+      },
+      "preLaunchTask": "frontend: dev server",
+      // Only reskins the *frontend*; /api calls proxy through to whatever
+      // chemOrc gui backend is actually running on :24366 (see
+      // "Go: Debug chemOrc gui" above, or start the compound below instead).
+      "detail": "Requires the real chemOrc GUI backend running separately on :24366 for /api calls to work."
+    }
+  ],
+  "compounds": [
+    {
+      "name": "Full stack: chemOrc gui + Chrome dev frontend",
+      "configurations": [
+        "Go: Debug chemOrc gui",
+        "Frontend: Chrome against Vite dev server"
+      ],
+      "stopAll": true
+    }
+  ],
+  "inputs": [
+    {
+      "id": "guiHost",
+      "type": "promptString",
+      "description": "Host interface for the GUI server",
+      "default": "127.0.0.1"
+    },
+    {
+      "id": "guiPort",
+      "type": "promptString",
+      "description": "Port for the GUI server",
+      "default": "24366"
+    }
+  ]
+}
