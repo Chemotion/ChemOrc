@@ -25,13 +25,14 @@ func TestCheckPortsRefusals(t *testing.T) {
 	}
 	defer ln.Close()
 	busy := ln.Addr().(*net.TCPAddr).Port
-	if busy > 60000 {
-		t.Skip("no room above the port that is in use")
-	}
+	// Ports that are free now, asked of the system rather than guessed next
+	// to busy: on a shared machine any other port may be taken.
+	ports := coretest.FreePorts(t, 3)
+	free, toolPort, otherFree := ports[0], ports[1], ports[2]
 	tool := webtool.Register(&webtool.Tool{
 		Companion:   &core.Companion{Name: "portstool", Folder: "portstool", ComposeFile: core.ComposeFilename},
 		Title:       "Portstool",
-		DefaultPort: busy + 10,
+		DefaultPort: toolPort,
 		PortPattern: regexp.MustCompile(`"127\.0\.0\.1:(\d+):80"`),
 	})
 	_ = tool
@@ -50,13 +51,13 @@ func TestCheckPortsRefusals(t *testing.T) {
 		ssl, want              string
 	}{
 		{0, 0, 0, core.SSLNone, "between"},
-		{busy + 1, 70000, 0, core.SSLSelfSigned, "between"},
+		{free, 70000, 0, core.SSLSelfSigned, "between"},
 		{busy, 0, 0, core.SSLNone, "in use"},
-		{busy + 10, 0, 0, core.SSLNone, "Portstool"},
-		{busy + 1, busy + 1, 0, core.SSLSelfSigned, "differ"},
-		{busy + 1, 0, busy + 1, core.SSLNone, "differ"},
-		{busy + 1, 0, busy + 10, core.SSLNone, "Portstool"},
-		{busy + 1, 0, busy, core.SSLNone, "in use"},
+		{toolPort, 0, 0, core.SSLNone, "Portstool"},
+		{free, free, 0, core.SSLSelfSigned, "differ"},
+		{free, 0, free, core.SSLNone, "differ"},
+		{free, 0, toolPort, core.SSLNone, "Portstool"},
+		{free, 0, busy, core.SSLNone, "in use"},
 	}
 	for _, c := range cases {
 		if err := CheckPorts("traefik", c.http, c.https, c.dashboard, c.ssl); err == nil || !strings.Contains(err.Error(), c.want) {
@@ -64,34 +65,34 @@ func TestCheckPortsRefusals(t *testing.T) {
 		}
 	}
 	// no HTTPS, no check of its port
-	if err := CheckPorts("nginx", busy+1, 0, 0, core.SSLNone); err != nil {
+	if err := CheckPorts("nginx", free, 0, 0, core.SSLNone); err != nil {
 		t.Errorf("http only: %v", err)
 	}
 	// the dashboard's port counts for Traefik only, and 0 asks for none
-	if err := CheckPorts("nginx", busy+1, 0, busy, core.SSLNone); err != nil {
+	if err := CheckPorts("nginx", free, 0, busy, core.SSLNone); err != nil {
 		t.Errorf("a dashboard port with nginx: %v", err)
 	}
-	if err := CheckPorts("traefik", busy+1, 0, 0, core.SSLNone); err != nil {
+	if err := CheckPorts("traefik", free, 0, 0, core.SSLNone); err != nil {
 		t.Errorf("no dashboard port asked for: %v", err)
 	}
 
 	// a configured proxy: its ports are the tools' no-go, and its own while it runs
-	if err := writeProxyCompose(core.ProxyCompanion.Dir().String(), "services: {}\n", ProxySettings{Type: "nginx", HTTPPort: busy, HTTPSPort: busy + 2, SSL: core.SSLSelfSigned}); err != nil {
+	if err := writeProxyCompose(core.ProxyCompanion.Dir().String(), "services: {}\n", ProxySettings{Type: "nginx", HTTPPort: busy, HTTPSPort: otherFree, SSL: core.SSLSelfSigned}); err != nil {
 		if mkErr := core.ProxyCompanion.Dir().MkdirAll(); mkErr != nil {
 			t.Fatal(mkErr)
 		}
-		if err := writeProxyCompose(core.ProxyCompanion.Dir().String(), "services: {}\n", ProxySettings{Type: "nginx", HTTPPort: busy, HTTPSPort: busy + 2, SSL: core.SSLSelfSigned}); err != nil {
+		if err := writeProxyCompose(core.ProxyCompanion.Dir().String(), "services: {}\n", ProxySettings{Type: "nginx", HTTPPort: busy, HTTPSPort: otherFree, SSL: core.SSLSelfSigned}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := tool.CheckPort(busy + 2); err == nil || !strings.Contains(err.Error(), "proxy") {
+	if err := tool.CheckPort(otherFree); err == nil || !strings.Contains(err.Error(), "proxy") {
 		t.Errorf("a tool was given the proxy's port: %v", err)
 	}
-	if err := CheckPorts("nginx", busy, busy+2, 0, core.SSLSelfSigned); err == nil {
+	if err := CheckPorts("nginx", busy, otherFree, 0, core.SSLSelfSigned); err == nil {
 		t.Error("the port in use was allowed while the proxy is stopped")
 	}
 	running = true
-	if err := CheckPorts("nginx", busy, busy+2, 0, core.SSLSelfSigned); err != nil {
+	if err := CheckPorts("nginx", busy, otherFree, 0, core.SSLSelfSigned); err != nil {
 		t.Errorf("the ports the running proxy holds: %v", err)
 	}
 }
@@ -160,8 +161,9 @@ func TestTraefikDashboardPort(t *testing.T) {
 	if err := ConfigureProxy("traefik", 80, 443, core.SSLNone, "", false, "", 0); err != nil || TraefikDashboardPort() != port {
 		t.Errorf("kept %d, want %d (%v)", TraefikDashboardPort(), port, err)
 	}
-	if err := ConfigureProxyAt(port+100, "traefik", 80, 443, core.SSLNone, "", false, "", 0, "", nil); err != nil || TraefikDashboardPort() != port+100 {
-		t.Errorf("moved to %d, want %d (%v)", TraefikDashboardPort(), port+100, err)
+	moveTo := coretest.FreePorts(t, 1)[0]
+	if err := ConfigureProxyAt(moveTo, "traefik", 80, 443, core.SSLNone, "", false, "", 0, "", nil); err != nil || TraefikDashboardPort() != moveTo {
+		t.Errorf("moved to %d, want %d (%v)", TraefikDashboardPort(), moveTo, err)
 	}
 	// nginx has none
 	forgetProxySettings(t) // a switch of the type goes through removing the proxy

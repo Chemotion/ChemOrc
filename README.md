@@ -7,6 +7,9 @@ one or several, on your own computer or server. Most people use its **web dashbo
 command starts it, and everything else happens in your browser. The same work can be done on
 the command line too, for terminals and scripts.
 
+The full documentation (user guide, command reference, security, telemetry and more) is at
+**[chemotion.github.io/ChemOrc](https://chemotion.github.io/ChemOrc/)**.
+
 ![The chemOrc dashboard: an instance with its status, health, newest backups and services](https://raw.githubusercontent.com/Chemotion/chemOrc/main/docs/images/dashboard-instance.png)
 
 ## Get started
