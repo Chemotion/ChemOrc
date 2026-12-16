@@ -282,18 +282,9 @@ func snapshotDBAndData(givenName string, wantDB, wantData bool, prefix string, s
 	name := core.GetInternalName(givenName)
 	instanceDir := core.WorkDir.Join(core.InstancesWord, name).String()
 
-	// Detect how /backup is mounted using compose.yml/docker-compose.yml
-	mountSrc := GetBackupMountPath(instanceDir)
-	hostBackupDir := mountSrc
-	if !filepath.IsAbs(mountSrc) {
-		hostBackupDir = filepath.Clean(filepath.Join(instanceDir, mountSrc))
-	}
-	if err := os.MkdirAll(hostBackupDir, 0755); err != nil {
-		return core.ToError("Failed to create backup directory on host: %s. %w", hostBackupDir, err)
-	}
-	core.ClaimFolder(hostBackupDir)
-
-	// Update/correct compose.orc.yml before starting if compose.yml exists
+	// Update/correct compose.orc.yml first, if compose.yml exists: it may
+	// move the /backup mount (a folder taken over from chemCLI still has
+	// chemCLI's), and the container writes where the files say when it runs.
 	composePath := core.WorkDir.Join(core.InstancesWord, name, core.ComposeFilename)
 	if exists, _ := composePath.Exists(); exists {
 		accessAddr := ""
@@ -311,6 +302,17 @@ func snapshotDBAndData(givenName string, wantDB, wantData bool, prefix string, s
 			core.LogWarn(err, "Failed to write/correct compose.orc.yml for %s", givenName)
 		}
 	}
+
+	// Detect how /backup is mounted as the instance's compose files now say
+	mountSrc := GetBackupMountPath(instanceDir)
+	hostBackupDir := mountSrc
+	if !filepath.IsAbs(mountSrc) {
+		hostBackupDir = filepath.Clean(filepath.Join(instanceDir, mountSrc))
+	}
+	if err := os.MkdirAll(hostBackupDir, 0755); err != nil {
+		return core.ToError("Failed to create backup directory on host: %s. %w", hostBackupDir, err)
+	}
+	core.ClaimFolder(hostBackupDir)
 
 	// Ensure db service is running, and leave it as it was found: a snapshot
 	// of a stopped instance (duplicate, a scheduled snapshot) must not leave

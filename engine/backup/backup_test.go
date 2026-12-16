@@ -318,3 +318,41 @@ func TestTakeSnapshot_OneOffElnArgv(t *testing.T) {
 		})
 	}
 }
+
+// An instance taken over from chemCLI has chemCLI's /backup mount
+// (./shared/backup) in compose.orc.yml until chemOrc writes that file again,
+// which the snapshot does before the container runs. The container writes
+// where the files say at that moment, so that is where the snapshot must
+// look for the dump, not where the old file said.
+func TestTakeSnapshot_FindsTheDumpAfterTheMountChanged(t *testing.T) {
+	internal := coretest.DuplicateTestSetup(t, "takenover")
+	instanceDir := core.WorkDir.Join(core.InstancesWord, internal).String()
+	orc := filepath.Join(instanceDir, core.OrcComposeFilename)
+	old := "services:\n  eln:\n    volumes:\n      - ./shared/backup:/backup\n"
+	if err := os.WriteFile(orc, []byte(old), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if got := GetBackupMountPath(instanceDir); got != "./shared/backup" {
+		t.Fatalf("set-up: the mount is %q, want chemCLI's ./shared/backup", got)
+	}
+	core.CallVirtualizerDir = func(dir string, args []string) error {
+		if strings.Contains(strings.Join(args, " "), "eln chemotion backup") {
+			// Docker mounts what the compose files say when the container starts.
+			target := filepath.Join(dir, GetBackupMountPath(dir))
+			_ = os.MkdirAll(target, 0755)
+			_ = os.WriteFile(filepath.Join(target, "backup-010101-000001"+core.SnapshotDBSuffix), coretest.FakeDumpGz(), 0644)
+			_ = os.WriteFile(filepath.Join(target, "backup-010101-000001"+core.SnapshotDataSuffix), coretest.FakeTarGz("data.txt"), 0644)
+			return nil
+		}
+		if err := coretest.FakeSnapshotContainers(dir, args); err != coretest.ErrStubFailed {
+			return err
+		}
+		return nil // starting and stopping the database
+	}
+	if _, err := TakeSnapshot("takenover", core.PortionFull); err != nil {
+		t.Fatalf("the first snapshot after the takeover failed: %v", err)
+	}
+	if got := GetBackupMountPath(instanceDir); got != core.BackupMountSource {
+		t.Errorf("after the snapshot the mount is %q, want chemOrc's %s", got, core.BackupMountSource)
+	}
+}
