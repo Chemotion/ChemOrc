@@ -265,6 +265,9 @@ func handlePendingMigration() error {
 	}
 	core.PendingMigration = ""
 	core.InitConf() // reload from the migrated configuration
+	// chemOrc's own entries in each instance's compose.orc.yml, so that
+	// every command finds the instances as it finds those chemOrc made
+	finishTakeover()
 	reportTakeover(takeover)
 	if takeover.done.Interrupted {
 		return toError("interrupted: the takeover was finished first, and %s stops here", core.NameCLI)

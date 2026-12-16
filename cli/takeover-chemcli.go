@@ -250,3 +250,7 @@ func pluralWord(n int, one, many string) string {
 	}
 	return many
 }
+
+// finishTakeover writes the taken-over instances' compose.orc.yml as chemOrc
+// writes it (takeover.FinishTakeover); it runs once chem_orc.yml is loaded.
+func finishTakeover() { takeover.FinishTakeover() }
