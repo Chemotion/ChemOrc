@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Chemotion/chemOrc/core"
+	"github.com/Chemotion/chemOrc/core/coretest"
 	"github.com/chigopher/pathlib"
 )
 
@@ -171,17 +172,17 @@ func TestCheckPortRefusals(t *testing.T) {
 	}
 	defer ln.Close()
 	busy := ln.Addr().(*net.TCPAddr).Port
-	if busy > 60000 {
-		t.Skip("no room above the port that is in use")
-	}
-	first, _ := testTool(t, "first", busy+10)
-	second := Register(&Tool{Companion: &core.Companion{Name: "second", Folder: "second", ComposeFile: core.ComposeFilename}, Title: "Second", DefaultPort: busy + 20, PortPattern: first.PortPattern})
-	if err := second.WriteCompose(composeWithPort(busy + 21)); err != nil {
+	// the other ports are asked of the system: any may be taken on a shared machine
+	p := coretest.FreePorts(t, 5)
+	own, free, secondDefault, secondPort, proxyPort := p[0], p[1], p[2], p[3], p[4]
+	first, _ := testTool(t, "first", own)
+	second := Register(&Tool{Companion: &core.Companion{Name: "second", Folder: "second", ComposeFile: core.ComposeFilename}, Title: "Second", DefaultPort: secondDefault, PortPattern: first.PortPattern})
+	if err := second.WriteCompose(composeWithPort(secondPort)); err != nil {
 		t.Fatal(err)
 	}
 	origPorts, origExec := ProxyPorts, core.ExecCommand
 	t.Cleanup(func() { ProxyPorts, core.ExecCommand = origPorts, origExec })
-	ProxyPorts = func() []int { return []int{busy + 30} }
+	ProxyPorts = func() []int { return []int{proxyPort} }
 	running := false
 	core.ExecCommand = func(io.Reader, string, ...string) ([]byte, error) {
 		if running {
@@ -190,12 +191,12 @@ func TestCheckPortRefusals(t *testing.T) {
 		return []byte(""), nil
 	}
 
-	for port, want := range map[int]string{0: "between", 70000: "between", busy: "in use", busy + 20: "Second", busy + 21: "Second", busy + 30: "proxy"} {
+	for port, want := range map[int]string{0: "between", 70000: "between", busy: "in use", secondDefault: "Second", secondPort: "Second", proxyPort: "proxy"} {
 		if err := first.CheckPort(port); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("port %d: %v, want a refusal with %q", port, err, want)
 		}
 	}
-	if err := first.CheckPort(busy + 11); err != nil {
+	if err := first.CheckPort(free); err != nil {
 		t.Errorf("a free port: %v", err)
 	}
 	// its own port, in use because it runs
@@ -210,7 +211,7 @@ func TestCheckPortRefusals(t *testing.T) {
 		t.Errorf("the port the running tool holds: %v", err)
 	}
 	// the proxy's ports are kept out of the free ones too
-	if port, err := first.FreePort(); err != nil || port == busy+30 {
+	if port, err := first.FreePort(); err != nil || port == proxyPort {
 		t.Errorf("free port %d, %v", port, err)
 	}
 }

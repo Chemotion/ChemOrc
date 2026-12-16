@@ -100,11 +100,14 @@ func TestDownloadFileStallMidBodyLeavesNothing(t *testing.T) {
 func TestDownloadFileSlowButWorkingFinishes(t *testing.T) {
 	coreTestFixture(t)
 	shortNetTimeouts(t)
+	// gaps far below the stall limit (a busy CI machine with the race
+	// detector stretches them), the whole well above it
+	NetTimeouts.Stall = 500 * time.Millisecond
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		for i := 0; i < 6; i++ {
 			_, _ = w.Write([]byte("0123456789"))
 			w.(http.Flusher).Flush()
-			time.Sleep(60 * time.Millisecond)
+			time.Sleep(150 * time.Millisecond)
 		}
 	}))
 	defer srv.Close()

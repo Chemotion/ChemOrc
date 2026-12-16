@@ -155,3 +155,21 @@ func AllPortsFree(t *testing.T) {
 	t.Cleanup(func() { core.ListenTCP = orig })
 	core.ListenTCP = func(string, string) (net.Listener, error) { return fakeListener{}, nil }
 }
+
+// FreePorts returns n distinct TCP ports that are free at this moment, asked
+// of the system rather than guessed: on a shared machine (CI) a port next to
+// a known one may well be taken. Each is held until all are found, then
+// released.
+func FreePorts(t *testing.T, n int) []int {
+	t.Helper()
+	ports := make([]int, 0, n)
+	for range n {
+		l, err := net.Listen("tcp", ":0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer l.Close()
+		ports = append(ports, l.Addr().(*net.TCPAddr).Port)
+	}
+	return ports
+}
