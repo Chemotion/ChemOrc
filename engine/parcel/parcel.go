@@ -12,14 +12,14 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/Chemotion/chemOrc/core"
 	"github.com/Chemotion/chemOrc/engine/compose"
 	"github.com/Chemotion/chemOrc/engine/config"
-	"github.com/chigopher/pathlib"
 	"github.com/spf13/viper"
 )
 
@@ -60,7 +60,7 @@ func composeImages(compose *viper.Viper) []string {
 			images = append(images, img)
 		}
 	}
-	sort.Strings(images)
+	slices.Sort(images)
 	return images
 }
 
@@ -76,7 +76,7 @@ func withHelperImages(images []string) []string {
 			all = append(all, img)
 		}
 	}
-	sort.Strings(all)
+	slices.Sort(all)
 	return all
 }
 
@@ -155,8 +155,8 @@ func ExportParcel(use, outPath, platform, format string) (err error) {
 		core.LogInfo("[DRY-RUN] Would resolve the compose file %s, pull its images for %s and save them, and write the parcel %s and %s%s.", use, platform, outPath, outPath, core.ParcelChecksumSuffix)
 		return nil
 	}
-	if core.Airgapped() {
-		return core.ToError("this installation is marked air-gapped (cli_state.airgap); refusing to pull images for a parcel export - run `system maintain parcel export` on a network-connected machine instead")
+	if err := refuseAirgappedExport(); err != nil {
+		return err
 	}
 	if err := refuseExistingOutputs(outPath); err != nil {
 		return err
@@ -164,30 +164,47 @@ func ExportParcel(use, outPath, platform, format string) (err error) {
 	if format, err = resolveFormat(format, outPath); err != nil {
 		return err
 	}
-
-	composeFile, isTemp, err := resolveComposeSpec(use)
+	images, manifest, err := pullCompose(use, platform)
 	if err != nil {
 		return err
 	}
+	return saveParcel(images, manifest, outPath, format)
+}
+
+func refuseAirgappedExport() error {
+	if core.Airgapped() {
+		return core.ToError("this installation is marked air-gapped (cli_state.airgap); refusing to pull images for a parcel export - run `system maintain parcel export` on a network-connected machine instead")
+	}
+	return nil
+}
+
+// pullCompose resolves the compose spec use and pulls its images and the
+// helper images for platform. It returns them with the manifest of their
+// parcel, as far as the spec says it.
+func pullCompose(use, platform string) ([]string, ParcelManifest, error) {
+	composeFile, isTemp, err := resolveComposeSpec(use)
+	if err != nil {
+		return nil, ParcelManifest{}, err
+	}
 	if isTemp { // only the copy chemOrc wrote or downloaded - never a local --use file
-		defer composeFile.Remove()
+		defer os.Remove(composeFile)
 	}
 
-	compose := compose.ParseCompose(composeFile.String())
+	compose := compose.ParseCompose(composeFile)
 	images := composeImages(&compose)
 	if len(images) == 0 {
-		return core.ToError("no images found in the resolved compose file %s", composeFile.String())
+		return nil, ParcelManifest{}, core.ToError("no images found in the resolved compose file %s", composeFile)
 	}
 	primaryImage := compose.GetString(core.JoinKey("services", core.PrimaryService, "image"))
 	elnVersion := core.ElnVersionFromImage(primaryImage)
 	if err := core.RefuseImageBelowMinimum(primaryImage, "export a parcel of"); err != nil {
-		return err
+		return nil, ParcelManifest{}, err
 	}
 	images = withHelperImages(images)
 	if err := pullImages(images, platform); err != nil {
-		return err
+		return nil, ParcelManifest{}, err
 	}
-	return saveParcel(images, ParcelManifest{ElnVersion: elnVersion, Platform: platform}, outPath, format)
+	return images, ParcelManifest{ElnVersion: elnVersion, Platform: platform}, nil
 }
 
 // ExportRequestParcel builds the parcel an air-gapped host asked for in the
@@ -202,17 +219,43 @@ func ExportRequestParcel(requestPath, outPath, format string) (err error) {
 	if err != nil {
 		return err
 	}
+	return exportRequest(req, requestPath, outPath, format)
+}
+
+// ExportSentRequestParcel is ExportRequestParcel for a request that is not a
+// file on this machine (ParseParcelRequest); source says where it is from.
+func ExportSentRequestParcel(req ParcelRequest, source, outPath, format string) (err error) {
+	done := core.ActionStart("parcel export", "")
+	defer func() { done(err, recover()) }()
+	return exportRequest(req, source, outPath, format)
+}
+
+// requestImages refuses a request chemOrc doesn't serve and returns the
+// images its parcel carries, with a decision line.
+func requestImages(req ParcelRequest, source string) ([]string, error) {
 	if image, ok := req.Services[core.PrimaryService]; ok {
 		if err := core.RefuseImageBelowMinimum(image, "export a parcel of"); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	images := withHelperImages(req.Images())
 	core.LogDecision(req.Instance, "parcel images").Strs("images", images).Str("platform", req.Platform).Str("eln_version", req.TargetElnVersion).
-		Str("reason", "the parcel request "+requestPath+", and the helper images").
+		Str("reason", "the parcel request "+source+", and the helper images").
 		Msgf("The parcel for %s carries the %d image(s) its request names", req.Instance, len(images))
+	return images, nil
+}
+
+func requestManifest(req ParcelRequest) ParcelManifest {
+	return ParcelManifest{ElnVersion: req.TargetElnVersion, Platform: req.Platform, Request: &req}
+}
+
+func exportRequest(req ParcelRequest, source, outPath, format string) (err error) {
+	images, err := requestImages(req, source)
+	if err != nil {
+		return err
+	}
 	if core.DryRun() {
-		core.LogInfo("[DRY-RUN] Would pull %d image(s) for %s as the parcel request %s asks, and write the parcel %s and %s%s.", len(images), req.Platform, requestPath, outPath, outPath, core.ParcelChecksumSuffix)
+		core.LogInfo("[DRY-RUN] Would pull %d image(s) for %s as the parcel request %s asks, and write the parcel %s and %s%s.", len(images), req.Platform, source, outPath, outPath, core.ParcelChecksumSuffix)
 		return nil
 	}
 	if core.Airgapped() {
@@ -230,7 +273,7 @@ func ExportRequestParcel(requestPath, outPath, format string) (err error) {
 	if err := pullImages(images, req.Platform); err != nil {
 		return err
 	}
-	return saveParcel(images, ParcelManifest{ElnVersion: req.TargetElnVersion, Platform: req.Platform, Request: &req}, outPath, format)
+	return saveParcel(images, requestManifest(req), outPath, format)
 }
 
 // ExportImageParcel builds a parcel that carries one image (a service's
@@ -251,8 +294,8 @@ func ExportImageParcel(image, outPath, platform, format string) (err error) {
 		core.LogInfo("[DRY-RUN] Would pull %s for %s and write it as the parcel %s and %s%s.", image, platform, outPath, outPath, core.ParcelChecksumSuffix)
 		return nil
 	}
-	if core.Airgapped() {
-		return core.ToError("this installation is marked air-gapped (cli_state.airgap); refusing to pull %s for a parcel - run `system maintain parcel image` on a network-connected machine instead", image)
+	if err := refuseAirgappedImage(image); err != nil {
+		return err
 	}
 	if err := refuseExistingOutputs(outPath); err != nil {
 		return err
@@ -266,13 +309,21 @@ func ExportImageParcel(image, outPath, platform, format string) (err error) {
 	return saveParcel([]string{image}, ParcelManifest{Platform: platform}, outPath, format)
 }
 
-// saveParcel saves images (pulled already) into the parcel outPath with
-// manifest (its ELN version, platform and request; the rest is filled in
-// here), and writes the checksum file beside it.
-func saveParcel(images []string, manifest ParcelManifest, outPath, format string) error {
-	imagesTarPath := core.WorkDir.Join(core.ToSprintf("%s.parcel-images.tar", core.GetNewUniqueID())).String()
-	defer os.Remove(imagesTarPath)
-	saveArgv := []string{"save", "-o", imagesTarPath}
+func refuseAirgappedImage(image string) error {
+	if core.Airgapped() {
+		return core.ToError("this installation is marked air-gapped (cli_state.airgap); refusing to pull %s for a parcel - run `system maintain parcel image` on a network-connected machine instead", image)
+	}
+	return nil
+}
+
+// saveImages saves images (pulled already) into the archive at tarPath and
+// returns the manifest of their parcel: manifest (its ELN version, platform
+// and request) with the rest filled in. The caller removes tarPath.
+func saveImages(images []string, manifest ParcelManifest, tarPath string) ([]byte, error) {
+	if err := requireSpaceForImages(images); err != nil {
+		return nil, err
+	}
+	saveArgv := []string{"save", "-o", tarPath}
 	if core.SavesOnePlatform() {
 		saveArgv = append(saveArgv, "--platform", manifest.Platform)
 	}
@@ -282,12 +333,12 @@ func saveParcel(images []string, manifest ParcelManifest, outPath, format string
 	_, errSave := core.ExecCommand(nil, core.Virtualizer, saveArgv...)
 	timed(errSave)
 	if errSave != nil {
-		return core.ToError("docker save failed: %w", errSave)
+		return nil, core.ToError("docker save failed: %w", errSave)
 	}
 
-	checksum, err := Sha256File(imagesTarPath)
+	checksum, err := Sha256File(tarPath)
 	if err != nil {
-		return core.ToError("failed to checksum the saved images archive: %w", err)
+		return nil, core.ToError("failed to checksum the saved images archive: %w", err)
 	}
 
 	manifest.ChemOrcVersion = core.VersionCLI
@@ -296,7 +347,39 @@ func saveParcel(images []string, manifest ParcelManifest, outPath, format string
 	manifest.CreatedAt = time.Now()
 	manifestBytes, err := json.MarshalIndent(manifest, "", "  ")
 	if err != nil {
-		return core.ToError("failed to build parcel manifest: %w", err)
+		return nil, core.ToError("failed to build parcel manifest: %w", err)
+	}
+	return manifestBytes, nil
+}
+
+// requireSpaceForImages refuses to save images the work folder has no room
+// for. Their sizes are Docker's; when it tells none, the save goes on.
+func requireSpaceForImages(images []string) error {
+	out, err := core.ExecCommand(nil, core.Virtualizer, append([]string{"image", "inspect", "--format", "{{.Size}}"}, images...)...)
+	if err != nil {
+		core.LogWarn(err, "Could not tell the size of the images; going on")
+		return nil
+	}
+	var need uint64
+	for _, field := range strings.Fields(string(out)) {
+		if size, errSize := strconv.ParseUint(field, 10, 64); errSize == nil {
+			need += size
+		}
+	}
+	if need == 0 {
+		return nil
+	}
+	return core.RequireFreeSpace("", "saving the images of the parcel", core.WorkDir, need)
+}
+
+// saveParcel saves images (pulled already) into the parcel outPath, and
+// writes the checksum file beside it.
+func saveParcel(images []string, manifest ParcelManifest, outPath, format string) error {
+	imagesTarPath := core.WorkPath(core.ToSprintf("%s.parcel-images.tar", core.GetNewUniqueID()))
+	defer os.Remove(imagesTarPath)
+	manifestBytes, err := saveImages(images, manifest, imagesTarPath)
+	if err != nil {
+		return err
 	}
 
 	parcelSum, err := WriteParcelArchive(outPath, format, manifestBytes, imagesTarPath)
@@ -304,7 +387,7 @@ func saveParcel(images []string, manifest ParcelManifest, outPath, format string
 		return core.ToError("failed to write parcel archive: %w", err)
 	}
 	sumLine := core.ToSprintf("%s  %s\n", parcelSum, filepath.Base(outPath))
-	if err := os.WriteFile(outPath+core.ParcelChecksumSuffix, []byte(sumLine), 0644); err != nil {
+	if err := writeNewFile(outPath+core.ParcelChecksumSuffix, []byte(sumLine), 0644); err != nil {
 		return core.ToError("parcel written to %s, but failed to write its checksum file: %w", outPath, err)
 	}
 	what := "ELN " + manifest.ElnVersion
@@ -384,7 +467,8 @@ func VerifyParcel(parcelPath, givenName string) (ParcelManifest, string, error) 
 	imagesHash := sha256.New()
 	var manifest ParcelManifest
 	var haveManifest bool
-	imagesTarPath := core.WorkDir.Join(core.ToSprintf("%s.parcel-images.tar", core.GetNewUniqueID())).String()
+	seen := map[string]bool{}
+	imagesTarPath := core.WorkPath(core.ToSprintf("%s.parcel-images.tar", core.GetNewUniqueID()))
 
 	for {
 		hdr, errNext := tr.Next()
@@ -394,6 +478,17 @@ func VerifyParcel(parcelPath, givenName string) (ParcelManifest, string, error) 
 		if errNext != nil {
 			os.Remove(imagesTarPath)
 			return ParcelManifest{}, "", parcelReadError(parcelPath, errNext)
+		}
+		if hdr.Name == core.ParcelManifestEntry || hdr.Name == core.ParcelImagesEntry {
+			if hdr.Typeflag != tar.TypeReg {
+				os.Remove(imagesTarPath)
+				return ParcelManifest{}, "", core.ToError("%s is not a parcel: %s is not a regular file", parcelPath, hdr.Name)
+			}
+			if seen[hdr.Name] {
+				os.Remove(imagesTarPath)
+				return ParcelManifest{}, "", core.ToError("%s is not a parcel: it has %s twice", parcelPath, hdr.Name)
+			}
+			seen[hdr.Name] = true
 		}
 		switch hdr.Name {
 		case core.ParcelManifestEntry:
@@ -412,8 +507,13 @@ func VerifyParcel(parcelPath, givenName string) (ParcelManifest, string, error) 
 			}
 			haveManifest = true
 		case core.ParcelImagesEntry:
+			if haveManifest { // the manifest comes first: refuse before unpacking gigabytes
+				if errManifest := checkParcelVersion(manifest); errManifest != nil {
+					return ParcelManifest{}, "", errManifest
+				}
+			}
 			// The size inside: a compressed parcel is smaller than that.
-			if errSpace := core.RequireFreeSpace(givenName, "unpacking the parcel "+parcelPath, core.WorkDir.String(), uint64(hdr.Size)); errSpace != nil {
+			if errSpace := core.RequireFreeSpace(givenName, "unpacking the parcel "+parcelPath, core.WorkDir, uint64(hdr.Size)); errSpace != nil {
 				return ParcelManifest{}, "", errSpace
 			}
 			out, errCreate := os.OpenFile(imagesTarPath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0644)
@@ -435,9 +535,13 @@ func VerifyParcel(parcelPath, givenName string) (ParcelManifest, string, error) 
 	}
 
 	// to the end: only there a compressed stream's own checksum is compared
-	if _, errEnd := io.Copy(io.Discard, unpacked); errEnd != nil {
+	// after the end-of-archive marker only padding follows: bounded
+	if n, errEnd := io.Copy(io.Discard, io.LimitReader(unpacked, core.ParcelTailLimit+1)); errEnd != nil {
 		os.Remove(imagesTarPath)
 		return ParcelManifest{}, "", parcelReadError(parcelPath, errEnd)
+	} else if n > core.ParcelTailLimit {
+		os.Remove(imagesTarPath)
+		return ParcelManifest{}, "", core.ToError("%s is not a parcel: there is data after its archive", parcelPath)
 	}
 	if parcelHash != nil {
 		// tar.Reader stops at the end-of-archive marker; hash the rest too
@@ -460,9 +564,9 @@ func VerifyParcel(parcelPath, givenName string) (ParcelManifest, string, error) 
 		return ParcelManifest{}, "", core.ToError("parcel %s is missing its images archive", parcelPath)
 	}
 
-	if manifest.ChemOrcVersion != core.VersionCLI {
+	if err := checkParcelVersion(manifest); err != nil {
 		os.Remove(imagesTarPath)
-		return ParcelManifest{}, "", core.ToError("parcel was built with chemOrc %s, this install is %s - both sides must run the exact same version for an air-gap parcel (it carries no compose file, only images)", manifest.ChemOrcVersion, core.VersionCLI)
+		return ParcelManifest{}, "", err
 	}
 
 	if hex.EncodeToString(imagesHash.Sum(nil)) != manifest.SHA256 {
@@ -475,6 +579,14 @@ func VerifyParcel(parcelPath, givenName string) (ParcelManifest, string, error) 
 	}
 
 	return manifest, imagesTarPath, nil
+}
+
+// checkParcelVersion refuses a parcel another chemOrc built.
+func checkParcelVersion(manifest ParcelManifest) error {
+	if manifest.ChemOrcVersion != core.VersionCLI {
+		return core.ToError("parcel was built with chemOrc %s, this install is %s - both sides must run the exact same version for an air-gap parcel (it carries no compose file, only images)", manifest.ChemOrcVersion, core.VersionCLI)
+	}
+	return nil
 }
 
 // parcelReadError explains why reading a parcel stopped. A file that was cut
@@ -498,37 +610,34 @@ func parcelReadError(parcelPath string, err error) error {
 // caller must remove it; a local --use file is returned as is and belongs to
 // the user - it must never be removed. Dry-run: its only caller,
 // ExportParcel, returns before calling it.
-func resolveComposeSpec(use string) (composeFile pathlib.Path, isTemp bool, err error) {
+func resolveComposeSpec(use string) (composeFile string, isTemp bool, err error) {
 	if use == "embedded" {
 		content, err := config.GetEmbeddedCompose()
 		if err != nil {
-			return pathlib.Path{}, false, core.ToError("failed to load embedded compose template: %w", err)
+			return "", false, core.ToError("failed to load embedded compose template: %w", err)
 		}
-		dest := core.WorkDir.Join(core.ToSprintf("%s.%s", core.GetNewUniqueID(), core.ComposeFilename))
-		if err := os.WriteFile(dest.String(), []byte(content), 0644); err != nil {
-			return pathlib.Path{}, false, core.ToError("failed to write embedded compose template to disk: %w", err)
+		dest := core.WorkPath(core.ToSprintf("%s.%s", core.GetNewUniqueID(), core.ComposeFilename))
+		if err := os.WriteFile(dest, []byte(content), 0644); err != nil {
+			return "", false, core.ToError("failed to write embedded compose template to disk: %w", err)
 		}
-		return *dest, true, nil
+		return dest, true, nil
 	}
 	if core.ExistingFile(use) {
-		return *pathlib.NewPath(use), false, nil
+		return use, false, nil
 	}
-	composeFile, errDownload := core.DownloadFile(use, core.WorkDir.Join(core.ToSprintf("%s.%s", core.GetNewUniqueID(), core.ComposeFilename)).String())
+	composeFile, errDownload := core.DownloadFile(use, core.WorkPath(core.ToSprintf("%s.%s", core.GetNewUniqueID(), core.ComposeFilename)))
 	if errDownload != nil {
-		return pathlib.Path{}, false, core.ToError("failed to download compose file from %s: %w", use, errDownload)
+		return "", false, core.ToError("failed to download compose file from %s: %w", use, errDownload)
 	}
 	return composeFile, true, nil
 }
 
-// WriteParcelArchive bundles the manifest and the docker-save images tar
-// into one outer tar file via Go's archive/tar - no shell involved, matching
-// this project's argv-only-execution direction (engine/backup/backup.go
-// already uses archive/tar directly for the same reason). It refuses an
-// existing outPath, compresses it if format says so, and returns the SHA-256 of the whole file it wrote
-// (hashed on the way out, so the multi-GB file isn't read back). The tar
-// trailer and the file are only complete once both Close calls succeed, so
-// their errors are returned too; on any error the partial file is removed.
-// Dry-run: its only caller, ExportParcel, returns before calling it.
+// WriteParcelArchive writes the parcel of the manifest and the docker-save
+// images tar to outPath (packArchive). It refuses an existing outPath and
+// returns the SHA-256 of the whole file it wrote (hashed on the way out, so
+// the multi-GB file isn't read back). The file is only complete once its
+// Close succeeds, so that error is returned too; on any error the partial
+// file is removed. Dry-run: its callers return before calling it.
 func WriteParcelArchive(outPath, format string, manifestBytes []byte, imagesTarPath string) (sum string, err error) {
 	out, err := os.OpenFile(outPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
 	if err != nil {
@@ -543,44 +652,53 @@ func WriteParcelArchive(outPath, format string, manifestBytes []byte, imagesTarP
 		}
 	}()
 	h := sha256.New()
-	packed, err := compressor(io.MultiWriter(out, h), format)
-	if err != nil {
-		return "", err
-	}
-	tw := tar.NewWriter(packed)
-
-	if err := tw.WriteHeader(&tar.Header{Name: core.ParcelManifestEntry, Size: int64(len(manifestBytes)), Mode: 0644}); err != nil {
-		return "", err
-	}
-	if _, err := tw.Write(manifestBytes); err != nil {
-		return "", err
-	}
-
-	imagesFile, err := os.Open(imagesTarPath)
-	if err != nil {
-		return "", err
-	}
-	defer imagesFile.Close()
-	stat, err := imagesFile.Stat()
-	if err != nil {
-		return "", err
-	}
-	if err := tw.WriteHeader(&tar.Header{Name: core.ParcelImagesEntry, Size: stat.Size(), Mode: 0644}); err != nil {
-		return "", err
-	}
-	if _, err := io.Copy(tw, imagesFile); err != nil {
-		return "", err
-	}
-	if err := tw.Close(); err != nil {
-		return "", err
-	}
-	if err := packed.Close(); err != nil {
+	if err := packArchive(io.MultiWriter(out, h), format, manifestBytes, imagesTarPath); err != nil {
 		return "", err
 	}
 	if err := out.Sync(); err != nil {
 		return "", err
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// packArchive bundles the manifest and the images tar into one outer tar
+// archive written to w, compressed if format says so, via Go's archive/tar:
+// no shell involved. The manifest comes first. The tar trailer and the
+// compressed stream are only complete once both Close calls succeed, so
+// their errors are returned too.
+func packArchive(w io.Writer, format string, manifestBytes []byte, imagesTarPath string) error {
+	packed, err := compressor(w, format)
+	if err != nil {
+		return err
+	}
+	tw := tar.NewWriter(packed)
+
+	if err := tw.WriteHeader(&tar.Header{Name: core.ParcelManifestEntry, Size: int64(len(manifestBytes)), Mode: 0644}); err != nil {
+		return err
+	}
+	if _, err := tw.Write(manifestBytes); err != nil {
+		return err
+	}
+
+	imagesFile, err := os.Open(imagesTarPath)
+	if err != nil {
+		return err
+	}
+	defer imagesFile.Close()
+	stat, err := imagesFile.Stat()
+	if err != nil {
+		return err
+	}
+	if err := tw.WriteHeader(&tar.Header{Name: core.ParcelImagesEntry, Size: stat.Size(), Mode: 0644}); err != nil {
+		return err
+	}
+	if _, err := io.Copy(tw, imagesFile); err != nil {
+		return err
+	}
+	if err := tw.Close(); err != nil {
+		return err
+	}
+	return packed.Close()
 }
 
 func Sha256File(path string) (string, error) {

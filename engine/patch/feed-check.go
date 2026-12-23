@@ -2,7 +2,7 @@ package patch
 
 import (
 	"errors"
-	"sort"
+	"slices"
 	"time"
 
 	"github.com/Chemotion/chemOrc/core"
@@ -136,7 +136,7 @@ func DailyFeedCheck() {
 		core.LogInstance("", zerolog.InfoLevel).Int("unknown_schema", unknown).
 			Msgf("%d patch(es) of the feed use a newer schema; a newer %s is needed to see them (`%s system maintain update`).", unknown, core.NameCLI, core.CommandForCLI)
 	}
-	sort.Strings(eligible)
+	slices.Sort(eligible)
 	for _, name := range eligible {
 		running, err := ELNRunning(name)
 		if err != nil || !running {

@@ -18,7 +18,6 @@ import (
 
 // InstanceLog fetches and outputs docker container logs.
 func InstanceLog(givenName string, args []string, logOf *[]string, follow bool) {
-	name := core.GetInternalName(givenName)
 	for _, service := range *logOf {
 		core.LogInfo("Printing logs for the instance-service called %s-%s.", givenName, service)
 		argv := []string{"logs"}
@@ -26,7 +25,7 @@ func InstanceLog(givenName string, args []string, logOf *[]string, follow bool) 
 		if follow {
 			argv = append(argv, "--follow")
 		}
-		containerName := core.ToSprintf("%s-%s-%d", name, service, core.RollNum)
+		containerName := logContainer(givenName, service)
 		argv = append(argv, containerName)
 		if follow {
 			core.CallVirtualizer(argv)
@@ -35,13 +34,27 @@ func InstanceLog(givenName string, args []string, logOf *[]string, follow bool) 
 				if n, errPrint := fmt.Println(string(res)); errPrint == nil {
 					core.LogDebug("Printed logs to screen that were %d lines long", n)
 				} else {
-					core.LogWarn(errPrint, "Error while printing logs for the instance-container called %s-%s-%d.", name, service, core.RollNum)
+					core.LogWarn(errPrint, "Error while printing logs for the instance-container called %s-%s.", givenName, service)
 				}
 			} else {
-				core.LogFatal(err, "Failed to get logs for the instance-container called %s-%s-%d.", name, service, core.RollNum)
+				core.LogFatal(err, "Failed to get logs for the instance-container called %s-%s.", givenName, service)
 			}
 		}
 	}
+}
+
+// logContainer is the container of a service of an instance, found by its
+// labels like every other container query; where none is found (it is not
+// there to be logged), the name Compose gives the first one.
+func logContainer(givenName, service string) string {
+	if containers, err := core.ServiceContainers(givenName, false); err == nil {
+		for _, c := range containers {
+			if c.Service == service {
+				return c.ID
+			}
+		}
+	}
+	return core.ToSprintf("%s-%s-%d", core.GetInternalName(givenName), service, core.RollNum)
 }
 
 // LogOptions carries the docker-logs filters shared by CLI and API.
@@ -81,7 +94,7 @@ func GetServiceLogsOpts(givenName, serviceName string, opts LogOptions) (string,
 	if serviceName == "all" {
 		var sb strings.Builder
 		for _, svc := range services {
-			logOut, _ := getSingleServiceLog(name, svc, opts)
+			logOut, _ := getSingleServiceLog(givenName, svc, opts)
 			sb.WriteString(core.ToSprintf("=== Service: %s ===\n", svc))
 			sb.WriteString(logOut)
 			sb.WriteString("\n\n")
@@ -91,7 +104,7 @@ func GetServiceLogsOpts(givenName, serviceName string, opts LogOptions) (string,
 	if core.ElementInSlice(serviceName, &services) == -1 {
 		return "", core.ToError("service not found")
 	}
-	return getSingleServiceLog(name, serviceName, opts)
+	return getSingleServiceLog(givenName, serviceName, opts)
 }
 
 // FollowServiceLogs streams a single service's logs to w until the context is
@@ -107,7 +120,7 @@ func FollowServiceLogs(ctx context.Context, givenName, serviceName string, opts 
 		return core.ToError("service not found")
 	}
 	argv := append([]string{"logs", "--follow"}, opts.logArgs()...)
-	argv = append(argv, core.ToSprintf("%s-%s-%d", name, serviceName, core.RollNum))
+	argv = append(argv, logContainer(givenName, serviceName))
 	cmd := exec.CommandContext(ctx, core.Virtualizer, argv...)
 	cmd.Stdout = w
 	cmd.Stderr = w
@@ -118,10 +131,9 @@ func FollowServiceLogs(ctx context.Context, givenName, serviceName string, opts 
 	return err
 }
 
-func getSingleServiceLog(instanceName, serviceName string, opts LogOptions) (string, error) {
+func getSingleServiceLog(givenName, serviceName string, opts LogOptions) (string, error) {
 	argv := append([]string{"logs"}, opts.logArgs()...)
-	containerName := core.ToSprintf("%s-%s-%d", instanceName, serviceName, core.RollNum)
-	argv = append(argv, containerName)
+	argv = append(argv, logContainer(givenName, serviceName))
 	res, err := core.ExecCommand(nil, core.Virtualizer, argv...)
 	if err != nil {
 		return "", err
@@ -179,14 +191,9 @@ func DumpInstanceLogs(givenName string, destFilePath string) (err error) {
 
 	// Helper to add actual file to tar
 	addDiskFileToTar := func(tarPath, diskPath string) error {
-		info, err := os.Stat(diskPath)
-		if err != nil {
-			return err
-		}
-		if info.IsDir() {
-			return nil
-		}
-		file, err := os.Open(diskPath)
+		// the folder is writable by the ELN container: the entry may have
+		// become a link since it was listed
+		file, info, err := openRegularNoFollow(diskPath)
 		if err != nil {
 			return err
 		}
@@ -209,7 +216,7 @@ func DumpInstanceLogs(givenName string, destFilePath string) (err error) {
 	// 3. Add container logs for each service
 	services := core.GetServices(givenName)
 	for _, svc := range services {
-		logContent, _ := getSingleServiceLog(name, svc, LogOptions{Tail: "all"})
+		logContent, _ := getSingleServiceLog(givenName, svc, LogOptions{Tail: "all"})
 		tarFileName := core.ToSprintf("containers/%s.container.log", svc)
 		if err := addFileToTar(tarFileName, []byte(logContent)); err != nil {
 			core.LogWarn(err, "Failed to write container log %s to dump archive", svc)
@@ -217,9 +224,9 @@ func DumpInstanceLogs(givenName string, destFilePath string) (err error) {
 	}
 
 	// 4. Add files from the exposed shared/log directory
-	logDir := core.WorkDir.Join(core.InstancesWord, name, "shared", "log")
-	if exists, _ := logDir.Exists(); exists {
-		files, err := os.ReadDir(logDir.String())
+	logDir := core.WorkPath(core.InstancesWord, name, "shared", "log")
+	if exists, _ := core.PathExists(logDir); exists {
+		files, err := os.ReadDir(logDir)
 		if err == nil {
 			for _, file := range files {
 				// The ELN container writes here: a link would lead out of the folder.
@@ -229,7 +236,7 @@ func DumpInstanceLogs(givenName string, destFilePath string) (err error) {
 					}
 					continue
 				}
-				filePath := filepath.Join(logDir.String(), file.Name())
+				filePath := filepath.Join(logDir, file.Name())
 				tarPath := path.Join("eln", file.Name())
 				if err := addDiskFileToTar(tarPath, filePath); err != nil {
 					core.LogWarn(err, "Failed to write file %s to dump archive", file.Name())

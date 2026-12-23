@@ -1,7 +1,7 @@
 package takeover
 
 // This file is part of the chemCLI 0.2 takeover, which is deprecated: remove
-// it once chemOrc is the standard (docs/developer-guide.md, "Removing the
+// it once chemOrc is the standard (docs/development/removing-the-takeover.md, "Removing the
 // chemCLI takeover").
 
 import (
@@ -16,15 +16,15 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/Chemotion/chemOrc/core"
+	"github.com/Chemotion/chemOrc/engine/backup"
 	"github.com/spf13/viper"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 // The takeover of a chemCLI 0.2 folder. chemOrc takes the folder
@@ -38,7 +38,7 @@ import (
 // ChemCLIInstance is one instance of a chemCLI 0.2 folder, as the preview
 // sees it.
 //
-// ChemCLI takeover only: remove once chemOrc is the standard (see docs/developer-guide.md, "Removing the chemCLI takeover").
+// ChemCLI takeover only: remove once chemOrc is the standard (see docs/development/removing-the-takeover.md, "Removing the chemCLI takeover").
 type ChemCLIInstance struct {
 	GivenName    string // the name chemCLI's commands took (-i)
 	Name         string // the internal name: the folder below instances/ and the label's value
@@ -65,13 +65,20 @@ type ChemCLIInstance struct {
 	Hand              []string
 	Shadows           []string
 	NotCarried        []string
-	plan              *chemCLIPlan
+	// BackupFolder is the folder outside the instance's folder that its
+	// files mounted at /backup by hand, or the target of its shared/backup
+	// when that is a link: it becomes the folder of its snapshots (the
+	// line goes). backupFrom is where its loose backup
+	// files are ("": shared/backup).
+	BackupFolder string
+	backupFrom   string
+	plan         *chemCLIPlan
 }
 
 // ChemCLIPreview is what the takeover of a chemCLI 0.2 folder will find and
 // do; PreviewChemCLITakeover gathers it without changing anything.
 //
-// ChemCLI takeover only: remove once chemOrc is the standard (see docs/developer-guide.md, "Removing the chemCLI takeover").
+// ChemCLI takeover only: remove once chemOrc is the standard (see docs/development/removing-the-takeover.md, "Removing the chemCLI takeover").
 type ChemCLIPreview struct {
 	Instances []ChemCLIInstance // sorted by GivenName
 	// FreeBytes is the space left in the work folder; FreeErr says why it
@@ -92,7 +99,7 @@ type ChemCLIPreview struct {
 
 // RunningInstances are the given names of the instances that run.
 //
-// ChemCLI takeover only: remove once chemOrc is the standard (see docs/developer-guide.md, "Removing the chemCLI takeover").
+// ChemCLI takeover only: remove once chemOrc is the standard (see docs/development/removing-the-takeover.md, "Removing the chemCLI takeover").
 func (p ChemCLIPreview) RunningInstances() (names []string) {
 	for _, in := range p.Instances {
 		if in.Running {
@@ -105,7 +112,7 @@ func (p ChemCLIPreview) RunningInstances() (names []string) {
 // BelowMinimumInstances are the given names of the instances below
 // MinimumELNVersion.
 //
-// ChemCLI takeover only: remove once chemOrc is the standard (see docs/developer-guide.md, "Removing the chemCLI takeover").
+// ChemCLI takeover only: remove once chemOrc is the standard (see docs/development/removing-the-takeover.md, "Removing the chemCLI takeover").
 func (p ChemCLIPreview) BelowMinimumInstances() (names []string) {
 	for _, in := range p.Instances {
 		if in.BelowMinimum {
@@ -118,7 +125,7 @@ func (p ChemCLIPreview) BelowMinimumInstances() (names []string) {
 // readChemCLIConfig reads chem_cli.yml from the work folder.
 func readChemCLIConfig() (*viper.Viper, error) {
 	oldConf := viper.New()
-	oldConf.SetConfigFile(core.WorkDir.Join(core.ChemCLI02ConfigFilename).String())
+	oldConf.SetConfigFile(core.WorkPath(core.ChemCLI02ConfigFilename))
 	if err := oldConf.ReadInConfig(); err != nil {
 		return nil, core.ToError("failed to read %s: %w", core.ChemCLI02ConfigFilename, err)
 	}
@@ -133,14 +140,14 @@ func validChemCLIName(name string) bool {
 
 // chemCLIInstanceDir is an instance's folder, by its internal name.
 func chemCLIInstanceDir(name string) string {
-	return core.WorkDir.Join(core.InstancesWord, name).String()
+	return core.WorkPath(core.InstancesWord, name)
 }
 
 // PreviewChemCLITakeover looks at the chemCLI 0.2 folder in the work folder
 // and changes nothing. It fails only when chem_cli.yml can't be read or
 // Docker can't say which instances run.
 //
-// ChemCLI takeover only: remove once chemOrc is the standard (see docs/developer-guide.md, "Removing the chemCLI takeover").
+// ChemCLI takeover only: remove once chemOrc is the standard (see docs/development/removing-the-takeover.md, "Removing the chemCLI takeover").
 func PreviewChemCLITakeover() (ChemCLIPreview, error) {
 	var p ChemCLIPreview
 	oldConf, err := readChemCLIConfig()
@@ -148,7 +155,7 @@ func PreviewChemCLITakeover() (ChemCLIPreview, error) {
 		return p, err
 	}
 	givenNames := core.GetSubHeadings(oldConf, core.InstancesWord)
-	sort.Strings(givenNames)
+	slices.Sort(givenNames)
 	for _, givenName := range givenNames {
 		in := ChemCLIInstance{
 			GivenName: givenName,
@@ -186,14 +193,15 @@ func PreviewChemCLITakeover() (ChemCLIPreview, error) {
 		p.OwnedByOthers = append(p.OwnedByOthers, foldersOwnedByOthers(dir)...)
 		p.Instances = append(p.Instances, in)
 	}
+	p.Problems = append(p.Problems, chemCLIBackupFolderProblems(p.Instances)...)
 	if version := oldConf.GetString("version"); !slices.Contains(strings.Fields(core.ChemCLIConfigVersions), version) {
 		p.Problems = append(p.Problems, core.ToSprintf("%s has version %q: %s takes over chemCLI 0.2 folders (configuration version %s) only", core.ChemCLI02ConfigFilename, version, core.NameCLI, strings.Join(strings.Fields(core.ChemCLIConfigVersions), ", ")))
 	}
-	if core.ExistingFile(core.WorkDir.Join(core.DefaultConfigFilepath).String()) {
+	if core.ExistingFile(core.WorkPath(core.DefaultConfigFilepath)) {
 		p.Problems = append(p.Problems, core.ToSprintf("%s already exists", core.DefaultConfigFilepath))
 	}
 	p.Leftovers = chemCLILeftovers(p.Instances)
-	p.FreeBytes, p.FreeErr = core.FreeSpace(core.WorkDir.String())
+	p.FreeBytes, p.FreeErr = core.FreeSpace(core.WorkDir)
 	return p, nil
 }
 
@@ -252,7 +260,7 @@ func foldersOwnedByOthers(dir string) (folders []string) {
 			return nil // an unreadable folder below one of the user's is reported by its parent's owner, if at all
 		}
 		if owned, errOwner := core.OwnedByCurrentUser(path); errOwner == nil && !owned {
-			if rel, errRel := filepath.Rel(core.WorkDir.String(), path); errRel == nil {
+			if rel, errRel := filepath.Rel(core.WorkDir, path); errRel == nil {
 				folders = append(folders, filepath.ToSlash(rel))
 			}
 			return filepath.SkipDir
@@ -272,19 +280,19 @@ func chemCLILeftovers(instances []ChemCLIInstance) (files []string) {
 				if info, err := os.Lstat(match); err != nil || !info.Mode().IsRegular() {
 					continue
 				}
-				if rel, err := filepath.Rel(core.WorkDir.String(), match); err == nil {
+				if rel, err := filepath.Rel(core.WorkDir, match); err == nil {
 					files = append(files, filepath.ToSlash(rel))
 				}
 			}
 		}
 	}
-	add(core.WorkDir.String(), core.ChemCLILeftovers)
+	add(core.WorkDir, core.ChemCLILeftovers)
 	for _, in := range instances {
 		if validChemCLIName(in.Name) {
 			add(chemCLIInstanceDir(in.Name), core.ChemCLIInstanceLeftovers)
 		}
 	}
-	sort.Strings(files)
+	slices.Sort(files)
 	return dedupe(files)
 }
 
@@ -308,7 +316,7 @@ func dedupe(sorted []string) []string {
 // the Docker daemon; chemOrc's `on`, or chemCLI's after going back, makes
 // them again.
 //
-// ChemCLI takeover only: remove once chemOrc is the standard (see docs/developer-guide.md, "Removing the chemCLI takeover").
+// ChemCLI takeover only: remove once chemOrc is the standard (see docs/development/removing-the-takeover.md, "Removing the chemCLI takeover").
 func StopChemCLIInstances(p ChemCLIPreview) error {
 	for _, in := range p.Instances {
 		if !in.Running {
@@ -328,7 +336,7 @@ var takeoverNow = time.Now
 
 // ChemCLIArchiveName is the name of the takeover's archive for stamp.
 //
-// ChemCLI takeover only: remove once chemOrc is the standard (see docs/developer-guide.md, "Removing the chemCLI takeover").
+// ChemCLI takeover only: remove once chemOrc is the standard (see docs/development/removing-the-takeover.md, "Removing the chemCLI takeover").
 func ChemCLIArchiveName(stamp string) string {
 	return core.ChemCLITakeoverArchivePrefix + stamp + core.ChemCLITakeoverArchiveSuffix
 }
@@ -345,7 +353,7 @@ func chemCLIArchiveMembers(p ChemCLIPreview) []string {
 		if err != nil || !info.Mode().IsRegular() {
 			return
 		}
-		if rel, err := filepath.Rel(core.WorkDir.String(), path); err == nil {
+		if rel, err := filepath.Rel(core.WorkDir, path); err == nil {
 			members = append(members, filepath.ToSlash(rel))
 		}
 	}
@@ -379,7 +387,7 @@ func chemCLIArchiveMembers(p ChemCLIPreview) []string {
 		})
 	}
 	members = append(members, p.Leftovers...)
-	sort.Strings(members)
+	slices.Sort(members)
 	return dedupe(members)
 }
 
@@ -421,7 +429,7 @@ func writeChemCLIArchive(path string, members []string) (err error) {
 // addToChemCLIArchive writes one regular file into tw, under its path
 // relative to the work folder, with its mode, owner and time.
 func addToChemCLIArchive(tw *tar.Writer, member string) error {
-	path := core.WorkDir.Join(member).String()
+	path := core.WorkPath(member)
 	info, err := os.Lstat(path)
 	if err != nil {
 		return err
@@ -452,7 +460,7 @@ func addToChemCLIArchive(tw *tar.Writer, member string) error {
 // archiveChemCLIFolder writes the takeover's archive for stamp into the
 // work folder and returns its path.
 func archiveChemCLIFolder(p ChemCLIPreview, stamp string) (string, error) {
-	path := core.WorkDir.Join(ChemCLIArchiveName(stamp)).String()
+	path := core.WorkPath(ChemCLIArchiveName(stamp))
 	if err := writeChemCLIArchive(path, chemCLIArchiveMembers(p)); err != nil {
 		return "", err
 	}
@@ -462,7 +470,7 @@ func archiveChemCLIFolder(p ChemCLIPreview, stamp string) (string, error) {
 
 // ChemCLITakeover is what a takeover did.
 //
-// ChemCLI takeover only: remove once chemOrc is the standard (see docs/developer-guide.md, "Removing the chemCLI takeover").
+// ChemCLI takeover only: remove once chemOrc is the standard (see docs/development/removing-the-takeover.md, "Removing the chemCLI takeover").
 type ChemCLITakeover struct {
 	Archive      string   // the archive's name, in the work folder
 	OldConfig    string   // chem_cli.yml's new name
@@ -476,6 +484,9 @@ type ChemCLITakeover struct {
 	// WithComposeFileExtras are the instances whose .env named files in
 	// COMPOSE_FILE that the takeover did not carry (ComposeFileExtras).
 	WithComposeFileExtras []ChemCLIInstance
+	// RetiredPrograms are chemCLI's program files that were set aside
+	// (core.RetireProgram), by their new names in the work folder.
+	RetiredPrograms []string
 }
 
 // The steps of the conversion, in order; takeoverFault names them.
@@ -501,10 +512,10 @@ func (tx *takeoverTx) rename(from, to string) error {
 	if _, err := os.Lstat(to); err == nil {
 		return core.ToError("%s already exists", to)
 	}
-	if err := os.Rename(from, to); err != nil {
+	if err := core.MovePath(from, to); err != nil {
 		return err
 	}
-	tx.undo = append(tx.undo, func() error { return os.Rename(to, from) })
+	tx.undo = append(tx.undo, func() error { return core.MovePath(to, from) })
 	return nil
 }
 
@@ -565,56 +576,25 @@ func (tx *takeoverTx) writeInstance(in ChemCLIInstance) error {
 // (may be empty) and the suffix.
 var ChemCLIBackupRegexp = regexp.MustCompile(`^backup(?:-([0-9]{6}-[0-9]{6}))?(\.sql\.gz|\.data\.tar\.gz)$`)
 
-// moveBackups moves the backups of a chemCLI instance (its shared/backup,
+// moveBackups moves the backups of a chemCLI instance (its shared/backup and
+// the folder its compose files mounted at /backup in its place,
 // ChemCLIBackupRegexp; regular files only, the script's links stay) into the
-// instance's backup folder as snapshot sets, so chemOrc lists them: a dump
+// folder of its snapshots as snapshot sets, so chemOrc lists them: a dump
 // and a data archive of one name (backup, or backup-<stamp>) make one set,
 // stamped by the name's stamp, else by the newer file's time. Every move is
 // undone with the takeover. It returns how many files moved.
 //
-// ChemCLI takeover only: remove once chemOrc is the standard (see docs/developer-guide.md, "Removing the chemCLI takeover").
+// ChemCLI takeover only: remove once chemOrc is the standard (see docs/development/removing-the-takeover.md, "Removing the chemCLI takeover").
 func (tx *takeoverTx) moveBackups(in ChemCLIInstance) (int, error) {
 	dir := chemCLIInstanceDir(in.Name)
-	from := filepath.Join(dir, filepath.FromSlash(core.ChemCLIBackupFolder))
-	entries, err := os.ReadDir(from)
-	if os.IsNotExist(err) {
-		return 0, nil
-	}
-	if err != nil {
+	groups, keys, err := chemCLIBackupGroups(chemCLIBackupSources(in))
+	if err != nil || len(keys) == 0 {
 		return 0, err
 	}
-	type group struct {
-		stamp string
-		mod   time.Time
-		files map[string]string // file name -> suffix
-	}
-	groups := map[string]*group{}
-	var keys []string
-	for _, e := range entries {
-		m := ChemCLIBackupRegexp.FindStringSubmatch(e.Name())
-		if m == nil || !e.Type().IsRegular() {
-			continue
-		}
-		info, err := e.Info()
-		if err != nil {
-			return 0, err
-		}
-		g := groups[m[1]]
-		if g == nil {
-			g = &group{stamp: m[1], files: map[string]string{}}
-			groups[m[1]] = g
-			keys = append(keys, m[1])
-		}
-		g.files[e.Name()] = m[2]
-		if info.ModTime().After(g.mod) {
-			g.mod = info.ModTime()
-		}
-	}
-	if len(keys) == 0 {
-		return 0, nil
-	}
-	sort.Strings(keys)
 	to := filepath.Join(dir, core.InstanceBackupFolder)
+	if in.BackupFolder != "" {
+		to = in.BackupFolder // the sets are made where the files are
+	}
 	if _, err := os.Lstat(to); os.IsNotExist(err) {
 		if err := os.Mkdir(to, 0o755); err != nil {
 			return 0, err
@@ -629,27 +609,14 @@ func (tx *takeoverTx) moveBackups(in ChemCLIInstance) (int, error) {
 	moved := 0
 	for _, key := range keys {
 		g := groups[key]
-		stamp := ""
-		if g.stamp != "" {
-			if at, err := time.ParseInLocation(core.ChemCLIBackupStampLayout, g.stamp, time.Local); err == nil {
-				stamp = at.Format(core.FileStampLayout)
-			}
-		}
-		if stamp == "" {
-			stamp = g.mod.Format(core.FileStampLayout)
-		}
-		for t := g.mod; used[stamp]; {
-			t = t.Add(time.Second)
-			stamp = t.Format(core.FileStampLayout)
-		}
-		used[stamp] = true
+		stamp := g.setStamp(used)
 		names := make([]string, 0, len(g.files))
 		for name := range g.files {
 			names = append(names, name)
 		}
-		sort.Strings(names)
+		slices.Sort(names)
 		for _, name := range names {
-			src, dest := filepath.Join(from, name), filepath.Join(to, prefix+stamp+g.files[name])
+			src, dest := filepath.Join(g.from, name), filepath.Join(to, prefix+stamp+g.files[name])
 			info, err := os.Lstat(src)
 			if err != nil {
 				return moved, err
@@ -670,6 +637,132 @@ func (tx *takeoverTx) moveBackups(in ChemCLIInstance) (int, error) {
 	return moved, nil
 }
 
+// chemCLIBackupFolderProblems are the reasons the folders the instances
+// mounted at /backup can't become the folders of their snapshots, by the
+// rules a chosen folder follows: a path a mount can hold, outside the work
+// folder (an uninstall removes what is in it) and not holding it, and one
+// of its own, not inside another's.
+//
+// ChemCLI takeover only: remove once chemOrc is the standard (see docs/development/removing-the-takeover.md, "Removing the chemCLI takeover").
+func chemCLIBackupFolderProblems(instances []ChemCLIInstance) (problems []string) {
+	work := core.ResolvedPath(core.WorkDir)
+	type use struct{ given, folder string }
+	var used []use
+	for _, in := range instances {
+		if in.BackupFolder == "" {
+			continue
+		}
+		folder := core.ResolvedPath(in.BackupFolder)
+		if err := backup.FolderPathCharsProblem(in.BackupFolder); err != nil {
+			problems = append(problems, core.ToSprintf("%s mounts %s at %s: %v; change the mount in its compose files first", in.GivenName, in.BackupFolder, core.BackupMountTarget, err))
+		}
+		switch {
+		case core.PathWithin(work, folder):
+			problems = append(problems, core.ToSprintf("%s mounts %s at %s, which holds the work folder %s; give it a folder of its own for its snapshots in its compose files first", in.GivenName, in.BackupFolder, core.BackupMountTarget, work))
+		case core.PathWithin(folder, work):
+			problems = append(problems, core.ToSprintf("%s mounts %s at %s, inside the work folder %s, which an uninstall removes; give it a folder outside it in its compose files first", in.GivenName, in.BackupFolder, core.BackupMountTarget, work))
+		}
+		for _, u := range used {
+			switch {
+			case u.folder == folder:
+				problems = append(problems, core.ToSprintf("%s and %s both mount %s at %s; give one of them another folder in its compose files first: each instance needs a folder of its own for its snapshots", u.given, in.GivenName, in.BackupFolder, core.BackupMountTarget))
+			case core.PathWithin(folder, u.folder) || core.PathWithin(u.folder, folder):
+				problems = append(problems, core.ToSprintf("%s and %s mount %s and %s at %s, one inside the other; give one of them another folder in its compose files first: each instance needs a folder of its own for its snapshots", u.given, in.GivenName, u.folder, in.BackupFolder, core.BackupMountTarget))
+			}
+		}
+		used = append(used, use{in.GivenName, folder})
+	}
+	for _, problem := range problems {
+		core.LogDecision("", "takeover backup mount").Str("choice", "refuse").Str("reason", problem).Msg("A folder mounted at /backup can't become the folder of the snapshots.")
+	}
+	return problems
+}
+
+// chemCLIBackupSources are the folders the backups of a chemCLI instance
+// are in: its shared/backup and the folder its compose files mounted at
+// /backup (once, when shared/backup is a link to it).
+//
+// ChemCLI takeover only: remove once chemOrc is the standard (see docs/development/removing-the-takeover.md, "Removing the chemCLI takeover").
+func chemCLIBackupSources(in ChemCLIInstance) []string {
+	froms := []string{filepath.Join(chemCLIInstanceDir(in.Name), filepath.FromSlash(core.ChemCLIBackupFolder))}
+	if in.backupFrom != "" && in.backupFrom != froms[0] {
+		if core.ResolvedPath(froms[0]) == core.ResolvedPath(in.backupFrom) {
+			froms = nil // shared/backup is a link to it: the same files
+		}
+		froms = append(froms, in.backupFrom)
+	}
+	return froms
+}
+
+// chemCLIBackupGroup is the files of one chemCLI backup name in one folder:
+// they make one snapshot set.
+type chemCLIBackupGroup struct {
+	from  string
+	stamp string
+	mod   time.Time
+	files map[string]string // file name -> suffix
+}
+
+// chemCLIBackupGroups groups the backup files in froms by name and folder;
+// keys are the groups' keys, sorted.
+//
+// ChemCLI takeover only: remove once chemOrc is the standard (see docs/development/removing-the-takeover.md, "Removing the chemCLI takeover").
+func chemCLIBackupGroups(froms []string) (groups map[string]*chemCLIBackupGroup, keys []string, err error) {
+	groups = map[string]*chemCLIBackupGroup{}
+	for _, from := range froms {
+		entries, err := os.ReadDir(from)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, e := range entries {
+			m := ChemCLIBackupRegexp.FindStringSubmatch(e.Name())
+			if m == nil || !e.Type().IsRegular() {
+				continue
+			}
+			info, err := e.Info()
+			if err != nil {
+				return nil, nil, err
+			}
+			key := m[1] + "\x00" + from
+			g := groups[key]
+			if g == nil {
+				g = &chemCLIBackupGroup{from: from, stamp: m[1], files: map[string]string{}}
+				groups[key] = g
+				keys = append(keys, key)
+			}
+			g.files[e.Name()] = m[2]
+			if info.ModTime().After(g.mod) {
+				g.mod = info.ModTime()
+			}
+		}
+	}
+	slices.Sort(keys)
+	return groups, keys, nil
+}
+
+// setStamp is the stamp of the set the group makes: its name's stamp, else
+// the newer file's time, a second later while used has it.
+func (g *chemCLIBackupGroup) setStamp(used map[string]bool) string {
+	stamp := ""
+	if g.stamp != "" {
+		if at, err := time.ParseInLocation(core.ChemCLIBackupStampLayout, g.stamp, time.Local); err == nil {
+			stamp = at.Format(core.FileStampLayout)
+		}
+	}
+	if stamp == "" {
+		stamp = g.mod.Format(core.FileStampLayout)
+	}
+	for t := g.mod; used[stamp]; {
+		t = t.Add(time.Second)
+		stamp = t.Format(core.FileStampLayout)
+	}
+	used[stamp] = true
+	return stamp
+}
+
 // created remembers to remove path, a file the conversion made.
 func (tx *takeoverTx) created(path string) {
 	tx.undo = append(tx.undo, func() error {
@@ -685,8 +778,8 @@ func (tx *takeoverTx) created(path string) {
 // When all of that worked, the archive goes too: the folder is as it was.
 func (tx *takeoverTx) rollback(archive string) error {
 	var errs []error
-	for i := len(tx.undo) - 1; i >= 0; i-- {
-		if err := tx.undo[i](); err != nil {
+	for _, v := range slices.Backward(tx.undo) {
+		if err := v(); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -715,7 +808,15 @@ func restoreChemCLIArchive(archive string) error {
 	if err != nil {
 		return err
 	}
+	defer zr.Close()
 	tr := tar.NewReader(zr)
+	// Every write goes through the root, so that a symlinked folder inside
+	// the work folder can't take a file out of it.
+	root, err := os.OpenRoot(core.WorkDir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
 	var errs []error
 	for {
 		header, err := tr.Next()
@@ -734,27 +835,45 @@ func restoreChemCLIArchive(archive string) error {
 		if err != nil {
 			return errors.Join(append(errs, err)...)
 		}
-		if err := restoreChemCLIFile(core.WorkDir.Join(name).String(), content, header.FileInfo().Mode().Perm()); err != nil {
+		if err := restoreChemCLIFile(root, name, content, header.FileInfo().Mode().Perm()); err != nil {
 			errs = append(errs, core.ToError("cannot restore %s: %w", header.Name, err))
 		}
 	}
 	return errors.Join(errs...)
 }
 
-// restoreChemCLIFile makes the file at path hold content with mode perm.
-func restoreChemCLIFile(path string, content []byte, perm fs.FileMode) error {
-	if info, err := os.Lstat(path); err == nil && info.Mode().IsRegular() {
-		if current, err := os.ReadFile(path); err == nil && bytes.Equal(current, content) {
+// restoreChemCLIFile makes the file called name in root hold content with
+// mode perm. What is there but isn't that regular file (a link, even one that
+// stays inside the folder, a read-only file) is removed first and replaced by
+// a new file: the content is never written through a link, nor refused for a
+// file that can't be written.
+func restoreChemCLIFile(root *os.Root, name string, content []byte, perm fs.FileMode) error {
+	if info, err := root.Lstat(name); err == nil && info.Mode().IsRegular() {
+		if current, err := root.ReadFile(name); err == nil && bytes.Equal(current, content) {
 			if info.Mode().Perm() == perm {
 				return nil
 			}
-			return os.Chmod(path, perm)
+			return root.Chmod(name, perm)
 		}
 	}
-	if err := os.WriteFile(path, content, perm); err != nil {
+	if err := root.Remove(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	return os.Chmod(path, perm) // WriteFile applies perm to a new file only, and through the umask
+	file, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
+	if err != nil {
+		return err
+	}
+	if _, err := file.Write(content); err != nil {
+		file.Close()
+		return err
+	}
+	// OpenFile applies perm through the umask, and Chmod goes before Close
+	// so that no later step can fail on a closed file
+	if err := file.Chmod(perm); err != nil {
+		file.Close()
+		return err
+	}
+	return file.Close()
 }
 
 // TakeOverChemCLI converts the chemCLI 0.2 folder of p, whose instances
@@ -770,7 +889,7 @@ func restoreChemCLIFile(path string, content []byte, perm fs.FileMode) error {
 // Changing the owner of a folder is not undone: chemCLI works with folders
 // of the current user too.
 //
-// ChemCLI takeover only: remove once chemOrc is the standard (see docs/developer-guide.md, "Removing the chemCLI takeover").
+// ChemCLI takeover only: remove once chemOrc is the standard (see docs/development/removing-the-takeover.md, "Removing the chemCLI takeover").
 func TakeOverChemCLI(p ChemCLIPreview) (ChemCLITakeover, error) {
 	var result ChemCLITakeover
 	if len(p.Problems) > 0 {
@@ -811,7 +930,7 @@ func TakeOverChemCLI(p ChemCLIPreview) (ChemCLITakeover, error) {
 	}
 
 	for _, folder := range p.OwnedByOthers {
-		if err := core.ClaimFolderErr(core.WorkDir.Join(filepath.FromSlash(folder)).String()); err != nil {
+		if err := core.ClaimFolderErr(core.WorkPath(filepath.FromSlash(folder))); err != nil {
 			return fail(takeoverStepClaim, core.ToError("%w; make it yours by hand (sudo chown -R %d:%d %s) and start %s again", err, os.Getuid(), os.Getgid(), folder, core.NameCLI))
 		}
 		claimed = append(claimed, folder)
@@ -837,15 +956,22 @@ func TakeOverChemCLI(p ChemCLIPreview) (ChemCLITakeover, error) {
 			return fail(takeoverStepWrite, core.ToError("%s: moving its backups: %w", in.GivenName, err))
 		}
 		if moved > 0 {
+			from, to := core.ChemCLIBackupFolder, core.InstanceBackupFolder
+			if in.backupFrom != "" {
+				from += " and " + in.backupFrom
+			}
+			if in.BackupFolder != "" {
+				to = in.BackupFolder
+			}
 			core.LogDecision(in.GivenName, "chemCLI backups").Str("choice", "moved").Int("files", moved).
-				Msgf("Moved %d backup files of %s from %s into %s, where chemOrc lists them.", moved, in.GivenName, core.ChemCLIBackupFolder, core.InstanceBackupFolder)
+				Msgf("Moved %d backup files of %s from %s into %s, where chemOrc lists them.", moved, in.GivenName, from, to)
 		}
 	}
 	if err := takeoverFault(takeoverStepWrite); err != nil {
 		return fail(takeoverStepWrite, err)
 	}
 
-	configPath := core.WorkDir.Join(core.DefaultConfigFilepath).String()
+	configPath := core.WorkPath(core.DefaultConfigFilepath)
 	if _, err := os.Lstat(configPath); err == nil {
 		return fail(takeoverStepConfig, core.ToError("%s already exists", core.DefaultConfigFilepath))
 	}
@@ -882,7 +1008,7 @@ func TakeOverChemCLI(p ChemCLIPreview) (ChemCLITakeover, error) {
 		}
 	}
 	result.OldConfig = core.ToSprintf("old.%s.%s", stamp, core.ChemCLI02ConfigFilename)
-	if err := tx.rename(core.WorkDir.Join(core.ChemCLI02ConfigFilename).String(), core.WorkDir.Join(result.OldConfig).String()); err != nil {
+	if err := tx.rename(core.WorkPath(core.ChemCLI02ConfigFilename), core.WorkPath(result.OldConfig)); err != nil {
 		return fail(takeoverStepRetire, err)
 	}
 	if err := takeoverFault(takeoverStepRetire); err != nil {
@@ -895,6 +1021,7 @@ func TakeOverChemCLI(p ChemCLIPreview) (ChemCLITakeover, error) {
 		}
 	}
 
+	result.RetiredPrograms = retireChemCLIPrograms()
 	result.BelowMinimum = p.BelowMinimumInstances()
 	for _, in := range p.Instances {
 		if len(in.ComposeFileExtras) > 0 {
@@ -962,6 +1089,9 @@ func writeTakenOverConfig(oldConf *viper.Viper, instances []ChemCLIInstance, pat
 			port = composeHostPort(in.Name)
 		}
 		newConfig.Set(key("port"), port)
+		if in.BackupFolder != "" {
+			newConfig.Set(core.BackupFolderKey(in.GivenName, core.BackupKindSnapshot), in.BackupFolder)
+		}
 		// The service model: chemCLI had no services on and off, so every
 		// service of the instance's compose file is on.
 		if doc, errRead := core.ReadYamlNode(filepath.Join(chemCLIInstanceDir(in.Name), core.ChemCLIComposeFilename)); errRead == nil && len(doc.Content) > 0 {
@@ -982,4 +1112,39 @@ func writeTakenOverConfig(oldConf *viper.Viper, instances []ChemCLIInstance, pat
 		return err
 	}
 	return core.ValidateConfig(path)
+}
+
+// retireChemCLIPrograms sets chemCLI's program in the work folder aside
+// (core.ChemCLIProgramNames, as <name>.old, not executable), so the folder's
+// old program is not started by mistake. The running program is never one of
+// them. A failure is logged: the takeover is done.
+func retireChemCLIPrograms() (retired []string) {
+	self, _ := os.Executable()
+	for _, name := range core.ChemCLIProgramNames {
+		path := core.WorkPath(name)
+		info, err := os.Lstat(path)
+		if err != nil || !info.Mode().IsRegular() || sameFile(path, self) {
+			continue
+		}
+		moved, err := core.RetireProgram(path)
+		if err != nil && moved == "" {
+			core.LogWarn(err, "Could not set chemCLI's program %s aside; rename it by hand", path)
+			continue
+		}
+		if err != nil { // set aside, but still executable
+			core.LogWarn(err, "Set chemCLI's program %s aside as %s, but could not take its execute permission off; do it by hand", name, filepath.Base(moved))
+			retired = append(retired, filepath.Base(moved))
+			continue
+		}
+		core.LogInfo("Set chemCLI's program %s aside as %s; it can no longer be run.", name, filepath.Base(moved))
+		retired = append(retired, filepath.Base(moved))
+	}
+	return retired
+}
+
+// sameFile reports whether a and b are one file.
+func sameFile(a, b string) bool {
+	infoA, errA := os.Stat(a)
+	infoB, errB := os.Stat(b)
+	return errA == nil && errB == nil && os.SameFile(infoA, infoB)
 }

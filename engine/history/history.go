@@ -12,13 +12,12 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
 
 	"github.com/Chemotion/chemOrc/core"
 	vercompare "github.com/hashicorp/go-version"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 // History of chemOrc's own files: a local git repository (no remote) in
@@ -95,7 +94,7 @@ func HistoryEnabled() bool {
 
 // historyGitDir is the repository, below the work folder.
 func historyGitDir() string {
-	return core.WorkDir.Join(core.HistoryDirName, core.HistoryGitDirName).String()
+	return core.WorkPath(core.HistoryDirName, core.HistoryGitDirName)
 }
 
 // HistoryRepoExists reports whether the history repository exists.
@@ -174,7 +173,7 @@ func openHistoryRepo() (historyRepo, error) {
 	if err != nil {
 		return historyRepo{}, err
 	}
-	workTree, err := filepath.Abs(core.WorkDir.String())
+	workTree, err := filepath.Abs(core.WorkDir)
 	if err != nil {
 		return historyRepo{}, core.ToError("cannot resolve the work folder: %w", err)
 	}
@@ -273,8 +272,7 @@ func historyShowArgs(args []string) []string {
 
 // historyExitCode is git's exit code in err, or -1.
 func historyExitCode(err error) int {
-	var exitErr *exec.ExitError
-	if errors.As(err, &exitErr) {
+	if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
 		return exitErr.ExitCode()
 	}
 	return -1
@@ -347,7 +345,7 @@ func (r historyRepo) stage() ([]string, error) {
 		return nil, err
 	}
 	var files []string
-	for _, name := range strings.Split(string(out), "\x00") {
+	for name := range strings.SplitSeq(string(out), "\x00") {
 		if name == "" || strings.HasSuffix(name, "/") || historyNeverTracked(name) {
 			continue
 		}
@@ -364,7 +362,7 @@ func (r historyRepo) stage() ([]string, error) {
 		}
 		files = append(files, name)
 	}
-	sort.Strings(files)
+	slices.Sort(files)
 	if len(files) > 0 {
 		// -f: our own rules chose them; a .gitignore of the user's must not veto.
 		if _, err := r.run(append([]string{"add", "-f", "--"}, files...)...); err != nil {
@@ -395,7 +393,7 @@ func (r historyRepo) stagedChanges() ([]string, error) {
 		return nil, err
 	}
 	var changed []string
-	for _, name := range strings.Split(string(out), "\x00") {
+	for name := range strings.SplitSeq(string(out), "\x00") {
 		if name != "" {
 			changed = append(changed, name)
 		}
@@ -585,7 +583,7 @@ func historyInstancesOf(changed []string) []string {
 			names = append(names, name)
 		}
 	}
-	sort.Strings(names)
+	slices.Sort(names)
 	return names
 }
 
@@ -653,7 +651,7 @@ func HistoryDisable(deleteRepo bool) error {
 			return core.ToError("cannot save %s: %w", core.JoinKey(core.HistoryWord, "enabled"), err)
 		}
 	}
-	dir := core.WorkDir.Join(core.HistoryDirName).String()
+	dir := core.WorkPath(core.HistoryDirName)
 	if deleteRepo {
 		if err := os.RemoveAll(historyGitDir()); err != nil {
 			return core.ToError("the history is off, but %s could not be deleted: %w", historyGitDir(), err)
@@ -728,7 +726,7 @@ func HistoryList() ([]HistoryEntry, error) {
 		return nil, err
 	}
 	var entries []HistoryEntry
-	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
 		if parts := strings.SplitN(line, "\x1f", 3); len(parts) == 3 {
 			entries = append(entries, HistoryEntry{ID: parts[0], Date: parts[1], Subject: parts[2]})
 		}
@@ -753,7 +751,9 @@ func HistoryShow(id string) (string, error) {
 }
 
 // HistoryDiff shows the changes of one record (only from given), or
-// between two (from, then to).
+// between two (from, then to). chemOrc's configuration files (they hold the
+// installation's key and passwords) are compared with their secrets
+// replaced, as the file explorer and the support bundle show them.
 func HistoryDiff(from, to string) (string, error) {
 	historyMu.Lock()
 	defer historyMu.Unlock()
@@ -766,16 +766,99 @@ func HistoryDiff(from, to string) (string, error) {
 		return "", err
 	}
 	plain := []string{"--no-color", "--no-ext-diff", "--no-textconv", "--no-renames"}
+	older, newer := fullFrom+"^", fullFrom
+	var args []string
 	if to == "" {
-		out, err := repo.run(append(append([]string{"show"}, plain...), "--format=", "--patch", fullFrom, "--")...)
-		return string(out), err
+		args = append(append([]string{"show"}, plain...), "--format=", "--patch", fullFrom, "--")
+		if _, errParent := repo.run("rev-parse", "--verify", "--quiet", older); errParent != nil {
+			older = "" // the first record: everything is new
+		}
+	} else {
+		fullTo, errTo := repo.resolve(to)
+		if errTo != nil {
+			return "", errTo
+		}
+		older, newer = fullFrom, fullTo
+		args = append(append([]string{"diff"}, plain...), fullFrom, fullTo, "--")
 	}
-	fullTo, err := repo.resolve(to)
+	out, err := repo.run(args...)
 	if err != nil {
 		return "", err
 	}
-	out, err := repo.run(append(append([]string{"diff"}, plain...), fullFrom, fullTo, "--")...)
-	return string(out), err
+	var text strings.Builder
+	text.WriteString(withoutFiles(string(out), historyRedactedFiles))
+	for _, name := range historyRedactedFiles {
+		part, errPart := repo.redactedDiff(name, older, newer)
+		if errPart != nil {
+			return "", errPart
+		}
+		text.WriteString(part)
+	}
+	return text.String(), nil
+}
+
+// withoutFiles is a git patch without the sections of the files names.
+func withoutFiles(patch string, names []string) string {
+	var kept strings.Builder
+	skip := false
+	for _, line := range strings.SplitAfter(patch, "\n") {
+		if strings.HasPrefix(line, "diff --git ") {
+			skip = false
+			for _, name := range names {
+				if strings.HasPrefix(line, "diff --git a/"+name+" b/"+name) {
+					skip = true
+				}
+			}
+		}
+		if !skip {
+			kept.WriteString(line)
+		}
+	}
+	return kept.String()
+}
+
+// historyRedactedFiles are compared with their secrets replaced.
+var historyRedactedFiles = []string{core.DefaultConfigFilepath, core.DebugConfigFilename}
+
+// redactedDiff is the diff of name between the records older and newer
+// ("" for none), both sides with their secrets replaced; "" when it didn't
+// change.
+func (r historyRepo) redactedDiff(name, older, newer string) (string, error) {
+	side := func(rev string) []byte {
+		if rev == "" {
+			return nil
+		}
+		content, err := r.run("show", rev+":"+name)
+		if err != nil {
+			return nil // not in that record
+		}
+		return core.RedactYAML(content)
+	}
+	a, b := side(older), side(newer)
+	if bytes.Equal(a, b) {
+		return "", nil
+	}
+	dir, err := os.MkdirTemp("", "chemorc-history-diff-")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(dir)
+	pathA, pathB := filepath.Join(dir, "a"), filepath.Join(dir, "b")
+	if err := os.WriteFile(pathA, a, 0o600); err != nil {
+		return "", err
+	}
+	if err := os.WriteFile(pathB, b, 0o600); err != nil {
+		return "", err
+	}
+	out, err := r.runIn(dir, "diff", "--no-index", "--no-color", "--no-ext-diff", "--no-textconv", "a", "b")
+	if err != nil && len(out) == 0 {
+		return "", err // --no-index exits 1 when the files differ, with the diff
+	}
+	text := string(out)
+	text = strings.Replace(text, "diff --git a/a b/b", "diff --git a/"+name+" b/"+name, 1)
+	text = strings.Replace(text, "--- a/a", "--- a/"+name, 1)
+	text = strings.Replace(text, "+++ b/b", "+++ b/"+name, 1)
+	return text, nil
 }
 
 // historyInstanceRunning reports whether an instance is running; a variable
@@ -844,7 +927,7 @@ func historyAffectedInstances(repo historyRepo, target string, changed []string)
 	for name := range affected {
 		names = append(names, name)
 	}
-	sort.Strings(names)
+	slices.Sort(names)
 	return names
 }
 
@@ -877,7 +960,7 @@ func HistoryRestore(id, iface string) (HistoryRestoreResult, error) {
 		return result, err
 	}
 	var changed []string
-	for _, name := range strings.Split(string(out), "\x00") {
+	for name := range strings.SplitSeq(string(out), "\x00") {
 		if name != "" {
 			changed = append(changed, name)
 		}
@@ -900,7 +983,7 @@ func HistoryRestore(id, iface string) (HistoryRestoreResult, error) {
 		return result, err
 	}
 	inTarget := map[string]bool{}
-	for _, name := range strings.Split(string(out), "\x00") {
+	for name := range strings.SplitSeq(string(out), "\x00") {
 		inTarget[name] = name != ""
 	}
 	for _, path := range changed {
@@ -909,7 +992,14 @@ func HistoryRestore(id, iface string) (HistoryRestoreResult, error) {
 			continue
 		}
 		if err := repo.restoreFile(target, path); err != nil {
-			return result, err
+			// What was put back already stays: record it, so the next
+			// action isn't blamed for it.
+			if len(result.Restored) > 0 {
+				if _, errRecord := repo.commitIfChanged(iface, func([]string) string { return core.ToSprintf(core.HistoryMsgRestore, id) }); errRecord != nil {
+					core.LogWarn(errRecord, "Could not record the files the failed restore had put back")
+				}
+			}
+			return result, core.ToError("the restore stopped at %s; %d file(s) were put back before it (recorded in the history): %w", path, len(result.Restored), err)
 		}
 		result.Restored = append(result.Restored, path)
 		if parts := strings.SplitN(path, "/", 3); len(parts) == 3 && parts[0] == core.InstancesWord && parts[2] == core.ComposeFilename {

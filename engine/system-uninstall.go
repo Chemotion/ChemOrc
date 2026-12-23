@@ -1,21 +1,24 @@
 package engine
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/Chemotion/chemOrc/core"
-	"github.com/chigopher/pathlib"
+	"github.com/Chemotion/chemOrc/engine/proxy"
 )
 
 // AdvancedUninstall handles uninstallation procedures by removing all
 // instances, settings and logs. The backups of the instances stay: each
 // instance's removal moves them aside (instances/<name>.removed-<YYYYMMDD-HHMMSS>/),
 // and those folders are all that is left in instances/.
-func AdvancedUninstall(removeLogfile bool) {
+func AdvancedUninstall(removeLogfile bool) (err error) {
 	done := core.ActionStart("uninstall", "")
-	defer func() { done(nil, recover()) }()
+	defer func() { done(err, recover()) }()
 	existingInstances := core.AllInstances()
 	if len(existingInstances) > 0 {
 		idx := core.ElementInSlice(core.CurrentInstance, &existingInstances)
@@ -25,8 +28,8 @@ func AdvancedUninstall(removeLogfile bool) {
 		}
 		for _, inst := range existingInstances {
 			core.LogInfo("Removing instance called %s.", inst)
-			if err := InstanceRemove(inst, true); err != nil {
-				core.LogFatal(err, "Uninstall failed while removing the instance %s", inst)
+			if errRemove := InstanceRemove(inst, true); errRemove != nil {
+				return core.ToError("uninstall stopped while removing the instance %s (nothing else was deleted): %w", inst, errRemove)
 			}
 		}
 	}
@@ -36,11 +39,19 @@ func AdvancedUninstall(removeLogfile bool) {
 			suffix = ", and the log file"
 		}
 		core.LogInfo("[DRY-RUN] would delete the `%s` folder but the kept backups, the configuration file %s%s", core.InstancesWord, core.Conf.ConfigFileUsed(), suffix)
-		return
+		for _, c := range core.Companions {
+			if exists, _ := core.PathExists(c.Dir()); exists {
+				core.LogInfo("[DRY-RUN] would take down chemOrc's %s service and delete its folder %s", c.Name, c.Dir())
+			}
+		}
+		if settings, ok := proxy.ReadProxySettings(); ok && settings.SSL == core.SSLCustom {
+			core.LogInfo("[DRY-RUN] would copy your own certificate of the proxy to a new `%s*` folder before deleting the proxy's folder", core.ProxyCertificatesFolderPrefix)
+		}
+		return nil
 	}
 	removeWorkFolderServices(append([]string{core.InstallationID()}, core.InstallationPreviousIDs()...))
 	removeInstancesFolderButBackups()
-	if err := pathlib.NewPath(core.Conf.ConfigFileUsed()).Remove(); err != nil {
+	if err := os.Remove(core.Conf.ConfigFileUsed()); err != nil {
 		core.LogWarn(err, "Failed to delete the configuration file: %s.", core.Conf.ConfigFileUsed())
 	}
 	// the installation's identity and this folder's daily jobs go with it
@@ -54,12 +65,16 @@ func AdvancedUninstall(removeLogfile bool) {
 	}
 	// and the memory of failed scheduled jobs
 	for _, name := range []string{core.PatchFeedCacheFilename, core.PatchFeedStateFilename} {
-		if err := os.Remove(core.WorkDir.Join(name).String()); err != nil && !os.IsNotExist(err) {
+		if err := os.Remove(core.WorkPath(name)); err != nil && !os.IsNotExist(err) {
 			core.LogWarn(err, "Failed to delete %s.", name)
 		}
 	}
 	if err := os.Remove(core.CronFailuresPath()); err != nil && !os.IsNotExist(err) {
 		core.LogWarn(err, "Failed to delete %s.", core.CronFailuresPath())
+	}
+	// and the record of the saved copy of the credentials file
+	if err := os.Remove(core.CredentialsSavedPath()); err != nil && !os.IsNotExist(err) {
+		core.LogWarn(err, "Failed to delete %s.", core.CredentialsSavedPath())
 	}
 	if err := SetInstallationSchedule(false); err != nil {
 		core.LogWarn(err, "Could not remove the daily check of the installation key from the scheduled jobs.")
@@ -69,25 +84,23 @@ func AdvancedUninstall(removeLogfile bool) {
 	}
 	// whatever else still runs in this folder (a job of an older chemOrc, or
 	// one a failed removal left): a clean uninstall leaves no cron job behind
-	if dir, err := filepath.Abs(core.WorkDir.String()); err == nil {
+	if dir, err := filepath.Abs(core.WorkDir); err == nil {
 		if _, err := core.RemoveCronJobsInFolder(dir); err != nil {
 			core.LogWarn(err, "Could not check the scheduled jobs for other jobs of %s; on Linux and macOS look for CHEMORC blocks with `crontab -l`, on Windows for tasks in the chemOrc folder of the Task Scheduler.", dir)
 		}
 	}
-	// the backup keys stay, like the backups they open
-	if keys := core.WorkDir.Join(core.BackupKeysFolder).String(); core.ExistingDir(keys) {
-		core.LogDecision("", "backup keys").Str("choice", "kept").Str("folder", keys).
-			Msgf("The backup keys in %s are kept: the encrypted backups can't be restored without them.", keys)
-	}
+	keepCredentialsFile()
 	core.LogInfo("%s was successfully uninstalled.", core.NameCLI)
 	if removeLogfile {
 		for _, name := range core.LogFileNames() {
 			// every rotated file, compressed or not, and the warn file go with it
-			if err := core.WorkDir.Join(name).Remove(); err != nil && name == core.LogFilename {
-				core.LogWarn(err, "Failed to delete the log file: %s.", core.LogFilename)
+			if err := os.Remove(core.LogPath(name)); err != nil && name == core.LogFilename {
+				core.LogWarn(err, "Failed to delete the log file: %s.", core.LogDisplayName)
 			}
 		}
-		_ = core.WorkDir.Join(core.LogLockFilename).Remove()
+		_ = os.Remove(core.LogPath(core.LogLockFilename))
+		// the folder goes if nothing else is in it
+		_ = os.Remove(core.WorkPath(core.LogFolder))
 	}
 	// the lock files go last: this process holds them until here
 	for _, lock := range uninstallLockFiles() {
@@ -95,6 +108,28 @@ func AdvancedUninstall(removeLogfile bool) {
 			core.LogDebugErr(err, "Could not delete the lock file %s", lock)
 		}
 	}
+	return nil
+}
+
+// keepCredentialsFile keeps the credentials file, like the backups it
+// opens, and says so; only one that holds nothing goes.
+func keepCredentialsFile() {
+	path := core.CredentialsPath()
+	if !core.ExistingFile(path) {
+		return
+	}
+	if c, err := core.ReadCredentials(); err == nil && len(c.Instances) == 0 {
+		if err := os.Remove(path); err != nil {
+			core.LogWarn(err, "Failed to delete %s, which holds nothing.", path)
+		} else {
+			core.LogDecision("", "credentials file").Str("choice", "deleted").Str("file", path).Str("reason", "it holds nothing").
+				Msgf("Deleted %s: it held no credentials.", path)
+		}
+		_ = os.Remove(core.SidecarLockPath(path))
+		return
+	}
+	core.LogDecision("", "credentials file").Str("choice", "kept").Str("file", path).Str("reason", "the kept backups need it").
+		Msgf("%s is kept: the kept backups, their remote places, archives and encrypted snapshots can't be opened without it. %s", path, core.CredentialsLossWarning)
 }
 
 // removeInstancesFolderButBackups deletes what is left in instances/ after
@@ -102,8 +137,8 @@ func AdvancedUninstall(removeLogfile bool) {
 // (core.IsRemovedFolder); the folder itself goes only when nothing is
 // kept in it.
 func removeInstancesFolderButBackups() {
-	dir := core.WorkDir.Join(core.InstancesWord)
-	entries, err := os.ReadDir(dir.String())
+	dir := core.WorkPath(core.InstancesWord)
+	entries, err := os.ReadDir(dir)
 	if err != nil {
 		if !os.IsNotExist(err) {
 			core.LogWarn(err, "Failed to read the `%s` folder.", core.InstancesWord)
@@ -116,12 +151,12 @@ func removeInstancesFolderButBackups() {
 			kept = append(kept, e.Name())
 			continue
 		}
-		if err := dir.Join(e.Name()).RemoveAll(); err != nil {
+		if err := removeFolderTree(core.JoinPath(dir, e.Name())); err != nil {
 			core.LogWarn(err, "Failed to delete %s in the `%s` folder.", e.Name(), core.InstancesWord)
 		}
 	}
 	if len(kept) == 0 {
-		if err := dir.Remove(); err != nil {
+		if err := os.Remove(dir); err != nil {
 			core.LogWarn(err, "Failed to delete the `%s` folder.", core.InstancesWord)
 		}
 		return
@@ -139,12 +174,17 @@ func removeWorkFolderServices(installationIDs []string) {
 	for _, c := range core.Companions {
 		dir := c.Dir()
 		if core.ExistingFile(c.ComposePath()) {
-			if err := core.CallVirtualizerDir(dir.String(), []string{"compose", "down", "--volumes", "--remove-orphans", "--timeout", core.StopTimeoutSeconds}); err != nil {
+			if err := core.CallVirtualizerDir(dir, []string{"compose", "down", "--volumes", "--remove-orphans", "--timeout", core.StopTimeoutSeconds}); err != nil {
 				core.LogWarn(err, "Could not take down chemOrc's %s service; remove it with `docker compose down` in %s.", c.Name, dir)
 			}
 		}
-		if exists, _ := dir.Exists(); exists {
-			if err := dir.RemoveAll(); err != nil {
+		if exists, _ := core.PathExists(dir); exists {
+			if c == core.ProxyCompanion && !keepCustomCertificate() {
+				core.LogWarn(core.ToError("your certificate could not be copied"), "The folder %s stays; copy ssl/cert.pem and ssl/key.pem out of it yourself, then delete it.", dir)
+				removeCompanionLeftovers(c, installationIDs)
+				continue
+			}
+			if err := removeFolderTree(dir); err != nil {
 				core.LogWarn(err, "Failed to delete the folder %s.", dir)
 			} else {
 				core.LogInfo("Removed chemOrc's %s service and its folder.", c.Name)
@@ -161,7 +201,7 @@ func removeWorkFolderServices(installationIDs []string) {
 			core.LogWarn(err, "Could not list the networks of this installation; look for networks labelled %s=%s.", core.InstallationLabel, installationID)
 			continue
 		}
-		for _, id := range strings.Fields(string(out)) {
+		for id := range strings.FieldsSeq(string(out)) {
 			if err := core.CallVirtualizer([]string{"network", "rm", id}); err != nil {
 				core.LogWarn(err, "Could not remove the network %s of this installation.", id)
 			} else {
@@ -201,7 +241,7 @@ func removeCompanionLeftovers(c *core.Companion, installationIDs []string) {
 					core.LogWarn(err, "Could not list the %ss of chemOrc's %s service; look for %ss labelled %s=%s.", kind.what, c.Name, kind.what, core.ComponentLabel, component)
 					continue
 				}
-				for _, ref := range strings.Fields(string(out)) {
+				for ref := range strings.FieldsSeq(string(out)) {
 					if err := core.CallVirtualizer(append(append([]string{}, kind.remove...), ref)); err != nil {
 						core.LogWarn(err, "Could not remove the %s %s of chemOrc's %s service.", kind.what, ref, c.Name)
 					} else {
@@ -222,4 +262,43 @@ func uninstallLockFiles() []string {
 		core.SidecarLockPath(cfg), filepath.Join(dir, core.ConfigLockFilename), filepath.Join(dir, core.OpsLockFilename),
 		cfg + core.LockFileSuffix, filepath.Join(dir, "chem_orc"+core.LockFileSuffix), filepath.Join(dir, "chem_orc.ops"+core.LockFileSuffix),
 	}
+}
+
+// removeFolderTree deletes dir with everything in it. When that fails for
+// lack of permission (containers wrote root-owned files into it), it hands the
+// folder to the current user through a short container, as chemOrc does
+// elsewhere for such files (core.ClaimFolderTree), and deletes it again.
+func removeFolderTree(dir string) error {
+	err := os.RemoveAll(dir)
+	if err == nil || !errors.Is(err, fs.ErrPermission) {
+		return err
+	}
+	core.LogDecision("", "uninstall").Str("folder", dir).Str("choice", "claim, then delete").
+		Msg("Files in the folder belong to another user; handing them to the current user to delete them.")
+	if errClaim := core.ClaimFolderTree(dir); errClaim != nil {
+		return core.ToError("%w; and the files could not be made yours: %w", err, errClaim)
+	}
+	return os.RemoveAll(dir)
+}
+
+// keepCustomCertificate copies the user's own certificate and key of the
+// proxy (SSL type custom) into a new folder of the work folder, owned by the
+// current user, before the proxy's folder is deleted, and says so. Let's
+// Encrypt and self-signed certificates are not kept. It returns false when
+// the files could not be copied: the proxy's folder must then stay.
+func keepCustomCertificate() bool {
+	// a folder of the same second (two uninstalls in a row) is never reused
+	dest := core.WorkPath(core.ProxyCertificatesFolderPrefix + time.Now().Format(core.FileStampLayout))
+	for n := 2; core.ExistingDir(dest); n++ {
+		dest = core.WorkPath(core.ProxyCertificatesFolderPrefix + time.Now().Format(core.FileStampLayout) + core.ToSprintf("-%d", n))
+	}
+	saved, err := proxy.SaveCustomCertificate(dest)
+	if err != nil {
+		core.LogWarn(err, "Could not copy your own certificate of the proxy out of its folder.")
+		return false
+	}
+	if len(saved) > 0 {
+		core.LogInfo("The proxy served a certificate of your own: its files %s were copied to %s (readable by you only). Let's Encrypt certificates are not kept.", strings.Join(saved, " and "), dest)
+	}
+	return true
 }

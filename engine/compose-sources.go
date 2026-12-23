@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"os"
+
 	"github.com/Chemotion/chemOrc/core"
 	"github.com/Chemotion/chemOrc/engine/config"
 	vercompare "github.com/hashicorp/go-version"
@@ -104,13 +106,21 @@ func ComposeSources(purpose, currentVersion string) ComposeSourceList {
 		builtInValue = core.ElnComposeURLs[builtIn]
 		list.Default = builtInValue
 	}
+	// an upgrade never goes back: the built-in version is listed, but not
+	// offered, for an instance that already runs a newer ELN
+	builtInLabel := withCurrent(core.ToSprintf("ELN %s — built into this %s (no download)", builtIn, core.NameCLI), builtIn)
+	builtInOlder := false
+	if v, err := vercompare.NewVersion(builtIn); purpose == ComposeForUpgrade && errNow == nil && err == nil && v.LessThan(now) {
+		builtInOlder = true
+		builtInLabel += " — older than this instance's ELN " + currentVersion
+	}
 	list.Sources = append(list.Sources, ComposeSource{
 		Kind:       ComposeSourceBuiltIn,
 		Value:      builtInValue,
 		Version:    builtIn,
-		Label:      withCurrent(core.ToSprintf("ELN %s — built into this %s (no download)", builtIn, core.NameCLI), builtIn),
+		Label:      builtInLabel,
 		Current:    isCurrent(builtIn),
-		Selectable: true,
+		Selectable: !builtInOlder,
 	})
 	for _, version := range core.OrderVersions {
 		url := core.ElnComposeURLs[version]
@@ -145,7 +155,27 @@ func ComposeSources(purpose, currentVersion string) ComposeSourceList {
 		Label:      "A compose file of your own (path or URL)",
 		Selectable: true,
 	})
+	if builtInOlder {
+		// the default is the instance's own version, else the first
+		// version that can be chosen
+		list.Default = ""
+		for _, src := range list.Sources {
+			if src.Selectable && src.Kind == ComposeSourcePinned && (src.Current || list.Default == "") {
+				list.Default = src.Value
+			}
+		}
+	}
 	return list
+}
+
+// Find is the entry whose Value is value, or nil.
+func (l ComposeSourceList) Find(value string) *ComposeSource {
+	for i := range l.Sources {
+		if l.Sources[i].Value == value {
+			return &l.Sources[i]
+		}
+	}
+	return nil
 }
 
 // NewerELNThanShipped is the ELN version the release check found when it is
@@ -192,4 +222,32 @@ func composeSourceReason(use string) string {
 		return "a compose file of your own, given by path; its version is read from its image"
 	}
 	return "a compose file of your own, given by URL; its version is read from its image"
+}
+
+// fetchComposeFile puts the compose file use names (core.ComposeEmbedded, a
+// path or a web address) into the work folder under a name of its own, where
+// the caller prepares it before it goes into the folder of an instance.
+func fetchComposeFile(use string) (string, error) {
+	dest := core.WorkPath(core.ToSprintf("%s.%s", core.GetNewUniqueID(), core.ComposeFilename))
+	switch {
+	case use == core.ComposeEmbedded:
+		content, err := config.GetEmbeddedCompose()
+		if err != nil {
+			return "", core.ToError("Failed to load embedded compose template: %w", err)
+		}
+		if err := os.WriteFile(dest, []byte(content), 0644); err != nil {
+			return "", core.ToError("Failed to write embedded compose template to disk: %w", err)
+		}
+		return dest, nil
+	case core.ExistingFile(use):
+		if err := core.CopyFile(use, dest); err != nil {
+			return "", core.ToError("Failed to copy the suggested compose file %s: %w", use, err)
+		}
+		return dest, nil
+	}
+	file, err := core.DownloadFile(use, dest)
+	if err != nil {
+		return "", core.ToError("Download failed: %w", err)
+	}
+	return file, nil
 }

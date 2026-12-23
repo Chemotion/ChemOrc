@@ -8,6 +8,55 @@ import (
 	"github.com/Chemotion/chemOrc/engine/proxy"
 )
 
+// InstanceSetProxyRouting says whether chemOrc's reverse proxy routes the
+// instance (routed) or leaves it out, reached at its own port
+// (core.NoProxyKey). Like an address change it rewrites the PUBLIC_URL in
+// compose.orc.yml and refreshes the proxy; a running instance reads it on
+// its next restart, which the caller offers. It returns the PUBLIC_URL.
+func InstanceSetProxyRouting(givenName string, routed bool) (publicURL string, err error) {
+	done := core.ActionStart("instance proxy routing", givenName)
+	defer func() { done(err, recover()) }()
+	inst, err := core.GetInstance(givenName)
+	if err != nil {
+		return "", err
+	}
+	key := core.JoinKey(core.InstancesWord, givenName, core.NoProxyKey)
+	choice := "routed"
+	if !routed {
+		choice = "own port"
+	}
+	if core.DryRun() {
+		core.LogInfo("[DRY-RUN] would set the proxy routing of %s to %s and rewrite its %s", givenName, choice, core.OrcComposeFilename)
+		return inst.PublicURL(), nil
+	}
+	old := core.Conf.Get(key)
+	// routed is the default: the key goes, so chem_orc.yml says nothing
+	var value any
+	if !routed {
+		value = true
+	}
+	if err = core.Conf.Replace(key, value); err != nil {
+		return "", core.ToError("could not change the proxy routing: %w", err)
+	}
+	restore := func() { _ = core.Conf.Replace(key, old) }
+	if err = core.WriteConfig(false); err != nil {
+		restore()
+		return "", core.ToError("could not save the proxy routing: %w", err)
+	}
+	if exists, _ := core.PathExists(core.WorkPath(core.InstancesWord, inst.Name, core.ComposeFilename)); exists {
+		if err = compose.WriteOverrideCompose(givenName, map[string]string{"name": inst.Name, "accessAddress": inst.AccessAddress}); err != nil {
+			restore()
+			_ = core.WriteConfig(false)
+			return "", core.ToError("could not update PUBLIC_URL of %s: %w", givenName, err)
+		}
+	}
+	proxy.RefreshProxy()
+	publicURL = core.InstancePublicURL(givenName, inst.AccessAddress)
+	core.LogDecision(givenName, "proxy routing").Str("choice", choice).
+		Msgf("The proxy routing of %s is now: %s (PUBLIC_URL %s)", givenName, choice, publicURL)
+	return publicURL, nil
+}
+
 // InstanceSetAddress changes the address an instance is reached at. It
 // updates the instance's accessAddress in chem_orc.yml and the PUBLIC_URL in
 // its compose.orc.yml (behind chemOrc's proxy, ProxyPublicURL decides
@@ -45,7 +94,7 @@ func InstanceSetAddress(givenName, address string) (accessAddress, publicURL str
 			return "", "", core.ToError("%s listens on port %d: use http://localhost or %s://localhost:%d", givenName, inst.Port, strings.SplitN(accessAddress, "://", 2)[0], inst.Port)
 		}
 	}
-	publicURL = core.ProxyPublicURL(accessAddress)
+	publicURL = core.InstancePublicURL(givenName, accessAddress)
 	if warning := core.PlainHTTPWarningFor(accessAddress); warning != "" {
 		core.LogWarn(nil, "%s", warning)
 	}
@@ -61,7 +110,7 @@ func InstanceSetAddress(givenName, address string) (accessAddress, publicURL str
 		core.Conf.Set(key, old)
 		return "", "", core.ToError("could not save the new address: %w", err)
 	}
-	if exists, _ := core.WorkDir.Join(core.InstancesWord, name, core.ComposeFilename).Exists(); exists {
+	if exists, _ := core.PathExists(core.WorkPath(core.InstancesWord, name, core.ComposeFilename)); exists {
 		details := map[string]string{"name": name, "accessAddress": accessAddress}
 		if err = compose.WriteOverrideCompose(givenName, details); err != nil {
 			// keep the two files in step: take the address back

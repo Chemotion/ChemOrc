@@ -22,7 +22,7 @@ func ResetInstance(givenName string) (err error) {
 	}
 
 	target := core.GetInternalName(givenName) + "_chemotion_app"
-	instanceDir := core.WorkDir.Join(core.InstancesWord, core.GetInternalName(givenName)).String()
+	instanceDir := core.WorkPath(core.InstancesWord, core.GetInternalName(givenName))
 	if core.DryRun() {
 		// docker doesn't answer in a dry run: the volume can't be looked up.
 		core.LogInfo("[DRY-RUN] would take the containers of %s down, remove its app volume %s and re-create the containers", givenName, target)
@@ -34,8 +34,8 @@ func ResetInstance(givenName string) (err error) {
 	}
 
 	foundVolume := false
-	volumes := strings.Split(string(out), "\n")
-	for _, volume := range volumes {
+	volumes := strings.SplitSeq(string(out), "\n")
+	for volume := range volumes {
 		if strings.Contains(volume, "app") && volume == target {
 			foundVolume = true
 			break
@@ -60,7 +60,16 @@ func ResetInstance(givenName string) (err error) {
 		core.LogInfo("Successfully removed volume %s", target)
 	}
 
-	if errUp := core.CallVirtualizerDir(instanceDir, []string{"compose", "up", "--no-start"}); errUp != nil {
+	errUp := core.CallVirtualizerDir(instanceDir, []string{"compose", "up", "--no-start"})
+	if errRemove == nil {
+		// the app volume, and every patch in it, is gone
+		if patch.AfterFreshAppVolume(givenName) {
+			if err := core.WriteConfig(false); err != nil {
+				core.LogWarn(err, "Could not save that %s has no local patches any more", givenName)
+			}
+		}
+	}
+	if errUp != nil {
 		if errRemove != nil {
 			return core.ToError("%w; re-creating the containers of %s failed too, starting it creates them again: %w", errRemove, givenName, errUp)
 		}
@@ -68,13 +77,6 @@ func ResetInstance(givenName string) (err error) {
 	}
 	if errRemove != nil {
 		return core.ToError("%w; the containers were re-created, the instance is as it was", errRemove)
-	}
-	// the app volume, and every patch in it, is gone
-	if !patch.AfterFreshAppVolume(givenName) {
-		return nil
-	}
-	if err := core.WriteConfig(false); err != nil {
-		core.LogWarn(err, "Could not save that %s has no local patches any more", givenName)
 	}
 	return nil
 }

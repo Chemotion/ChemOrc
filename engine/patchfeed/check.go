@@ -1,8 +1,9 @@
 package patchfeed
 
 import (
+	"cmp"
 	"fmt"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -76,7 +77,7 @@ func ReadFeed(files []PatchFile) (*Feed, []Problem) {
 	add := func(rule int, file, format string, args ...any) {
 		problems = append(problems, Problem{Rule: rule, File: file, Message: fmt.Sprintf(format, args...)})
 	}
-	sort.Slice(files, func(i, j int) bool { return lessFileName(files[i].Name, files[j].Name) })
+	slices.SortFunc(files, func(a, b PatchFile) int { return compareFileName(a.Name, b.Name) })
 	for _, raw := range files {
 		f := ParsePatchFile(raw.Name, raw.Content)
 		m := filePattern.FindStringSubmatch(f.Name)
@@ -116,7 +117,7 @@ func ReadFeed(files []PatchFile) (*Feed, []Problem) {
 	for id := range feed.Patches {
 		ids = append(ids, id)
 	}
-	sort.Strings(ids)
+	slices.Sort(ids)
 	for _, id := range ids {
 		for i, v := range feed.Patches[id] {
 			n := fileVersionOf(v.File.Name)
@@ -140,12 +141,12 @@ func fileVersionOf(name string) int {
 	return n
 }
 
-func lessFileName(a, b string) bool {
+func compareFileName(a, b string) int {
 	ma, mb := filePattern.FindStringSubmatch(a), filePattern.FindStringSubmatch(b)
 	if ma == nil || mb == nil || ma[1] != mb[1] {
-		return a < b
+		return strings.Compare(a, b)
 	}
-	return fileVersionOf(a) < fileVersionOf(b)
+	return cmp.Compare(fileVersionOf(a), fileVersionOf(b))
 }
 
 // BuildIndex is the index of the feed: the latest version of each patch,
@@ -156,7 +157,7 @@ func (f *Feed) BuildIndex(generated time.Time) *Index {
 	for id := range f.Patches {
 		ids = append(ids, id)
 	}
-	sort.Strings(ids)
+	slices.Sort(ids)
 	for _, id := range ids {
 		v := f.Latest(id)
 		t := v.Message.Trailers
@@ -298,7 +299,7 @@ func sortedCopy(s []string) []string {
 	if len(c) > 1 && c[0] == c[len(c)-1] {
 		c = c[:len(c)-1]
 	}
-	sort.Strings(c)
+	slices.Sort(c)
 	return c
 }
 

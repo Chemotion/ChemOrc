@@ -4,33 +4,34 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sort"
+	"maps"
+	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/Chemotion/chemOrc/core"
 	"github.com/Chemotion/chemOrc/engine/compose"
 )
 
-// UserExists checks if a Chemotion user with the specified email exists.
-func UserExists(givenName, email string) (exists bool) {
+// UserExists checks if a Chemotion user with the specified email exists. A
+// failed lookup is an error: "not found" must never be guessed from it.
+func UserExists(givenName, email string) (exists bool, err error) {
 	payload, errPayload := json.Marshal(map[string]string{"email": email})
 	if errPayload != nil {
-		return false
+		return false, errPayload
 	}
 	rubyScript := "require 'json'; data = JSON.parse(STDIN.read); user = User.find_by(email: data['email']); puts user ? user.email : 'nil'"
 	output, err := compose.RunRailsCommand(givenName, core.PrimaryService, rubyScript, payload)
 	if err != nil {
-		return false
+		return false, err
 	}
 	if output == "nil" {
-		exists = false
-	} else if strings.Contains(output, email) {
-		exists = true
-	} else {
-		core.LogFatal(&core.OpError{Op: "rails user lookup", OpID: core.CurrentOpID(), Instance: givenName, Output: core.RedactSecrets(core.OutputExcerpt([]byte(output))), Err: core.ToError("output not understood")},
-			"Failed to understand the output from Rails")
+		return false, nil
 	}
-	return
+	if strings.Contains(output, email) {
+		return true, nil
+	}
+	return false, &core.OpError{Op: "rails user lookup", OpID: core.CurrentOpID(), Instance: givenName, Output: core.RedactSecrets(core.OutputExcerpt([]byte(output))), Err: core.ToError("output not understood")}
 }
 
 // CreateUser registers a new user account in Chemotion.
@@ -111,6 +112,25 @@ func (u UserRef) String() string {
 	return s
 }
 
+var emailInText = regexp.MustCompile(`[^\s"'<>,;()]+@[^\s"'<>,;()]+`)
+
+// WithoutEmails is err for the log: the same text with every e-mail address
+// replaced, for the error itself goes on to the user, who gave the address.
+func WithoutEmails(err error) error {
+	if err == nil {
+		return nil
+	}
+	return errors.New(emailInText.ReplaceAllString(err.Error(), "<email>"))
+}
+
+// logName names the user for the log: never the name or the e-mail address.
+func (u UserRef) logName() string {
+	if u.Abbreviation != "" {
+		return u.Abbreviation
+	}
+	return core.ToSprintf("with the id %d", u.ID)
+}
+
 // ErrUserNotFound is what a lookup that matched no user wraps.
 var ErrUserNotFound = errors.New("no such user")
 
@@ -163,9 +183,7 @@ type userReply struct {
 // exactly one user. extra goes to the script by stdin with the key.
 func runUserScript(givenName, key string, extra map[string]any, body string) (userReply, error) {
 	input := map[string]any{"user": key}
-	for k, v := range extra {
-		input[k] = v
-	}
+	maps.Copy(input, extra)
 	payload, err := json.Marshal(input)
 	if err != nil {
 		return userReply{}, err
@@ -192,8 +210,20 @@ func runUserScript(givenName, key string, extra map[string]any, body string) (us
 	return reply, &AmbiguousUserError{Key: key, Matches: reply.Found}
 }
 
+// ErrUserRejected is what a change the ELN's own checks refused (a taken
+// e-mail address, a short password) wraps; the text is the ELN's reason.
+var ErrUserRejected = errors.New("the ELN refused the change")
+
+type userRejectedError struct{ text string }
+
+func (e *userRejectedError) Error() string        { return e.text }
+func (e *userRejectedError) Is(target error) bool { return target == ErrUserRejected }
+
 // scriptFailure turns a result line that starts with ERROR into an error.
 func scriptFailure(result string) error {
+	if strings.HasPrefix(strings.TrimSpace(result), "ERROR") {
+		return &userRejectedError{text: result}
+	}
 	if strings.Contains(result, "ERROR") || strings.Contains(result, "exception") {
 		return core.ToError("%s", result)
 	}
@@ -213,21 +243,25 @@ func FindUser(givenName, key string) (UserRef, error) {
 // changed.
 func UpdateUser(givenName, key string, updates map[string]any) (ref UserRef, err error) {
 	done := core.ActionStart("user update", givenName)
-	defer func() { done(err, recover()) }()
+	defer func() { done(WithoutEmails(err), recover()) }()
+	// A new e-mail address takes effect at once, as the ELN's admin does it
+	// when it reconfirms one: through the model (its checks still run), not
+	// left waiting as unconfirmed.
 	reply, err := runUserScript(givenName, key, map[string]any{"updates": updates},
-		"result = user.update(data['updates']) ? 'true' : 'ERROR: ' + user.errors.full_messages.join(', '); "+
+		"user.skip_reconfirmation! if data['updates'].key?('email') && user.respond_to?(:skip_reconfirmation!); "+
+			"result = user.update(data['updates']) ? 'true' : 'ERROR: ' + user.errors.full_messages.join(', '); "+
 			"puts({ found: shown.([user]), result: result }.to_json)")
 	if err != nil {
-		core.LogWarn(err, "Failed to update the user")
+		core.LogWarn(WithoutEmails(err), "Failed to update the user")
 		return UserRef{}, err
 	}
 	ref = reply.Found[0]
 	if err = scriptFailure(reply.Result); err != nil {
 		err = core.ToError("user detail modification failed: %w", err)
-		core.LogWarn(err, "Failed to update %s", ref)
+		core.LogWarn(WithoutEmails(err), "Failed to update the user %s", ref.logName())
 		return ref, err
 	}
-	core.LogInfo("User %s updated successfully.", ref)
+	core.LogInfo("User %s updated successfully.", ref.logName())
 	return ref, nil
 }
 
@@ -257,7 +291,7 @@ func SortedKeys(m map[string]string) []string {
 	for k := range m {
 		keys = append(keys, k)
 	}
-	sort.Strings(keys)
+	slices.Sort(keys)
 	return keys
 }
 

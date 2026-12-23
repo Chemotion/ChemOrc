@@ -1,7 +1,8 @@
 package engine
 
 import (
-	"sort"
+	"slices"
+	"strings"
 
 	"github.com/Chemotion/chemOrc/core"
 )
@@ -55,7 +56,7 @@ func ListRetiredCandidates() []RetiredCandidate {
 			c.Volumes = append(c.Volumes, v)
 			c.VolumeBytes += volumeBytes(v)
 		}
-		sort.Strings(c.Volumes)
+		slices.Sort(c.Volumes)
 		by := core.ImageByInstance + ":" + givenName
 		for image, users := range refs {
 			if len(users) == 1 && users[0] == by {
@@ -63,9 +64,9 @@ func ListRetiredCandidates() []RetiredCandidate {
 				c.ImageBytes += sizes[image]
 			}
 		}
-		sort.Strings(c.Images)
+		slices.Sort(c.Images)
 		list = append(list, c)
 	}
-	sort.Slice(list, func(i, j int) bool { return list[i].GivenName < list[j].GivenName })
+	slices.SortFunc(list, func(a, b RetiredCandidate) int { return strings.Compare(a.GivenName, b.GivenName) })
 	return list
 }

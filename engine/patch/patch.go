@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	"sort"
 	"strings"
 
 	"github.com/Chemotion/chemOrc/core"
@@ -33,12 +32,16 @@ import (
 var ErrPatchUnsupported = errors.New("this image has no `chemotion patch` (it came with ELN 4.0); upgrade the instance to patch it")
 
 var (
-	patchFullSHA   = regexp.MustCompile(`^[0-9a-f]{40}$`)
-	patchSHA       = regexp.MustCompile(`^[0-9a-f]{4,40}$`)
-	patchEntryLine = regexp.MustCompile(`^\s{2}([0-9a-f]{4,40}) (\d{4}-\d{2}-\d{2}) (.*)$`)
-	patchFromLine  = regexp.MustCompile(`^\s+from:\s?(.*)$`)
-	patchOnTopOf   = regexp.MustCompile(`patches on top of (\S+)`)
-	patchNoPatches = regexp.MustCompile(`no patches: .* is the (\S+) release tree`)
+	// patchRemoteRepo: the remote git addresses a patch may be fetched
+	// from, with no space or control character (ASCII 0-32 and 127) in them. A path inside the
+	// container (/etc, ./repo), file: and transport helpers (ext::) are not.
+	patchRemoteRepo = regexp.MustCompile(`^(?:(?:https|ssh|git)://[^\x00-\x20\x7f/@:?#-][^\x00-\x20\x7f]*|[A-Za-z0-9_][A-Za-z0-9._-]*@[A-Za-z0-9][A-Za-z0-9.-]*:[^\x00-\x20\x7f:][^\x00-\x20\x7f]*)$`)
+	patchFullSHA    = regexp.MustCompile(`^[0-9a-f]{40}$`)
+	patchSHA        = regexp.MustCompile(`^[0-9a-f]{4,40}$`)
+	patchEntryLine  = regexp.MustCompile(`^\s{2}([0-9a-f]{4,40}) (\d{4}-\d{2}-\d{2}) (.*)$`)
+	patchFromLine   = regexp.MustCompile(`^\s+from:\s?(.*)$`)
+	patchOnTopOf    = regexp.MustCompile(`patches on top of (\S+)`)
+	patchNoPatches  = regexp.MustCompile(`no patches: .* is the (\S+) release tree`)
 )
 
 // PatchEntry is one patch on top of the release, as `chemotion patch list`
@@ -78,7 +81,7 @@ func patchInstanceDir(givenName string) (string, error) {
 	if err != nil || inst.Name == "" {
 		return "", core.ToError("no such instance: %s", givenName)
 	}
-	return core.WorkDir.Join(core.InstancesWord, inst.Name).String(), nil
+	return core.WorkPath(core.InstancesWord, inst.Name), nil
 }
 
 // ELNRunning reports whether the instance's eln container runs, i.e.
@@ -128,9 +131,9 @@ func runChemotionPatch(givenName string, args ...string) (string, error) {
 // patchFailure picks the image's own error lines out of its output.
 func patchFailure(text string, err error) string {
 	var msgs []string
-	for _, line := range strings.Split(text, "\n") {
-		if i := strings.Index(line, "[patch] ERROR: "); i >= 0 {
-			msgs = append(msgs, line[i+len("[patch] ERROR: "):])
+	for line := range strings.SplitSeq(text, "\n") {
+		if _, after, ok := strings.Cut(line, "[patch] ERROR: "); ok {
+			msgs = append(msgs, after)
 		}
 	}
 	if len(msgs) > 0 {
@@ -172,7 +175,7 @@ func parsePatchList(out string) (PatchList, error) {
 	var all []PatchEntry
 	header := false
 	skipFrom := false // the "from:" line after a repeated entry belongs to the first one
-	for _, line := range strings.Split(out, "\n") {
+	for line := range strings.SplitSeq(out, "\n") {
 		if m := patchNoPatches.FindStringSubmatch(line); m != nil {
 			return PatchList{Release: m[1]}, nil
 		}
@@ -305,7 +308,7 @@ func feedPatchesCheck(givenName string, feedChecked bool) func(PatchList) error 
 		for id, v := range applied {
 			items = append(items, core.ToSprintf("%s v%d", id, v))
 		}
-		sort.Strings(items)
+		slices.Sort(items)
 		if !feedChecked {
 			return &ConfirmationNeeded{Kind: ConfirmFeedPatches, Flag: "local-patches-checked", Items: items,
 				Message: "This instance has feed patches. A local patch goes on top of them, and " + LocalPatchesWarning}
@@ -329,8 +332,8 @@ func AddPatchFromRepo(givenName, repoURL string, shas []string, feedChecked bool
 	if repoURL == "" || strings.HasPrefix(repoURL, "-") {
 		return "", core.ToError("%q is not a repository URL", repoURL)
 	}
-	if lower := strings.ToLower(repoURL); strings.HasPrefix(lower, "file:") || strings.Contains(lower, "::") {
-		return "", core.ToError("%q is not a repository address the container may fetch from: use an https:// or ssh:// address", repoURL)
+	if !patchRemoteRepo.MatchString(repoURL) {
+		return "", core.ToError("%q is not a repository address the container may fetch from: use an https:// or ssh:// address, or user@host:path", repoURL)
 	}
 	if len(shas) == 0 {
 		return "", core.ToError("give the full SHA of at least one commit of %s", repoURL)
@@ -378,7 +381,7 @@ func patchFilesAt(hostPath string) (files []string, single bool, err error) {
 		if len(files) == 0 {
 			return nil, false, core.ToError("there are no *.patch files in %s", hostPath)
 		}
-		sort.Strings(files)
+		slices.Sort(files)
 	} else if info.Mode().IsRegular() {
 		files, single = []string{hostPath}, true
 	} else {
@@ -582,7 +585,7 @@ func revertGuard(givenName string, target PatchEntry, list PatchList) error {
 		return nil
 	}
 	if len(deps) > 0 {
-		sort.Strings(deps)
+		slices.Sort(deps)
 		core.LogDecision(givenName, "patch revert").Str("choice", "refuse").Str("patch", id).Strs("required_by", deps).
 			Msgf("Refusing to revert %s v%d of %s: applied patches require it", id, v, givenName)
 		return core.ToError("%s v%d cannot be reverted while %s require it; revert those first", id, v, strings.Join(deps, ", "))

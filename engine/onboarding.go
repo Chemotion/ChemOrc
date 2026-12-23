@@ -40,8 +40,7 @@ type OnboardingChoice struct {
 }
 
 // OnboardingStep is one step: its state (OnboardingPending, OnboardingDone,
-// OnboardingSkipped, or OnboardingBlocked and OnboardingUnavailable with
-// their Reason), and what to say about it: what it is and why it helps
+// OnboardingSkipped, or OnboardingUnavailable with its Reason), and what to say about it: what it is and why it helps
 // (Text), what it costs, and how to undo it later, in the CLI (UndoCLI) and
 // in the dashboard (UndoDashboard). Place is where the dashboard has it, for
 // doing it later. Action is what "yes" does, in the words
@@ -158,7 +157,10 @@ func OnboardingStatus() Onboarding {
 	if h, ok := historyStep(); ok {
 		o.Steps = append(o.Steps, h)
 	}
-	o.Steps = append(o.Steps, glancesStep(airgapped), proxyStep(airgapped), dozzleStep(airgapped), goaccessStep(airgapped))
+	o.Steps = append(o.Steps, glancesStep(airgapped), proxyStep(airgapped), dozzleStep(airgapped))
+	if g, ok := goaccessStep(airgapped); ok {
+		o.Steps = append(o.Steps, g)
+	}
 	if t, ok := telemetryStep(); ok {
 		o.Steps = append(o.Steps, t)
 	}
@@ -262,9 +264,10 @@ func dozzleStep(airgapped bool) OnboardingStep {
 	}, "Dozzle Log Viewer", airgapped)
 }
 
-// goaccessStep is blocked until there is a reverse proxy, whose log the
-// Network Dashboard reads. Set up from the plug-ins, it may come first.
-func goaccessStep(airgapped bool) OnboardingStep {
+// goaccessStep is the Network Dashboard's step. It reads the reverse proxy's
+// log, so it is offered only once a proxy is set up (the proxy step comes
+// before it): ok is false while there is none and the step is unanswered.
+func goaccessStep(airgapped bool) (step OnboardingStep, ok bool) {
 	s := toolStep(OnboardingStep{
 		Name:  core.OnboardingGoAccess,
 		Title: core.GoAccessTitle + ": see who visits",
@@ -275,10 +278,10 @@ func goaccessStep(airgapped bool) OnboardingStep {
 		Recommended: true,
 	}, core.GoAccessTitle+" (GoAccess)", airgapped)
 	if s.State == core.OnboardingPending && !proxy.ProxyConfigured() {
-		s.State = core.OnboardingBlocked
-		s.Reason = "Needs a reverse proxy: choose one above."
+		core.LogDebug("The onboarding leaves out the Network Dashboard step: no reverse proxy is set up")
+		return s, false
 	}
-	return s
+	return s, true
 }
 
 // telemetryStep is what the user may share: the monthly report and an e-mail
@@ -406,7 +409,7 @@ func OnboardingEnableHistory(iface string) (err error) {
 // usual settings on the first free port from its default, started (which
 // pulls its image when it isn't there: the time it took is logged), and the
 // step noted as done. It returns the port. It refuses while the step is
-// blocked or unavailable.
+// unavailable or not offered.
 func OnboardingStartTool(name string) (port int, err error) {
 	t, ok := onboardingTools[name]
 	if !ok {
@@ -414,7 +417,13 @@ func OnboardingStartTool(name string) (port int, err error) {
 	}
 	done := core.ActionStart("onboarding "+name, "")
 	defer func() { done(err, recover()) }()
-	if step := OnboardingStatus().Step(name); step.State == core.OnboardingUnavailable || step.State == core.OnboardingBlocked {
+	step := OnboardingStatus().Step(name)
+	switch {
+	case step == nil && name == core.OnboardingGoAccess:
+		return 0, core.ToError("%s", core.GoAccessNeedsProxy)
+	case step == nil:
+		return 0, core.ToError("the onboarding has no step %q here", name)
+	case step.State == core.OnboardingUnavailable:
 		return 0, core.ToError("%s", step.Reason)
 	}
 	if err = onboardingConfigExists(); err != nil {

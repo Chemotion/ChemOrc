@@ -1,11 +1,12 @@
 package engine
 
 import (
+	"cmp"
 	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 
 	"github.com/Chemotion/chemOrc/core"
@@ -71,7 +72,7 @@ var installationLabelIDs = func(projects map[string]bool) map[string]int {
 			core.LogDebugErr(err, "Could not list the labels of the %s", strings.Join(list, " "))
 			continue
 		}
-		for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		for line := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
 			parts := strings.Split(strings.TrimSpace(line), "\t")
 			if len(parts) != 3 || parts[2] == "" {
 				continue
@@ -96,7 +97,7 @@ func installationProjects() map[string]bool {
 			}
 		}
 	}
-	entries, _ := os.ReadDir(core.WorkDir.Join(core.InstancesWord).String())
+	entries, _ := os.ReadDir(core.WorkPath(core.InstancesWord))
 	for _, e := range entries {
 		if e.IsDir() && !core.IsRemovedFolder(e.Name()) && !strings.HasPrefix(e.Name(), ".") {
 			projects[e.Name()] = true
@@ -116,13 +117,24 @@ func labelledIDs() map[string]int {
 }
 
 // snapshotInstallationKeys are the keys the snapshot sets carry (in each
-// instance's backup/, also those kept aside of removed instances),
-// newest file first; an encrypted copy when its backup key is here.
+// instance's backup/, also those kept aside of removed instances, and in
+// the snapshot folders chosen elsewhere), newest file first; an encrypted
+// copy when its backup key is here.
 func snapshotInstallationKeys() []core.InstallationKey {
-	pattern := filepath.Join(core.WorkDir.Join(core.InstancesWord).String(), "*", core.InstanceBackupFolder, "*"+core.SnapshotInstallationSuffix)
-	paths, _ := filepath.Glob(pattern)
-	encrypted, _ := filepath.Glob(pattern + core.BackupEncryptedSuffix)
-	paths = append(paths, encrypted...)
+	patterns := []string{filepath.Join(core.WorkPath(core.InstancesWord), "*", core.InstanceBackupFolder, "*"+core.SnapshotInstallationSuffix)}
+	if instances, err := core.GetInstances(); err == nil {
+		for _, inst := range instances {
+			if dir := inst.BackupFolders[core.BackupKindSnapshot]; dir != "" {
+				patterns = append(patterns, filepath.Join(dir, "*"+core.SnapshotInstallationSuffix))
+			}
+		}
+	}
+	var paths []string
+	for _, pattern := range patterns {
+		plain, _ := filepath.Glob(pattern)
+		encrypted, _ := filepath.Glob(pattern + core.BackupEncryptedSuffix)
+		paths = append(append(paths, plain...), encrypted...)
+	}
 	type found struct {
 		key core.InstallationKey
 		mod int64
@@ -145,7 +157,7 @@ func snapshotInstallationKeys() []core.InstallationKey {
 		}
 		all = append(all, found{key, info.ModTime().UnixNano()})
 	}
-	sort.SliceStable(all, func(i, j int) bool { return all[i].mod > all[j].mod })
+	slices.SortStableFunc(all, func(a, b found) int { return cmp.Compare(b.mod, a.mod) })
 	keys := make([]core.InstallationKey, 0, len(all))
 	for _, f := range all {
 		keys = append(keys, f.key)
@@ -159,7 +171,7 @@ func snapshotInstallationKeys() []core.InstallationKey {
 var archiveInstallationKeys = func(accept func(id string) bool) []core.InstallationKey {
 	var keys []core.InstallationKey
 	names := core.AllInstances()
-	sort.Strings(names)
+	slices.Sort(names)
 	for _, name := range names {
 		keys = append(keys, backup.ResticInstallationKeys(name, accept)...)
 	}
@@ -280,7 +292,7 @@ func CheckInstallation(mode InstallationMode) (res InstallationResult, err error
 		for labelled := range labels {
 			old = append(old, labelled)
 		}
-		sort.Strings(old)
+		slices.Sort(old)
 		previous = append(previous, old...)
 		if len(old) > 0 || cfgSet {
 			core.LogWarn(nil, "No usable copy of the installation key was found: made a new one (id %s). Containers, volumes and networks with the earlier id(s) %s stay this installation's (installation.previous_ids). If telemetry is on, it reports as a new installation.",

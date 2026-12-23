@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"os"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -12,8 +11,7 @@ import (
 	"github.com/Chemotion/chemOrc/core"
 	"github.com/Chemotion/chemOrc/engine/compose"
 	"github.com/Chemotion/chemOrc/engine/config"
-	"github.com/chigopher/pathlib"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 // Image cleanup (GitHub #45). `system maintain cleanup` and
@@ -111,7 +109,7 @@ func hostImages() ([]imageInfo, error) {
 		return nil, err
 	}
 	var ids []string
-	for _, id := range strings.Fields(string(out)) {
+	for id := range strings.FieldsSeq(string(out)) {
 		if !slices.Contains(ids, id) {
 			ids = append(ids, id)
 		}
@@ -119,20 +117,22 @@ func hostImages() ([]imageInfo, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	out, err = core.ExecCommand(nil, core.Virtualizer, append(append([]string{}, imageInspectArgs...), ids...)...)
-	if err != nil {
-		return nil, err
-	}
 	var images []imageInfo
-	for _, line := range strings.Split(string(out), "\n") {
-		if line = strings.TrimSpace(line); line == "" {
-			continue
+	for batch := range slices.Chunk(ids, core.ImageQueryBatch) {
+		out, err = core.ExecCommand(nil, core.Virtualizer, append(append([]string{}, imageInspectArgs...), batch...)...)
+		if err != nil {
+			return nil, err
 		}
-		var info imageInfo
-		if err := json.Unmarshal([]byte(line), &info); err != nil {
-			return nil, core.ToError("unreadable `docker image inspect` output: %w", err)
+		for line := range strings.SplitSeq(string(out), "\n") {
+			if line = strings.TrimSpace(line); line == "" {
+				continue
+			}
+			var info imageInfo
+			if err := json.Unmarshal([]byte(line), &info); err != nil {
+				return nil, core.ToError("unreadable `docker image inspect` output: %w", err)
+			}
+			images = append(images, info)
 		}
-		images = append(images, info)
 	}
 	return images, nil
 }
@@ -149,12 +149,14 @@ func imagesInUse() (map[string]bool, error) {
 	if len(containers) == 0 {
 		return used, nil
 	}
-	out, err = core.ExecCommand(nil, core.Virtualizer, append(append([]string{}, containerImageArgs...), containers...)...)
-	if err != nil {
-		return nil, err
-	}
-	for _, id := range strings.Fields(string(out)) {
-		used[id] = true
+	for batch := range slices.Chunk(containers, core.ImageQueryBatch) {
+		out, err = core.ExecCommand(nil, core.Virtualizer, append(append([]string{}, containerImageArgs...), batch...)...)
+		if err != nil {
+			return nil, err
+		}
+		for id := range strings.FieldsSeq(string(out)) {
+			used[id] = true
+		}
 	}
 	return used, nil
 }
@@ -203,7 +205,7 @@ func CurrentImageRefs() map[string][]string {
 			continue
 		}
 		for _, file := range core.InstanceComposeFiles {
-			add(core.ImageByInstance+":"+givenName, composeFileImages(core.WorkDir.Join(core.InstancesWord, inst.Name, file).String())...)
+			add(core.ImageByInstance+":"+givenName, composeFileImages(core.WorkPath(core.InstancesWord, inst.Name, file))...)
 		}
 	}
 	for _, c := range core.Companions {
@@ -302,9 +304,9 @@ func parseImageHistory(content []byte) (map[string][]string, error) {
 
 // imageHistoryDownload fetches the latest release's history list
 // (core.DownloadFile). Tests never download: they stub it.
-var imageHistoryDownload = func(url, dest string) (pathlib.Path, error) {
+var imageHistoryDownload = func(url, dest string) (string, error) {
 	if testing.Testing() {
-		return pathlib.Path{}, core.ToError("tests don't download %s; stub imageHistoryDownload", url)
+		return "", core.ToError("tests don't download %s; stub imageHistoryDownload", url)
 	}
 	return core.DownloadFile(url, dest)
 }
@@ -350,11 +352,11 @@ func ImageHistory() (history map[string][]string, source string) {
 	case core.DryRun():
 		reason = "dry run"
 	default:
-		dest := core.WorkDir.Join(core.ToSprintf("%s.%s", core.GetNewUniqueID(), core.ImageHistoryFilename)).String()
+		dest := core.WorkPath(core.ToSprintf("%s.%s", core.GetNewUniqueID(), core.ImageHistoryFilename))
 		file, err := imageHistoryDownload(url, dest)
 		if err == nil {
 			var content []byte
-			if content, err = os.ReadFile(file.String()); err == nil {
+			if content, err = os.ReadFile(file); err == nil {
 				var fetched map[string][]string
 				if fetched, err = parseImageHistory(content); err == nil {
 					for ref, from := range fetched {
@@ -524,7 +526,7 @@ func imageRefs(img imageInfo) (refs []string) {
 			refs = append(refs, ref)
 		}
 	}
-	sort.Strings(refs)
+	slices.Sort(refs)
 	return refs
 }
 
@@ -539,8 +541,8 @@ func tags(refs []string) (out []string) {
 }
 
 func sortCandidates(cs []ImageCandidate) {
-	sort.SliceStable(cs, func(i, j int) bool {
-		return strings.Join(cs[i].Refs, ",")+cs[i].ID < strings.Join(cs[j].Refs, ",")+cs[j].ID
+	slices.SortStableFunc(cs, func(a, b ImageCandidate) int {
+		return strings.Compare(strings.Join(a.Refs, ",")+a.ID, strings.Join(b.Refs, ",")+b.ID)
 	})
 }
 
@@ -605,6 +607,12 @@ func removeImages(ids []string, list func() (ImageCleanup, error)) (removed []Re
 	for _, c := range append(append([]ImageCandidate{}, listing.Tracked...), listing.Untracked...) {
 		candidates[c.ID] = c
 	}
+	seen := map[string]bool{}
+	ids = slices.DeleteFunc(slices.Clone(ids), func(id string) bool {
+		again := seen[id]
+		seen[id] = true
+		return again
+	})
 	defer core.ProgressCount("Removing image", len(ids)+1, len(ids), "")
 	for i, id := range ids {
 		c, ok := candidates[id]

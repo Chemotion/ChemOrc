@@ -4,13 +4,14 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/Chemotion/chemOrc/core"
 	"github.com/Chemotion/chemOrc/engine/backup"
+	"github.com/Chemotion/chemOrc/engine/compose"
 	"github.com/Chemotion/chemOrc/engine/proxy"
 	"github.com/rs/zerolog"
 )
@@ -99,8 +100,8 @@ func (u *undoStack) push(what string, do func() error) {
 // line; the failures are returned together.
 func (u *undoStack) run() error {
 	var errs []error
-	for i := len(u.steps) - 1; i >= 0; i-- {
-		s := u.steps[i]
+	for _, s := range slices.Backward(u.steps) {
+
 		if err := s.do(); err != nil {
 			core.LogDecision(u.givenName, "undo").Str("step", s.what).Str("choice", "failed").Err(err).Msgf("Could not undo: %s", s.what)
 			errs = append(errs, core.ToError("%s: %w", s.what, err))
@@ -157,17 +158,6 @@ func renameInstanceSection(from, to string) error {
 	return core.Conf.Replace(core.JoinKey(core.InstancesWord, to), section)
 }
 
-// moveInstanceKey moves key of the section of from to that of to, in
-// memory; nothing when from has none.
-func moveInstanceKey(from, to, key string) {
-	value := core.Conf.Get(core.JoinKey(core.InstancesWord, from, key))
-	if value == nil {
-		return
-	}
-	core.Conf.Set(core.JoinKey(core.InstancesWord, to, key), value)
-	_ = core.Conf.Replace(core.JoinKey(core.InstancesWord, from, key), nil) // a map of maps: can't fail
-}
-
 // selectedInstance is the instance chem_orc.yml names as selected.
 func selectedInstance() string {
 	return core.Conf.GetString(core.JoinKey(core.StateWord, core.SelectorWord))
@@ -175,38 +165,53 @@ func selectedInstance() string {
 
 // moveBackupFolders moves the backups of the instance oldInternal to
 // newInternal: each file of backup/ (a set's files renamed to the new
-// internal name, so the new instance lists them) and archive/ whole. It
-// returns how to move them back.
+// internal name, so the new instance lists them) and archive/ whole. A
+// folder chosen for a kind of backups stays where it is and goes to the new
+// instance (carryBackupFolders): its sets are renamed in place. It returns
+// how to move them back.
 func moveBackupFolders(oldInternal, newInternal string) (back func() error, err error) {
 	var moved [][2]string // from, to
+	oldBackup, oldArchive := core.InstanceBackupDir(oldInternal), core.InstanceArchiveDir(oldInternal)
+	giveBack := func() error { return nil }
 	back = func() error {
 		var errs []error
-		for i := len(moved) - 1; i >= 0; i-- {
-			if err := os.Rename(moved[i][1], moved[i][0]); err != nil {
+		for _, m := range slices.Backward(moved) {
+			if err := core.MovePath(m[1], m[0]); err != nil {
 				errs = append(errs, err)
 				continue
 			}
-			if strings.HasSuffix(moved[i][0], core.BackupManifestSuffix) {
-				if err := backup.SetManifestInstance(moved[i][0], oldInternal); err != nil {
+			if strings.HasSuffix(m[0], core.BackupManifestSuffix) {
+				if err := backup.SetManifestInstance(m[0], oldInternal); err != nil {
 					errs = append(errs, err)
 				}
 			}
 		}
+		// the chosen folders go back last, and a failure there is told too:
+		// the caller then keeps the new instance's backups
+		if err := giveBack(); err != nil {
+			errs = append(errs, err)
+		}
 		return errors.Join(errs...)
+	}
+	if giveBack, err = carryBackupFolders(oldInternal, newInternal); err != nil {
+		return back, err
 	}
 	move := func(from, to string) error {
 		if _, err := os.Lstat(to); err == nil {
 			return core.ToError("%s already exists", to)
 		}
-		if err := os.Rename(from, to); err != nil {
+		if err := core.MovePath(from, to); err != nil {
 			return err
 		}
 		moved = append(moved, [2]string{from, to})
 		return nil
 	}
-	oldBackup, newBackup := core.InstanceBackupDir(oldInternal), core.InstanceBackupDir(newInternal)
+	newBackup := core.InstanceBackupDir(newInternal)
 	if err := os.MkdirAll(newBackup, 0755); err != nil {
 		return back, err
+	}
+	if oldBackup == newBackup {
+		_ = os.Remove(core.DefaultBackupFolder(newInternal, core.BackupKindSnapshot)) // an empty one only
 	}
 	entries, err := os.ReadDir(oldBackup)
 	if err != nil && !os.IsNotExist(err) {
@@ -216,6 +221,9 @@ func moveBackupFolders(oldInternal, newInternal string) (back func() error, err 
 		name := e.Name()
 		if strings.HasPrefix(name, oldInternal+"-") {
 			name = newInternal + strings.TrimPrefix(name, oldInternal)
+		}
+		if oldBackup == newBackup && name == e.Name() {
+			continue // the chosen folder's own files stay
 		}
 		if err := move(filepath.Join(oldBackup, e.Name()), filepath.Join(newBackup, name)); err != nil {
 			return back, err
@@ -227,8 +235,8 @@ func moveBackupFolders(oldInternal, newInternal string) (back func() error, err 
 			}
 		}
 	}
-	oldArchive, newArchive := core.InstanceArchiveDir(oldInternal), core.InstanceArchiveDir(newInternal)
-	if core.ExistingDir(oldArchive) {
+	newArchive := core.InstanceArchiveDir(newInternal)
+	if oldArchive != newArchive && core.ExistingDir(oldArchive) {
 		_ = os.Remove(newArchive) // an empty one only
 		if err := move(oldArchive, newArchive); err != nil {
 			return back, err
@@ -237,17 +245,96 @@ func moveBackupFolders(oldInternal, newInternal string) (back func() error, err 
 	return back, nil
 }
 
+// carryBackupFolders gives the folders chosen for the backups of the
+// instance oldInternal (chem_orc.yml) to the instance newInternal, and
+// mounts the snapshot folder in the new one's compose.orc.yml. It returns
+// how to give them back.
+func carryBackupFolders(oldInternal, newInternal string) (giveBack func() error, err error) {
+	giveBack = func() error { return nil }
+	instances, err := core.GetInstances()
+	if err != nil {
+		return giveBack, err
+	}
+	var oldGiven, newGiven string
+	for given, inst := range instances {
+		switch inst.Name {
+		case oldInternal:
+			oldGiven = given
+		case newInternal:
+			newGiven = given
+		}
+	}
+	if oldGiven == "" || newGiven == "" || len(instances[oldGiven].BackupFolders) == 0 {
+		return giveBack, nil
+	}
+	folders := instances[oldGiven].BackupFolders
+	oldKey := core.JoinKey(core.InstancesWord, oldGiven, core.BackupFoldersKey)
+	newKey := core.JoinKey(core.InstancesWord, newGiven, core.BackupFoldersKey)
+	// record moves the folders from one key to the other; written: whether
+	// chem_orc.yml has them on the key to (a failure after that leaves them
+	// there, so the caller has to give them back)
+	record := func(from, to string) (written bool, err error) {
+		// Replace, not Set: a Set key hides the rest of its section from
+		// the GetStringMap that renames a section
+		if err := core.Conf.Replace(from, nil); err != nil {
+			return false, err
+		}
+		if err := core.Conf.Replace(to, folders); err != nil {
+			return false, err
+		}
+		if err := core.WriteConfig(false); err != nil {
+			return false, err
+		}
+		if folders[core.BackupKindSnapshot] == "" {
+			return true, nil
+		}
+		given, internal := newGiven, newInternal
+		if to == oldKey {
+			given, internal = oldGiven, oldInternal
+		}
+		return true, rewriteBackupMount(given, internal)
+	}
+	giveBackRecorded := func() error { _, err := record(newKey, oldKey); return err }
+	if written, err := record(oldKey, newKey); err != nil {
+		if written {
+			core.LogDecision(newGiven, "backup folders").Str("choice", "give back").Str("reason", err.Error()).
+				Msgf("The folders chosen for the backups of %s were given to %s, but its mount could not be written; the undo gives them back: %v", oldGiven, newGiven, err)
+			return giveBackRecorded, err
+		}
+		// not written: memory alone may be half changed
+		_ = core.Conf.Replace(newKey, nil)
+		_ = core.Conf.Replace(oldKey, folders)
+		return giveBack, err
+	}
+	core.LogDecision(newGiven, "backup folders").Str("choice", "carried").Str("from", oldGiven).Str("snapshots", folders[core.BackupKindSnapshot]).Str("archives", folders[core.BackupKindArchive]).
+		Msgf("%s takes over the folders chosen for the backups of %s.", newGiven, oldGiven)
+	return giveBackRecorded, nil
+}
+
+// rewriteBackupMount writes compose.orc.yml of an instance again, so it
+// mounts its snapshot folder (an instance without compose files has none).
+func rewriteBackupMount(givenName, internal string) error {
+	if !core.ExistingFile(core.WorkPath(core.InstancesWord, internal, core.ComposeFilename)) {
+		return nil
+	}
+	inst, err := core.GetInstance(givenName)
+	if err != nil {
+		return err
+	}
+	return compose.WriteOverrideCompose(givenName, map[string]string{"name": internal, "accessAddress": inst.AccessAddress})
+}
+
 // portingNames are the names of the containers and volumes of the instance
 // whose internal name is internal: by service and by volume key.
 func portingNames(internal string) (containers, volumes map[string]string) {
 	containers, volumes = map[string]string{}, map[string]string{}
-	dir := core.WorkDir.Join(core.InstancesWord, internal)
-	if c, err := core.ReadYAML(dir.Join(core.ComposeFilename).String()); err == nil {
+	dir := core.WorkPath(core.InstancesWord, internal)
+	if c, err := core.ReadYAML(core.JoinPath(dir, core.ComposeFilename)); err == nil {
 		for svc := range c.GetStringMap("services") {
 			containers[svc] = internal + "-" + svc + "-1"
 		}
 	}
-	if o, err := core.ReadYAML(dir.Join(core.OrcComposeFilename).String()); err == nil {
+	if o, err := core.ReadYAML(core.JoinPath(dir, core.OrcComposeFilename)); err == nil {
 		for key := range o.GetStringMap("volumes") {
 			if n := o.GetString(core.JoinKey("volumes", key, "name")); n != "" {
 				volumes[key] = n
@@ -263,7 +350,7 @@ func ported(old, new map[string]string) []PortedName {
 	for k := range new {
 		keys = append(keys, k)
 	}
-	sort.Strings(keys)
+	slices.Sort(keys)
 	var list []PortedName
 	for _, k := range keys {
 		list = append(list, PortedName{Old: old[k], New: new[k]})
@@ -319,57 +406,15 @@ func InstanceReplace(givenName string, opts ReplaceOptions) (res ReplaceResult, 
 	decide := func(decision string) *zerolog.Event { return core.LogDecision(givenName, decision) }
 
 	// 1. the snapshot, and the space
-	chosen, err := ChooseFullSnapshot(givenName, opts.Stamp)
+	chosen, set, err := replaceSnapshot(givenName, opts.Stamp)
 	if err != nil {
 		return res, err
 	}
-	reason := "the newest full snapshot"
-	if opts.Stamp != "" {
-		reason = "asked for"
-	}
-	decide("snapshot").Str("choice", chosen.TimestampStr).Str("reason", reason).
-		Msgf("Restoring %s from snapshot %s (taken %s, ELN %s).", givenName, chosen.TimestampStr, chosen.Time.Format("2006-01-02 15:04:05"), chosen.ELNVersion)
-	set := backup.SnapshotSetOf(givenName, chosen)
-	// an encrypted set needs its key: missing or wrong, nothing is changed
-	if err := backup.RequireKeys(set.DB, set.Data, set.Folder, set.Settings, set.Secrets, set.Compose); err != nil {
-		return res, err
-	}
-	// and every encrypted file is read to its end (it only reads), so a
-	// damaged set is refused before the old instance is stopped
-	if err := backup.VerifyEncryptedFiles(set.DB, set.Data, set.Folder, set.Settings, set.Secrets, set.Compose); err != nil {
-		return res, err
-	}
-	if chosen.Encrypted {
-		decide("snapshot key").Str("choice", chosen.KeyID).Msgf("Snapshot %s is encrypted with the key %s, which is here.", chosen.TimestampStr, chosen.KeyID)
-	}
-	var need uint64
-	for _, f := range []string{set.DB, set.Data, set.Folder} {
-		if info, errStat := os.Stat(f); errStat == nil {
-			need += uint64(info.Size())
-		}
-	}
-	need *= 3 // compressed: the new database and data take more
-	if free, errFree := core.FreeSpace(core.WorkDir.String()); errFree == nil {
-		if free < need {
-			return res, core.ToError("not enough free space for the new instance beside the old one: %s free, about %s needed", core.HumanBytes(free), core.HumanBytes(need))
-		}
-		decide("free space").Str("choice", "enough").Uint64("free", free).Uint64("need", need).
-			Msgf("%s free, about %s needed.", core.HumanBytes(free), core.HumanBytes(need))
-	} else {
-		core.LogWarn(errFree, "Could not tell the free space; going on")
-	}
 
 	// 3. the names
-	newGiven := givenName
-	if !opts.TakeName {
-		newGiven = opts.NewName
-		all := core.AllInstances()
-		if newGiven == "" || newGiven == givenName || core.ElementInSlice(newGiven, &all) != -1 {
-			return res, core.ToError("the new instance needs a name of its own; %q is taken or empty", newGiven)
-		}
-		if err := core.RefuseReservedName(newGiven, "instance restore"); err != nil {
-			return res, err
-		}
+	newGiven, err := replaceNewName(givenName, opts)
+	if err != nil {
+		return res, err
 	}
 	newInternal := core.ToSprintf("%s-%s", newGiven, core.GetNewUniqueID())
 	retiredName := RetiredName(givenName, replaceNow())
@@ -414,128 +459,31 @@ func InstanceReplace(givenName string, opts ReplaceOptions) (res ReplaceResult, 
 	}
 
 	// 4. retire the old one
-	selected, current := selectedInstance(), core.CurrentInstance
-	if err := renameInstanceSection(givenName, retiredName); err != nil {
-		return res, core.ToError("could not rename %s: %w", givenName, err)
-	}
-	core.SetRetired(retiredName, &core.Retired{Since: replaceNow().Format(core.RetiredDayLayout), ReplacedBy: newGiven})
-	if selected == givenName && newGiven != givenName {
-		core.Conf.Set(core.JoinKey(core.StateWord, core.SelectorWord), newGiven)
-	}
-	if current == givenName && newGiven != givenName {
-		core.SetCurrentInstance(newGiven)
-	}
-	undo.push("give "+givenName+" its name back", func() error {
-		forgetInstance(newGiven) // a failed create forgets it too
-		core.SetRetired(retiredName, nil)
-		if err := renameInstanceSection(retiredName, givenName); err != nil {
-			return err
-		}
-		core.Conf.Set(core.JoinKey(core.StateWord, core.SelectorWord), selected)
-		core.SetCurrentInstance(current)
-		return core.WriteConfig(false)
-	})
-	if err := core.WriteConfig(false); err != nil {
+	if err := retireForReplace(undo, givenName, retiredName, newGiven); err != nil {
 		return res, err
 	}
-	decide("retire").Str("choice", retiredName).Msgf("%s is now %s, retired; its folder, project and volumes keep their names.", givenName, retiredName)
 
 	// 6. the schedules: the retired instance keeps none
-	oldSched, errSched := backup.ScheduleOfInternal(oldInternal, backup.RecordedSchedule(retiredName))
-	if errSched != nil {
-		return res, core.ToError("could not read the schedules of %s: %w", givenName, errSched)
-	}
-	if oldSched.Supported && oldSched.Any() {
-		if err := core.RemoveInstanceCronJobs(oldInternal); err != nil {
-			return res, core.ToError("could not take the schedules off %s: %w", givenName, err)
-		}
-		undo.push("put the schedules of "+givenName+" back", func() error { return backup.RestoreScheduleOfInternal(oldInternal, givenName, oldSched) })
-	}
-	// and no record of one (the section moved with the name)
-	if recorded := core.Conf.Get(backup.InstanceScheduleKey(retiredName)); recorded != nil {
-		if err := core.Conf.Replace(backup.InstanceScheduleKey(retiredName), nil); err != nil {
-			return res, err
-		}
-		undo.push("record the schedules of "+givenName+" again", func() error {
-			// Replace, not Set: a Set key hides the rest of its section
-			// from the GetStringMap that gives the section its name back
-			return core.Conf.Replace(backup.InstanceScheduleKey(retiredName), recorded) // the next undo step writes chem_orc.yml
-		})
-		if err := core.WriteConfig(false); err != nil {
-			return res, err
-		}
+	oldSched, err := takeSchedulesOff(undo, givenName, oldInternal, retiredName)
+	if err != nil {
+		return res, err
 	}
 
 	// 7. the new instance
-	details := map[string]string{
-		"givenName":          newGiven,
-		"name":               newInternal,
-		"accessAddress":      inst.AccessAddress,
-		DetailComposeArchive: set.Compose,
-		DetailCopiedFrom:     retiredName,
-		"secrets":            set.Secrets,
-		DetailSettings:       set.Settings,
-	}
-	details[DetailKeepsPort] = "true"
-	keepPublishedPort(details, inst.AccessAddress, oldInternal)
-	if opts.TakeName {
-		details[DetailKeepsName] = "true" // not a new name, even a reserved one
-	}
-	if chosen.ELNVersion != "" && chosen.ELNVersion != "unknown" {
-		details[DetailELNVersion] = chosen.ELNVersion
-	}
-	if err := InstanceRestore(details, set.DB, set.Data, set.Folder); err != nil {
-		return res, core.ToError("could not build the new instance: %w", err)
-	}
 	// backupsStuck: moving the backups back failed, so some are still in the
 	// new instance; removing it must not delete them
 	backupsStuck := false
-	undo.push("remove the new instance "+newGiven, func() error {
-		if !backupsStuck {
-			_, err := RemoveInstance(newGiven, true, true)
-			return err
-		}
-		keptIn, err := RemoveInstance(newGiven, true, false)
-		if err != nil {
-			return core.ToError("the backups of %s could not be moved back, so the new instance was left as it is, with its backup and archive folders in %s; move them by hand into %s, then remove the new instance: %w",
-				givenName, core.WorkDir.Join(core.InstancesWord, newInternal), core.WorkDir.Join(core.InstancesWord, oldInternal), err)
-		}
-		return core.ToError("the backups of %s could not be moved back; the part still in the new instance is kept in %s: move the folders in it into %s by hand",
-			givenName, keptIn, core.WorkDir.Join(core.InstancesWord, oldInternal))
-	})
-	// the backup encryption the instance has now, not the one of the set
-	if enc := backup.EncryptionOf(retiredName); enc.Recipient != "" {
-		core.Conf.Set(core.JoinKey(core.InstancesWord, newGiven, core.BackupEncryptionKey), backup.EncryptionRecord(enc))
-		if err := core.WriteConfig(false); err != nil {
-			return res, err
-		}
-		decide("backup encryption").Str("choice", map[bool]string{true: "on", false: "off"}[enc.Enabled]).Str("key_id", enc.KeyID).
-			Msgf("%s keeps the backup encryption %s had (on: %v, key %s).", newGiven, givenName, enc.Enabled, enc.KeyID)
+	details, err := buildReplacement(undo, res, inst.AccessAddress, set, chosen, opts.TakeName, &backupsStuck)
+	if err != nil {
+		return res, err
 	}
-	decide("build").Str("choice", newInternal).Msgf("Built %s from snapshot %s at %s.", newGiven, chosen.TimestampStr, details["accessAddress"])
 
 	if err := core.Interrupted(); err != nil {
 		return res, err
 	}
 	// 5. the backups, one continuous history
 	if opts.MoveBackups {
-		if err := backup.SaveArchivePassword(retiredName, core.InstanceArchiveDir(oldInternal)); err != nil && core.ExistingDir(core.InstanceArchiveDir(oldInternal)) {
-			return res, core.ToError("could not put the archive password into the archive: %w", err)
-		}
-		back, errMove := moveBackupFolders(oldInternal, newInternal)
-		undo.push("move the backups back to "+givenName, func() error {
-			moveInstanceKey(newGiven, retiredName, core.ResticPasswordKey)
-			if err := back(); err != nil {
-				backupsStuck = true
-				return err
-			}
-			return core.WriteConfig(false)
-		})
-		if errMove != nil {
-			return res, core.ToError("could not move the backups: %w", errMove)
-		}
-		moveInstanceKey(retiredName, newGiven, core.ResticPasswordKey)
-		if err := core.WriteConfig(false); err != nil {
+		if err := carryBackupsToNew(undo, givenName, oldInternal, newInternal, &backupsStuck); err != nil {
 			return res, err
 		}
 		res.BackupsMoved = true
@@ -561,25 +509,296 @@ func InstanceReplace(givenName string, opts ReplaceOptions) (res ReplaceResult, 
 	}
 	decide("start").Str("choice", "healthy").Msgf("%s runs at %s.", newGiven, details["accessAddress"])
 
+	finishReplace(&res, opts.RemoveRetired)
+	return res, nil
+}
+
+// replaceNewName is the given name of the new instance: givenName when it
+// takes the name over, else opts.NewName, which must be free.
+func replaceNewName(givenName string, opts ReplaceOptions) (string, error) {
+	if opts.TakeName {
+		return givenName, nil
+	}
+	newGiven := opts.NewName
+	all := core.AllInstances()
+	if newGiven == "" || newGiven == givenName || core.ElementInSlice(newGiven, &all) != -1 {
+		return "", core.ToError("the new instance needs a name of its own; %q is taken or empty", newGiven)
+	}
+	if err := core.RefuseReservedName(newGiven, "instance restore"); err != nil {
+		return "", err
+	}
+	return newGiven, nil
+}
+
+// finishReplace logs the porting summary and, with removeRetired, removes
+// the retired instance (a failure there is only a warning).
+func finishReplace(res *ReplaceResult, removeRetired bool) {
 	// 9. the porting summary
-	oldContainers, oldVolumes := portingNames(oldInternal)
-	newContainers, newVolumes := portingNames(newInternal)
+	oldContainers, oldVolumes := portingNames(res.Internal.Old)
+	newContainers, newVolumes := portingNames(res.Internal.New)
 	res.Containers, res.Volumes = ported(oldContainers, newContainers), ported(oldVolumes, newVolumes)
-	for _, line := range PortingSummary(res) {
-		decide("porting").Msg(line)
+	for _, line := range PortingSummary(*res) {
+		core.LogDecision(res.OldName, "porting").Msg(line)
 	}
 
 	// 8. the retired instance
-	if opts.RemoveRetired && core.Interrupted() == nil {
-		if _, errRemove := RemoveInstance(retiredName, true, false); errRemove != nil {
-			core.LogWarn(errRemove, "The restore is done, but removing %s failed; remove it with `instance maintain remove`", retiredName)
+	if removeRetired && core.Interrupted() == nil {
+		if _, errRemove := RemoveInstance(res.RetiredName, true, false); errRemove != nil {
+			core.LogWarn(errRemove, "The restore is done, but removing %s failed; remove it with `instance maintain remove`", res.RetiredName)
 		} else {
 			res.RetiredRemoved = true
 		}
 	}
-	decide("retired instance").Str("choice", map[bool]string{true: "removed", false: "kept"}[res.RetiredRemoved]).
-		Msgf("%s is %s.", retiredName, map[bool]string{true: "removed", false: "kept, off: turn it on only to look at it, and remove it when it is no longer needed"}[res.RetiredRemoved])
-	return res, nil
+	core.LogDecision(res.OldName, "retired instance").Str("choice", map[bool]string{true: "removed", false: "kept"}[res.RetiredRemoved]).
+		Msgf("%s is %s.", res.RetiredName, map[bool]string{true: "removed", false: "kept, off: turn it on only to look at it, and remove it when it is no longer needed"}[res.RetiredRemoved])
+}
+
+// buildReplacement builds the new instance of res from set at address,
+// with the proxy routing, backup encryption and retention the old one has
+// now; details are those it
+// was built with. backupsStuck tells its undo step to keep its backups.
+func buildReplacement(undo *undoStack, res ReplaceResult, address string, set backup.SnapshotSet, chosen backup.SnapshotInfo, takeName bool, backupsStuck *bool) (details map[string]string, err error) {
+	givenName, newGiven, retiredName := res.OldName, res.NewName, res.RetiredName
+	oldInternal, newInternal := res.Internal.Old, res.Internal.New
+	details = map[string]string{
+		"givenName":          newGiven,
+		"name":               newInternal,
+		"accessAddress":      address,
+		DetailComposeArchive: set.Compose,
+		DetailCopiedFrom:     retiredName,
+		"secrets":            set.Secrets,
+		DetailSettings:       set.Settings,
+	}
+	details[DetailKeepsPort] = "true"
+	// the routing the instance has now, not the one of the set, and before
+	// compose.orc.yml and the proxy's routes are written
+	noProxy := core.InstanceNoProxy(retiredName)
+	details[DetailNoProxy] = strconv.FormatBool(noProxy)
+	core.LogDecision(givenName, "proxy routing").Str("choice", map[bool]string{true: "own port", false: "routed"}[noProxy]).Str("reason", "the instance it replaces has it now").
+		Msgf("%s keeps the proxy routing %s had (kept out of the reverse proxy: %v).", newGiven, givenName, noProxy)
+	keepPublishedPort(details, address, oldInternal)
+	if takeName {
+		details[DetailKeepsName] = "true" // not a new name, even a reserved one
+	}
+	if chosen.ELNVersion != "" && chosen.ELNVersion != "unknown" {
+		details[DetailELNVersion] = chosen.ELNVersion
+	}
+	if err := InstanceRestore(details, set.DB, set.Data, set.Folder); err != nil {
+		return details, core.ToError("could not build the new instance: %w", err)
+	}
+	undo.push("remove the new instance "+newGiven, func() error {
+		if !*backupsStuck {
+			_, err := RemoveInstance(newGiven, true, true)
+			return err
+		}
+		keptIn, err := RemoveInstance(newGiven, true, false)
+		if err != nil {
+			return core.ToError("the backups of %s could not be moved back, so the new instance was left as it is, with its backup and archive folders in %s; move them by hand into %s, then remove the new instance: %w",
+				givenName, core.WorkPath(core.InstancesWord, newInternal), core.WorkPath(core.InstancesWord, oldInternal), err)
+		}
+		return core.ToError("the backups of %s could not be moved back; the part still in the new instance is kept in %s: move the folders in it into %s by hand",
+			givenName, keptIn, core.WorkPath(core.InstancesWord, oldInternal))
+	})
+	// the backup encryption the instance has now, not the one of the set
+	if enc := backup.EncryptionOf(retiredName); enc.Recipient != "" {
+		// the new instance holds a copy of the key it encrypts to, so that
+		// removing the retired one with its backups leaves it
+		known, err := backup.ShareKey(newInternal, enc.KeyID)
+		if err == nil && !known {
+			err = core.ToError("the backup key %s that %s encrypts to is not here", enc.KeyID, givenName)
+		}
+		if err != nil && !enc.Enabled {
+			// off: nothing is encrypted to it now; the record goes along, so
+			// that switching encryption on again uses the key once it is back
+			core.LogDecision(givenName, "backup encryption").Str("choice", "carry without key").Str("key_id", enc.KeyID).Str("reason", err.Error()).
+				Msgf("%s keeps the backup encryption of %s, which is off, without its key %s (%v): put the key back before switching encryption on again.", newGiven, givenName, enc.KeyID, err)
+			core.LogWarn(nil, "The backup key %s of %s is not in %s; it is needed to switch encryption on again and to restore the sets encrypted with it.", enc.KeyID, newGiven, core.CredentialsPath())
+			err = nil
+		}
+		if err != nil {
+			core.LogDecision(givenName, "backup encryption").Str("choice", "undo").Str("key_id", enc.KeyID).Str("reason", err.Error()).
+				Msgf("%s can't keep the backup encryption of %s: %v", newGiven, givenName, err)
+			return details, core.ToError("could not give %s the backup key %s: %w", newGiven, enc.KeyID, err)
+		}
+		core.Conf.Set(core.JoinKey(core.InstancesWord, newGiven, core.BackupEncryptionKey), backup.EncryptionRecord(enc))
+		if err := core.WriteConfig(false); err != nil {
+			return details, err
+		}
+		core.LogDecision(givenName, "backup encryption").Str("choice", map[bool]string{true: "on", false: "off"}[enc.Enabled]).Str("key_id", enc.KeyID).
+			Msgf("%s keeps the backup encryption %s had (on: %v, key %s).", newGiven, givenName, enc.Enabled, enc.KeyID)
+	}
+	// the retention the instance has now, not the one of the set: the
+	// backups are one history, pruned by the same rules
+	if err := carryRetention(retiredName, newGiven); err != nil {
+		return details, err
+	}
+	core.LogDecision(givenName, "build").Str("choice", newInternal).Msgf("Built %s from snapshot %s at %s.", newGiven, chosen.TimestampStr, details["accessAddress"])
+	return details, nil
+}
+
+// carryRetention gives the instance named to the retention of the backups,
+// and of each place, that the instance named from has (a record from lacks
+// is dropped from to too), and writes chem_orc.yml.
+func carryRetention(from, to string) error {
+	changed := false
+	for _, key := range []string{core.BackupRetentionKey, core.BackupRetentionPlacesKey} {
+		value := core.Conf.Get(core.JoinKey(core.InstancesWord, from, key))
+		if value == nil && !core.Conf.IsSet(core.JoinKey(core.InstancesWord, to, key)) {
+			continue
+		}
+		if err := core.Conf.Replace(core.JoinKey(core.InstancesWord, to, key), value); err != nil {
+			return err
+		}
+		changed = true
+	}
+	if !changed {
+		return nil
+	}
+	if err := core.WriteConfig(false); err != nil {
+		return err
+	}
+	r := backup.RetentionOf(to)
+	core.LogDecision(to, "backup retention").Str("choice", "carried").Str("from", from).Int("keep_days", r.KeepDays).Int("keep_weekly", r.KeepWeekly).Int("keep_monthly", r.KeepMonthly).
+		Msgf("%s keeps the backup retention %s has (%d days, %d weekly, %d monthly, and that of each place).", to, from, r.KeepDays, r.KeepWeekly, r.KeepMonthly)
+	return nil
+}
+
+// replaceSnapshot chooses the full snapshot of stamp ("" the newest), checks
+// that its keys are here and its encrypted files read to their end, and
+// that there is room for the new instance beside the old one.
+func replaceSnapshot(givenName, stamp string) (chosen backup.SnapshotInfo, set backup.SnapshotSet, err error) {
+	chosen, err = ChooseFullSnapshot(givenName, stamp)
+	if err != nil {
+		return chosen, set, err
+	}
+	reason := "the newest full snapshot"
+	if stamp != "" {
+		reason = "asked for"
+	}
+	core.LogDecision(givenName, "snapshot").Str("choice", chosen.TimestampStr).Str("reason", reason).
+		Msgf("Restoring %s from snapshot %s (taken %s, ELN %s).", givenName, chosen.TimestampStr, chosen.Time.Format("2006-01-02 15:04:05"), chosen.ELNVersion)
+	set = backup.SnapshotSetOf(givenName, chosen)
+	// an encrypted set needs its key: missing or wrong, nothing is changed
+	if err := backup.RequireKeys(set.DB, set.Data, set.Folder, set.Settings, set.Secrets, set.Compose); err != nil {
+		return chosen, set, err
+	}
+	// and every encrypted file is read to its end (it only reads), so a
+	// damaged set is refused before the old instance is stopped
+	if err := backup.VerifyEncryptedFiles(set.DB, set.Data, set.Folder, set.Settings, set.Secrets, set.Compose); err != nil {
+		return chosen, set, err
+	}
+	if chosen.Encrypted {
+		core.LogDecision(givenName, "snapshot key").Str("choice", chosen.KeyID).Msgf("Snapshot %s is encrypted with the key %s, which is here.", chosen.TimestampStr, chosen.KeyID)
+	}
+	var need uint64
+	for _, f := range []string{set.DB, set.Data, set.Folder} {
+		if info, errStat := os.Stat(f); errStat == nil {
+			need += uint64(info.Size())
+		}
+	}
+	need *= 3 // compressed: the new database and data take more
+	if free, errFree := core.FreeSpace(core.WorkDir); errFree == nil {
+		if free < need {
+			return chosen, set, core.ToError("not enough free space for the new instance beside the old one: %s free, about %s needed", core.HumanBytes(free), core.HumanBytes(need))
+		}
+		core.LogDecision(givenName, "free space").Str("choice", "enough").Uint64("free", free).Uint64("need", need).
+			Msgf("%s free, about %s needed.", core.HumanBytes(free), core.HumanBytes(need))
+	} else {
+		core.LogWarn(errFree, "Could not tell the free space; going on")
+	}
+	return chosen, set, nil
+}
+
+// retireForReplace renames the old instance's section to retiredName, marks
+// it retired (replaced by newGiven) and moves the selection to the new name.
+func retireForReplace(undo *undoStack, givenName, retiredName, newGiven string) error {
+	selected, current := selectedInstance(), core.CurrentInstance
+	if err := renameInstanceSection(givenName, retiredName); err != nil {
+		return core.ToError("could not rename %s: %w", givenName, err)
+	}
+	core.SetRetired(retiredName, &core.Retired{Since: replaceNow().Format(core.RetiredDayLayout), ReplacedBy: newGiven})
+	if selected == givenName && newGiven != givenName {
+		core.Conf.Set(core.JoinKey(core.StateWord, core.SelectorWord), newGiven)
+	}
+	if current == givenName && newGiven != givenName {
+		core.SetCurrentInstance(newGiven)
+	}
+	undo.push("give "+givenName+" its name back", func() error {
+		forgetInstance(newGiven) // a failed create forgets it too
+		core.SetRetired(retiredName, nil)
+		if err := renameInstanceSection(retiredName, givenName); err != nil {
+			return err
+		}
+		core.Conf.Set(core.JoinKey(core.StateWord, core.SelectorWord), selected)
+		core.SetCurrentInstance(current)
+		return core.WriteConfig(false)
+	})
+	if err := core.WriteConfig(false); err != nil {
+		return err
+	}
+	core.LogDecision(givenName, "retire").Str("choice", retiredName).Msgf("%s is now %s, retired; its folder, project and volumes keep their names.", givenName, retiredName)
+	return nil
+}
+
+// takeSchedulesOff takes the schedules, and the record of them, off the
+// retired instance; oldSched is what it had.
+func takeSchedulesOff(undo *undoStack, givenName, oldInternal, retiredName string) (oldSched backup.BackupSchedule, err error) {
+	oldSched, err = backup.ScheduleOfInternal(oldInternal, backup.RecordedSchedule(retiredName))
+	if err != nil {
+		return oldSched, core.ToError("could not read the schedules of %s: %w", givenName, err)
+	}
+	if oldSched.Supported && oldSched.Any() {
+		if err := core.RemoveInstanceCronJobs(oldInternal); err != nil {
+			return oldSched, core.ToError("could not take the schedules off %s: %w", givenName, err)
+		}
+		undo.push("put the schedules of "+givenName+" back", func() error { return backup.RestoreScheduleOfInternal(oldInternal, givenName, oldSched) })
+	}
+	// and no record of one (the section moved with the name)
+	if recorded := core.Conf.Get(backup.InstanceScheduleKey(retiredName)); recorded != nil {
+		if err := core.Conf.Replace(backup.InstanceScheduleKey(retiredName), nil); err != nil {
+			return oldSched, err
+		}
+		undo.push("record the schedules of "+givenName+" again", func() error {
+			// Replace, not Set: a Set key hides the rest of its section
+			// from the GetStringMap that gives the section its name back
+			return core.Conf.Replace(backup.InstanceScheduleKey(retiredName), recorded) // the next undo step writes chem_orc.yml
+		})
+		if err := core.WriteConfig(false); err != nil {
+			return oldSched, err
+		}
+	}
+	return oldSched, nil
+}
+
+// carryBackupsToNew moves the backup folders of the old instance, and the
+// credentials that open them, to the new one: one continuous history.
+// backupsStuck is set when moving them back fails.
+func carryBackupsToNew(undo *undoStack, givenName, oldInternal, newInternal string, backupsStuck *bool) error {
+	back, errMove := moveBackupFolders(oldInternal, newInternal)
+	credentialsMoved := false
+	undo.push("move the backups back to "+givenName, func() error {
+		if credentialsMoved {
+			if err := core.MoveCredentials(newInternal, oldInternal); err != nil {
+				*backupsStuck = true
+				return err
+			}
+		}
+		if err := back(); err != nil {
+			*backupsStuck = true
+			return err
+		}
+		return nil
+	})
+	if errMove != nil {
+		return core.ToError("could not move the backups: %w", errMove)
+	}
+	// what opens them goes with them: the password, the remote places
+	// and the backup keys
+	if err := core.MoveCredentials(oldInternal, newInternal); err != nil {
+		return core.ToError("could not move the credentials of the backups: %w", err)
+	}
+	credentialsMoved = true
+	return nil
 }
 
 // keepPublishedPort puts the port the old instance publishes, and the bind
@@ -591,7 +810,7 @@ func keepPublishedPort(details map[string]string, address, oldInternal string) {
 	if _, _, port := core.SplitAddress(address); port != 0 {
 		return // the address carries it
 	}
-	file := core.WorkDir.Join(core.InstancesWord, oldInternal, core.ComposeFilename).String()
+	file := core.WorkPath(core.InstancesWord, oldInternal, core.ComposeFilename)
 	bind, host, set, err := core.PublishedExposure(file)
 	if _, errPort := strconv.ParseUint(host, 10, 16); err != nil || !set || errPort != nil {
 		core.LogDecision(details["givenName"], "port").Str("choice", "fresh").Str("reason", "the published port of the old instance could not be read").

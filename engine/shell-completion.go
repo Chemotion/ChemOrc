@@ -12,7 +12,7 @@ import (
 	"strings"
 
 	"github.com/Chemotion/chemOrc/core"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 // Completion with Tab lives in the user's own shell, not in an installation:
@@ -362,7 +362,7 @@ func ComposeServiceNames(givenName string) []string {
 	if err != nil || inst.Name == "" {
 		return nil
 	}
-	folder := filepath.Join(core.WorkDir.String(), core.InstancesWord, inst.Name)
+	folder := filepath.Join(core.WorkDir, core.InstancesWord, inst.Name)
 	var names []string
 	for _, file := range []string{core.ComposeFilename, core.OrcComposeFilename, core.AdminComposeFilename} {
 		var compose struct {

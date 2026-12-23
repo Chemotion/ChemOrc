@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"errors"
 	"strings"
 
 	"github.com/Chemotion/chemOrc/core"
@@ -49,13 +50,27 @@ func ListStaleResources() ([]StaleResource, error) {
 	return stale, err
 }
 
+// cleanupLabels are the labels whose value is the instance of a resource.
+var cleanupLabels = []string{"net.chemotion.orc.project", "net.chemotion.cli.project"}
+
+// The listings only look, so they run in a dry run too.
+func init() {
+	for _, label := range cleanupLabels {
+		for _, list := range [][]string{{"ps", "-a"}, {"volume", "ls"}, {"network", "ls"}} {
+			core.DryRunQueries = append(core.DryRunQueries, append(append([]string{}, list...), "--filter", "label="+label))
+		}
+	}
+	core.DryRunQueries = append(core.DryRunQueries, []string{"ps", "-a", "--filter", "label=" + core.ComponentLabel})
+}
+
 // ListCleanupResources sorts the resources with chemOrc's or chemCLI's
 // labels that look stale: of an instance chem_orc.yml no longer has, or a
 // component that is no longer configured. Those whose InstallationLabel
 // names this installation's id, or one of its previous ids, are stale and
 // removable; the others (another installation's on the same host, or made
 // before resources carried the label) are foreign: listed, never removed
-// (GitHub #45).
+// (GitHub #45). A listing Docker refuses is an error: the resources the
+// other listings found are still returned.
 func ListCleanupResources() (stale, foreign []StaleResource, err error) {
 	activeInternalNames := make(map[string]bool)
 	for _, inst := range core.AllInstances() {
@@ -69,7 +84,8 @@ func ListCleanupResources() (stale, foreign []StaleResource, err error) {
 	}
 
 	var candidates []StaleResource
-	labels := []string{"net.chemotion.orc.project", "net.chemotion.cli.project"}
+	var failed []error
+	labels := cleanupLabels
 	for _, kind := range []struct {
 		typ      string
 		list     []string
@@ -83,6 +99,7 @@ func ListCleanupResources() (stale, foreign []StaleResource, err error) {
 			args := append(append([]string{}, kind.list...), "--filter", "label="+label, "--format", cleanupFormat(kind.id, kind.name, label))
 			output, err := core.ExecCommand(nil, core.Virtualizer, args...)
 			if err != nil {
+				failed = append(failed, core.ToError("cannot list the %ss: %w", kind.typ, err))
 				continue
 			}
 			for _, r := range parseCleanupLines(output) {
@@ -92,7 +109,11 @@ func ListCleanupResources() (stale, foreign []StaleResource, err error) {
 			}
 		}
 	}
-	candidates = append(candidates, listStaleComponentContainers()...)
+	components, err := listStaleComponentContainers()
+	if err != nil {
+		failed = append(failed, core.ToError("cannot list the containers: %w", err))
+	}
+	candidates = append(candidates, components...)
 
 	for _, r := range candidates {
 		if ours[r.Installation] {
@@ -100,6 +121,10 @@ func ListCleanupResources() (stale, foreign []StaleResource, err error) {
 		} else {
 			foreign = append(foreign, r)
 		}
+	}
+	if err := errors.Join(failed...); err != nil {
+		core.LogDebugErr(err, "Could not list all stale resources")
+		return stale, foreign, err
 	}
 	return stale, foreign, nil
 }
@@ -117,12 +142,12 @@ func ListCleanupResources() (stale, foreign []StaleResource, err error) {
 // with confidence (proxy compose file present but unrecognized, a component
 // value no companion claims, etc.) a container is left alone rather than risking
 // removal of something that's actually still part of the active setup.
-func listStaleComponentContainers() []StaleResource {
+func listStaleComponentContainers() ([]StaleResource, error) {
 	output, err := core.ExecCommand(nil, core.Virtualizer, "ps", "-a",
 		"--filter", "label="+core.ComponentLabel,
 		"--format", cleanupFormat(".ID", ".Names", core.ComponentLabel))
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	var stale []StaleResource
 	for _, r := range parseCleanupLines(output) {
@@ -138,7 +163,7 @@ func listStaleComponentContainers() []StaleResource {
 			Installation: r.installation,
 		})
 	}
-	return stale
+	return stale, nil
 }
 
 // staleComponentContainer judges a container by its companion (the
@@ -170,7 +195,7 @@ func cleanupFormat(id, name, label string) string {
 
 // parseCleanupLines reads cleanupFormat's output.
 func parseCleanupLines(output []byte) (lines []cleanupLine) {
-	for _, line := range strings.Split(string(output), "\n") {
+	for line := range strings.SplitSeq(string(output), "\n") {
 		parts := strings.Split(strings.TrimRight(line, "\r"), "\t")
 		if len(parts) != 4 || parts[0] == "" || parts[2] == "" {
 			continue
@@ -180,11 +205,13 @@ func parseCleanupLines(output []byte) (lines []cleanupLine) {
 	return lines
 }
 
-// RemoveStaleResources removes a list of stale resources
-func RemoveStaleResources(resources []StaleResource) (err error) {
+// RemoveStaleResources removes a list of stale resources. removed counts
+// those that are gone; err names the others.
+func RemoveStaleResources(resources []StaleResource) (removed int, err error) {
 	done := core.ActionStart("cleanup", "")
 	defer func() { done(err, recover()) }()
 	defer core.ProgressCount("Removing", len(resources)+1, len(resources), "")
+	var failed []error
 	for i, r := range resources {
 		var args []string
 		switch r.Type {
@@ -199,8 +226,11 @@ func RemoveStaleResources(resources []StaleResource) (err error) {
 			core.ProgressCount("Removing stale "+r.Type, i+1, len(resources), r.Name)
 			if _, err := core.ExecCommand(nil, core.Virtualizer, args...); err != nil {
 				core.LogWarn(err, "Failed to remove stale %s %s", r.Type, r.Name)
+				failed = append(failed, core.ToError("the %s %s: %w", r.Type, r.Name, err))
+				continue
 			}
+			removed++
 		}
 	}
-	return nil
+	return removed, errors.Join(failed...)
 }

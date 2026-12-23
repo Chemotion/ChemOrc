@@ -1,7 +1,7 @@
 package takeover
 
 // This file is part of the chemCLI 0.2 takeover, which is deprecated: remove
-// it once chemOrc is the standard (docs/developer-guide.md, "Removing the
+// it once chemOrc is the standard (docs/development/removing-the-takeover.md, "Removing the
 // chemCLI takeover").
 
 import (
@@ -10,12 +10,13 @@ import (
 	"encoding/hex"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 
 	"github.com/Chemotion/chemOrc/core"
+	"github.com/Chemotion/chemOrc/engine/backup"
 	"github.com/Chemotion/chemOrc/engine/config"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 // The takeover sorts each chemCLI instance's docker-compose.yml and
@@ -38,7 +39,7 @@ import (
 
 // Where an instance's upstream compose file came from.
 //
-// ChemCLI takeover only: remove once chemOrc is the standard (see docs/developer-guide.md, "Removing the chemCLI takeover").
+// ChemCLI takeover only: remove once chemOrc is the standard (see docs/development/removing-the-takeover.md, "Removing the chemCLI takeover").
 const (
 	UpstreamFetched  = "fetched"
 	UpstreamEmbedded = "embedded"
@@ -132,7 +133,7 @@ func downloadToMemory(url string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return os.ReadFile(path.String())
+	return os.ReadFile(path)
 }
 
 // planChemCLIInstance sorts one instance's compose files by origin (see
@@ -168,8 +169,47 @@ func planChemCLIInstance(in *ChemCLIInstance, accessAddress string) error {
 	if in.ComposeFileExtras, err = chemCLIComposeFileExtras(dir); err != nil {
 		return err
 	}
+	executorBackup, executorVolume := executorBackupMount(dir, rootOf(onDisk), rootOf(override))
 	part, admin := sortChemCLIFiles(rootOf(expected), rootOf(onDisk), rootOf(override), accessAddress)
 	in.ChemCLI, in.NotCarried = part.summary, part.notCarried
+	backupSource, volume := takeBackupMount(admin, dir)
+	if backupSource == "" {
+		backupSource, volume = executorBackup, executorVolume
+	}
+	if volume {
+		// a volume of Docker's, no folder here: its files are not read
+		in.NotCarried = append(in.NotCarried, core.ToSprintf("the volume %s mounted at %s: a volume of Docker's, not a folder, so the backups in it are not carried; copy them out of it by hand if they are wanted", backupSource, core.BackupMountTarget))
+		core.LogDecision(in.GivenName, "takeover backup mount").Str("volume", backupSource).Str("choice", "not carried").
+			Msgf("%s mounts the volume %s at %s; its backups are not carried.", in.GivenName, backupSource, core.BackupMountTarget)
+		backupSource = ""
+	}
+	linked := false
+	if backupSource == "" {
+		// shared/backup itself a link (to a NAS, say): its target is where
+		// the backups are, and stays the place of the snapshots
+		own := filepath.Join(absDir(dir), filepath.FromSlash(core.ChemCLIBackupFolder))
+		if target, err := filepath.EvalSymlinks(own); err == nil && target != own {
+			if info, errStat := os.Stat(target); errStat == nil && info.IsDir() {
+				backupSource, linked = target, true
+			}
+		}
+	}
+	if source := backupSource; source != "" {
+		if core.PathWithin(source, absDir(dir)) {
+			// inside the instance's folder: its files move into chemOrc's
+			// backup folder, which is mounted there from now on
+			in.backupFrom = source
+		} else {
+			in.BackupFolder, in.backupFrom = source, source
+		}
+		what := core.ToSprintf("mounted %s at %s by hand; the line goes", source, core.BackupMountTarget)
+		if linked {
+			what = core.ToSprintf("has %s linked to %s", core.ChemCLIBackupFolder, source)
+		}
+		core.LogDecision(in.GivenName, "takeover backup mount").Str("folder", source).Bool("chosen", in.BackupFolder != "").Bool("linked", linked).
+			Msgf("%s %s, %s.", in.GivenName, what,
+				map[bool]string{true: "and the folder becomes the folder of its snapshots", false: "and the files there move into its backup folder"}[in.BackupFolder != ""])
+	}
 	for _, extra := range in.ComposeFileExtras {
 		in.NotCarried = append(in.NotCarried, core.ToSprintf("%s (named in %s of %s: chemCLI's own commands never used it, only a hand-typed `docker compose`)", extra, core.ComposeFileEnv, core.InstanceEnvFilename))
 	}
@@ -188,6 +228,95 @@ func planChemCLIInstance(in *ChemCLIInstance, accessAddress string) error {
 	}
 	in.plan = &chemCLIPlan{compose: compose, orc: orc, admin: adminFile(admin)}
 	return nil
+}
+
+// takeBackupMount takes the entries that mount something at /backup of the
+// eln service out of the admin's part: chemOrc mounts the folder of the
+// snapshots there, which its setting chooses (and refuses to run while the
+// admin's file mounts /backup). It returns the source of the last one
+// (absoluteMountSource; volume: a named volume, source its name); "" for
+// none. An emptied volumes list, service and services go too.
+func takeBackupMount(admin *yaml.Node, dir string) (source string, volume bool) {
+	services := core.FindMapValue(admin, "services")
+	eln := core.FindMapValue(services, core.PrimaryService)
+	volumes := core.FindMapValue(eln, "volumes")
+	if volumes == nil || volumes.Kind != yaml.SequenceNode {
+		return "", false
+	}
+	kept := volumes.Content[:0:0]
+	for _, item := range volumes.Content {
+		if src, dst := backup.VolumeEntry(item); dst != "" && strings.TrimSuffix(dst, "/") == core.BackupMountTarget && src != "" {
+			source = src
+			continue
+		}
+		kept = append(kept, item)
+	}
+	if source == "" {
+		return "", false
+	}
+	volumes.Content = kept
+	if len(kept) == 0 {
+		core.DeleteMapKey(eln, "volumes")
+	}
+	if len(eln.Content) == 0 {
+		core.DeleteMapKey(services, core.PrimaryService)
+	}
+	if len(services.Content) == 0 {
+		core.DeleteMapKey(admin, "services")
+	}
+	return absoluteMountSource(source, dir)
+}
+
+// executorBackupMount is the folder the executor service of a chemCLI
+// instance mounts at /backup in place of chemCLI's own shared/backup: where
+// chemCLI's backups went, absolute; "" for chemCLI's own. The last file
+// (docker-compose.cli.yml) wins. volume: it is a named volume, source its
+// name.
+func executorBackupMount(dir string, docs ...*yaml.Node) (source string, volume bool) {
+	own := filepath.Join(absDir(dir), filepath.FromSlash(core.ChemCLIBackupFolder))
+	for _, doc := range docs {
+		volumes := core.FindMapValue(core.FindMapValue(core.FindMapValue(doc, "services"), "executor"), "volumes")
+		if volumes == nil || volumes.Kind != yaml.SequenceNode {
+			continue
+		}
+		for _, item := range volumes.Content {
+			if src, dst := backup.VolumeEntry(item); src != "" && strings.TrimSuffix(dst, "/") == core.BackupMountTarget {
+				if folder, isVolume := absoluteMountSource(src, dir); isVolume || folder != own {
+					source, volume = folder, isVolume
+				} else {
+					source, volume = "", false
+				}
+			}
+		}
+	}
+	return source, volume
+}
+
+// absoluteMountSource is a volume's host folder, absolute: ~ is the home
+// folder, a relative one is the instance folder dir's. A named volume of
+// Docker's (a source that is no path, as compose tells them apart) is
+// given as it is, volume true.
+func absoluteMountSource(source, dir string) (folder string, volume bool) {
+	if !filepath.IsAbs(source) && source != "~" && !strings.HasPrefix(source, "~/") && !strings.HasPrefix(source, ".") && !strings.ContainsAny(source, `/\`) {
+		return source, true
+	}
+	if source == "~" || strings.HasPrefix(source, "~/") {
+		if home, err := os.UserHomeDir(); err == nil {
+			source = filepath.Join(home, source[1:])
+		}
+	}
+	if !filepath.IsAbs(source) {
+		source = filepath.Join(absDir(dir), source)
+	}
+	return filepath.Clean(source), false
+}
+
+// absDir is dir, absolute.
+func absDir(dir string) string {
+	if abs, err := filepath.Abs(dir); err == nil {
+		return abs
+	}
+	return dir
 }
 
 // sortChemCLIFiles sorts an instance's docker-compose.yml (onDisk) and
@@ -224,7 +353,7 @@ func chemCLIComposeFileExtras(dir string) ([]string, error) {
 		return nil, err
 	}
 	files, separator, named := "", string(os.PathListSeparator), false
-	for _, line := range strings.Split(string(content), "\n") {
+	for line := range strings.SplitSeq(string(content), "\n") {
 		switch key, value, _ := core.EnvLine(line); key {
 		case core.ComposeFileEnv:
 			files, named = value, true
@@ -704,7 +833,7 @@ func partitionChemCLIOverride(root, composeServices *yaml.Node, accessAddress st
 		}
 	}
 	if len(secrets) > 0 {
-		sort.Strings(secrets)
+		slices.Sort(secrets)
 		p.summary = append(p.summary, "the secrets and PUBLIC_URL of "+strings.Join(secrets, ", "))
 	}
 	if core.FindMapValue(core.FindMapValue(p.orc, "services"), "executor") != nil {
