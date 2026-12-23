@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -123,6 +124,7 @@ func recoverToLog(what string) {
 var operationTitles = map[string]string{
 	"POST /api/instances":                                       "Creating a new instance",
 	"DELETE /api/instances/:name":                               "Removing {name}",
+	"POST /api/instances/:name/setup":                           "Downloading the images of {name}",
 	"POST /api/instances/:name/switch":                          "Selecting {name}",
 	"POST /api/instances/:name/start":                           "Starting {name}",
 	"POST /api/instances/:name/stop":                            "Stopping {name}",
@@ -133,6 +135,7 @@ var operationTitles = map[string]string{
 	"POST /api/instances/:name/upgrade":                         "Upgrading {name}",
 	"POST /api/instances/:name/copy/in":                         "Copying a file into {name}",
 	"POST /api/instances/:name/address":                         "Changing the address of {name}",
+	"POST /api/instances/:name/proxy-routing":                   "Changing the proxy routing of {name}",
 	"POST /api/instances/:name/privileges":                      "Changing the privileges of {name}",
 	"POST /api/instances/:name/networks":                        "Changing the networks of {name}",
 	"POST /api/instances/:name/patches/add":                     "Applying a patch to {name}",
@@ -141,16 +144,21 @@ var operationTitles = map[string]string{
 	"POST /api/instances/:name/patches/reset":                   "Taking back all patches of {name}",
 	"POST /api/instances/:name/patches/restart":                 "Restarting {name}",
 	"POST /api/instances/:name/backup":                          "Backing up {name}",
-	"POST /api/instances/:name/restore":                         "Restoring {name}",
+	"POST /api/instances/from-backup":                           "Creating an instance from backup files",
 	"POST /api/instances/:name/backups/verify":                  "Checking a backup of {name}",
 	"POST /api/instances/:name/backups/prune":                   "Deleting old backups of {name}",
 	"POST /api/instances/:name/backups/schedule":                "Saving the backup schedule of {name}",
 	"POST /api/instances/:name/backups/retention":               "Saving how long backups of {name} are kept",
 	"POST /api/instances/:name/backups/encryption":              "Changing the backup encryption of {name}",
-	"POST /api/instances/:name/backups/location/test":           "Trying the place of the archives of {name}",
-	"POST /api/instances/:name/backups/location":                "Changing the place of the archives of {name}",
-	"DELETE /api/instances/:name/backups/location":              "Keeping the archives of {name} in its folder again",
+	"POST /api/instances/:name/backups/location/test":           "Trying a remote place for the backups of {name}",
+	"POST /api/instances/:name/backups/location":                "Changing the remote place of the backups of {name}",
+	"POST /api/instances/:name/backups/location/local":          "Changing where the backups of {name} are kept",
+	"POST /api/instances/:name/backups/folder/check":            "Trying a folder for the backups of {name}",
+	"POST /api/instances/:name/backups/folder":                  "Moving the backups of {name} to another folder",
+	"DELETE /api/instances/:name/backups/location":              "Keeping the backups of {name} in its folder only again",
 	"POST /api/instances/:name/services/:service/toggle":        "Switching {service} of {name} on or off",
+	"POST /api/instances/:name/services/:service/source":        "Changing where {name} gets {service} from",
+	"POST /api/instances/:name/services/:service/check":         "Asking the server {name} gets {service} from",
 	"POST /api/instances/:name/services/:service/version":       "Changing the version of {service} of {name}",
 	"POST /api/instances/:name/services/:service/rollback":      "Going back to the former version of {service} of {name}",
 	"POST /api/instances/:name/parcel/upgrade":                  "Upgrading {name} from a parcel",
@@ -165,6 +173,7 @@ var operationTitles = map[string]string{
 	"POST /api/instances/:name/users/:user/unlock":              "Unlocking a user of {name}",
 	"POST /api/instances/:name/users/:user/reset-2fa":           "Resetting two-factor sign-in of a user of {name}",
 	"DELETE /api/instances/:name/users/:user":                   "Deleting a user of {name}",
+	"POST /api/system/chemorc-update":                           "Updating " + core.NameCLI,
 	"POST /api/system/proxy/start":                              "Starting the reverse proxy",
 	"POST /api/system/proxy/stop":                               "Stopping the reverse proxy",
 	"POST /api/system/proxy/remove":                             "Removing the reverse proxy",
@@ -191,6 +200,7 @@ var operationTitles = map[string]string{
 	"POST /api/system/glances/start":                            "Starting the " + core.GlancesTitle,
 	"POST /api/system/glances/stop":                             "Stopping the " + core.GlancesTitle,
 	"POST /api/system/glances/configure":                        "Setting up the " + core.GlancesTitle,
+	"POST /api/system/rootful-docker":                           "Saving what you accept about Docker",
 	"POST /api/system/telemetry/enable":                         "Turning telemetry on",
 	"POST /api/system/telemetry/disable":                        "Turning telemetry off",
 	"POST /api/system/telemetry/register":                       "Registering for the mailing list",
@@ -207,6 +217,7 @@ var operationTitles = map[string]string{
 	"POST /api/system/onboarding/:step":                         "Setting up chemOrc",
 	"POST /api/system/history/enable":                           "Turning the history of chemOrc's files on",
 	"POST /api/system/history/disable":                          "Turning the history of chemOrc's files off",
+	"POST /api/system/credentials/forget":                       "Forgetting the logins of a removed instance",
 	"POST /api/system/history/prune":                            "Deleting old history of chemOrc's files",
 	"POST /api/system/history/restore":                          "Restoring an earlier state of chemOrc's files",
 	"POST /api/workspace/file":                                  "Saving a file",
@@ -255,6 +266,9 @@ func handleCurrentOperation(c *marten.Ctx) error {
 		p := core.CurrentProgress()
 		resp["step"], resp["done"], resp["total"] = p.Step, p.Done, p.Total
 		resp["lines"] = append([]string{}, p.Lines...)
+		if p.LogsHint != nil {
+			resp["logsHint"] = marten.M{"instance": p.LogsHint.Instance, "service": p.LogsHint.Service, "dozzle": p.LogsHint.DozzlePath, "minutes": int(core.ELNLogsHintAfter.Minutes())}
+		}
 		pulling, stalled := core.PullState()
 		resp["pulling"] = pulling
 		if !stalled.IsZero() {
@@ -266,6 +280,58 @@ func handleCurrentOperation(c *marten.Ctx) error {
 
 // cancelPullPath is outside the gate: it stops what holds it.
 const cancelPullPath = "/api/operations/current/cancel-pull"
+
+// gateExemptPaths are the mutating requests the single-operation gate lets
+// through: they touch only a private file or memory, one log line or a
+// check of text alone, under their own locks, or they stop what holds the
+// gate. The dashboard keeps the same list (lib/util/gate-exempt-paths.js) so
+// that it does not block its screen for them; a test keeps both equal.
+var gateExemptPaths = []string{
+	"/api/auth/exchange",
+	LoginCodePath,
+	"/api/shutdown",
+	"/api/system/cron-failures/clear",
+	"/api/system/known-bad-images/clear",
+	"/api/system/credentials/acknowledge",
+	"/api/system/credentials/download",
+	"/api/system/client-log",
+	cancelPullPath,
+	"/api/system/address-check",
+}
+
+// gateExemptPrefixes are the folders of such requests. The onboarding's
+// answers only record a choice or queue a job that asks for the gate itself
+// once the setup of an instance has ended; an answer that starts a plugin
+// within the request takes the gate in its handler.
+var gateExemptPrefixes = []string{
+	"/api/system/onboarding/",
+}
+
+// gateExempt tells whether the single-operation gate lets the path through.
+func gateExempt(path string) bool {
+	if slices.Contains(gateExemptPaths, path) {
+		return true
+	}
+	return slices.ContainsFunc(gateExemptPrefixes, func(p string) bool { return strings.HasPrefix(path, p) })
+}
+
+// busyAnswer is the 409 of a request that finds the gate taken.
+func busyAnswer(c *marten.Ctx, method, path string) error {
+	label, _, _ := currentOperation()
+	title := currentOperationTitle()
+	if label == "" {
+		// The gate was free; a chemOrc command outside the dashboard holds
+		// the operation lock.
+		label, title = externalOperationLabel, externalOperationLabel
+	}
+	core.ZBoth.Debug().Msgf("Operation gate busy: %s %s rejected while %q is running", method, path, label)
+	return c.JSON(http.StatusConflict, marten.M{
+		"status":    "busy",
+		"error":     "another operation is in progress",
+		"operation": label,
+		"title":     title,
+	})
+}
 
 // handleCancelPull stops the download of images that the running operation
 // waits for; the operation ends there, before it changes anything.

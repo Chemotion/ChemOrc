@@ -28,8 +28,7 @@ type idpRequest struct {
 // before all of it is read into memory.
 func bindIdp(c *marten.Ctx) (req idpRequest, err error) {
 	body, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, core.IdpMetadataMaxBytes))
-	var tooBig *http.MaxBytesError
-	if errors.As(err, &tooBig) {
+	if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 		return req, proxy.ErrIdpTooLarge
 	}
 	if err != nil || json.Unmarshal(body, &req) != nil {

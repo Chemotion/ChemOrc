@@ -101,8 +101,7 @@ func handleClientLog(c *marten.Ctx) error {
 	body := http.MaxBytesReader(c.Writer, c.Request.Body, core.ClientLogMaxBytes)
 	var report clientReport
 	if err := json.NewDecoder(body).Decode(&report); err != nil {
-		var tooBig *http.MaxBytesError
-		if errors.As(err, &tooBig) {
+		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			return c.JSON(http.StatusRequestEntityTooLarge, marten.M{"error": "report too large"})
 		}
 		return c.BadRequest("report is not valid JSON")

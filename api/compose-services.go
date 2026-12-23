@@ -3,6 +3,7 @@ package api
 import (
 	"fmt"
 	"net/http"
+	"slices"
 	"sync"
 
 	"github.com/Chemotion/chemOrc/core"
@@ -57,7 +58,7 @@ func handleToggleService(c *marten.Ctx) error {
 	}
 
 	// Invert current status
-	newEnabledState := !found.Enabled
+	newEnabledState := found.Source == core.ServiceOff
 	if !newEnabledState && (service == "eln" || service == "worker" || service == "db") {
 		return c.BadRequest("eln, worker and db services are core services and cannot be disabled")
 	}
@@ -81,6 +82,65 @@ func handleToggleService(c *marten.Ctx) error {
 		"elnFile":        res.ElnFile,
 		"elnFileChanged": res.ElnFileChanged,
 	})
+}
+
+// handleServiceSource is `instance settings services enable`, `disable` and
+// `address` in one: {source: "here", "elsewhere" (with address) or "off"}.
+// Unlike toggle it says what shall be, so asking twice changes nothing more.
+func handleServiceSource(c *marten.Ctx) error {
+	name := c.Param("name")
+	if err := instanceValidate(name); err != nil {
+		return c.BadRequest(err.Error())
+	}
+	service := c.Param("service")
+	var req struct {
+		Source  string `json:"source"`
+		Address string `json:"address"`
+	}
+	if err := c.Bind(&req); err != nil {
+		return c.BadRequest("invalid request body: " + err.Error())
+	}
+	if !slices.Contains([]string{core.ServiceHere, core.ServiceElsewhere, core.ServiceOff}, req.Source) {
+		return c.BadRequest(fmt.Sprintf("source must be %s, %s or %s", core.ServiceHere, core.ServiceElsewhere, core.ServiceOff))
+	}
+	if host, err := compose.GoesWith(name, service); err == nil && host != "" {
+		return c.BadRequest(fmt.Sprintf("%s goes on and off with %s: change %s instead.", service, host, host))
+	}
+	if _, ok := core.ServiceElnLinkFor(service); !ok {
+		return c.BadRequest(fmt.Sprintf("%s is no service that can be turned off or come from another server", service))
+	}
+	if req.Source == core.ServiceElsewhere {
+		if _, err := compose.CheckedServiceAddress(name, service, req.Address); err != nil {
+			return c.BadRequest(err.Error())
+		}
+	}
+	res, err := compose.SetServiceUse(name, service, compose.ServiceUse{Source: req.Source, Address: req.Address})
+	if err != nil {
+		return c.ServerError(err.Error())
+	}
+	return c.OK(res)
+}
+
+// handleServiceCheck asks a server whether it is the service, before or after
+// the ELN is given its address: {address}. The answer has the address as the
+// ELN would get it.
+func handleServiceCheck(c *marten.Ctx) error {
+	name := c.Param("name")
+	if err := instanceValidate(name); err != nil {
+		return c.BadRequest(err.Error())
+	}
+	var req struct {
+		Address string `json:"address"`
+	}
+	if err := c.Bind(&req); err != nil {
+		return c.BadRequest("invalid request body: " + err.Error())
+	}
+	address, err := compose.CheckedServiceAddress(name, c.Param("service"), req.Address)
+	if err != nil {
+		return c.BadRequest(err.Error())
+	}
+	check := compose.ProbeService(name, c.Param("service"), address)
+	return c.OK(marten.M{"address": address, "state": check.State, "text": check.Text})
 }
 
 // serviceChangeReply answers a version change or rollback: the result, and

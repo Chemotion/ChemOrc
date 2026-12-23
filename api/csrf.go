@@ -66,16 +66,27 @@ func hasGUIRequestHeader(r *http.Request) bool {
 // router drops the slashes around a path before it looks for the route, so
 // "//api/instances" is a route for it, while every check that asks for the
 // prefix "/api" takes it for a static file. A proxied tool's own paths are
-// left to the tool: they are behind the sign-in as they are written.
+// left to the tool (they are behind the sign-in as they are written), but
+// not "." or ".." segments: a path that climbs out of the tool's prefix
+// would be answered as another route.
 func plainPathOnly(next marten.Handler) marten.Handler {
 	return func(c *marten.Ctx) error {
-		if path := c.Request.URL.Path; !plainPath(path) && proxiedToolFor(path) == nil {
-			c.Status(http.StatusBadRequest)
-			_, _ = c.Writer.Write([]byte(`{"error":"Bad request: malformed path"}`))
+		if path := c.Request.URL.Path; !plainPath(path) && (proxiedToolFor(path) == nil || hasDotSegment(path)) {
+			rawJSONError(c, http.StatusBadRequest, `{"error":"Bad request: malformed path"}`)
 			return nil
 		}
 		return next(c)
 	}
+}
+
+// hasDotSegment reports whether a "." or ".." segment is in path.
+func hasDotSegment(path string) bool {
+	for segment := range strings.SplitSeq(path, "/") {
+		if segment == "." || segment == ".." {
+			return true
+		}
+	}
+	return false
 }
 
 // plainPath reports whether path starts with one slash and has no empty,
@@ -88,7 +99,7 @@ func plainPath(path string) bool {
 	if !ok {
 		return false
 	}
-	for _, segment := range strings.Split(strings.TrimSuffix(rest, "/"), "/") {
+	for segment := range strings.SplitSeq(strings.TrimSuffix(rest, "/"), "/") {
 		if segment == "" || segment == "." || segment == ".." {
 			return false
 		}

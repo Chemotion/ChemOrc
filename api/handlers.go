@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"runtime/debug"
 	"slices"
@@ -127,12 +128,15 @@ func runRecovered(action func() error) (err error) {
 }
 
 // writeStreamResult terminates a streamed operation with the final JSON status line.
-func writeStreamResult(fw *flushingWriter, err error, successMsg string) {
+func writeStreamResult(fw *flushingWriter, err error, successMsg string, data ...map[string]any) {
 	result := map[string]any{"status": "success", "message": successMsg}
 	if errors.Is(err, core.ErrPullCancelled) {
 		result = map[string]any{"status": "error", "cancelled": true, "message": err.Error()}
 	} else if err != nil {
 		result = map[string]any{"status": "error", "message": err.Error()}
+	}
+	for _, members := range data {
+		maps.Copy(result, members)
 	}
 	line, _ := json.Marshal(result)
 	_, _ = fw.Write(append([]byte("\n"), append(line, '\n')...))
@@ -165,6 +169,15 @@ func streamVirtualizerAction(c *marten.Ctx, instanceName string, action func() e
 // that says what it did: the message of the closing status line is the one
 // the action returns (used when it succeeds).
 func streamVirtualizerActionResult(c *marten.Ctx, instanceName string, action func() (string, error)) error {
+	return streamVirtualizerActionData(c, instanceName, func() (string, map[string]any, error) {
+		message, err := action()
+		return message, nil, err
+	})
+}
+
+// streamVirtualizerActionData is streamVirtualizerActionResult for an action
+// whose success carries more members for the status line.
+func streamVirtualizerActionData(c *marten.Ctx, instanceName string, action func() (string, map[string]any, error)) error {
 	targetName := streamTarget(instanceName)
 
 	defer trackActiveOp()()
@@ -173,11 +186,16 @@ func streamVirtualizerActionResult(c *marten.Ctx, instanceName string, action fu
 	defer cleanup()
 
 	message := ""
+	var data map[string]any
 	err := runRecovered(func() (err error) {
-		message, err = action()
+		message, data, err = action()
 		return err
 	})
-	writeStreamResult(fw, err, message)
+	if err != nil {
+		c.Set(streamFailedKey, true)
+		data = nil
+	}
+	writeStreamResult(fw, err, message, data)
 	return nil
 }
 
@@ -186,8 +204,7 @@ func streamVirtualizerActionResult(c *marten.Ctx, instanceName string, action fu
 // read is an error, so a typo never turns into the defaults.
 func bindOptional(c *marten.Ctx, v any) error {
 	err := c.Bind(v)
-	var bindErr *marten.BindError
-	if errors.As(err, &bindErr) && bindErr.Message == "empty request body" {
+	if bindErr, ok := errors.AsType[*marten.BindError](err); ok && bindErr.Message == "empty request body" {
 		return nil
 	}
 	return err
@@ -199,14 +216,19 @@ func scheduleRefusal(s backup.BackupSchedule) string {
 	if !core.Sched.Supported() {
 		return "backup scheduling is not supported on this system"
 	}
-	for _, j := range []struct {
+	type job struct {
 		label, cron string
 		on          bool
-	}{
+	}
+	jobs := []job{
 		{"snapshot", s.SnapshotCron, s.SnapshotEnabled},
-		{"prune", s.PruneCron, s.PruneEnabled},
 		{"archive", s.ArchiveCron, s.ArchiveEnabled},
-	} {
+	}
+	for _, place := range core.BackupPlaces {
+		p := s.Prunes.Of(place)
+		jobs = append(jobs, job{"prune of " + place, p.Cron, p.Enabled})
+	}
+	for _, j := range jobs {
 		if !j.on {
 			continue
 		}

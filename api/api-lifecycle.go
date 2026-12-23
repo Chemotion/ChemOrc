@@ -52,7 +52,9 @@ func idleShutdownDue(headless bool, idle time.Duration, hasActiveOps bool) bool 
 	return !headless && idle > IdleShutdownAfter && !hasActiveOps
 }
 
-func startIdleMonitor() {
+// startIdleMonitor watches for the dashboard going quiet until stop is closed
+// (the server ended some other way).
+func startIdleMonitor(stop <-chan struct{}) {
 	// runs off the request path: recover panics so they cannot kill the server
 	defer recoverToLog("idle monitor")
 	if zerolog.GlobalLevel() <= zerolog.DebugLevel {
@@ -63,7 +65,12 @@ func startIdleMonitor() {
 	ticker := time.NewTicker(10 * time.Second)
 	defer ticker.Stop()
 
-	for range ticker.C {
+	for {
+		select {
+		case <-stop:
+			return
+		case <-ticker.C:
+		}
 		lastActivityLock.Lock()
 		idleDuration := time.Since(lastActivity)
 		lastActivityLock.Unlock()
@@ -100,6 +107,7 @@ func Shutdown() {
 	if s == nil {
 		return
 	}
+	closeParcelDownloads() // or the server would wait for them
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := s.Shutdown(ctx); err != nil {
@@ -123,6 +131,12 @@ var (
 // serve listens on addr until Shutdown; it returns nil at once when Shutdown
 // was called before it started.
 func serve(addr string, handler http.Handler) error {
+	return serveAnnounced(addr, handler, nil)
+}
+
+// serveAnnounced is serve that calls listening once the address is bound,
+// before it accepts the first connection; a bind that fails never calls it.
+func serveAnnounced(addr string, handler http.Handler, listening func()) error {
 	srvMu.Lock()
 	if shutdownRequested {
 		shutdownRequested = false
@@ -138,7 +152,14 @@ func serve(addr string, handler http.Handler) error {
 		srv = nil
 		srvMu.Unlock()
 	}()
-	err := s.ListenAndServe()
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return err
+	}
+	if listening != nil {
+		listening()
+	}
+	err = s.Serve(ln)
 	if err == http.ErrServerClosed {
 		return nil
 	}
@@ -148,17 +169,28 @@ func serve(addr string, handler http.Handler) error {
 // Start starts the REST API server on host:port; it shuts down after
 // IdleShutdownAfter without dashboard activity.
 func Start(host string, port int) error {
-	return start(host, port, false)
+	return start(host, port, false, nil)
 }
 
 // StartHeadless is Start for a server that outlives its clients (`gui
 // headless`): it never shuts down for lack of activity, only on an explicit
-// request or a signal.
-func StartHeadless(host string, port int) error {
-	return start(host, port, true)
+// request or a signal. listening, when given, is called once the server has
+// bound its address.
+func StartHeadless(host string, port int, listening func()) error {
+	return start(host, port, true, listening)
 }
 
-func start(host string, port int, headless bool) error {
+// dashboardURL is the address the started dashboard answers on, with the
+// token: a server on every address (host "") is shown as 0.0.0.0, and an IPv6
+// host in brackets.
+func dashboardURL(host string, port int, token string) string {
+	if host == "" {
+		host = "0.0.0.0"
+	}
+	return "http://" + net.JoinHostPort(host, strconv.Itoa(port)) + "/?token=" + token
+}
+
+func start(host string, port int, headless bool, listening func()) error {
 	core.SetLogInterface(core.IfaceGUI) // this process now serves the dashboard
 	// engine no longer calls os.Exit: logFatal panics a *fatalError, which the
 	// RecoverJSON middleware and streamVirtualizerAction recover into a request
@@ -166,11 +198,11 @@ func start(host string, port int, headless bool) error {
 
 	// The generated token (~41 bits) is sized for loopback + SSH-tunnel use.
 	// Refuse to expose it on a non-loopback interface unless the operator
-	// explicitly provided a strong token (--server-token, >= 16 chars). This
+	// explicitly provided a strong token (--token, >= 16 chars). This
 	// must check *where the token came from*: a generated four-word token is
 	// itself always >= 16 characters, so a length check alone never fired.
 	if !isLoopbackHost(host) && (!tokenExplicit || len(APIToken) < 16) {
-		return fmt.Errorf("refusing to bind GUI server to non-loopback host %q with a generated token; bind to 127.0.0.1 and use `gui connect` (SSH tunnel), or provide an explicit token of at least 16 characters with --server-token", host)
+		return fmt.Errorf("refusing to listen on all addresses (%q) with a generated token; leave out --insecure and use `gui connect` (SSH tunnel), or provide an explicit token of at least 16 characters with --token", host)
 	}
 
 	// The GUI server's entire purpose is serving the dashboard; a binary
@@ -190,7 +222,11 @@ func start(host string, port int, headless bool) error {
 		return err
 	}
 
-	core.InfoWithSecret(fmt.Sprintf("Starting GUI server on http://%s:%d/?token=%s", host, port, APIToken), APIToken)
+	core.InfoWithSecret("Starting GUI server on "+dashboardURL(host, port, APIToken), APIToken)
+
+	if !isLoopbackHost(host) {
+		core.ZBoth.Warn().Msg("The dashboard is reachable over the network and is not encrypted: anyone on the way can read what is sent, the token included. Leave out --insecure and use `gui connect` (an SSH tunnel) instead.")
+	}
 
 	// the matrix may list an image an instance runs as known bad: replace it
 	// now and tell the dashboard once (an interactive CLI run says it itself)
@@ -199,11 +235,19 @@ func start(host string, port int, headless bool) error {
 	if headless {
 		core.ZLog.Debug().Msg("Headless server: the idle shutdown is off")
 	} else {
-		go startIdleMonitor()
+		stopMonitor := make(chan struct{})
+		defer close(stopMonitor)
+		go startIdleMonitor(stopMonitor)
 	}
 	bindHost = host
 	addr := net.JoinHostPort(host, strconv.Itoa(port))
-	err := serve(addr, NewServer())
+	err := serveAnnounced(addr, NewServer(), func() {
+		openParcelDownloads()
+		if listening != nil {
+			listening()
+		}
+	})
+	closeParcelDownloads()
 	// an operation that must not be cut off finishes or undoes itself before
 	// the process ends
 	core.WaitForHeld()

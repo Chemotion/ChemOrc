@@ -29,8 +29,7 @@ func patchError(c *marten.Ctx, err error) error {
 	if errors.Is(err, patch.ErrPatchUnsupported) {
 		return c.JSON(http.StatusConflict, marten.M{"error": err.Error(), "unsupported": true})
 	}
-	var confirm *patch.ConfirmationNeeded
-	if errors.As(err, &confirm) {
+	if confirm, ok := errors.AsType[*patch.ConfirmationNeeded](err); ok {
 		return c.JSON(http.StatusConflict, marten.M{"error": err.Error(), "confirm": []*patch.ConfirmationNeeded{confirm}})
 	}
 	return c.ServerError(err.Error())

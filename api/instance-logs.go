@@ -94,7 +94,7 @@ func handleDownloadLogsDump(c *marten.Ctx) error {
 		return c.NotFound("logs dump could not be created")
 	}
 
-	c.Writer.Header().Set("Content-Disposition", "attachment; filename="+filename)
+	c.Writer.Header().Set("Content-Disposition", attachmentDisposition(filename))
 	http.ServeFile(c.Writer, c.Request, tempFile)
 	return nil
 }

@@ -4,10 +4,12 @@ import (
 	"fmt"
 
 	"github.com/Chemotion/chemOrc/engine"
+	"github.com/Chemotion/chemOrc/engine/backup"
 	"github.com/gomarten/marten"
 )
 
 func handleDuplicateInstance(c *marten.Ctx) error {
+	defer backup.GivenForRequest()() // the files it is given are for it only
 	name := c.Param("name")
 	if err := instanceValidate(name); err != nil {
 		return c.BadRequest(err.Error())

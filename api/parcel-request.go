@@ -56,7 +56,7 @@ func handleParcelRequest(c *marten.Ctx) error {
 	core.ZLog.Info().Str("instance", name).Str("eln_version", req.TargetElnVersion).Str("platform", req.Platform).Int("services", len(req.Services)).
 		Msg("Handed out a parcel request to the dashboard")
 	c.Writer.Header().Set("Content-Type", "application/yaml")
-	c.Writer.Header().Set("Content-Disposition", "attachment; filename="+name+core.ParcelRequestSuffix)
+	c.Writer.Header().Set("Content-Disposition", attachmentDisposition(name+core.ParcelRequestSuffix))
 	c.Writer.WriteHeader(http.StatusOK)
 	_, err = c.Writer.Write(content)
 	return err

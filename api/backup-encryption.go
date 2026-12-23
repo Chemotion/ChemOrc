@@ -54,7 +54,7 @@ func handleSetBackupEncryption(c *marten.Ctx) error {
 }
 
 // useRequestKeyFile reads the key file a restore request names (a path on
-// this machine; used for this run only).
+// this machine; used for the request only, see backup.GivenForRequest).
 func useRequestKeyFile(path string) error {
 	if path == "" {
 		return nil
@@ -66,8 +66,7 @@ func useRequestKeyFile(path string) error {
 // restoreError answers a failed restore: a missing backup key is 422 with
 // its id (the dashboard then asks for the key file), anything else 500.
 func restoreError(c *marten.Ctx, err error) error {
-	var missing *backup.MissingKeyError
-	if errors.As(err, &missing) {
+	if missing, ok := errors.AsType[*backup.MissingKeyError](err); ok {
 		return c.JSON(http.StatusUnprocessableEntity, marten.M{"error": err.Error(), "missingKeyId": missing.KeyID})
 	}
 	return c.ServerError(err.Error())

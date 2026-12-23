@@ -1,6 +1,7 @@
 package api
 
 import (
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -35,84 +36,19 @@ func instanceOfPath(relPath string, folders map[string]string) string {
 	return folders[parts[1]]
 }
 
-func isAllowedWorkspacePath(relPath string) bool {
-	cleanPath := filepath.ToSlash(filepath.Clean(relPath))
-	if strings.HasPrefix(cleanPath, "..") || filepath.IsAbs(cleanPath) || cleanPath == "." {
-		return false
-	}
-	parts := strings.Split(cleanPath, "/")
-	if len(parts) == 1 {
-		name := parts[0]
-		isLog := strings.HasSuffix(name, ".log")
-		isYml := name == "chem_orc.yml" || name == "chem_orc.debug.yml"
-		return isLog || isYml
-	}
-	return parts[0] == "instances" && !isCredentialFile(cleanPath)
-}
+// workspaceTopLevel are the files at the top of the work folder the
+// explorer shows besides the logs.
+var workspaceTopLevel = []string{core.DefaultConfigFilepath, core.DebugConfigFilename}
 
 // isConfigFile: chemOrc's own configuration, shown redacted and never saved
 // through the API.
 func isConfigFile(cleanPath string) bool {
-	return cleanPath == core.DefaultConfigFilepath || cleanPath == "chem_orc.debug.yml"
+	return cleanPath == core.DefaultConfigFilepath || cleanPath == core.DebugConfigFilename
 }
 
 // isCredentialFile: one of chemOrc's own backup credentials (core.IsSecretFile).
 func isCredentialFile(path string) bool {
 	return core.IsSecretFile(path)
-}
-
-func isSecureAllowedPath(relPath string) bool {
-	if !isAllowedWorkspacePath(relPath) {
-		return false
-	}
-
-	wd, err := os.Getwd()
-	if err != nil {
-		return false
-	}
-	absWd, err := filepath.EvalSymlinks(wd)
-	if err != nil {
-		absWd = filepath.Clean(wd)
-	}
-
-	cleanPath := filepath.Clean(relPath)
-	absPath, err := filepath.Abs(cleanPath)
-	if err != nil {
-		return false
-	}
-
-	// A link is never read or written through: it could lead out of the
-	// work folder, a broken one even to a file that doesn't exist yet.
-	if info, err := os.Lstat(absPath); err == nil && info.Mode()&os.ModeSymlink != 0 {
-		return false
-	}
-	evalPath := absPath
-	for {
-		if _, err := os.Lstat(evalPath); err == nil {
-			resolved, err := filepath.EvalSymlinks(evalPath)
-			if err != nil {
-				return false
-			}
-			evalPath = resolved
-			break
-		}
-		parent := filepath.Dir(evalPath)
-		if parent == evalPath {
-			break
-		}
-		evalPath = parent
-	}
-
-	rel, err := filepath.Rel(absWd, evalPath)
-	if err != nil {
-		return false
-	}
-
-	if !isAllowedWorkspacePath(rel) {
-		return false
-	}
-
-	return true
 }
 
 func handleListWorkspaceFiles(c *marten.Ctx) error {
@@ -139,8 +75,8 @@ func handleListWorkspaceFiles(c *marten.Ctx) error {
 		// If it's a root level item
 		if len(parts) == 1 {
 			if info.IsDir() {
-				// Only walk inside "instances" folder
-				if relPath == "instances" {
+				// Only walk inside the "instances" and log folders
+				if relPath == "instances" || relPath == core.LogFolder {
 					files = append(files, WorkspaceFile{
 						Path:  relPath,
 						IsDir: true,
@@ -154,16 +90,25 @@ func handleListWorkspaceFiles(c *marten.Ctx) error {
 				// Only include allowed files created by chemOrc
 				name := parts[0]
 				isLog := strings.HasSuffix(name, ".log")
-				isYml := name == "chem_orc.yml" || name == "chem_orc.debug.yml"
-				if isLog || isYml {
+				isYml := name == core.DefaultConfigFilepath || name == core.DebugConfigFilename
+				if isLog || isYml || name == core.CredentialsFilename {
 					files = append(files, WorkspaceFile{
-						Path:  relPath,
-						IsDir: false,
-						Size:  info.Size(),
+						Path:   relPath,
+						IsDir:  false,
+						Size:   info.Size(),
+						Secret: name == core.CredentialsFilename, // its content never sent
 					})
 				}
 				return nil
 			}
+		}
+
+		// The log folder holds only chemOrc's own log files (not its lock file)
+		if parts[0] == core.LogFolder {
+			if !info.IsDir() && core.IsWorkspaceLogFile(relPath) {
+				files = append(files, WorkspaceFile{Path: relPath, Size: info.Size()})
+			}
+			return nil
 		}
 
 		// Inside instances/ folder or subfolders, we list everything; a
@@ -189,34 +134,53 @@ func handleGetWorkspaceFile(c *marten.Ctx) error {
 		return c.BadRequest("path parameter is required")
 	}
 	// a secret file answers how to see it, never what it holds
-	if isCredentialFile(relPath) && strings.HasPrefix(filepath.ToSlash(filepath.Clean(relPath)), core.InstancesWord+"/") {
-		return c.OK(marten.M{"path": filepath.Clean(relPath), "secret": true, "content": "", "instruction": core.SecretFileHint(relPath)})
+	if resolved, ok := core.WorkspaceSecretResolve(relPath); ok {
+		return c.OK(marten.M{"path": filepath.Clean(relPath), "secret": true, "content": "", "instruction": core.SecretFileHint(resolved)})
 	}
-	if !isSecureAllowedPath(relPath) {
+	// resolved is where the file really is: what it is (the configuration)
+	// is judged on that, and it is opened there inside the work folder
+	resolved, ok := core.WorkspaceResolve(relPath, workspaceTopLevel...)
+	if !ok {
 		return c.BadRequest("access denied to path")
 	}
 	cleanPath := filepath.Clean(relPath)
-	info, err := os.Stat(cleanPath)
+	root, err := os.OpenRoot(core.WorkDir)
+	if err != nil {
+		return c.ServerError(err.Error())
+	}
+	defer root.Close()
+	file, err := root.Open(resolved)
 	if err != nil {
 		return c.NotFound(err.Error())
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return c.NotFound(err.Error())
+	}
+	// a named pipe or a device would block the read
+	if !info.Mode().IsRegular() {
+		return c.BadRequest(core.ToSprintf("%s is not a regular file", cleanPath))
 	}
 	if info.Size() > core.WorkspaceFileMaxBytes {
 		return c.BadRequest(core.ToSprintf("%s is too large to show here (%d MiB at most); download it instead", cleanPath, core.WorkspaceFileMaxBytes>>20))
 	}
-	content, err := os.ReadFile(cleanPath)
+	content, err := io.ReadAll(file)
 	if err != nil {
 		return c.NotFound(err.Error())
 	}
 	// The configuration files hold the installation's private key and
 	// passwords: they are shown as the support bundle shows them.
-	if isConfigFile(cleanPath) {
+	if isConfigFile(resolved) {
 		content = core.RedactYAML(content)
 	}
 	answer := marten.M{
 		"path":    cleanPath,
 		"content": string(content),
 	}
-	if reason := configFileReadOnlyReason(cleanPath); reason != "" {
+	if core.IsWorkspaceActiveLog(resolved) {
+		answer["readOnly"] = core.WorkspaceLogReadOnly
+	} else if reason := configFileReadOnlyReason(resolved); reason != "" {
 		answer["readOnly"] = reason
 	}
 	return c.OK(answer)
@@ -228,7 +192,7 @@ func configFileReadOnlyReason(cleanPath string) string {
 	switch cleanPath {
 	case core.DefaultConfigFilepath:
 		return core.DefaultConfigFilepath + " can't be edited here while the dashboard runs; stop the dashboard, then use `chemOrc system maintain files edit chem_orc.yml`. Its secrets are hidden in this view."
-	case "chem_orc.debug.yml":
+	case core.DebugConfigFilename:
 		return "shown with its secrets hidden; it can't be saved from the dashboard"
 	}
 	return ""
@@ -244,30 +208,46 @@ func handleSaveWorkspaceFile(c *marten.Ctx) error {
 	if relPath == "" {
 		return c.BadRequest("path parameter is required")
 	}
-	if !isSecureAllowedPath(relPath) {
+	resolved, ok := core.WorkspaceResolve(relPath, workspaceTopLevel...)
+	if !ok {
 		return c.BadRequest("access denied to path")
 	}
-	cleanPath := filepath.Clean(relPath)
 	// The dashboard holds chem_orc.yml in memory and writes that copy back on
 	// every change, so an edit saved here would be silently undone. Editing it
 	// needs the dashboard stopped (the CLI refuses config changes meanwhile).
-	if cleanPath == core.DefaultConfigFilepath {
+	if resolved == core.DefaultConfigFilepath {
 		return c.JSON(http.StatusForbidden, marten.M{"error": "chem_orc.yml can't be edited from the dashboard while it runs: the dashboard keeps its own copy of the configuration and would overwrite your changes. Stop the dashboard, then use `chemOrc system maintain files edit chem_orc.yml`."})
 	}
 	// What is shown has its secrets hidden: saving it back would destroy them.
-	if isConfigFile(cleanPath) {
-		return c.JSON(http.StatusForbidden, marten.M{"error": cleanPath + " is shown with its secrets hidden and can't be saved from the dashboard."})
+	if isConfigFile(resolved) {
+		return c.JSON(http.StatusForbidden, marten.M{"error": resolved + " is shown with its secrets hidden and can't be saved from the dashboard."})
+	}
+	if core.IsWorkspaceActiveLog(resolved) {
+		return c.JSON(http.StatusForbidden, marten.M{"error": resolved + ": " + core.WorkspaceLogReadOnly})
 	}
 	var req SaveWorkspaceFileRequest
 	if err := c.Bind(&req); err != nil {
 		return c.BadRequest(err.Error())
 	}
+	root, err := os.OpenRoot(core.WorkDir)
+	if err != nil {
+		return c.ServerError(err.Error())
+	}
+	defer root.Close()
 	// A file keeps its mode: a private one stays private.
 	mode := os.FileMode(0644)
-	if info, err := os.Stat(cleanPath); err == nil {
+	if info, err := root.Stat(resolved); err == nil {
 		mode = info.Mode().Perm()
 	}
-	if err := os.WriteFile(cleanPath, []byte(req.Content), mode); err != nil {
+	file, err := root.OpenFile(resolved, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, mode)
+	if err != nil {
+		return c.ServerError(err.Error())
+	}
+	_, err = file.WriteString(req.Content)
+	if errClose := file.Close(); err == nil {
+		err = errClose
+	}
+	if err != nil {
 		return c.ServerError(err.Error())
 	}
 	return c.OK(marten.M{

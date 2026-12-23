@@ -44,6 +44,14 @@ func handleGetSystemInfo(c *marten.Ctx) error {
 		// certificates of the proxy that need attention ({message,
 		// expired}), as `system check info` says them
 		"certificateWarnings": certificateWarnings(),
+		// whether a copy of the credentials file is kept: a notice until it is
+		"credentials": credentialsStatus(),
+		// the address of an instance reached only from this machine: the
+		// new-instance form shows it when web access is off
+		"localAddress": core.AddressDefault,
+		// the admin account every new ELN comes with: the new-instance form
+		// asks for one that differs from it
+		"defaultAdmin": marten.M{"email": core.ELNDefaultAdminEmail},
 	})
 }
 

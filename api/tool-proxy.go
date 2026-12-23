@@ -288,8 +288,7 @@ func serveTool(c *marten.Ctx, t *proxiedTool) (err error) {
 			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, req *http.Request, errProxy error) {
-			var urlErr *url.Error
-			if errors.As(errProxy, &urlErr) {
+			if urlErr, ok := errors.AsType[*url.Error](errProxy); ok {
 				errProxy = urlErr.Err // without the URL
 			}
 			if errors.Is(errProxy, context.Canceled) {
@@ -324,8 +323,11 @@ func stripDashboardCredentials(out *http.Request) {
 			}
 		}
 	}
-	if q := out.URL.Query(); q.Has("token") {
+	if q := out.URL.Query(); q.Has("token") || (out.URL.Path == goaccess.SocketPath && q.Has("key")) {
 		q.Del("token")
+		if out.URL.Path == goaccess.SocketPath {
+			q.Del("key") // the Network Dashboard socket's key is the dashboard's, not the tool's
+		}
 		out.URL.RawQuery = q.Encode()
 	}
 }

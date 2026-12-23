@@ -3,7 +3,6 @@ package api
 import (
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/Chemotion/chemOrc/core"
 	"github.com/Chemotion/chemOrc/engine"
@@ -12,11 +11,12 @@ import (
 )
 
 // The dashboard's side of `system maintain parcel` (the request is in
-// parcel-request.go). A parcel is several gigabytes, so the routes take a
-// path on this machine (as a restore's keyFile does) rather than an upload:
-// a parcel is built on a connected machine, carried to the air-gapped host
-// and put where chemOrc can read it. Each route streams the work and ends
-// with the status line, like the other long operations.
+// parcel-request.go). A parcel is several gigabytes, so the routes that use
+// one take a path on this machine (as a restore's keyFile does) rather than
+// an upload: a parcel is carried to the air-gapped host and put where chemOrc
+// can read it. A parcel built here is downloaded (parcel-download.go). Each
+// route streams the work and ends with the status line, like the other long
+// operations.
 
 // parcelFile checks that path names an existing file; the refusal is the
 // 400 answer.
@@ -28,36 +28,6 @@ func parcelFile(path string) error {
 		return fmt.Errorf("%s is not a file on this machine", path)
 	}
 	return nil
-}
-
-// handleSuggestParcel: GET /api/system/parcel/suggest?request=<path> or
-// ?instance=<name> is the file name to offer for a parcel: {"name", "path"}.
-// For a request file the instance, target version and platform are read from
-// it and path is in the request's folder; for an instance they are its own
-// (path is empty: no folder is known).
-func handleSuggestParcel(c *marten.Ctx) error {
-	request, instance := c.Query("request"), c.Query("instance")
-	if (request == "") == (instance == "") {
-		return c.BadRequest("give either request (the path of a parcel request) or instance")
-	}
-	if request != "" {
-		if err := parcelFile(request); err != nil {
-			return c.BadRequest("cannot use the parcel request: " + err.Error())
-		}
-		name, path, err := parcel.SuggestParcelForRequest(request, time.Now())
-		if err != nil {
-			return c.BadRequest(err.Error())
-		}
-		return c.OK(marten.M{"name": name, "path": path})
-	}
-	if err := instanceValidate(instance); err != nil {
-		return c.BadRequest(err.Error())
-	}
-	name, err := parcel.SuggestParcelForInstance(instance, time.Now())
-	if err != nil {
-		return c.BadRequest(err.Error())
-	}
-	return c.OK(marten.M{"name": name, "path": ""})
 }
 
 // handleLoadParcel: POST /api/system/parcel/load {"path"} is `parcel load`:
@@ -168,39 +138,79 @@ func parcelUpgradeResult(name string, wasRunning, started bool) string {
 	return msg
 }
 
-// handleExportParcel: POST /api/system/parcel/export {"request" | "use",
-// "platform", "out", "format"} is `parcel export`, for a network-connected machine:
-// from the parcel request an air-gapped host wrote, or from a compose
-// file or version spec. The parcel and its checksum are written to out.
+// exportRequest is what the export routes take.
+type exportRequest struct {
+	Request string `json:"request"`
+	// RequestContent is a parcel request's content, for one that is no file
+	// on this machine; nil when none is sent.
+	RequestContent *string `json:"requestContent"`
+	Use            string  `json:"use"`
+	Image          string  `json:"image"`
+	Platform       string  `json:"platform"`
+	Out            string  `json:"out"`
+	Format         string  `json:"format"` // "" goes by the name of out
+}
+
+// handleExportParcel: POST /api/system/parcel/export {"request" |
+// "requestContent" | "use", "platform", "out", "format"} is `parcel export`,
+// for a network-connected machine: from the parcel request an air-gapped host
+// wrote (its path or its content), or from a compose file or version spec.
+// With out, the parcel and its checksum are written there; without it, the
+// parcel is prepared for download (handleDownloadParcel).
 func handleExportParcel(c *marten.Ctx) error {
-	var req struct {
-		Request  string `json:"request"`
-		Use      string `json:"use"`
-		Platform string `json:"platform"`
-		Out      string `json:"out"`
-		Format   string `json:"format"` // "" goes by the name of out
-	}
+	var req exportRequest
 	if err := c.Bind(&req); err != nil {
 		return c.BadRequest("invalid request body: " + err.Error())
 	}
-	if strings.TrimSpace(req.Out) == "" {
-		return c.BadRequest("name the parcel file to write (out)")
-	}
-	if req.Request != "" {
-		if req.Use != "" || req.Platform != "" {
-			return c.BadRequest("a parcel request names the images and the platform; it can't be combined with use or platform")
-		}
+	fromRequest := req.Request != "" || req.RequestContent != nil
+	switch {
+	case req.Request != "" && req.RequestContent != nil:
+		return c.BadRequest("give the parcel request as content (requestContent) or as a file (request), not both")
+	case fromRequest && (req.Use != "" || req.Platform != ""):
+		return c.BadRequest("a parcel request names the images and the platform; it can't be combined with use or platform")
+	case req.RequestContent != nil && len(*req.RequestContent) > core.ParcelRequestMaxBytes:
+		return c.BadRequest("the parcel request is too large to be one (" + core.HumanBytes(uint64(len(*req.RequestContent))) + ")")
+	case req.Request != "":
 		if err := parcelFile(req.Request); err != nil {
 			return c.BadRequest("cannot use the parcel request: " + err.Error())
 		}
-	} else if req.Use == "" {
+	case !fromRequest && req.Use == "":
 		req.Use = core.ComposeEmbedded
+	}
+
+	// sent is the request that came as content
+	sent := func() (parcel.ParcelRequest, error) {
+		return parcel.ParseParcelRequest([]byte(*req.RequestContent), "")
+	}
+	const sentFrom = "sent to the dashboard"
+	if strings.TrimSpace(req.Out) == "" {
+		return streamParcelDownload(c, func() (*parcel.Prepared, error) {
+			beforeSave := func() { dropParcels("another parcel is being prepared") }
+			if !fromRequest {
+				return parcel.PrepareParcel(req.Use, req.Platform, req.Format, beforeSave)
+			}
+			read, source := func() (parcel.ParcelRequest, error) { return parcel.ReadParcelRequest(req.Request) }, req.Request
+			if req.RequestContent != nil {
+				read, source = sent, sentFrom
+			}
+			parsed, err := read()
+			if err != nil {
+				return nil, err
+			}
+			return parcel.PrepareRequestParcel(parsed, source, req.Format, beforeSave)
+		})
 	}
 	return streamVirtualizerActionResult(c, core.ParcelOperationName, func() (string, error) {
 		var err error
-		if req.Request != "" {
+		switch {
+		case req.RequestContent != nil:
+			var parsed parcel.ParcelRequest
+			if parsed, err = sent(); err == nil {
+				err = parcel.ExportSentRequestParcel(parsed, sentFrom, req.Out, req.Format)
+			}
+		case req.Request != "":
 			err = parcel.ExportRequestParcel(req.Request, req.Out, req.Format)
-		} else {
+		default:
 			err = parcel.ExportParcel(req.Use, req.Out, req.Platform, req.Format)
 		}
 		if err != nil {
@@ -211,15 +221,10 @@ func handleExportParcel(c *marten.Ctx) error {
 }
 
 // handleExportImageParcel: POST /api/system/parcel/image {"image",
-// "platform", "out", "format"} is `parcel image`: a parcel of one image, e.g. another
-// version of a service.
+// "platform", "out", "format"} is `parcel image`: a parcel of one image, e.g.
+// another version of a service. out is as for the export.
 func handleExportImageParcel(c *marten.Ctx) error {
-	var req struct {
-		Image    string `json:"image"`
-		Platform string `json:"platform"`
-		Out      string `json:"out"`
-		Format   string `json:"format"` // "" goes by the name of out
-	}
+	var req exportRequest
 	if err := c.Bind(&req); err != nil {
 		return c.BadRequest("invalid request body: " + err.Error())
 	}
@@ -227,12 +232,35 @@ func handleExportImageParcel(c *marten.Ctx) error {
 		return c.BadRequest("name the image (image), e.g. complat/chemotion:spectra-4.0.1")
 	}
 	if strings.TrimSpace(req.Out) == "" {
-		return c.BadRequest("name the parcel file to write (out)")
+		return streamParcelDownload(c, func() (*parcel.Prepared, error) {
+			return parcel.PrepareImageParcel(req.Image, req.Platform, req.Format, func() { dropParcels("another parcel is being prepared") })
+		})
 	}
 	return streamVirtualizerActionResult(c, core.ParcelOperationName, func() (string, error) {
 		if err := parcel.ExportImageParcel(req.Image, req.Out, req.Platform, req.Format); err != nil {
 			return "", err
 		}
 		return fmt.Sprintf("Parcel of %s written to %s, its checksum to %s%s", req.Image, req.Out, req.Out, core.ParcelChecksumSuffix), nil
+	})
+}
+
+// streamParcelDownload streams the preparation of a parcel and keeps it for
+// download; the status line names it: {"download": {"id", "name",
+// "keptMinutes"}}. A dry run prepares nothing.
+func streamParcelDownload(c *marten.Ctx, prepare func() (*parcel.Prepared, error)) error {
+	return streamVirtualizerActionData(c, core.ParcelOperationName, func() (string, map[string]any, error) {
+		p, err := prepare()
+		if err != nil {
+			return "", nil, err
+		}
+		if p == nil {
+			return "[DRY-RUN] would build the parcel for download", nil, nil
+		}
+		id, err := keepParcel(p)
+		if err != nil {
+			return "", nil, err
+		}
+		download := map[string]any{"id": id, "name": p.Name, "keptMinutes": int(core.ParcelDownloadKept.Minutes())}
+		return "Built the parcel " + p.Name, map[string]any{"download": download}, nil
 	})
 }

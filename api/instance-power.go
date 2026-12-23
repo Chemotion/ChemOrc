@@ -15,6 +15,7 @@ func handleStartInstance(c *marten.Ctx) error {
 	}
 	return streamVirtualizerAction(c, name, func() error {
 		engine.InstanceStart(name)
+		afterStartFromDashboard(name) // the ELN answers now
 		return nil
 	})
 }
@@ -40,6 +41,7 @@ func handleRestartInstance(c *marten.Ctx) error {
 	}
 	return streamVirtualizerAction(c, name, func() error {
 		engine.InstanceRestart(name)
+		afterStartFromDashboard(name) // the ELN answers now
 		return nil
 	})
 }
