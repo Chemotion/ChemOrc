@@ -5,6 +5,9 @@ import (
 	"os"
 )
 
+// startTextMenuFlag is the root flag that stores the text menu as the start.
+const startTextMenuFlag = "cli"
+
 func initFlags() {
 	core.ZBoth.Debug().Msg("Start: initialize flags")
 	rootCmd.PersistentFlags().StringVarP(&core.CurrentInstance, "selected-instance", "i", "", toSprintf("select an existing instance of %s when starting %s", core.NameProject, core.NameCLI))
@@ -12,7 +15,9 @@ func initFlags() {
 	rootCmd.PersistentFlags().BoolP("debug", "d", false, "enable logging of debug messages")
 	rootCmd.PersistentFlags().Bool("dry-run", false, "show what commands would be executed without running them")
 	rootCmd.PersistentFlags().Bool("airgap", false, "mark this installation as air-gapped (sticky - persists to chem_orc.yml once passed, even on the very first run): chemOrc will refuse to contact the outside world on every future invocation, with or without this flag")
+	rootCmd.PersistentFlags().Bool("accept-rootful-docker", false, "accept the risk of a Docker engine that runs as root (sticky - persists to chem_orc.yml once passed; --accept-rootful-docker=false takes it back): on Linux, root in a container is then root on the machine, and "+core.NameCLI+" refuses to act unless you accept that. Docker's rootless mode, and Docker Desktop, need no acceptance: "+core.RootlessGuideURL)
 	rootCmd.PersistentFlags().Bool("accessible", false, "accessible mode (sticky - persists to chem_orc.yml once passed; --accessible=false turns it off): a marker before each menu item for what it does, a colour-blind-safe palette, and plain prompts for screen readers. It turns on by itself, for that run only, on a terminal without colour (NO_COLOR, TERM=dumb)")
+	rootCmd.PersistentFlags().Bool(startTextMenuFlag, false, "start with the text menu, not the dashboard (without a command, "+core.NameCLI+" opens the dashboard where a display exists, else the text menu; this flag stores the text menu, `"+core.NameCLI+" gui` the dashboard)")
 	core.ZBoth.Debug().Msg("End: initialize flags")
 }
 
@@ -58,6 +63,15 @@ func bindFlags() {
 			if err := core.PersistAirgap(airgapped); err != nil {
 				core.ZBoth.Warn().Err(err).Msg("Failed to persist --airgap to the configuration file; it will only apply to this invocation.")
 			}
+		}
+	}
+	// accept-rootful-docker is stored the same way, with the value given.
+	if flag := rootCmd.Flag("accept-rootful-docker"); flag != nil && flag.Changed {
+		accepted, errParse := rootCmd.Flags().GetBool("accept-rootful-docker")
+		if errParse != nil {
+			core.ZBoth.Warn().Err(errParse).Msg("Failed to read the --accept-rootful-docker flag; leaving the setting unchanged.")
+		} else if err := core.PersistRootfulDockerAccepted(accepted); err != nil {
+			core.ZBoth.Warn().Err(err).Msg("Failed to persist --accept-rootful-docker to the configuration file; it will only apply to this invocation.")
 		}
 	}
 	// accessible is stored the same way, and only when the user passes it: the

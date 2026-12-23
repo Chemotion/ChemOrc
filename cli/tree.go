@@ -34,8 +34,7 @@ var instanceCmd = &cobra.Command{
 		allIns := core.AllInstances()
 		numIns := len(allIns)
 		if numIns == 1 && core.CurrentInstance != allIns[0] {
-			core.ZBoth.Info().Msgf("Changing selected instance to %s as it is the only instance.", core.CurrentInstance)
-			engine.InstanceSwitch(allIns[0])
+			selectOnlyInstance(cmd, allIns[0])
 		}
 		if numIns == 0 {
 			return toError("no instances found to manage; create one first with `%s instance new fresh`", core.CommandForCLI)
@@ -52,6 +51,18 @@ var instanceCmd = &cobra.Command{
 		items = append(items, subItems(cmd, "upgrade", "maintain", "new")...)
 		return runMenu(cmd, items, "Choose what to do with "+core.CurrentInstance+":")
 	},
+}
+
+// selectOnlyInstance makes the one instance there is the selected one. A
+// command that only reads doesn't hold the configuration lock, so for it the
+// selection is kept in memory; any other command stores it.
+func selectOnlyInstance(cmd *cobra.Command, only string) {
+	core.ZBoth.Info().Msgf("Changing selected instance to %s as it is the only instance.", only)
+	if readOnlyCommands[commandPath(cmd)] {
+		core.SetCurrentInstance(only)
+		return
+	}
+	engine.InstanceSwitch(only)
 }
 
 // inInstanceNew reports whether cmd is `instance new` or one of its
@@ -201,9 +212,10 @@ var systemMaintainCmd = &cobra.Command{
 		items := labeledSubItems(cmd,
 			[2]string{"cleanup", "cleanup - remove stale resources"},
 			[2]string{"update", "update - " + core.NameCLI},
-			[2]string{"parcel", "parcel - air-gap install/update transfer"},
+			[2]string{"parcel", "parcel - air-gap install/update transfer (Beta)"},
 			[2]string{"files", "files - view and edit the work folder's files"},
 			[2]string{"support-bundle", "support-bundle - one archive for whoever helps you, secrets removed"},
+			[2]string{"credentials", "credentials - keep a copy of the file that opens the backups"},
 		)
 		if core.ExistingFile(core.Conf.ConfigFileUsed()) {
 			items = append(items, labeledSubItems(cmd, [2]string{"uninstall", "uninstall"})...)
@@ -224,7 +236,7 @@ func init() {
 	backupsCmd.AddCommand(backupsListCmd, snapshotInstanceRootCmd, archiveInstanceRootCmd, backupsScheduleCmd, backupsPruneCmd, restoreActiveCmd, backupEncryptionCmd)
 
 	// instance ▸ settings
-	instanceSettingsCmd.AddCommand(configInstanceCmd, servicesInstanceCmd, addressInstanceCmd, privilegesInstanceCmd, patchRootCmd, settingsArchivesCmd)
+	instanceSettingsCmd.AddCommand(configInstanceCmd, servicesInstanceCmd, addressInstanceCmd, privilegesInstanceCmd, patchRootCmd, settingsBackupsCmd)
 
 	// instance ▸ maintain
 	instanceMaintainCmd.AddCommand(consoleInstanceRootCmd, resetInstanceRootCmd, removeInstanceRootCmd, maintainFilesCmd)
@@ -236,5 +248,5 @@ func init() {
 	systemCmd.AddCommand(listInstanceRootCmd, systemCheckCmd, systemPluginsCmd, historyAdvancedRootCmd, telemetryRootCmd, completionRootCmd, systemMaintainCmd)
 	systemCheckCmd.AddCommand(infoAdvancedRootCmd, addressesCheckCmd, systemLogCmd)
 	systemPluginsCmd.AddCommand(proxyAdvancedRootCmd, dozzleAdvancedRootCmd, goaccessRootCmd, glancesRootCmd, systemSignInCmd)
-	systemMaintainCmd.AddCommand(cleanupAdvancedRootCmd, updateSelfAdvancedRootCmd, parcelAdvancedRootCmd, workspaceRootCmd, uninstallAdvancedRootCmd, checkInstallationCmd, supportBundleCmd)
+	systemMaintainCmd.AddCommand(cleanupAdvancedRootCmd, updateSelfAdvancedRootCmd, parcelAdvancedRootCmd, workspaceRootCmd, credentialsRootCmd, uninstallAdvancedRootCmd, checkInstallationCmd, supportBundleCmd)
 }

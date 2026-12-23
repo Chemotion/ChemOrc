@@ -215,7 +215,7 @@ func configureWebTool(cmd *cobra.Command, t *webtool.Tool, write func() error) e
 	// files are unchanged — the running container won't use
 	// the new image until it's recreated.
 	changed := !bytes.Equal(oldContent, t.Files()) || pull
-	if !wasRunning || !changed {
+	if !wasRunning || !changed || core.DryRun() {
 		return nil
 	}
 	// resolveConfirm returns `true` (the default) without prompting in

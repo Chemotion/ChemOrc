@@ -8,27 +8,43 @@ import (
 	"runtime"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/Chemotion/chemOrc/api"
 	"github.com/Chemotion/chemOrc/core"
 	"github.com/spf13/cobra"
 )
 
-// applyServerToken installs an explicitly provided token (--server-token, else
+// guiBindHost is the address the dashboard listens on: this machine only,
+// or with --insecure every address.
+func guiBindHost(cmd *cobra.Command) string {
+	if insecure, _ := cmd.Flags().GetBool("insecure"); insecure {
+		return core.AllAddresses
+	}
+	return core.LoopbackAddress
+}
+
+// applyServerToken installs an explicitly provided token (--token, else
 // ServerTokenEnv, which is not passed on to the commands chemOrc runs) before
 // the server starts. Non-loopback binds require it (enforced again in api.Start).
 func applyServerToken(cmd *cobra.Command) error {
-	token, _ := cmd.Flags().GetString("server-token")
-	source := "--server-token"
+	token, _ := cmd.Flags().GetString("token")
+	source := "--token"
 	if token == "" {
 		token, source = os.Getenv(core.ServerTokenEnv), core.ServerTokenEnv
 	}
 	_ = os.Unsetenv(core.ServerTokenEnv)
 	if token == "" {
+		if insecure, _ := cmd.Flags().GetBool("insecure"); insecure {
+			return toError("--insecure needs an explicit token of at least 16 characters (--token or %s)", core.ServerTokenEnv)
+		}
 		return nil
 	}
 	if len(token) < 16 {
 		return toError("%s must be at least 16 characters", source)
+	}
+	if strings.ContainsFunc(token, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
+		return toError("%s must not contain spaces or control characters", source)
 	}
 	api.SetToken(token)
 	return nil
@@ -61,7 +77,7 @@ var openBrowser = func(url string) {
 // browser on goos. Only http(s) URLs with a host are opened. On Windows it is
 // `rundll32 url.dll,FileProtocolHandler <url>` (the way ChemDesktop does it),
 // not `cmd /c start <url>`: cmd parses the URL as a command line, so `&` in
-// a query (or a user-chosen --server-token) split it or ran the rest as a
+// a query (or a user-chosen --token) split it or ran the rest as a
 // command, and start took a quoted first argument as a window title.
 func browserCommand(goos, rawURL string) (string, []string, error) {
 	u, err := neturl.Parse(strings.TrimSpace(rawURL))

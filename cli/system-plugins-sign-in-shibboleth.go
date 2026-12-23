@@ -423,7 +423,7 @@ registration is; interactively you are asked.`,
 		case "Start over (forget the registration)":
 			return noteRegistration(inst.Name, "")
 		case "Save the metadata file":
-			file, err := prompter.String("Enter the file to write:", textValidate, signin.ShibbolethSPMetadataFilename(inst.Name))
+			file, err := prompter.String("Enter the file to write:", newPathValidate, signin.ShibbolethSPMetadataFilename(inst.Name))
 			if err != nil {
 				return err
 			}
@@ -498,7 +498,7 @@ starts, so the instance has to restart; you are asked.`,
 				return err
 			}
 			if want.Enable {
-				if want.Label, err = prompter.String("Name on the button (it reads \"Login with <name>\"):", textValidate, want.Label); err != nil {
+				if want.Label, err = prompter.String("Name on the button (it reads \"Login with <name>\"):", nameValidate, want.Label); err != nil {
 					return err
 				}
 				if more, errAsk := prompter.Confirm("Change which attributes the ELN uses?", false); errAsk != nil || more {
@@ -560,7 +560,7 @@ only when it has to match an existing set-up.`,
 		if err := signin.ChangeShibbolethAppID(name, appID); err != nil {
 			return toError("could not change the applicationId: %w", err)
 		}
-		core.ShowDone("The applicationId of %s is %s now.", "change the applicationId of %s", name, appID)
+		core.ShowDone("The applicationId of %s is %s now.", "change the applicationId of %s to %s", name, appID)
 		return nil
 	},
 }

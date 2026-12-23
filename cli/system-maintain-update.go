@@ -48,12 +48,13 @@ var updateSelfAdvancedRootCmd = &cobra.Command{
 			return nil
 		}
 		question := toSprintf("Update %s from version %s to version %s", core.NameCLI, core.VersionCLI, latestVersion)
-		if core.VersionCLI == latestVersion {
+		upToDate := engine.SameAsThis(latestVersion)
+		if upToDate {
 			question = toSprintf("%s is already up to date. Overwrite existing executable?", core.NameCLI)
 		}
 		// In quiet mode resolveConfirm returns the default: update to a newer
 		// release, but don't download the same one again.
-		proceed, err := resolveConfirm(question, core.VersionCLI != latestVersion)
+		proceed, err := resolveConfirm(question, !upToDate)
 		if err != nil {
 			return err
 		}

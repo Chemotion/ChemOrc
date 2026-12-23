@@ -13,13 +13,17 @@ var goaccessConfigureCmd = &cobra.Command{
 	Args:  cobra.NoArgs,
 	Short: "Set up the Network Dashboard",
 	Long: `Set up the Network Dashboard (GoAccess): how many people visit the instances,
-when, and which pages they open, read from the reverse proxy's log. It can be
-set up before there is a reverse proxy: it shows the visits as soon as one runs,
-and keeps working when the proxy's type changes.
+when, and which pages they open, read from the reverse proxy's log. It needs a
+reverse proxy for its first setup (` + "`" + `system plugins proxy configure` + "`" + `), and keeps
+working when the proxy's type changes.
 
 The last part of each visitor's address is left out (--full-addresses keeps it).
 chemOrc's dashboard shows it, behind its sign-in.`,
 	RunE: func(cmd *cobra.Command, _ []string) error {
+		// before any question: without a proxy the answers would be for nothing
+		if !goaccess.Tool.Configured() && !core.ProxyCompanion.IsConfigured() {
+			return goaccess.ErrNeedsProxy
+		}
 		port, err := webToolPort(cmd, goaccess.Tool)
 		if err != nil {
 			return err
@@ -37,7 +41,7 @@ chemOrc's dashboard shows it, behind its sign-in.`,
 			return err
 		}
 		if !core.ProxyCompanion.IsConfigured() {
-			core.ZBoth.Info().Msgf("There is no reverse proxy yet: the %s shows its visits as soon as one runs (`%s system plugins proxy configure`).", core.GoAccessTitle, core.CommandForCLI)
+			core.ZBoth.Info().Msgf("The reverse proxy is not set up: the %s shows new visits once one runs again (`%s system plugins proxy configure`).", core.GoAccessTitle, core.CommandForCLI)
 		}
 		return nil
 	},

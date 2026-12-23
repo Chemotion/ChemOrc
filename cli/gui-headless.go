@@ -5,6 +5,9 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"os/user"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -20,11 +23,12 @@ var headlessGuiCmd = &cobra.Command{
 	Short: "Start GUI server headlessly and print connection instructions to the terminal",
 	Args:  cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
-		host, _ := cmd.Flags().GetString("host")
+		host := guiBindHost(cmd)
 		port, _ := cmd.Flags().GetInt("port")
 		if err := applyServerToken(cmd); err != nil {
 			return err
 		}
+		applyHandover()
 
 		// Acquire GUI lock file to prevent concurrent execution
 		// Through AcquireConfigLock, so this process's own WriteConfig calls
@@ -42,29 +46,11 @@ var headlessGuiCmd = &cobra.Command{
 		// address is an internal one the client cannot reach.
 		serverName := headlessHostName()
 
-		// 2. Resolve current OS username
-		sshUser := os.Getenv("USER")
-		if sshUser == "" {
-			sshUser = "root"
-		}
+		// 2. The user who runs this server, for the connect command
+		sshUser := headlessSSHUser()
 
-		// 3. Get active SSH port (check from sshd_config or default to 22)
-		sshPortVal := 22
-		if sshdBytes, errRead := os.ReadFile("/etc/ssh/sshd_config"); errRead == nil {
-			lines := strings.Split(string(sshdBytes), "\n")
-			for _, line := range lines {
-				line = strings.TrimSpace(line)
-				if strings.HasPrefix(strings.ToLower(line), "port ") {
-					fields := strings.Fields(line)
-					if len(fields) >= 2 {
-						if p, errParse := strconv.Atoi(fields[1]); errParse == nil {
-							sshPortVal = p
-							break
-						}
-					}
-				}
-			}
-		}
+		// 3. The SSH port clients reach this host on
+		sshPortVal := sshdPort("/etc/ssh/sshd_config", os.ReadFile, filepath.Glob)
 
 		// Generate token
 		token, errToken := api.GenerateToken()
@@ -123,19 +109,21 @@ var headlessGuiCmd = &cobra.Command{
 				core.NameCLI, serverName, sshUser, sshPortVal, token, port)
 		}
 
-		core.ZBoth.Info().Msg("Headless GUI server started successfully!")
-		core.ZBoth.Info().Msg("=== Headless Connection Instructions ===")
-		core.ZBoth.Info().Msg("Run the following command on your local client machine to establish the tunnel:")
-		core.InfoWithSecret("  "+connectCmd, token)
-		core.ZBoth.Info().Msg("Use whatever name or SSH alias reaches this machine from the client in place of the host name above.")
-		core.ZBoth.Info().Msg("========================================")
-
 		// Redefine zerolog's exit handler to panic rather than call os.Exit
 		zerolog.FatalExitFunc = func() {
 			panic("fatal logger call in engine package")
 		}
 
-		if err := api.StartHeadless(host, port); err != nil {
+		// what the clients need is shown once the server is listening
+		announce := func() {
+			core.ZBoth.Info().Msg("Headless GUI server started successfully!")
+			core.ZBoth.Info().Msg("=== Headless Connection Instructions ===")
+			core.ZBoth.Info().Msg("Run the following command on your local client machine to establish the tunnel:")
+			core.InfoWithSecret("  "+connectCmd, token)
+			core.ZBoth.Info().Msg("Use whatever name or SSH alias reaches this machine from the client in place of the host name above.")
+			core.ZBoth.Info().Msg("========================================")
+		}
+		if err := api.StartHeadless(host, port, announce); err != nil {
 			return toError("GUI server failed to start: %w", err)
 		}
 		return nil
@@ -195,4 +183,81 @@ func watchShutdownSignals(shutdown func()) (stop func()) {
 		close(done)
 		<-ended
 	}
+}
+
+// currentUserName is the name of the user running chemOrc, from the
+// environment or else from the system; tests replace it.
+var currentUserName = func() string {
+	if name := os.Getenv("USER"); name != "" {
+		return name
+	}
+	if u, err := user.Current(); err == nil {
+		return u.Username
+	}
+	return ""
+}
+
+// headlessSSHUser is the user name for the connect command: the user running
+// the server, or a placeholder to fill in when it can't be told. It is never
+// guessed (root would be an account nobody should connect as).
+func headlessSSHUser() string {
+	if name := currentUserName(); name != "" {
+		return name
+	}
+	core.ZLog.Debug().Msg("Could not tell the user running this server; the connect command shows a placeholder")
+	return "<USER>"
+}
+
+// sshdPort is the port clients reach this host's SSH server on: the first
+// Port of the configuration file, with the files its Include lines name
+// read in place, and with no look at what follows a Match line (those
+// settings apply to some connections only). 22 when none is set.
+func sshdPort(path string, read func(string) ([]byte, error), glob func(string) ([]string, error)) int {
+	if port, _ := sshdPortIn(path, read, glob, 0); port > 0 {
+		return port
+	}
+	return 22
+}
+
+// sshdPortIn is sshdPort for one file: its port (0 when none), and whether a
+// Match line ended what counts.
+func sshdPortIn(path string, read func(string) ([]byte, error), glob func(string) ([]string, error), depth int) (port int, matched bool) {
+	if depth > core.SSHDMaxIncludeDepth {
+		return 0, false
+	}
+	content, err := read(path)
+	if err != nil {
+		return 0, false
+	}
+	for line := range strings.SplitSeq(string(content), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 0 || strings.HasPrefix(fields[0], "#") {
+			continue
+		}
+		switch strings.ToLower(fields[0]) {
+		case "match":
+			return 0, true
+		case "port":
+			if len(fields) >= 2 {
+				if p, errParse := strconv.Atoi(fields[1]); errParse == nil && p > 0 && p <= core.MaxPort {
+					return p, false
+				}
+			}
+		case "include":
+			for _, pattern := range fields[1:] {
+				if !filepath.IsAbs(pattern) {
+					pattern = filepath.Join(filepath.Dir(path), pattern)
+				}
+				files, _ := glob(pattern)
+				slices.Sort(files)
+				for _, file := range files {
+					p, m := sshdPortIn(file, read, glob, depth+1)
+					if p > 0 || m {
+						return p, m
+					}
+				}
+			}
+		}
+	}
+	return 0, false
 }

@@ -71,7 +71,7 @@ func reportHealth(givenName string) {
 		return
 	}
 	if health.Up {
-		core.ZBoth.Info().Msgf("Services: %d of %d run.", health.Running, health.Services)
+		core.ZBoth.Info().Msgf("Containers: %d of %d running.", health.Running, health.Services)
 	}
 	if health.Jobs != nil {
 		core.ZBoth.Info().Msgf("Background jobs: %s.", health.Jobs.Summary())

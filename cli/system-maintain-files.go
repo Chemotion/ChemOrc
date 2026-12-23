@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -20,39 +21,70 @@ var workspaceRootCmd = &cobra.Command{
 	},
 }
 
-func isAllowedWorkspacePath(relPath string) bool {
-	cleanPath := filepath.ToSlash(filepath.Clean(relPath))
-	if strings.HasPrefix(cleanPath, "..") || filepath.IsAbs(cleanPath) || cleanPath == "." {
-		return false
-	}
-	parts := strings.Split(cleanPath, "/")
-	if len(parts) == 1 {
-		name := parts[0]
-		isLog := strings.HasSuffix(name, ".log")
-		isYml := name == "chem_orc.yml" || name == "chem_orc.debug.yml" || name == "chem_cli.debug.yml"
-		return isLog || isYml
-	}
-	return parts[0] == "instances" && !core.IsSecretFile(cleanPath)
+// resolveWorkspacePath: where a file the explorer may show or change really
+// is, relative to the work folder, no part of its path leading out of it
+// (core.WorkspaceResolve); ok is false for any other.
+func resolveWorkspacePath(relPath string) (string, bool) {
+	return core.WorkspaceResolve(relPath, core.DefaultConfigFilepath, core.DebugConfigFilename, workspaceChemCLIDebugConfig)
 }
+
+// isAllowedWorkspacePath: whether resolveWorkspacePath accepts relPath.
+func isAllowedWorkspacePath(relPath string) bool {
+	_, ok := resolveWorkspacePath(relPath)
+	return ok
+}
+
+// workspaceChemCLIDebugConfig: chemCLI 0.2's debug configuration, which a
+// taken-over folder may still hold.
+const workspaceChemCLIDebugConfig = "chem_cli.debug.yml"
 
 // workspaceFileMax is the largest file the explorer reads into memory.
 const workspaceFileMax = 8 << 20
 
-// readWorkspaceFile reads a workspace file: a regular file (never a link,
-// which could lead out of the folder) of a size that fits in memory.
-func readWorkspaceFile(path string) ([]byte, os.FileMode, error) {
-	info, err := os.Lstat(path)
+// readWorkspaceFile reads a workspace file (resolved, relative to the work
+// folder, from resolveWorkspacePath): a regular file of a size that fits in
+// memory, opened inside the work folder so no link leads out of it.
+func readWorkspaceFile(resolved string) ([]byte, os.FileMode, error) {
+	root, err := os.OpenRoot(core.WorkDir)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer root.Close()
+	f, err := root.Open(resolved)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
 	if err != nil {
 		return nil, 0, err
 	}
 	if !info.Mode().IsRegular() {
-		return nil, 0, toError("%s is not a regular file", path)
+		return nil, 0, toError("%s is not a regular file", resolved)
 	}
 	if info.Size() > workspaceFileMax {
-		return nil, 0, toError("%s is too large to open here (%d bytes)", path, info.Size())
+		return nil, 0, toError("%s is too large to open here (%d bytes)", resolved, info.Size())
 	}
-	b, err := os.ReadFile(path)
+	b, err := io.ReadAll(f)
 	return b, info.Mode().Perm(), err
+}
+
+// writeWorkspaceFile saves a workspace file (resolved) inside the work folder.
+func writeWorkspaceFile(resolved string, content []byte, mode os.FileMode) error {
+	root, err := os.OpenRoot(core.WorkDir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	f, err := root.OpenFile(resolved, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, mode)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(content)
+	if errClose := f.Close(); err == nil {
+		err = errClose
+	}
+	return err
 }
 
 var workspaceListCmd = &cobra.Command{
@@ -72,7 +104,7 @@ var workspaceListCmd = &cobra.Command{
 			parts := strings.Split(relPath, "/")
 			if len(parts) == 1 {
 				if info.IsDir() {
-					if relPath == "instances" {
+					if relPath == "instances" || relPath == core.LogFolder {
 						consolef("  - %s/ (directory)\n", relPath)
 						return nil
 					}
@@ -82,6 +114,14 @@ var workspaceListCmd = &cobra.Command{
 				isLog := strings.HasSuffix(name, ".log")
 				isYml := name == "chem_orc.yml" || name == "chem_orc.debug.yml" || name == "chem_cli.debug.yml"
 				if isLog || isYml {
+					consolef("  - %s (%d bytes)\n", relPath, info.Size())
+				} else if name == core.CredentialsFilename {
+					consolef("  - %s (what opens the backups: `view` says how to copy or see it)\n", relPath)
+				}
+				return nil
+			}
+			if parts[0] == core.LogFolder {
+				if !info.IsDir() && core.IsWorkspaceLogFile(relPath) {
 					consolef("  - %s (%d bytes)\n", relPath, info.Size())
 				}
 				return nil
@@ -133,13 +173,15 @@ var workspaceViewCmd = &cobra.Command{
 				return err
 			}
 		}
-		if core.IsSecretFile(targetPath) {
-			return toError("%s", core.SecretFileHint(targetPath))
+		// how to see a credentials file is said only for one that exists in the instances' folders
+		if resolved, ok := core.WorkspaceSecretResolve(targetPath); ok {
+			return toError("%s", core.SecretFileHint(resolved))
 		}
-		if !isAllowedWorkspacePath(targetPath) {
+		resolved, ok := resolveWorkspacePath(targetPath)
+		if !ok {
 			return toError("access denied to file path")
 		}
-		b, _, err := readWorkspaceFile(targetPath)
+		b, _, err := readWorkspaceFile(resolved)
 		if err != nil {
 			return toError("failed to read file: %w", err)
 		}
@@ -164,17 +206,22 @@ var workspaceEditCmd = &cobra.Command{
 				return err
 			}
 		}
-		if core.IsSecretFile(targetPath) {
-			return toError("%s", core.SecretFileHint(targetPath))
+		// how to see a credentials file is said only for one that exists in the instances' folders
+		if resolved, ok := core.WorkspaceSecretResolve(targetPath); ok {
+			return toError("%s", core.SecretFileHint(resolved))
 		}
-		if !isAllowedWorkspacePath(targetPath) {
+		resolved, ok := resolveWorkspacePath(targetPath)
+		if !ok {
 			return toError("access denied to file path")
+		}
+		if core.IsWorkspaceActiveLog(resolved) {
+			return toError("%s: %s", resolved, core.WorkspaceLogReadOnly)
 		}
 		if core.DryRun() {
 			core.ZBoth.Info().Msgf("[DRY-RUN] Would edit %s.", targetPath)
 			return nil
 		}
-		b, mode, err := readWorkspaceFile(targetPath)
+		b, mode, err := readWorkspaceFile(resolved)
 		if err != nil {
 			return toError("failed to read file: %w", err)
 		}
@@ -182,7 +229,7 @@ var workspaceEditCmd = &cobra.Command{
 		if err != nil {
 			return toError("failed to edit file content: %w", err)
 		}
-		if err := os.WriteFile(targetPath, []byte(updated), mode); err != nil {
+		if err := writeWorkspaceFile(resolved, []byte(updated), mode); err != nil {
 			return toError("failed to save changes: %w", err)
 		}
 		core.ZBoth.Info().Msgf("Successfully updated file %s.", targetPath)

@@ -10,7 +10,6 @@ import (
 	"github.com/Chemotion/chemOrc/core"
 	"github.com/Chemotion/chemOrc/engine"
 	"github.com/Chemotion/chemOrc/engine/proxy"
-	"github.com/Chemotion/chemOrc/engine/webtool"
 	"github.com/spf13/cobra"
 )
 
@@ -100,6 +99,14 @@ var proxyStopCmd = &cobra.Command{
 
 var validProxyTypes = []string{"nginx", "traefik", "apache"}
 
+// allowedProxyTypes are the types a proxy of type from may change to; the
+// check is the one that refuses the others.
+func allowedProxyTypes(from string) []string {
+	return slices.DeleteFunc(slices.Clone(validProxyTypes), func(to string) bool {
+		return proxy.CheckTypeSwitch(from, to) != nil
+	})
+}
+
 var proxyConfigureCmd = &cobra.Command{
 	Use:   "configure",
 	Args:  cobra.NoArgs,
@@ -126,7 +133,7 @@ has commands of its own (` + "`system plugins sign-in shibboleth`" + `).`,
 				return toError("--type is required in quiet mode (one of: %s)", strings.Join(validProxyTypes, ", "))
 			}
 			if !quietMode() {
-				choice, err := prompter.Select("Choose reverse proxy type:", currentFirst(validProxyTypes, proxyType))
+				choice, err := prompter.Select("Choose reverse proxy type:", currentFirst(allowedProxyTypes(stored.Type), proxyType))
 				if err != nil {
 					return err
 				}
@@ -142,6 +149,9 @@ has commands of its own (` + "`system plugins sign-in shibboleth`" + `).`,
 
 		ownPorts := proxy.OwnPorts()
 		httpPort, _ := cmd.Flags().GetInt("http-port")
+		if flagChanged(cmd, "http-port") && (httpPort < 1 || httpPort > core.MaxPort) {
+			return toError("--http-port %d: a port is a number between 1 and %d", httpPort, core.MaxPort)
+		}
 		if configured && !flagChanged(cmd, "http-port") {
 			httpPort = stored.HTTPPort
 		}
@@ -159,6 +169,9 @@ has commands of its own (` + "`system plugins sign-in shibboleth`" + `).`,
 		}
 
 		httpsPort, _ := cmd.Flags().GetInt("https-port")
+		if flagChanged(cmd, "https-port") && (httpsPort < 1 || httpsPort > core.MaxPort) {
+			return toError("--https-port %d: a port is a number between 1 and %d", httpsPort, core.MaxPort)
+		}
 		if configured && stored.HTTPSPort > 0 && !flagChanged(cmd, "https-port") {
 			httpsPort = stored.HTTPSPort
 		}
@@ -281,7 +294,7 @@ has commands of its own (` + "`system plugins sign-in shibboleth`" + `).`,
 		core.ShowDone("Successfully configured %s reverse proxy! Use start to run it.", "", proxyType)
 		// PUBLIC_URL is a container environment variable: a running
 		// instance only sees the proxy's address once recreated.
-		if proxied := proxy.ProxiedInstances(); len(proxied) > 0 {
+		if proxied := proxy.ProxiedInstances(); len(proxied) > 0 && !core.DryRun() {
 			core.ZBoth.Info().Msgf("The public address (PUBLIC_URL) of %s now is the proxy's; restart running ones (`%s restart -i <name>`) to apply it.", strings.Join(proxied, ", "), core.NameCLI)
 		}
 		// Mirrors system plugins dozzle configure's restart-offer: a running proxy
@@ -292,7 +305,7 @@ has commands of its own (` + "`system plugins sign-in shibboleth`" + `).`,
 		// Debian updates), which only a recreated container runs; a new certificate is read at
 		// the start.
 		changed := !bytes.Equal(oldContent, proxy.ProxyComposeContent()) || shibboleth || certificate != nil
-		if wasRunning && changed {
+		if wasRunning && changed && !core.DryRun() {
 			restart, err := resolveConfirm("The proxy is running and its configuration changed — restart it now to apply the changes?", true)
 			if err != nil {
 				return err
@@ -314,6 +327,9 @@ has commands of its own (` + "`system plugins sign-in shibboleth`" + `).`,
 // offerInstanceRestart says which running instances need a restart because
 // the proxy's type changed, and offers it; quiet mode names the command.
 func offerInstanceRestart(oldType, newType string) error {
+	if core.DryRun() {
+		return nil
+	}
 	names := proxy.InstancesToRestart(oldType)
 	if len(names) == 0 {
 		return nil
@@ -324,8 +340,11 @@ func offerInstanceRestart(oldType, newType string) error {
 
 // offerRestartOf offers to restart the running instances names, which take
 // a change of the proxy only when their containers are made again; quiet
-// mode names the command.
+// mode names the command. With no names, or in a dry run, it does nothing.
 func offerRestartOf(names []string) error {
+	if len(names) == 0 || core.DryRun() {
+		return nil
+	}
 	if quietMode() {
 		core.ZBoth.Info().Msgf("Restart each with `%s restart -i <name>`.", core.NameCLI)
 		return nil
@@ -341,11 +360,11 @@ func offerRestartOf(names []string) error {
 }
 
 // proxyPortValidate is the check of a proxy port's question: portValidateOwn,
-// and not the port of a web tool.
+// and not the port of a web tool or an instance (as proxy.CheckPorts).
 func proxyPortValidate(own []int) func(string) error {
 	return func(input string) error {
 		if port, err := strconv.Atoi(strings.TrimSpace(input)); err == nil {
-			if owner := webtool.ToolOwner(port, nil); owner != "" {
+			if owner := proxy.PortOwner(port); owner != "" {
 				return toError("port %d belongs to %s; choose another port", port, owner)
 			}
 		}

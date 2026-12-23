@@ -1,7 +1,7 @@
 package cli
 
 // This file is part of the chemCLI 0.2 takeover, which is deprecated: remove
-// it once chemOrc is the standard (docs/developer-guide.md, "Removing the
+// it once chemOrc is the standard (docs/development/removing-the-takeover.md, "Removing the
 // chemCLI takeover").
 
 import (
@@ -12,7 +12,6 @@ import (
 	"github.com/Chemotion/chemOrc/engine"
 	"github.com/Chemotion/chemOrc/engine/history"
 	"github.com/Chemotion/chemOrc/engine/takeover"
-	color "github.com/mitchellh/colorstring"
 )
 
 // The CLI side of the takeover of a chemCLI 0.2 folder (engine/takeover/chemcli.go):
@@ -102,9 +101,12 @@ func lockForTakeover() error {
 // the history if it is on. It runs once chem_orc.yml is loaded. After an
 // interruption it offers no start: chemOrc stops once it has reported.
 func reportTakeover(t takenOver) {
-	core.ZBoth.Info().Msg(color.Color(toSprintf("[green][bold]%s has taken this folder over.[reset] chemCLI's files are archived in %s; %s is now %s.", core.NameCLI, t.done.Archive, core.ChemCLI02ConfigFilename, t.done.OldConfig)))
+	core.ZBoth.Info().Msg(core.Paint(toSprintf("%s has taken this folder over.", core.NameCLI), core.TextGreen, core.TextBold) + toSprintf(" chemCLI's files are archived in %s; %s is now %s.", t.done.Archive, core.ChemCLI02ConfigFilename, t.done.OldConfig))
 	core.ZBoth.Info().Msgf("To go back to chemCLI 0.2: stop the instances (`%s off -i <name>`), delete %s and, in each instance folder, %s and %s; then unpack the archive here (`tar -xzf %s`) and use chemCLI %s (some older 0.2 releases no longer start).",
 		core.CommandForCLI, core.DefaultConfigFilepath, strings.Join(core.InstanceComposeFiles, ", "), core.InstanceEnvFilename, t.done.Archive, core.ChemCLIRecommendedVersion)
+	if len(t.done.RetiredPrograms) > 0 {
+		core.ZBoth.Info().Msgf("chemCLI's program was set aside as %s and can no longer be run; rename it back (and make it executable) to use chemCLI again.", strings.Join(t.done.RetiredPrograms, ", "))
+	}
 	for _, in := range t.done.WithComposeFileExtras {
 		core.ZBoth.Warn().Msgf("%s's %s named %s in %s; they were not carried. %s", in.GivenName, core.InstanceEnvFilename, strings.Join(in.ComposeFileExtras, ", "), core.ComposeFileEnv, composeFileExtrasAdvice(in))
 	}
@@ -199,6 +201,9 @@ func showTakeoverPreview(p takeover.ChemCLIPreview) {
 		} else if in.UpstreamSource != "" {
 			core.ZBoth.Info().Msgf("  By hand → %s: nothing.", core.AdminComposeFilename)
 		}
+		if in.BackupFolder != "" {
+			core.ZBoth.Info().Msgf("  Backups → %s, mounted at %s by hand or linked as %s: the folder of its snapshots from now on (`instance settings backups snapshots folder`); its backups there become snapshot sets.", in.BackupFolder, core.BackupMountTarget, core.ChemCLIBackupFolder)
+		}
 		if len(in.ComposeFileExtras) > 0 {
 			core.ZBoth.Warn().Msgf("  %s in %s also names %s, which the takeover doesn't carry: chemCLI's own commands never used them, only a hand-typed `docker compose`; they stay where they are and are archived. %s", core.ComposeFileEnv, core.InstanceEnvFilename, strings.Join(in.ComposeFileExtras, ", "), composeFileExtrasAdvice(in))
 		}
@@ -221,7 +226,7 @@ func showTakeoverPreview(p takeover.ChemCLIPreview) {
 		core.ZBoth.Info().Msgf("chemCLI's leftovers (archived, left in place): %s.", strings.Join(p.Leftovers, ", "))
 	}
 	if old := p.BelowMinimumInstances(); len(old) > 0 {
-		core.ZBoth.Warn().Msg(color.Color(toSprintf("[yellow][bold]%s manages ELN %s and newer only.[reset] %s %s down after the takeover until you upgrade %s with `%s instance upgrade`. To avoid that downtime, quit now and upgrade %s to ELN %s with chemCLI %s first (its `instance upgrade`), then run %s here again.", core.NameCLI, core.MinimumELNVersion, strings.Join(old, ", "), pluralWord(len(old), "stays", "stay"), pluralWord(len(old), "it", "them"), core.CommandForCLI, pluralWord(len(old), "it", "them"), core.ChemCLIRecommendedELN, core.ChemCLIRecommendedVersion, core.NameCLI)))
+		core.ZBoth.Warn().Msg(core.Paint(toSprintf("%s manages ELN %s and newer only.", core.NameCLI, core.MinimumELNVersion), core.TextYellow, core.TextBold) + toSprintf(" %s %s down after the takeover until you upgrade %s with `%s instance upgrade`. To avoid that downtime, quit now and upgrade %s to ELN %s with chemCLI %s first (its `instance upgrade`), then run %s here again.", strings.Join(old, ", "), pluralWord(len(old), "stays", "stay"), pluralWord(len(old), "it", "them"), core.CommandForCLI, pluralWord(len(old), "it", "them"), core.ChemCLIRecommendedELN, core.ChemCLIRecommendedVersion, core.NameCLI))
 	}
 	for _, problem := range p.Problems {
 		core.ZBoth.Error().Msgf("Can't take over: %s.", problem)

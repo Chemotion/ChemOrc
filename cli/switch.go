@@ -11,6 +11,9 @@ var switchInstanceRootCmd = &cobra.Command{
 	Short: "Switch to an instance of " + core.NameProject,
 	Args:  cobra.MaximumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
+		if err := requireAnInstance(); err != nil {
+			return err
+		}
 		if len(core.AllInstances()) == 1 {
 			return toError("cannot switch: you only have one instance")
 		}

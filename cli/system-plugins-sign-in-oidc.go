@@ -201,7 +201,7 @@ the instance has to restart; you are asked.`,
 				}
 			}
 			if !flagChanged(cmd, flagLabel) {
-				if want.Label, err = prompter.String("Name on the button (it reads \"Login with <name>\"):", textValidate, want.Label); err != nil {
+				if want.Label, err = prompter.String("Name on the button (it reads \"Login with <name>\"):", nameValidate, want.Label); err != nil {
 					return err
 				}
 			}

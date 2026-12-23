@@ -12,7 +12,7 @@ import (
 )
 
 // `system telemetry`: the monthly report to the chemOrc developers, off
-// unless the user says yes (engine/telemetry.go; docs/privacy-telemetry.md).
+// unless the user says yes (engine/telemetry.go; docs/reference/privacy-telemetry.md).
 var telemetryRootCmd = &cobra.Command{
 	Use:   "telemetry",
 	Args:  cobra.NoArgs,

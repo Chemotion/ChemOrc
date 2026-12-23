@@ -103,3 +103,29 @@ func addRetentionFlags(cmd *cobra.Command) {
 	}
 	cmd.Flags().Bool("default-retention", false, "retention: go back to the defaults (--keep-* flags given apply on top)")
 }
+
+// describePlaceRetentions prints the retention of each other place of
+// givenName's backups that is in use: its own, or that it follows the one
+// above.
+func describePlaceRetentions(givenName string) {
+	places, err := backup.PlacesOf(givenName)
+	if err != nil {
+		return
+	}
+	for _, kind := range []string{core.BackupKindSnapshot, core.BackupKindArchive} {
+		kp := places[kind]
+		for _, where := range []string{core.BackupPlaceLocal, core.BackupPlaceRemote} {
+			place := core.PlaceName(kind, where)
+			inUse := (where == core.BackupPlaceLocal && kp.Local) || (where == core.BackupPlaceRemote && kp.Remote.Location != "")
+			if place == core.PlaceName(core.BackupKindSnapshot, core.BackupPlaceLocal) || !inUse {
+				continue
+			}
+			if !backup.PlaceRetentionOwn(givenName, place) {
+				core.ZBoth.Info().Msgf("Retention of %s: as above (set one of its own with --%s %s).", place, flagPlace, place)
+				continue
+			}
+			core.ZBoth.Info().Msgf("Retention of %s:", place)
+			describeRetention(backup.PlaceRetention(givenName, place))
+		}
+	}
+}

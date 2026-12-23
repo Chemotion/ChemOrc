@@ -2,14 +2,13 @@ package cli
 
 import (
 	"errors"
+	"regexp"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 
 	prompt "charm.land/huh/v2"
 	"github.com/Chemotion/chemOrc/core"
-	color "github.com/mitchellh/colorstring"
 	"github.com/rs/zerolog"
 )
 
@@ -98,7 +97,7 @@ func realSelectStyled(choices []styledOption, msg string) (result string) {
 		if core.CurrentInstance == "" {
 			msg = "Select one of the following"
 		} else {
-			msg = color.Color(toSprintf("[green][dim]{%s} ", core.CurrentInstance)) + "Select one of the following"
+			msg = core.Paint(toSprintf("{%s} ", core.CurrentInstance), core.TextGreen, core.TextDim) + "Select one of the following"
 		}
 	}
 	options := make([]prompt.Option[string], len(choices))
@@ -145,7 +144,7 @@ func realMultiSelect(msg string, choices []string, selected []bool) (result []in
 	}
 	err := runField(prompt.NewMultiSelect[int]().Title(msg).Options(options...).Value(&result))
 	checkPromptErr(err, "multiple-choice")
-	sort.Ints(result)
+	slices.Sort(result)
 	core.ZLog.Debug().Msgf("Selected options: %v", result)
 	return result
 }
@@ -225,6 +224,22 @@ func passwordValidate(input string) (err error) {
 	return core.PasswordValidate(input)
 }
 
+// shaListValidate checks a list of full commit SHAs separated by spaces.
+func shaListValidate(input string) error {
+	shas := strings.Fields(input)
+	if len(shas) == 0 {
+		return toError("can not accept empty value")
+	}
+	for _, sha := range shas {
+		if !fullSHAPattern.MatchString(sha) {
+			return toError("%q is not a full 40-character commit SHA", sha)
+		}
+	}
+	return nil
+}
+
+var fullSHAPattern = regexp.MustCompile(`^[0-9a-fA-F]{40}$`)
+
 func nameValidate(input string) (err error) {
 	return core.NameValidate(input)
 }
@@ -235,6 +250,14 @@ func instanceValidate(input string) (err error) {
 
 func addressValidate(input string) (err error) {
 	return core.AddressValidate(input)
+}
+
+// promptAddress asks for a web address. The answer starts as
+// core.AddressPrefill, which the user may delete; each entry is checked
+// (core.AddressValidate) and the reason of a refusal is shown before the
+// question is asked again.
+func promptAddress(msg string) (string, error) {
+	return prompter.String(msg, addressValidate, core.AddressPrefill)
 }
 
 // portValidate checks that input is a well-formed TCP port number and that
@@ -282,6 +305,19 @@ func portNumberValidate(input string) (err error) {
 	port, convErr := strconv.Atoi(input)
 	if convErr != nil || port <= 0 || port > core.MaxPort {
 		return toError("port must be a number between 1 and %d", core.MaxPort)
+	}
+	return nil
+}
+
+// newPathValidate accepts the path of a file to write, or a path or address
+// that is checked when it is used: like fileValidate's, it may hold spaces
+// and, on Windows, backslashes.
+func newPathValidate(input string) error {
+	if strings.TrimSpace(input) == "" {
+		return toError("can not accept empty value")
+	}
+	if strings.ContainsAny(input, "\t\r\n") {
+		return toError("a path can not have tabs or line breaks")
 	}
 	return nil
 }
@@ -399,11 +435,11 @@ func getPassword() string {
 // to get a new password
 func realGetPassword() (password string) {
 	if zerolog.GlobalLevel() <= zerolog.DebugLevel {
-		core.ZBoth.Warn().Err(toError("password in debug mode")).Msg(color.Color("You are gathering password while in debug mode. [red]!!! The password will be stored in the log file as plain-text !!![reset] Exit now to avoid this."))
+		core.ZBoth.Warn().Err(toError("password in debug mode")).Msg("You are gathering password while in debug mode. " + core.Paint("!!! The password will be stored in the log file as plain-text !!!", core.TextRed) + " Exit now to avoid this.")
 	}
 	var confirm string
 	err := runField(prompt.NewInput().Title("Please enter new password").
-		Validate(textValidate).
+		Validate(passwordValidate).
 		EchoMode(prompt.EchoModePassword).
 		Inline(true).Value(&password))
 	checkPromptErr(err, "password")
@@ -411,7 +447,7 @@ func realGetPassword() (password string) {
 	confirm = password
 	password = ""
 	err = runField(prompt.NewInput().Title("Please re-enter the same password to confirm it").
-		Validate(textValidate).
+		Validate(passwordValidate).
 		EchoMode(prompt.EchoModePassword).
 		Inline(true).Value(&password))
 	checkPromptErr(err, "password confirmation")

@@ -48,7 +48,6 @@ import (
 	"github.com/Chemotion/chemOrc/engine/patch"
 	"github.com/Chemotion/chemOrc/engine/proxy"
 	"github.com/charmbracelet/x/term"
-	color "github.com/mitchellh/colorstring"
 	"github.com/rs/zerolog"
 	"github.com/spf13/cobra"
 )
@@ -105,6 +104,10 @@ var rootCmd = &cobra.Command{
 		if err := core.ConfirmCompose(core.MinimumCompose); err != nil {
 			return err
 		}
+		// Before anything acts on Docker, the takeover of a chemCLI folder included.
+		if err := confirmRootfulDocker(); err != nil {
+			return err
+		}
 		core.LogRunHeader() // once per run: version, Docker, modes, the command line
 		// InitConf (OnInitialize) flags but does not run config migrations; confirm
 		// and perform any pending one here before the command proceeds.
@@ -118,7 +121,7 @@ var rootCmd = &cobra.Command{
 		if zerolog.SetGlobalLevel(zerolog.InfoLevel); core.Conf.GetBool(core.JoinKey(core.StateWord, "debug")) {
 			zerolog.SetGlobalLevel(zerolog.TraceLevel) // --debug: debug and trace lines too
 			core.ZBoth.Debug().Msgf("Backing up current configuration to disk as chem_orc.debug.yml if possible")
-			debugCopy := core.WorkDir.Join("chem_orc.debug.yml").String()
+			debugCopy := core.WorkPath("chem_orc.debug.yml")
 			// The copy holds the settings, so it is private before it is written.
 			if os.WriteFile(debugCopy, nil, core.PrivateFileMode) == nil && core.RestrictToOwner(debugCopy) == nil {
 				_ = core.Conf.WriteConfigAs(debugCopy)
@@ -140,18 +143,18 @@ var rootCmd = &cobra.Command{
 		}
 		if core.CurrentInstance != "" {
 			if err := core.InstanceValidate(core.CurrentInstance); err == nil {
-				core.ZBoth.Info().Msgf("The instance you are currently managing is %s.", color.Color(toSprintf("[green]%s", core.CurrentInstance)))
+				core.ZBoth.Info().Msgf("The instance you are currently managing is %s.", core.Paint(core.CurrentInstance, core.TextGreen))
 			} else {
 				return err
 			}
 		}
 		if engine.AutoCheckUpdate() {
-			core.ZBoth.Info().Msg(color.Color(toSprintf("[yellow][bold]There is a new version of %s available.", core.NameCLI)))
+			core.ZBoth.Info().Msg(core.Paint(toSprintf("There is a new version of %s available.", core.NameCLI), core.TextYellow, core.TextBold))
 		}
 		announceCriticalPatches()
 		announceCertificates()
 		if toUpgrade := engine.UpgradeRequired(); len(toUpgrade) > 0 {
-			core.ZBoth.Info().Msg(color.Color(toSprintf("[red][bold]The following instance(s) can be upgraded: %s.", strings.Join(toUpgrade, ", "))))
+			core.ZBoth.Info().Msg(core.Paint(toSprintf("The following instance(s) can be upgraded: %s.", strings.Join(toUpgrade, ", ")), core.TextRed, core.TextBold))
 		}
 		if !migrated { // the migration has just named them
 			warnBelowMinimumELN()
@@ -162,6 +165,9 @@ var rootCmd = &cobra.Command{
 		return elnGuardFor(cmd)
 	},
 	RunE: func(cmd *cobra.Command, _ []string) error {
+		if startsInDashboard(cmd) {
+			return startDashboard(cmd.Root())
+		}
 		var items []menuItem
 		if core.CurrentInstance == "" {
 			takeoverHint()
@@ -170,6 +176,8 @@ var rootCmd = &cobra.Command{
 					return err
 				}
 			}
+		}
+		if core.CurrentInstance == "" {
 			items = append(items, menuItem{"install - " + core.NameProject, []string{"instance", "new", "fresh"}})
 		} else {
 			switch core.InstanceStatus(core.CurrentInstance) {
@@ -207,6 +215,8 @@ func Execute() (err error) {
 	// Record the last command's changes while the locks are still held,
 	// after the recover below has turned a fatal into err.
 	defer func() { historyAfterCommand(err) }()
+	// after the command, also a failed one: a copy of a changed credentials file
+	defer noticeCredentialsChanged()
 	// A background telemetry send (Windows) gets a short while to end.
 	defer engine.WaitTelemetryBackground(core.TelemetryExitWait)
 	// A scheduled job's summary, after the recover below has set err.
@@ -251,7 +261,7 @@ func Execute() (err error) {
 		lastCommand = cmd
 	}
 	if err != nil {
-		if errors.Is(err, errUserExit) {
+		if errors.Is(err, errUserExit) || errors.Is(err, errMenuBack) {
 			core.ZLog.Debug().Msgf("%s exited gracefully at user's request", core.NameCLI)
 			return nil
 		}
@@ -307,7 +317,7 @@ func logCommandFailure(cmd *cobra.Command, err error) {
 	}
 	core.LogRunHeader() // a no-op when the pre-run wrote it
 	ref := core.ReferenceFor(err)
-	core.ZBoth.Error().Err(err).Str("ref", ref).Msgf("`%s` failed (reference %s); details in %s", cmd.CommandPath(), ref, core.LogFilename)
+	core.ZBoth.Error().Err(err).Str("ref", ref).Msgf("`%s` failed (reference %s); details in %s", cmd.CommandPath(), ref, core.LogDisplayName)
 }
 
 // cronJobEnded writes the one summary line of a scheduled job (a run with
@@ -380,7 +390,7 @@ func announceCriticalPatches() {
 		return
 	}
 	for _, c := range patch.CriticalPatches() {
-		core.ZBoth.Warn().Str("check", "patch feed").Str("instance", c.Instance).Str("patch", c.ID).Msg(color.Color("[red][bold]" + c.Message))
+		core.ZBoth.Warn().Str("check", "patch feed").Str("instance", c.Instance).Str("patch", c.ID).Msg(core.Paint(c.Message, core.TextRed, core.TextBold))
 	}
 }
 
@@ -489,7 +499,7 @@ func init() {
 	if strings.ContainsAny(rootCmd.Use, " \t") {
 		rootCmd.Use = filepath.Base(os.Args[0])
 	}
-	core.ColoredExit = color.Color("[red]exit")
+	core.ColoredExit = core.Paint("exit", core.TextRed)
 
 	// Set up the output callbacks engine uses (progress + notifications). Engine does
 	// not prompt for input — all interaction lives in the CLI (prompter).
@@ -560,4 +570,40 @@ func runWithSpinner(title string, action func(context.Context) error, ctx contex
 // run is accessible.
 func newSpinner(title string) *spinner.Spinner {
 	return spinner.New().Title(title).Type(spinner.Points).WithAccessible(core.AccessibleRun())
+}
+
+// startDashboard opens the dashboard the way `gui` does. It is a variable so
+// tests need not start the server.
+var startDashboard = func(root *cobra.Command) error {
+	return dispatch(root, []string{guiRootCmd.Name()})
+}
+
+// startsInDashboard decides what a start without a command opens: the
+// dashboard (true) or the text menu. Only an interactive top-level start
+// chooses; quiet mode, a dry run, and a run without a terminal keep the text
+// menu's behaviour. --cli stores the text menu; otherwise the stored choice
+// holds, and the very first plain start stores the dashboard where a display
+// exists and the text menu where none does.
+func startsInDashboard(cmd *cobra.Command) bool {
+	if menuDepth > 0 || quietMode() || core.DryRun() || !stdioIsTerminal() {
+		return false
+	}
+	if forced, _ := cmd.Flags().GetBool(startTextMenuFlag); forced {
+		persistStartChoice(true)
+		return false
+	}
+	if textMenu, stored := core.StartTextMenu(); stored {
+		// without a display now (e.g. over ssh) the dashboard can't open
+		// here; the stored choice stays for the next start that has one
+		return !textMenu && core.DisplayAvailable()
+	}
+	dashboard := core.DisplayAvailable()
+	persistStartChoice(!dashboard)
+	return dashboard
+}
+
+func persistStartChoice(textMenu bool) {
+	if err := core.PersistStartTextMenu(textMenu); err != nil {
+		core.ZBoth.Warn().Err(err).Msg("Failed to store how to start; it will only apply to this invocation.")
+	}
 }

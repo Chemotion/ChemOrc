@@ -26,6 +26,21 @@ func flagVal(cmd *cobra.Command, flagName string) string {
 	return flag.Value.String()
 }
 
+// invalidBackupType refuses a --type that is no kind of backup.
+func invalidBackupType(typeFlag string) error {
+	return toError("invalid --type %q: must be '%s' or '%s'", typeFlag, core.BackupKindSnapshot, core.BackupKindArchive)
+}
+
+// backupTypeFlag is the --type of the backup commands: "" when it is not
+// given, else core.BackupKindSnapshot or core.BackupKindArchive.
+func backupTypeFlag(cmd *cobra.Command) (string, error) {
+	typeFlag := flagVal(cmd, "type")
+	if typeFlag != "" && typeFlag != core.BackupKindSnapshot && typeFlag != core.BackupKindArchive {
+		return "", invalidBackupType(typeFlag)
+	}
+	return typeFlag, nil
+}
+
 // warnIfSelectedInstanceIgnored returns a PersistentPreRunE that warns (does
 // not error) if -i/--selected-instance was passed under a command tree where
 // instance selection has no meaning. Attach directly to a tree's root command
