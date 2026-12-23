@@ -36,27 +36,24 @@ chemOrc's rule for cryptography:
 
 ## Docker as root
 
-On Linux, Docker Engine normally runs as root. Root inside a container is then root on the
-machine: whoever takes over a container, for example through a flaw in a web application,
-can take over the machine. Docker's [rootless mode](https://docs.docker.com/engine/security/rootless/)
-runs the engine and its containers as an ordinary user, which closes that door. Docker
-Desktop (Windows, macOS) runs containers in a virtual machine and is not affected.
+On Linux, Docker Engine normally runs as root, and chemOrc works with it as it is. The set-up we
+recommend is Docker's own: the
+[steps after the installation](https://docs.docker.com/engine/install/linux-postinstall/), which let an
+account use Docker without `sudo` through the group `docker`. Know what that means:
 
-chemOrc therefore refuses to act on a rootful engine unless you accepted the risk:
+- **Whoever is in the group `docker` can become root** on that computer. Add only the accounts that
+  run chemOrc, and only people you would also trust with root.
+- **Root inside a container is root on the computer**, should an attacker break out of the container.
+  Run the ELN on a computer of its own where you can, keep Docker and the ELN up to date, and
+  consider [minimal privileges](../instance/services.md#minimal-privileges-instance-settings-privileges) for its containers.
 
-- `--accept-rootful-docker` accepts it, and chemOrc remembers that in `chem_orc.yml` (like
-  `--airgap`); `--accept-rootful-docker=false` takes it back. In the dashboard, the box "I
-  understand the risk" under the system details does the same.
-- Without it, an interactive run asks once ("I understand the risk") and remembers a yes. A
-  quiet run (`-q`) does not ask: it refuses, and says why in the log only. The takeover of a
-  chemCLI folder asks the same question first, and without a yes takes nothing over.
-- With it, every run says so in one line (in the dashboard: the system details, with the link
-  to Docker's guide); a quiet run writes it to the log only.
-- A dry run (`--dry-run`) goes on and says that the real run would be refused.
-- Rootless engines, Docker Desktop and an engine that cannot be asked are not refused and not
-  warned of.
+Docker's [rootless mode](https://docs.docker.com/engine/security/rootless/) runs the engine and its
+containers as an ordinary user, which lowers both risks. chemOrc works with it too; it is a choice for
+those who want it, not a requirement. Docker Desktop (Windows, macOS) runs containers in a virtual
+machine.
 
-To switch to rootless mode, follow Docker's guide: https://docs.docker.com/engine/security/rootless/
+The Docker mode in `chemOrc system check info`, and at the foot of the dashboard's rail, is `root`,
+`rootless` or `Docker Desktop` (`unknown` when Docker doesn't answer).
 
 ## TLS of the reverse proxy
 

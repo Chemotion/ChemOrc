@@ -7,8 +7,10 @@
   newer: the `docker compose` plugin, not the old standalone `docker-compose`. chemOrc checks both when it
   starts. Older Engines can let other computers reach ports that should be open on the server itself only
   (CVE-2025-54388).
-- **On Linux**, chemOrc acts on a Docker Engine that runs as root only after you accept the risk
-  (`--accept-rootful-docker`, or the box in the dashboard). Docker's rootless mode needs no acceptance. See
+- **On Linux**, follow Docker's
+  [steps after the installation](https://docs.docker.com/engine/install/linux-postinstall/): add the account
+  that runs chemOrc to the group `docker`, so that it needs no `sudo`, and let Docker start at boot. Add only
+  people you would also trust with root on that computer. See
   [Docker as root](../reference/security.md#docker-as-root).
 - **A folder of its own**, best on the drive with the most free space. The account that runs chemOrc needs
   full rights in it. Leave out the character `%` in its path: Docker Compose fails there. The ELN's data (documents, images, database) is in Docker volumes, so Docker's

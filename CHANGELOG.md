@@ -221,15 +221,12 @@ command and flag.
 - **`system check addresses` lists every internet address** that the ELN, its services, users' browsers,
   chemOrc and Docker contact, for a site with a strict firewall. `--test` tries them. The dashboard has it
   on the Advanced page.
-- **chemOrc refuses to act on a Docker that runs as root** (Linux), unless you accept the risk with
-  `--accept-rootful-docker`: root in a container is then root on the computer. It warns on every run
-  while you accept it. Docker's rootless mode and Docker Desktop need no acceptance. See
-  [docs/reference/security.md](docs/reference/security.md#docker-as-root).
 - **chemOrc checks an update before it uses it**: the downloaded file must have the size and the SHA-256
   that GitHub publishes for it, or it is not used. The dashboard shows a button *Update chemOrc to x*
   when a newer release is out. See [docs/reference/security.md](docs/reference/security.md#checked-updates).
 - **`system check info` says whether Docker starts at boot** (#40): your instances come back after a
-  reboot only if it does.
+  reboot only if it does. It also shows the Docker mode: root, rootless or Docker Desktop. The guide
+  recommends Docker's own set-up for Linux, [the group `docker`](docs/reference/security.md#docker-as-root).
 - **Clean up** (#45): `system maintain cleanup` removes containers, volumes and networks that this
   installation left behind, and offers Chemotion images nobody uses any more. It never touches those
   of another installation on the same computer.

@@ -120,7 +120,6 @@ The key export is CLI-only: the key never travels over HTTP.
 | Files of the working directory | `system maintain files ...` (`list`, `view`, `edit`) | `/workspace/files` (`instance` on the entries of an instance's folder: the name the `copy` routes take), `/workspace/file` | Workspace File Explorer |
 | History of chemOrc's files | `system history ...` | `GET /system/history`, `history/show`, `history/diff`, `POST history/{enable,disable,prune,restore}` | Advanced, *History of chemOrc's Files* |
 | Update chemOrc | `system maintain update` | `GET`, `POST /system/chemorc-update` (the check; the replacement and the restart of the dashboard on the new program) | the button *Update chemOrc to x* at the foot of the rail |
-| Accept a Docker engine that runs as root | `--accept-rootful-docker` (sticky) | `GET`, `POST /system/rootful-docker` (`accepted`) | the notice at the foot of the rail, *I understand the risk* |
 | Uninstall | `system maintain uninstall` | - | - |
 | Support bundle | `system maintain support-bundle` | `GET /system/support-bundle[?with-pii=true]` | Help |
 | Links to documentation and helpdesk | - (the dashboard's) | `GET /system/help-links` | Help |

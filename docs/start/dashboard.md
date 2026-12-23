@@ -94,12 +94,9 @@ Below the pages, **Tools** opens what you have set up, each in a new tab: **Dozz
 **Network Dashboard**, the **Traefik Dashboard** (only while Traefik is the proxy) and the **System
 Dashboard**. A stopped one is greyed out; start it on the Plugins page.
 
-At the foot of the rail are the host's details and, when they apply, two more things. Where
-Docker runs as root, a notice says so, with a link to Docker's rootless guide and a box **I
-understand the risk**: it is the dashboard's form of `--accept-rootful-docker`
-([Docker as root](../reference/security.md#docker-as-root)); until it is ticked, the dashboard refuses what
-would change something. When a newer chemOrc is out, the button **Update chemOrc to *version***
-updates chemOrc from the dashboard ([Updating chemOrc](../computer/maintenance.md#updating-chemorc)).
+At the foot of the rail are the host's details, also the Docker mode: `root`, `rootless` or `Docker Desktop`
+([Docker as root](../reference/security.md#docker-as-root)). When a newer chemOrc is out, the button
+**Update chemOrc to *version*** updates chemOrc from the dashboard ([Updating chemOrc](../computer/maintenance.md#updating-chemorc)).
 
 A button's colour tells what it does: blue saves, green starts or creates (▶ turns an
 instance or a plugin on), red stops (■), amber applies a change to something that is
