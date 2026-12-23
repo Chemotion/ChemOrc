@@ -3,21 +3,20 @@ package compose
 import (
 	"os"
 	"regexp"
-	"sort"
+	"slices"
 	"sync"
 	"testing"
 
 	"github.com/Chemotion/chemOrc/core"
 	"github.com/Chemotion/chemOrc/engine/config"
-	"github.com/chigopher/pathlib"
 	vercompare "github.com/hashicorp/go-version"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 // The service matrix (payload/matrix.yml): per ELN release chemOrc
 // supports, which image may run as which service. Embedded, and published
 // with each release like compose.yml; the embedded copy is the fallback of
-// every fetch. See the file's head for its shape, and docs/developer-guide.md
+// every fetch. See the file's head for its shape, and docs/development/eln-releases.md
 // "The service matrix".
 
 // Matrix is payload/matrix.yml.
@@ -152,10 +151,10 @@ func (m *Matrix) Versions() []string {
 	for v := range m.Releases {
 		versions = append(versions, v)
 	}
-	sort.Slice(versions, func(i, j int) bool {
-		a, _ := vercompare.NewVersion(versions[i])
-		b, _ := vercompare.NewVersion(versions[j])
-		return a.LessThan(b)
+	slices.SortFunc(versions, func(x, y string) int {
+		a, _ := vercompare.NewVersion(x)
+		b, _ := vercompare.NewVersion(y)
+		return a.Compare(b)
 	})
 	return versions
 }
@@ -177,9 +176,9 @@ func MatrixReleaseURL(tag string) string {
 // matrixDownload fetches a matrix file (core.DownloadFile, which
 // refuses on an air-gapped installation). Tests never download: they stub
 // it.
-var matrixDownload = func(url, dest string) (pathlib.Path, error) {
+var matrixDownload = func(url, dest string) (string, error) {
 	if testing.Testing() {
-		return pathlib.Path{}, core.ToError("tests don't download %s; stub matrixDownload", url)
+		return "", core.ToError("tests don't download %s; stub matrixDownload", url)
 	}
 	return core.DownloadFile(url, dest)
 }
@@ -194,11 +193,11 @@ func FetchMatrix(tag string) (m *Matrix, source string, err error) {
 	if tag != "" {
 		url = MatrixReleaseURL(tag)
 	}
-	dest := core.WorkDir.Join(core.ToSprintf("%s.%s", core.GetNewUniqueID(), core.MatrixFilename)).String()
+	dest := core.WorkPath(core.ToSprintf("%s.%s", core.GetNewUniqueID(), core.MatrixFilename))
 	file, errFetch := matrixDownload(url, dest)
 	if errFetch == nil {
-		content, errRead := os.ReadFile(file.String())
-		_ = os.Remove(file.String())
+		content, errRead := os.ReadFile(file)
+		_ = os.Remove(file)
 		if errRead == nil {
 			if m, errFetch = ParseMatrix(content); errFetch == nil {
 				core.LogDecision("", "service matrix").Str("choice", "fetched").Str("url", url).Strs("eln_versions", m.Versions()).
@@ -286,7 +285,7 @@ func MatrixImages(elnVersion string) (images []string) {
 			images = append(images, alt.Image)
 		}
 	}
-	sort.Strings(images)
+	slices.Sort(images)
 	return images
 }
 

@@ -8,7 +8,7 @@ import (
 	"github.com/Chemotion/chemOrc/core"
 	vercompare "github.com/hashicorp/go-version"
 	"github.com/rs/zerolog"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 // Per-service versions (`instance settings services list|version|rollback`):
@@ -27,6 +27,8 @@ import (
 type ServiceRuntime struct {
 	State  string `json:"state"`
 	Health string `json:"health,omitempty"`
+	// container is its container's ID, when Docker said it.
+	container string
 }
 
 // ServiceOption is an image the matrix allows for a service: the default, an
@@ -43,6 +45,7 @@ type ServiceOption struct {
 // ServiceDetail is one service as `services list` and the dashboard show it.
 type ServiceDetail struct {
 	ServiceStatus
+	Purpose       string          `json:"purpose,omitempty"` // what the service is for (core.ServicePurpose)
 	Product       string          `json:"product,omitempty"` // of the image it runs, when the matrix knows it
 	Pin           string          `json:"pin,omitempty"`     // the model's image ("" follows the matrix)
 	PreviousImage string          `json:"previous_image,omitempty"`
@@ -84,7 +87,7 @@ var imageOnHost = func(image string) bool {
 var serviceStates = func(givenName string) (map[string]ServiceRuntime, error) {
 	out, err := core.ExecCommand(nil, core.Virtualizer, "ps", "-a",
 		"--filter", "label="+core.LabelProject+"="+core.GetInternalName(givenName),
-		"--format", `{{.Label "`+core.LabelComposeService+`"}}`+"\t{{.State}}\t{{.Status}}")
+		"--format", `{{.Label "`+core.LabelComposeService+`"}}`+"\t{{.State}}\t{{.Status}}\t{{.ID}}")
 	if err != nil {
 		return nil, err
 	}
@@ -111,17 +114,20 @@ func ServiceStarting(givenName, service string) bool {
 	return states[service].Health == "starting"
 }
 
-// parseServiceStates reads `ps` lines "<service>\t<state>\t<status>"; the
-// health is in the status ("Up 3 minutes (healthy)").
+// parseServiceStates reads `ps` lines "<service>\t<state>\t<status>\t<ID>";
+// the health is in the status ("Up 3 minutes (healthy)").
 func parseServiceStates(out string) map[string]ServiceRuntime {
 	states := map[string]ServiceRuntime{}
-	for _, line := range strings.Split(out, "\n") {
-		parts := strings.SplitN(strings.TrimSpace(line), "\t", 3)
+	for line := range strings.SplitSeq(out, "\n") {
+		parts := strings.SplitN(strings.TrimSpace(line), "\t", 4)
 		if len(parts) < 2 || parts[0] == "" {
 			continue
 		}
 		rt := ServiceRuntime{State: strings.ToLower(parts[1])}
-		if len(parts) == 3 {
+		if len(parts) == 4 {
+			rt.container = strings.TrimSpace(parts[3])
+		}
+		if len(parts) >= 3 {
 			switch status := parts[2]; {
 			case strings.Contains(status, "(unhealthy)"):
 				rt.Health = "unhealthy"
@@ -140,8 +146,8 @@ func parseServiceStates(out string) map[string]ServiceRuntime {
 // nil.
 func tagVersion(image string) *vercompare.Version {
 	tag := core.ImageTag(image)
-	if i := strings.LastIndex(tag, "-"); i >= 0 {
-		tag = tag[i+1:]
+	if _, after, found := strings.CutLast(tag, "-"); found {
+		tag = after
 	}
 	v, err := vercompare.NewVersion(tag)
 	if err != nil {
@@ -272,17 +278,23 @@ func ListServiceDetails(givenName string) ([]ServiceDetail, error) {
 		m := models[service]
 		entry := row.Services[service]
 		d := ServiceDetail{
-			ServiceStatus: ServiceStatus{Name: service, Enabled: enabled, Image: c.Image, Default: c.Default, ImageWhy: c.Why},
+			Name: service, Enabled: enabled, Image: c.Image, Default: c.Default, ImageWhy: c.Why,
 			Product:       productText(productOf(entry, c.Image)),
 			Pin:           m.Image,
 			PreviousImage: m.PreviousImage,
 			Unsupported:   m.Unsupported,
 			ImageReason:   c.Reason,
+			Purpose:       core.ServicePurpose(service),
 			GoesWith:      goesWith(service, names),
 			Stops:         core.ServiceStops(service),
 			Options:       serviceOptions(entry, c.Image),
 			Runtime:       states[service],
 		}
+		host := service
+		if d.GoesWith != "" {
+			host = d.GoesWith
+		}
+		d.setUse(givenName, host, models)
 		if link, ok := core.ServiceElnLinkFor(service); ok {
 			d.Optional, d.File = true, link.File
 		}
@@ -497,7 +509,7 @@ var SnapshotBeforeELN = func(string) (stamp string, err error) {
 // Every step is a decision line; pull, up and the waits are timed.
 func applyServiceImage(givenName string, services []string, before, after map[string]core.ServiceModel, res ServiceChangeResult) (ServiceChangeResult, error) {
 	image := res.To
-	instanceDir := core.WorkDir.Join(core.InstancesWord, core.GetInternalName(givenName)).String()
+	instanceDir := core.WorkPath(core.InstancesWord, core.GetInternalName(givenName))
 	if core.DryRun() {
 		if slices.Contains(services, core.PrimaryService) {
 			core.LogInfo("[DRY-RUN] would take a snapshot of %s first", givenName)
@@ -505,6 +517,10 @@ func applyServiceImage(givenName string, services []string, before, after map[st
 		res.Message = core.ToSprintf("[DRY-RUN] would give %s of %s the image %s (previous_image %s), regenerate %s, pull it and recreate the service", strings.Join(services, " and "), givenName, image, res.From, core.OrcComposeFilename)
 		core.LogInfo("%s", res.Message)
 		return res, nil
+	}
+	// before the snapshot and the record of the new image
+	if err := checkOrcFile(givenName, core.GetInternalName(givenName)); err != nil {
+		return res, err
 	}
 	airgapped := core.Airgapped()
 	source := core.LogDecision(givenName, "service image source").Str("image", image)

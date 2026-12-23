@@ -2,11 +2,11 @@ package compose
 
 import (
 	"bytes"
-	"sort"
+	"slices"
 	"strings"
 
 	"github.com/Chemotion/chemOrc/core"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 // FolderNames are the names of the given kind (TiedVolumeName,
@@ -23,9 +23,9 @@ func FolderNames(kind string) map[string]string {
 	for given := range instances {
 		names = append(names, given)
 	}
-	sort.Strings(names)
+	slices.Sort(names)
 	for _, given := range names {
-		claims, err := instanceClaims(core.WorkDir.Join(core.InstancesWord, instances[given].Name).String())
+		claims, err := instanceClaims(core.WorkPath(core.InstancesWord, instances[given].Name))
 		if err != nil {
 			continue
 		}

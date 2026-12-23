@@ -1,58 +1,228 @@
 package compose
 
 import (
+	"net"
+	"net/url"
+	"strconv"
+	"strings"
+
 	"github.com/Chemotion/chemOrc/core"
 	"github.com/Chemotion/chemOrc/engine/config"
 	"github.com/rs/zerolog"
 )
 
-// ServiceToggleResult is what turning a service on or off did beside the
-// container side: the ELN file it wrote (ElnFile, "" when none), whether
-// that changed the file (the ELN reads it at boot, so a restart is due), and
-// Warnings, what stops working without the service, for the interfaces that
-// don't show the log line.
+// ServiceToggleResult is what turning a service on or off, or giving it
+// another address, did beside the container side: the ELN file it wrote
+// (ElnFile, "" when none), whether that changed the file (the ELN reads it at
+// boot, so a restart is due), and Warnings, what stops working without the
+// service, for the interfaces that don't show the log line. Source and
+// Address are where the ELN gets the service now.
 type ServiceToggleResult struct {
 	ElnFile        string   `json:"elnFile,omitempty"`
 	ElnFileChanged bool     `json:"elnFileChanged"`
 	Warnings       []string `json:"warnings,omitempty"`
+	Source         string   `json:"source"`
+	Address        string   `json:"address,omitempty"`
 }
 
-// syncElnFile keeps the ELN's side of one service in line with it, as the
-// service's row of core.ServiceElnLinks says: a service that goes off
-// and has an off value gets it written into the ELN file through the config
-// editor; a service that comes back on gets the image's value back (the key
-// is deleted). A service without such a row does nothing. changed says
-// whether the file changed.
-func syncElnFile(givenName, service string, enable bool) (file string, changed bool, err error) {
-	link, ok := core.ServiceElnLinkFor(service)
-	if !ok || !link.WritesOff {
+// ServiceUse is where the ELN gets a service (core.ServiceHere,
+// core.ServiceElsewhere at Address, core.ServiceOff).
+type ServiceUse struct {
+	Source  string
+	Address string
+}
+
+// serviceUse is where the ELN of an instance gets a service: its own copy of
+// the file with the address decides, and without one the container, which is
+// what the image's file names. container says whether the service has its
+// container.
+func serviceUse(givenName, service string, container bool) ServiceUse {
+	byContainer := ServiceUse{Source: core.ServiceOff}
+	if container {
+		byContainer.Source = core.ServiceHere
+	}
+	address, own, err := elnAddress(givenName, service)
+	switch {
+	case err != nil:
+		core.LogDebugErr(err, "Could not read the address of %s in the ELN's file of %s", service, givenName)
+		return byContainer
+	case !own:
+		return byContainer
+	case address == "":
+		return ServiceUse{Source: core.ServiceOff}
+	case isOwnAddress(givenName, service, address):
+		return byContainer
+	}
+	return ServiceUse{Source: core.ServiceElsewhere, Address: address}
+}
+
+// elnAddress is the address of a service in the instance's own copy of the
+// ELN's file; own is false without such a copy, or without a row that says
+// where it is.
+func elnAddress(givenName, service string) (address string, own bool, err error) {
+	link, _ := core.ServiceElnLinkFor(service)
+	if link.Key == "" {
 		return "", false, nil
 	}
 	kind, ok := config.ConfigKindForFilename(link.File)
 	if !ok {
-		return "", false, core.ToError("%s is not a file chemOrc edits key by key, so the ELN's side of %s can't be kept in line", link.File, service)
+		return "", false, core.ToError("%s is not a file chemOrc edits key by key", link.File)
 	}
-	choice := "off value"
-	if enable {
-		changed, err = config.DeleteStructuredConfigKey(givenName, kind, link.Key, "")
-		choice = "image's value"
-	} else {
-		changed, err = config.SetStructuredConfigValue(givenName, kind, link.Key, link.OffValue, "")
+	values, own, err := config.PulledInValues(givenName, kind, append([]string{link.Key}, link.OldKeys...)...)
+	if err != nil || !own {
+		return "", own, err
 	}
-	if err != nil {
-		return link.File, false, core.ToError("could not keep the ELN's side of %s in line (%s of %s): %w", service, link.Key, link.File, err)
+	if values[0] == "" && len(values) == 3 && values[1] != "" && values[2] != "" { // the former host and port
+		return "http://" + values[1] + ":" + values[2], true, nil
 	}
-	core.LogDecision(givenName, "service eln file").Str("service", service).Str("file", link.File).
-		Str("key", link.Key).Str("choice", choice).Bool("enabled", enable).Bool("changed", changed).
-		Msgf("%s is %s: the ELN's %s has %s", service, onOffWord(enable), link.File, choice)
-	return link.File, changed, nil
+	return strings.TrimSpace(values[0]), true, nil
 }
 
-func onOffWord(enable bool) string {
-	if enable {
-		return "on"
+// isOwnAddress says whether an address is the container of the service in
+// this instance.
+func isOwnAddress(givenName, service, address string) bool {
+	u, err := url.Parse(address)
+	if err != nil {
+		return false
 	}
-	return "off"
+	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	return host == service || host == strings.ToLower(core.InternalNameOrEmpty(givenName)+"-"+service+"-1")
+}
+
+// validPort says whether the port of an address, if it names one, is one.
+func validPort(u *url.URL) bool {
+	if u.Port() == "" {
+		return true
+	}
+	port, err := strconv.Atoi(u.Port())
+	return err == nil && port > 0 && port <= core.MaxPort
+}
+
+// isLoopback: a host that is the computer (here: the container) itself.
+func isLoopback(host string) bool {
+	ip := net.ParseIP(host)
+	return strings.EqualFold(strings.TrimSuffix(host, "."), "localhost") || ip != nil && (ip.IsLoopback() || ip.IsUnspecified())
+}
+
+// CheckedServiceAddress is the address of another server as the ELN needs it
+// for a service (its row's AddressPath), or why it can't be one.
+func CheckedServiceAddress(givenName, service, address string) (string, error) {
+	link, ok := core.ServiceElnLinkFor(service)
+	if !ok || link.Key == "" {
+		return "", core.ToError("the ELN takes no address for %s", service)
+	}
+	u, err := url.Parse(strings.TrimSpace(address))
+	switch {
+	case err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "":
+		return "", core.ToError("the address of %s must be a full web address, like https://%s.example.org", service, strings.ReplaceAll(service, "_", "-"))
+	case u.User != nil:
+		return "", core.ToError("the address of %s must not hold a user name or password", service)
+	case u.RawQuery != "" || u.ForceQuery || u.Fragment != "":
+		return "", core.ToError("the address of %s must not have a ? or # part", service)
+	case !validPort(u):
+		return "", core.ToError("the address of %s has a port that is no number between 1 and %d", service, core.MaxPort)
+	case isLoopback(u.Hostname()):
+		return "", core.ToError("%s would be the container of the ELN itself: give the name or address other computers reach that server at", u.Hostname())
+	case isOwnAddress(givenName, service, u.String()):
+		return "", core.ToError("%s is the container of this instance, not another server", u.String())
+	}
+	if (u.Path == "" || u.Path == "/") && link.AddressPath != "" {
+		u.Path = link.AddressPath
+	}
+	if link.AddressPath == "/" && !strings.HasSuffix(u.Path, "/") {
+		u.Path += "/"
+	}
+	return u.String(), nil
+}
+
+// syncElnFile tells the ELN where it gets a service, in the file and key of
+// the service's row of core.ServiceElnLinks: the other server's address, the
+// row's off value, or, for the container, the image's value (the key is
+// deleted from the instance's copy). A service without such a key, and one
+// the ELN has right already, does nothing. changed says whether the file
+// changed; undo puts the file and what is recorded of it back.
+func syncElnFile(givenName, service string, use ServiceUse) (file string, changed bool, undo func(), err error) {
+	undo = func() {}
+	link, ok := core.ServiceElnLinkFor(service)
+	if !ok || link.Key == "" {
+		return "", false, undo, nil
+	}
+	kind, ok := config.ConfigKindForFilename(link.File)
+	if !ok {
+		return "", false, undo, core.ToError("%s is not a file chemOrc edits key by key, so the ELN's side of %s can't be kept in line", link.File, service)
+	}
+	address, own, err := elnAddress(givenName, service)
+	if err != nil {
+		return link.File, false, undo, err
+	}
+	if use.Source == core.ServiceHere && (!own || address != "" && isOwnAddress(givenName, service, address)) {
+		return "", false, undo, nil
+	}
+	undo = config.SnapshotEdit(givenName, kind, link.File)
+	// each edit saves its record in the configuration file: with one done, a
+	// failure of the next takes it out of there too
+	saved := false
+	takeBack := func() {
+		undo()
+		if saved {
+			if errSave := core.WriteConfig(false); errSave != nil {
+				core.LogWarn(errSave, "Could not take the change of %s out of the configuration file", service)
+			}
+		}
+	}
+	if own {
+		for _, key := range link.OldKeys {
+			dropped, errOld := config.DeleteStructuredConfigKey(givenName, kind, key, "")
+			if errOld != nil {
+				takeBack()
+				return link.File, false, func() {}, errOld
+			}
+			saved, changed = true, changed || dropped
+		}
+	}
+	var now bool
+	choice := "off value"
+	switch use.Source {
+	case core.ServiceHere:
+		now, err = config.DeleteStructuredConfigKey(givenName, kind, link.Key, "")
+		choice = "image's value"
+	case core.ServiceElsewhere:
+		now, err = config.SetStructuredConfigValue(givenName, kind, link.Key, use.Address, "")
+		choice = "address of another server"
+	default:
+		now, err = config.SetStructuredConfigValue(givenName, kind, link.Key, link.OffValue, "")
+	}
+	if err != nil {
+		takeBack()
+		return link.File, false, func() {}, core.ToError("could not keep the ELN's side of %s in line (%s of %s): %w", service, link.Key, link.File, err)
+	}
+	changed = changed || now
+	core.LogDecision(givenName, "service eln file").Str("service", service).Str("file", link.File).
+		Str("key", link.Key).Str("choice", choice).Str("source", use.Source).Bool("changed", changed).
+		Msgf("%s: the ELN's %s has the %s", service, link.File, choice)
+	return link.File, changed, undo, nil
+}
+
+// SyncElnFiles tells the ELN of a new instance which services it was made
+// without: its image's files name the container of every one.
+// What can't be written is a warning: the instance works without it.
+func SyncElnFiles(givenName string) {
+	services, err := ListInstanceServices(givenName)
+	if err != nil {
+		core.LogWarn(err, "Could not tell which services %s was made without", givenName)
+		return
+	}
+	for _, s := range services {
+		if s.Enabled || s.Source != core.ServiceOff {
+			continue
+		}
+		if address, own, err := elnAddress(givenName, s.Name); err == nil && own && address == "" {
+			continue
+		}
+		if _, _, _, err := syncElnFile(givenName, s.Name, ServiceUse{Source: core.ServiceOff}); err != nil {
+			core.LogWarn(err, "%s was made without %s, but its ELN is not told and tries it in vain", givenName, s.Name)
+		}
+	}
 }
 
 // warnServiceOff says what stops working without a service that was turned
@@ -64,7 +234,7 @@ func warnServiceOff(givenName, service string) string {
 		return ""
 	}
 	level := zerolog.WarnLevel
-	if link.WritesOff {
+	if link.Fallback {
 		level = zerolog.InfoLevel
 	}
 	msg := core.ServiceOffMessage(service)

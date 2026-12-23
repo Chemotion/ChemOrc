@@ -1,7 +1,7 @@
 package config
 
 import (
-	"sort"
+	"slices"
 	"strings"
 
 	"github.com/Chemotion/chemOrc/core"
@@ -76,6 +76,6 @@ func flattenKeys(m map[string]any) []string {
 		}
 	}
 	walk("", m)
-	sort.Strings(keys)
+	slices.Sort(keys)
 	return keys
 }

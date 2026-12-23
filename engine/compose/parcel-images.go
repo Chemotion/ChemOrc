@@ -2,7 +2,7 @@ package compose
 
 import (
 	"github.com/Chemotion/chemOrc/core"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 // The images an instance needs with a given compose.yml: what an air-gap

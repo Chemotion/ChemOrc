@@ -1,13 +1,14 @@
 package compose
 
 import (
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/Chemotion/chemOrc/core"
 	"github.com/rs/zerolog"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 // Per-link networks: with instances.<name>.networks set to
@@ -183,6 +184,24 @@ func applyNetworks(givenName, project, instanceDir string, root, compServices, o
 	}
 }
 
+// writeNetworks declares the networks of compose.orc.yml (root): compose.yml's
+// with the labels of the project project, the proxy's while it routes the
+// instance (route), and what applyNetworks gives for the instance's setting.
+func writeNetworks(givenName, project, instanceDir string, root, compServicesNode, servicesNode *yaml.Node, route *core.ProxyRoute) {
+	core.SetPathValue(root, []string{"networks", "chemotion"}, &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"})
+	core.SetPathValue(root, []string{"networks", "chemotion", "labels"}, core.ToYamlNode(append([]string{core.ToSprintf("%s=%s", core.LabelProject, project), core.LabelManaged + "=true"}, core.InstallationLabels()...)))
+	if route != nil {
+		proxyNetwork := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+		core.SetMapValue(proxyNetwork, "name", core.ToYamlNode(route.NetworkName))
+		core.SetMapValue(proxyNetwork, "external", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: "true"})
+		core.SetPathValue(root, []string{"networks", core.ProxyNetworkKey}, proxyNetwork)
+	} else {
+		core.DeleteMapKey(core.FindMapValue(root, "networks"), core.ProxyNetworkKey)
+	}
+	// Per-link networks (opt-in) or compose.yml's shared one.
+	applyNetworks(givenName, project, instanceDir, root, compServicesNode, servicesNode, route)
+}
+
 // adminNetworkEntries reads what the admin's compose.override.yml in the
 // instance folder dir does to per-link networks. It is merged after
 // compose.orc.yml, so:
@@ -249,7 +268,7 @@ func SetNetworks(givenName, mode string) (changed bool, err error) {
 	if err != nil {
 		return false, err
 	}
-	instanceDir := core.WorkDir.Join(core.InstancesWord, name).String()
+	instanceDir := core.WorkPath(core.InstancesWord, name)
 	before := core.InstanceNetworks(givenName)
 	decision := core.LogDecision(givenName, "networks switch").Str("from", before).Str("choice", mode)
 	if before == mode {
@@ -265,13 +284,23 @@ func SetNetworks(givenName, mode string) (changed bool, err error) {
 			core.LogWarn(nil, "%s of %s: %s; that service is not isolated as chemOrc's link table says", core.AdminComposeFilename, givenName, entry)
 		}
 	}
+	orcPath := filepath.Join(instanceDir, core.OrcComposeFilename)
+	orcBefore, _ := os.ReadFile(orcPath)
 	core.SetInstanceNetworks(givenName, mode)
 	if err := WriteOverrideCompose(givenName, map[string]string{"name": name, "accessAddress": inst.AccessAddress}); err != nil {
 		core.SetInstanceNetworks(givenName, before)
 		return false, err
 	}
 	if err := core.WriteConfig(false); err != nil {
+		// not recorded: the instance stays as it was
+		core.SetInstanceNetworks(givenName, before)
+		if errBack := restoreOrcFile(orcPath, orcBefore); errBack != nil {
+			core.LogWarn(errBack, "Could not put %s back after the networks could not be recorded", core.OrcComposeFilename)
+		}
 		return false, err
+	}
+	if core.DryRun() {
+		core.SetInstanceNetworks(givenName, before) // nothing was written: nothing stays recorded
 	}
 	decision.Str("reason", "asked for").Msgf("The networks of %s are now %s", givenName, mode)
 	return true, nil
@@ -361,7 +390,7 @@ func projectNetworks(project string) ([][2]string, error) {
 		return nil, err
 	}
 	var networks [][2]string
-	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
 		if network, key, _ := strings.Cut(strings.TrimSpace(line), "|"); network != "" {
 			networks = append(networks, [2]string{network, key})
 		}

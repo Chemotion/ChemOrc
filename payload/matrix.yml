@@ -14,7 +14,7 @@
 # payload/compose.yml's environment, and the config and .env handling
 # (engine/config). If they differ, STOP and show the developer the
 # differences. Do not draft the row silently. Draft rows with
-# `go run ./tools/matrix -tag vX.Y.Z`; docs/developer-guide.md, "The service matrix".
+# `go run ./tools/matrix -tag vX.Y.Z`; docs/development/eln-releases.md, "The service matrix".
 # ============================================================================
 #
 # Shape, per ELN release (the key) and per service of its compose.yml:

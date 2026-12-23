@@ -5,7 +5,7 @@ import (
 
 	"github.com/Chemotion/chemOrc/core"
 	"github.com/rs/zerolog"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 // coreServices can't be turned off: the ELN does not work without them.
@@ -17,9 +17,9 @@ func isNullOverride(node *yaml.Node) bool {
 	return node != nil && (node.Tag == "!override" || node.Tag == "!reset") && node.Value == "null"
 }
 
-// companionsOf are the services that go on and off with service: msconvert
+// CompanionsOf are the services that go on and off with service: msconvert
 // only serves spectra.
-func companionsOf(service string) []string {
+func CompanionsOf(service string) []string {
 	if service == "spectra" {
 		return []string{"spectra", "msconvert"}
 	}
@@ -30,7 +30,7 @@ func companionsOf(service string) []string {
 // a switch of its own), found among the services of the compose file.
 func goesWith(service string, names []string) string {
 	for _, host := range names {
-		if host != service && slices.Contains(companionsOf(host), service) {
+		if host != service && slices.Contains(CompanionsOf(host), service) {
 			return host
 		}
 	}

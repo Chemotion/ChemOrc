@@ -9,7 +9,7 @@ import (
 
 	"github.com/Chemotion/chemOrc/core"
 	"github.com/rs/zerolog"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 // Minimal privileges are chemOrc's, like everything else it sets for an
@@ -117,6 +117,29 @@ func applyPrivileges(servicesNode, compServices *yaml.Node, level string) []stri
 	return hardened
 }
 
+// writePrivileges gives the services of compose.orc.yml (servicesNode)
+// that are left on the keys of the level chem_orc.yml records.
+func writePrivileges(givenName string, compServicesNode, servicesNode *yaml.Node) {
+	level := core.InstancePrivileges(givenName)
+	if level == "" {
+		level = core.PrivilegesStandard
+	}
+	// info when the keys differ from the file's before, else debug: the
+	// file is written at every start
+	keysBefore := privilegeSignature(servicesNode)
+	hardened := applyPrivileges(servicesNode, compServicesNode, level)
+	logLevel := zerolog.DebugLevel
+	if privilegeSignature(servicesNode) != keysBefore {
+		logLevel = zerolog.InfoLevel
+	}
+	decision := core.LogInstance(givenName, logLevel).Str("decision", "privileges").Str("choice", level).Str("file", core.OrcComposeFilename)
+	if level == core.PrivilegesMinimal {
+		decision.Strs("services", hardened).Msgf("%s: minimal privileges in %s for %s", givenName, core.OrcComposeFilename, strings.Join(hardened, ", "))
+	} else {
+		decision.Msgf("%s: standard privileges (the images' own): no privilege keys in %s", givenName, core.OrcComposeFilename)
+	}
+}
+
 // privilegeSignature is the privilege keys of the services of an orc file
 // (servicesNode) as one comparable text.
 func privilegeSignature(servicesNode *yaml.Node) string {
@@ -210,7 +233,7 @@ func mapKey(node *yaml.Node, key string) (*yaml.Node, *yaml.Node) {
 }
 
 func adminPath(givenName string) (string, string) {
-	dir := core.WorkDir.Join(core.InstancesWord, core.GetInternalName(givenName)).String()
+	dir := core.WorkPath(core.InstancesWord, core.GetInternalName(givenName))
 	return dir, filepath.Join(dir, core.AdminComposeFilename)
 }
 
@@ -393,7 +416,7 @@ func SetPrivileges(givenName, level string) (state PrivilegesState, changed bool
 	if err != nil {
 		return state, false, err
 	}
-	dir := core.WorkDir.Join(core.InstancesWord, name).String()
+	dir := core.WorkPath(core.InstancesWord, name)
 	orcPath, adminFile := filepath.Join(dir, core.OrcComposeFilename), filepath.Join(dir, core.AdminComposeFilename)
 	orcBefore, _ := os.ReadFile(orcPath)
 	adminBefore, _ := os.ReadFile(adminFile)
@@ -408,7 +431,15 @@ func SetPrivileges(givenName, level string) (state PrivilegesState, changed bool
 		return state, false, err
 	}
 	if err := core.WriteConfig(false); err != nil {
+		// not recorded: the files go back to what the recorded level gives
+		core.SetInstancePrivileges(givenName, recorded)
+		if errBack := restoreOrcFile(orcPath, orcBefore); errBack != nil {
+			core.LogWarn(errBack, "Could not put %s back after the privileges could not be recorded", core.OrcComposeFilename)
+		}
 		return state, false, err
+	}
+	if core.DryRun() {
+		core.SetInstancePrivileges(givenName, recorded) // nothing was written: nothing stays recorded
 	}
 	orcAfter, _ := os.ReadFile(orcPath)
 	adminAfter, _ := os.ReadFile(adminFile)
@@ -424,6 +455,18 @@ func SetPrivileges(givenName, level string) (state PrivilegesState, changed bool
 	}
 	reportState(givenName, state)
 	return state, changed, nil
+}
+
+// restoreOrcFile puts compose.orc.yml back as it was read (a file that did
+// not exist is removed).
+func restoreOrcFile(path string, content []byte) error {
+	if content == nil {
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		return nil
+	}
+	return core.WriteFileAtomic(path, content, core.PrivateFileMode)
 }
 
 // reportState names the admin's keys and what a service lacks.

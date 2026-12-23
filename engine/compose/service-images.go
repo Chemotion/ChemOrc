@@ -2,11 +2,10 @@ package compose
 
 import (
 	"slices"
-	"sort"
 
 	"github.com/Chemotion/chemOrc/core"
 	"github.com/rs/zerolog"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 // The image each service runs. compose.yml (the ELN release) names the
@@ -262,7 +261,7 @@ func ReconcilePins(givenName string, dropUnsupported bool) ([]string, error) {
 		core.SetServiceModel(givenName, service, m)
 		changed = append(changed, service)
 	}
-	sort.Strings(changed)
+	slices.Sort(changed)
 	return changed, nil
 }
 
