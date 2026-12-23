@@ -1,7 +1,6 @@
 import "@testing-library/jest-dom";
 import { render, screen, fireEvent } from "@testing-library/svelte";
 import { describe, it, expect, afterEach, vi } from "vitest";
-import { flushPromises } from "../../test-flush.js";
 import ServicesPanel from "./ServicesPanel.svelte";
 import { createServiceSwitches } from "../state/service-switches.svelte.js";
 

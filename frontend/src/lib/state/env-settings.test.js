@@ -87,7 +87,7 @@ describe("EnvSettingsForm", () => {
       const body = options.body ? JSON.parse(options.body) : null;
       calls.push({ url, method: options.method || "GET", body });
       if (url.endsWith("/test-mail")) return mailAnswer();
-      if (options.method === "POST") return saveAnswer(body);
+      if (options.method === "POST") return saveAnswer();
       return reply(settingsFixture());
     });
   });

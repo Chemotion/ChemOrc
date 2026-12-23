@@ -4,7 +4,7 @@ import NewUserModal from "./NewUserModal.svelte";
 
 describe("NewUserModal", () => {
   it("forgets what was typed, the password included, once it is closed", async () => {
-    const { component, rerender } = render(NewUserModal, { show: true });
+    const { rerender } = render(NewUserModal, { show: true });
     const password = screen.getByLabelText(/password/i);
     await fireEvent.input(password, { target: { value: "s3cret" } });
     expect(password.value).toBe("s3cret");

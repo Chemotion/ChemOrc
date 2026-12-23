@@ -1,5 +1,5 @@
 import { mount, unmount, tick } from "svelte";
-import { screen, waitFor } from "@testing-library/svelte";
+import { waitFor } from "@testing-library/svelte";
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { flushPromises } from "../../test-flush.js";
 import InstanceView from "./InstanceView.svelte";

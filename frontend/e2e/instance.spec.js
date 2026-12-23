@@ -394,7 +394,6 @@ test.describe("privileges and networks", () => {
     const { page, state } = app;
     state.privileges = "minimal";
     await app.open();
-    const adv = advanced(page);
     await expect(page.getByRole("checkbox", { name: "Minimal privileges" })).toBeChecked();
     await page.getByRole("checkbox", { name: "Minimal privileges" }).locator("xpath=..").locator(".slider").click();
     expect(app.sent("POST", "/api/instances/testinst/privileges")[0].body).toEqual({ level: "standard" });
@@ -403,7 +402,6 @@ test.describe("privileges and networks", () => {
   test("Restart Now of the privileges offer restarts", async ({ app }) => {
     const { page } = app;
     await app.open();
-    const adv = advanced(page);
     await page.getByRole("checkbox", { name: "Minimal privileges" }).locator("xpath=..").locator(".slider").click();
     await dialog(page, "Restart Instance to Apply the Privileges").getByRole("button", { name: "Restart Now" }).click();
     await expect(commandLog(page).getByText("Command completed successfully")).toBeVisible();
@@ -414,7 +412,6 @@ test.describe("privileges and networks", () => {
     const { page } = app;
     app.on("POST /api/instances/testinst/privileges", apiError(500, "compose.orc.yml is read-only"));
     await app.open();
-    const adv = advanced(page);
     await page.getByRole("checkbox", { name: "Minimal privileges" }).locator("xpath=..").locator(".slider").click();
     await expect(toasts(page).getByText("compose.orc.yml is read-only")).toBeVisible();
     await expect(page.getByRole("checkbox", { name: "Minimal privileges" })).not.toBeChecked();
@@ -424,7 +421,6 @@ test.describe("privileges and networks", () => {
   test("Per-link networks sends the mode and offers a restart", async ({ app }) => {
     const { page } = app;
     await app.open();
-    const adv = advanced(page);
     await expect(page.getByRole("checkbox", { name: "Per-link networks" })).not.toBeChecked();
     await page.getByRole("checkbox", { name: "Per-link networks" }).locator("xpath=..").locator(".slider").click();
     expect(app.sent("POST", "/api/instances/testinst/networks")[0].body).toEqual({ mode: "per-link" });
@@ -439,7 +435,6 @@ test.describe("privileges and networks", () => {
     const { page } = app;
     app.on("POST /api/instances/testinst/networks", apiError(500, "cannot write the compose file"));
     await app.open();
-    const adv = advanced(page);
     await page.getByRole("checkbox", { name: "Per-link networks" }).locator("xpath=..").locator(".slider").click();
     await expect(toasts(page).getByText("cannot write the compose file")).toBeVisible();
     await expect(page.getByRole("checkbox", { name: "Per-link networks" })).not.toBeChecked();
@@ -461,7 +456,6 @@ test.describe("privileges and networks", () => {
   test("Check again reads the health of the instance again", async ({ app }) => {
     const { page } = app;
     await app.open();
-    const adv = advanced(page);
     const health = page.getByTestId("instance-health");
     await expect(health).toContainText("no problems found");
     const before = app.sent("GET", "/api/instances/testinst/health").length;
@@ -476,7 +470,6 @@ test.describe("privileges and networks", () => {
     let fail = true;
     app.on("GET /api/instances/testinst", () => (fail ? apiError(500, "docker is not answering") : { status: "Up" }));
     await app.open();
-    const adv = advanced(page);
     const fact = page.getByRole("alert").filter({ hasText: "could not be read" });
     await expect(fact).toBeVisible();
     fail = false;
@@ -539,7 +532,6 @@ test.describe("services and configuration files", () => {
     await offer.getByRole("button", { name: "Not Now" }).click();
     expect(app.writes()).toEqual([]);
     // Reset
-    const host = editor.getByLabel("host", { exact: true });
     await editor.locator(".structured-config-row", { has: page.getByLabel("host", { exact: true }) }).getByRole("button", { name: "Reset" }).click();
     await expect(toasts(page).getByText("Configuration key host successfully removed.")).toBeVisible();
     const del = app.sent("DELETE", "/api/instances/testinst/config/spectra")[0];
@@ -1075,14 +1067,14 @@ test.describe("new instance and the switcher", () => {
   test("the New instance dialog has no start; the admin account is sent, waits for Start and is said once set up", async ({ app }) => {
     const { page, state } = app;
     await app.open();
-    let modal = await openNewInstance(page);
+    const modal = await openNewInstance(page);
     await expect(modal.getByRole("checkbox", { name: /Start when ready/ })).toHaveCount(0);
     await modal.getByText("Admin account (optional)").click();
     await modal.getByLabel("Admin e-mail address").fill("eln-admin@example.org");
     await expect(modal.getByRole("status")).toContainText("other than the default");
     await modal.getByRole("button", { name: "Close dialog" }).click();
 
-    modal = await createWithAdmin(app);
+    await createWithAdmin(app);
     const sent = app.sent("POST", "/api/instances")[0].body;
     expect(sent.admin).toEqual({ email: "boss@example.org", firstname: "Ada", lastname: "Boss", password: "s3cret" });
     expect("start" in sent).toBe(false);
