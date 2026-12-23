@@ -2,14 +2,21 @@
   // The left rail: brand, the page navigation, the web tools, and the footer with
   // host details, the colour theme and the log-out button.
   import RailTools from "./RailTools.svelte";
+  import InstanceSwitcher from "./InstanceSwitcher.svelte";
+  import RootfulDockerNotice from "./RootfulDockerNotice.svelte";
+  import ChemOrcUpdate from "./ChemOrcUpdate.svelte";
 
   let {
     currentPage,
     showGettingStarted,
     selectedInstance,
+    instances = [],
+    onSelectInstance,
+    onNewInstance,
     settingsState,
     systemInfo,
     systemInfoError,
+    chemOrcUpdate,
     uiTheme = $bindable(),
     navigateTo,
     fetchSystemInfo,
@@ -19,65 +26,97 @@
 
 <aside class="rail">
   <div class="rail-brand">
-    <div class="rail-logo" aria-hidden="true">Ch</div>
+    <img class="rail-logo" src="/favicon.svg" alt="" width="28" height="28" />
     <div class="rail-title">
       <span class="rail-name">Chemotion</span>
       <span class="rail-sub">Orchestrator</span>
     </div>
+    <InstanceSwitcher {instances} {selectedInstance} onSelect={onSelectInstance} onNew={onNewInstance} />
   </div>
   <nav class="rail-nav" aria-label="Main">
-    {#if showGettingStarted}
+    <!-- the pages of the selected instance, under its name -->
+    <div class="rail-group" role="group" aria-labelledby="rail-instance">
+      <span id="rail-instance" class="rail-group-title" class:instance-name={!!selectedInstance} title={selectedInstance ? "Currently selected instance" : undefined}
+        >{selectedInstance || "No instance yet"}</span
+      >
       <button
         class="rail-item"
-        class:active={currentPage === 'start'}
-        aria-current={currentPage === 'start' ? 'page' : undefined}
-        on:click={() => navigateTo('start')}>Getting started</button
+        class:active={currentPage === 'instance'}
+        aria-current={currentPage === 'instance' ? 'page' : undefined}
+        on:click={() => navigateTo('instance')}>Instance</button
       >
-    {/if}
-    <button
-      class="rail-item"
-      class:active={currentPage === 'instance'}
-      aria-current={currentPage === 'instance' ? 'page' : undefined}
-      on:click={() => navigateTo('instance')}
-      title={selectedInstance ? `Instance (${selectedInstance})` : "Instance"}
-      ><span class="rail-label">Instance {#if selectedInstance}(<span class="instance-name">{selectedInstance}</span>){/if}</span></button
-    >
-    <button
-      class="rail-item"
-      class:active={currentPage === 'users'}
-      aria-current={currentPage === 'users' ? 'page' : undefined}
-      on:click={() => navigateTo('users')}>Users</button
-    >
-    <button
-      class="rail-item"
-      class:active={currentPage === 'logs'}
-      aria-current={currentPage === 'logs' ? 'page' : undefined}
-      on:click={() => navigateTo('logs')}>Logs</button
-    >
-    <button
-      class="rail-item"
-      class:active={currentPage === 'terminal'}
-      aria-current={currentPage === 'terminal' ? 'page' : undefined}
-      on:click={() => navigateTo('terminal')}>Consoles</button
-    >
-    <button
-      class="rail-item"
-      class:active={currentPage === 'workspace'}
-      aria-current={currentPage === 'workspace' ? 'page' : undefined}
-      on:click={() => navigateTo('workspace')}>Workspace File Explorer</button
-    >
-    <button
-      class="rail-item"
-      class:active={currentPage === 'plugins'}
-      aria-current={currentPage === 'plugins' ? 'page' : undefined}
-      on:click={() => navigateTo('plugins')}>Plugins</button
-    >
-    <button
-      class="rail-item"
-      class:active={currentPage === 'advanced'}
-      aria-current={currentPage === 'advanced' ? 'page' : undefined}
-      on:click={() => navigateTo('advanced')}>Advanced</button
-    >
+      <button
+        class="rail-item"
+        class:active={currentPage === 'backups'}
+        aria-current={currentPage === 'backups' ? 'page' : undefined}
+        on:click={() => navigateTo('backups')}>Backups</button
+      >
+      <button
+        class="rail-item"
+        class:active={currentPage === 'services'}
+        aria-current={currentPage === 'services' ? 'page' : undefined}
+        on:click={() => navigateTo('services')}>Services</button
+      >
+      <button
+        class="rail-item"
+        class:active={currentPage === 'users'}
+        aria-current={currentPage === 'users' ? 'page' : undefined}
+        on:click={() => navigateTo('users')}>Users</button
+      >
+      <button
+        class="rail-item"
+        class:active={currentPage === 'logs'}
+        aria-current={currentPage === 'logs' ? 'page' : undefined}
+        on:click={() => navigateTo('logs')}>Logs</button
+      >
+      <button
+        class="rail-item"
+        class:active={currentPage === 'terminal'}
+        aria-current={currentPage === 'terminal' ? 'page' : undefined}
+        on:click={() => navigateTo('terminal')}>Consoles</button
+      >
+      <button
+        class="rail-item"
+        class:active={currentPage === 'help'}
+        aria-current={currentPage === 'help' ? 'page' : undefined}
+        on:click={() => navigateTo('help')}>Help</button
+      >
+    </div>
+    <hr class="rail-divider" />
+    <div class="rail-group">
+      {#if showGettingStarted}
+        <button
+          class="rail-item"
+          class:active={currentPage === 'start'}
+          aria-current={currentPage === 'start' ? 'page' : undefined}
+          on:click={() => navigateTo('start')}>Getting started</button
+        >
+      {/if}
+      <button
+        class="rail-item"
+        class:active={currentPage === 'workspace'}
+        aria-current={currentPage === 'workspace' ? 'page' : undefined}
+        on:click={() => navigateTo('workspace')}>Workspace File Explorer</button
+      >
+      <button
+        class="rail-item"
+        class:active={currentPage === 'plugins'}
+        aria-current={currentPage === 'plugins' ? 'page' : undefined}
+        on:click={() => navigateTo('plugins')}>Plugins</button
+      >
+      <button
+        class="rail-item"
+        class:active={currentPage === 'airgap'}
+        aria-current={currentPage === 'airgap' ? 'page' : undefined}
+        on:click={() => navigateTo('airgap')}>Isolated Installations (Beta)</button
+      >
+      <button
+        class="rail-item"
+        class:active={currentPage === 'advanced'}
+        aria-current={currentPage === 'advanced' ? 'page' : undefined}
+        on:click={() => navigateTo('advanced')}>Advanced</button
+      >
+    </div>
   </nav>
   <RailTools settings={settingsState} />
   <div class="rail-foot">
@@ -109,17 +148,21 @@
         </div>
         <div class="rail-diag-row">
           <span class="k">Memory</span>
-          <span class="v">{systemInfo.memory.free} / {systemInfo.memory.total}</span>
+          <span class="v">{systemInfo.memory?.free} / {systemInfo.memory?.total}</span>
         </div>
         <div class="rail-diag-row">
           <span class="k">Disk</span>
-          <span class="v">{systemInfo.disk.free} / {systemInfo.disk.total}</span>
+          <span class="v">{systemInfo.disk?.free} / {systemInfo.disk?.total}</span>
         </div>
       </div>
     {/if}
     {#if systemInfo}
+      <RootfulDockerNotice />
+    {/if}
+    {#if systemInfo}
       <span class="rail-meta">v{systemInfo.cliVersion}</span>
     {/if}
+    <ChemOrcUpdate update={chemOrcUpdate} />
     <div class="rail-bottom-row">
       <div class="theme-seg" role="group" aria-label="Color theme">
         <button

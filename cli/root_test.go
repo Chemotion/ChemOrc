@@ -27,7 +27,6 @@ import (
 	"github.com/Chemotion/chemOrc/engine"
 	"github.com/Chemotion/chemOrc/engine/config"
 	"github.com/Chemotion/chemOrc/engine/dozzle"
-	"github.com/chigopher/pathlib"
 	"github.com/rs/zerolog"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -42,7 +41,7 @@ var testUserExists bool
 // config.DefaultConfigsFS with this instead.
 const cliTestDozzleComposeTemplate = `services:
   dozzle:
-    image: amir20/dozzle:v11.6.1
+    image: amir20/dozzle:v11.6.6
     restart: always
     ports:
       - "8090:8080"
@@ -157,8 +156,7 @@ func testSetup(t *testing.T) func() {
 	t.Cleanup(func() { engine.PortAnswered = origAnswered })
 	engine.PortAnswered = func(string) (string, string, bool) { return "", "", false }
 	tempDir := t.TempDir()
-	origPwd, _ := os.Getwd()
-	_ = os.Chdir(tempDir)
+	t.Chdir(tempDir)
 
 	// Commands that write to the shared ~/.chemorc_state file (e.g. `advanced
 	// dozzle configure`) must never touch the real user's home directory
@@ -178,7 +176,12 @@ func testSetup(t *testing.T) func() {
 	// The eln image has none of the config files; restores into the app
 	// volume do nothing (they would run Docker).
 	origImageFileReader, origAppFileRestorer := config.ImageFileReader, config.AppFileRestorer
-	config.ImageFileReader = func(string, string) (string, bool, error) { return "", false, nil }
+	config.ImageFileReader = func(_, name string) (string, bool, error) {
+		if name == "config/ketcher_service.yml" {
+			return "production:\n  :url: http://ketchersvc:4000/render\n", true, nil
+		}
+		return "", false, nil
+	}
 	config.AppFileRestorer = func(string, string, string, bool) error { return nil }
 
 	// Backup original functions and state
@@ -209,7 +212,7 @@ func testSetup(t *testing.T) func() {
 	cliTestShellStub = cliTestFakeShellOutput
 
 	// Initialize temp state
-	core.WorkDir = *pathlib.NewPath(".")
+	core.WorkDir = "."
 	core.Conf = core.NewSafeViper()
 	core.Conf.SetConfigFile(core.DefaultConfigFilepath)
 	core.CommandForCLI = "chemOrc"
@@ -229,11 +232,11 @@ func testSetup(t *testing.T) func() {
 
 	// Mock logic functions to prevent actual system interactions
 	core.CallVirtualizer = func(args []string) error {
-		if cliFakeSnapshotContainers(core.WorkDir.Join(core.InstancesWord, "testinst-12345").String(), args) {
+		if cliFakeSnapshotContainers(core.WorkPath(core.InstancesWord, "testinst-12345"), args) {
 			return nil
 		}
 		argsStr := strings.Join(args, " ")
-		if strings.Contains(argsStr, "up") {
+		if strings.Contains(argsStr, "up") && !slices.Contains(args, "--no-start") {
 			testRunningState = true
 		} else if strings.Contains(argsStr, "stop") {
 			testRunningState = false
@@ -324,11 +327,11 @@ func testSetup(t *testing.T) func() {
 		fullCmd := name + " " + strings.Join(args, " ")
 		return cliTestShellStub(fullCmd)
 	}
-	core.DownloadFile = func(fileURL string, downloadLocation string) (pathlib.Path, error) {
+	core.DownloadFile = func(fileURL string, downloadLocation string) (string, error) {
 		// Create a dummy file to satisfy ExistingFile checks
-		path := pathlib.NewPath(downloadLocation)
-		_ = path.WriteFile([]byte("services:\n  eln:\n    image: eln-image\n    ports:\n      - \"4000:4000\"\n"))
-		return *path, nil
+		path := downloadLocation
+		_ = core.WriteFileDefault(path, []byte("services:\n  eln:\n    image: eln-image\n    ports:\n      - \"4000:4000\"\n"))
+		return path, nil
 	}
 	engine.InstancePing = func(givenName string) string {
 		return "200 OK"
@@ -386,7 +389,6 @@ func testSetup(t *testing.T) func() {
 		// registered default before the next test runs.
 		resetCommandFlagsRecursively(rootCmd)
 		zerolog.FatalExitFunc = origExitFunc
-		_ = os.Chdir(origPwd)
 		if hadHome {
 			_ = os.Setenv("HOME", origHome)
 		} else {
@@ -430,12 +432,12 @@ func cliTestFakeShellOutput(command string) ([]byte, error) {
 	}
 	if strings.Contains(command, "rails c") {
 		// Extract the rails command being echoed to rails c
-		startIdx := strings.Index(command, "echo ")
-		if startIdx != -1 {
-			cmdPart := command[startIdx+5:]
-			endIdx := strings.Index(cmdPart, " |")
-			if endIdx != -1 {
-				railsCmd := cmdPart[:endIdx]
+		_, after, ok := strings.Cut(command, "echo ")
+		if ok {
+			cmdPart := after
+			before, _, ok := strings.Cut(cmdPart, " |")
+			if ok {
+				railsCmd := before
 				railsCmd = strings.Trim(railsCmd, "\\\"'`")
 
 				if strings.Contains(railsCmd, "User.create") {
@@ -517,7 +519,7 @@ func TestSystemInfoQuietDryRunWritesNoFile(t *testing.T) {
 	if found, _ := filepath.Glob("*.system.info"); len(found) > 0 {
 		t.Errorf("a dry run wrote %v", found)
 	}
-	if log, _ := os.ReadFile(core.LogFilename); !strings.Contains(string(log), "[DRY-RUN] would write a .system.info file") {
+	if log, _ := os.ReadFile(core.LogPath(core.LogFilename)); !strings.Contains(string(log), "[DRY-RUN] would write a .system.info file") {
 		t.Errorf("the log lacks the system information:\n%s", log)
 	}
 }
@@ -775,6 +777,7 @@ func TestSelectedInstanceIgnoredUnderAdvancedGuiWorkspace(t *testing.T) {
 func TestSelectedInstanceIgnoredByInstanceNew(t *testing.T) {
 	teardown := testSetup(t)
 	defer teardown()
+	prompter = stubPrompter{confirmFn: func() bool { return false }} // no extra options, no start
 	output := captureOutput(func() {
 		rootCmd.SetArgs([]string{"-i", "testinst", "instance", "new", "fresh", "--name", "another", "--address", "http://localhost:4003"})
 		_ = rootCmd.Execute()
@@ -793,6 +796,7 @@ func TestSelectedInstanceIgnoredByInstanceNew(t *testing.T) {
 func TestInstanceNewWithoutInstances(t *testing.T) {
 	teardown := testSetup(t)
 	defer teardown()
+	prompter = stubPrompter{confirmFn: func() bool { return false }} // no extra options, no start
 	core.Conf.Set(core.InstancesWord, map[string]any{})
 	core.Conf.Set(core.JoinKey(core.StateWord, core.SelectorWord), "")
 	core.CurrentInstance = ""
@@ -872,20 +876,20 @@ func TestInstanceRestore(t *testing.T) {
 	defer teardown()
 
 	// Create mock files for validation
-	dbFile := core.WorkDir.Join("mock.sql.gz")
-	fDb, _ := os.Create(dbFile.String())
+	dbFile := core.JoinPath(core.WorkDir, "mock.sql.gz")
+	fDb, _ := os.Create(dbFile)
 	gwDb := gzip.NewWriter(fDb)
 	_, _ = gwDb.Write([]byte("-- " + core.PgDumpHeader + "\nSELECT 1;\n-- " + core.PgDumpTrailer + "\n"))
 	_ = gwDb.Close()
 	_ = fDb.Close()
-	dataFile := core.WorkDir.Join("mock.tar.gz")
-	_ = dataFile.WriteFile([]byte("data content"))
+	dataFile := core.JoinPath(core.WorkDir, "mock.tar.gz")
+	_ = core.WriteFileDefault(dataFile, []byte("data content"))
 
 	// Create symlinks
 	symlinkDB := "symlink.sql.gz"
-	_ = os.Symlink(dbFile.String(), symlinkDB)
+	_ = os.Symlink(dbFile, symlinkDB)
 	symlinkData := "symlink.tar.gz"
-	_ = os.Symlink(dataFile.String(), symlinkData)
+	_ = os.Symlink(dataFile, symlinkData)
 
 	output := captureOutput(func() {
 		rootCmd.SetArgs([]string{"instance", "new", "from-backup", "--db", symlinkDB, "--data", symlinkData, "--name", "restoredinst", "--address", "http://localhost:4001"})
@@ -900,6 +904,7 @@ func TestInstanceRestore(t *testing.T) {
 func TestInstanceNew(t *testing.T) {
 	teardown := testSetup(t)
 	defer teardown()
+	prompter = stubPrompter{confirmFn: func() bool { return false }} // no extra options, no start
 
 	output := captureOutput(func() {
 		rootCmd.SetArgs([]string{"instance", "new", "fresh", "--name", "newinst", "--address", "http://localhost:4002"})
@@ -921,7 +926,7 @@ func TestInstanceRemove(t *testing.T) {
 	_ = core.Conf.WriteConfig()
 
 	// Create temporary folder structure for removal to delete
-	_ = core.WorkDir.Join(core.InstancesWord, "otherinst-56789").MkdirAll()
+	_ = core.MkdirAllDefault(core.JoinPath(core.WorkDir, core.InstancesWord, "otherinst-56789"))
 
 	output := captureOutput(func() {
 		rootCmd.SetArgs([]string{"instance", "maintain", "remove", "--name", "otherinst", "--force"})
@@ -1026,19 +1031,19 @@ func TestCLIManageRestic(t *testing.T) {
 		return origShellStub(command)
 	}
 
-	instDir := core.WorkDir.Join(core.InstancesWord, "testinst-12345")
-	if err := os.MkdirAll(instDir.String(), 0755); err != nil {
+	instDir := core.JoinPath(core.WorkDir, core.InstancesWord, "testinst-12345")
+	if err := os.MkdirAll(instDir, 0755); err != nil {
 		t.Fatalf("failed to create mock instance directory: %v", err)
 	}
 	// an existing restic repository (listing never creates one) and its password
-	repoDir := core.WorkDir.Join(core.InstancesWord, "testinst-12345", core.InstanceArchiveFolder)
-	if err := repoDir.MkdirAll(); err != nil {
+	repoDir := core.JoinPath(core.WorkDir, core.InstancesWord, "testinst-12345", core.InstanceArchiveFolder)
+	if err := core.MkdirAllDefault(repoDir); err != nil {
 		t.Fatalf("failed to create repo dir: %v", err)
 	}
-	if err := repoDir.Join("config").WriteFile([]byte("{}")); err != nil {
+	if err := core.WriteFileDefault(core.JoinPath(repoDir, "config"), []byte("{}")); err != nil {
 		t.Fatalf("failed to write repo config marker: %v", err)
 	}
-	core.Conf.Set(core.JoinKey(core.InstancesWord, "testinst", "resticPassword"), "test-password")
+	coretest.SetArchivePassword(t, "testinst-12345", "test-password")
 
 	// Mock DB check and clean DB schema execution
 	origCallVirtualizerDir := core.CallVirtualizerDir
@@ -1092,8 +1097,8 @@ func TestInstanceServices(t *testing.T) {
 	defer teardown()
 
 	// Write mock compose files so that services list works
-	instDir := core.WorkDir.Join(core.InstancesWord, "testinst-12345")
-	if err := instDir.MkdirAll(); err != nil {
+	instDir := core.JoinPath(core.WorkDir, core.InstancesWord, "testinst-12345")
+	if err := core.MkdirAllDefault(instDir); err != nil {
 		t.Fatalf("failed to create temp instDir: %v", err)
 	}
 	mockCompose := []byte(`version: '3.9'
@@ -1105,7 +1110,7 @@ services:
   ketchersvc:
     image: complat/chemotion:ketchersvc-4.0.2
 `)
-	if err := instDir.Join(core.ComposeFilename).WriteFile(mockCompose); err != nil {
+	if err := core.WriteFileDefault(core.JoinPath(instDir, core.ComposeFilename), mockCompose); err != nil {
 		t.Fatalf("failed to write compose.yml: %v", err)
 	}
 
@@ -1166,12 +1171,12 @@ services:
 func TestInstanceServicesQuietIsSilent(t *testing.T) {
 	teardown := testSetup(t)
 	defer teardown()
-	instDir := core.WorkDir.Join(core.InstancesWord, "testinst-12345")
-	if err := instDir.MkdirAll(); err != nil {
+	instDir := core.JoinPath(core.WorkDir, core.InstancesWord, "testinst-12345")
+	if err := core.MkdirAllDefault(instDir); err != nil {
 		t.Fatal(err)
 	}
 	compose := "services:\n  db:\n    image: postgres:15\n  eln:\n    image: complat/chemotion:eln-4.0.2\n  ketchersvc:\n    image: complat/chemotion:ketchersvc-4.0.2\n"
-	if err := instDir.Join(core.ComposeFilename).WriteFile([]byte(compose)); err != nil {
+	if err := core.WriteFileDefault(core.JoinPath(instDir, core.ComposeFilename), []byte(compose)); err != nil {
 		t.Fatal(err)
 	}
 	// InitLog (run by captureOutput) reads quiet from os.Args
@@ -1247,8 +1252,8 @@ func TestCLIManageBackups(t *testing.T) {
 	teardown := testSetup(t)
 	defer teardown()
 
-	instDir := core.WorkDir.Join(core.InstancesWord, "testinst-12345", core.InstanceBackupFolder)
-	if err := instDir.MkdirAll(); err != nil {
+	instDir := core.JoinPath(core.WorkDir, core.InstancesWord, "testinst-12345", core.InstanceBackupFolder)
+	if err := core.MkdirAllDefault(instDir); err != nil {
 		t.Fatalf("failed to create temp instDir: %v", err)
 	}
 
@@ -1261,7 +1266,7 @@ func TestCLIManageBackups(t *testing.T) {
 
 	// 1. Create a backup from 2 days ago (keep)
 	stamp2d := formatStamp(now.AddDate(0, 0, -2))
-	_ = backupDir.Join("testinst-12345-" + stamp2d + ".sql.gz").WriteFile([]byte("db 2d"))
+	_ = core.WriteFileDefault(core.JoinPath(backupDir, "testinst-12345-"+stamp2d+".sql.gz"), []byte("db 2d"))
 
 	// 2. Create 3 backups from 10 days ago (keep 2, prune 1)
 	t10_0 := time.Date(now.Year(), now.Month(), now.Day()-10, 12, 0, 0, 0, time.Local) // at noon: the three lie in one calendar week
@@ -1270,9 +1275,9 @@ func TestCLIManageBackups(t *testing.T) {
 	stamp10_0 := formatStamp(t10_0)
 	stamp10_1 := formatStamp(t10_1)
 	stamp10_2 := formatStamp(t10_2)
-	_ = backupDir.Join("testinst-12345-" + stamp10_0 + ".sql.gz").WriteFile([]byte("db 10-0"))
-	_ = backupDir.Join("testinst-12345-" + stamp10_1 + ".sql.gz").WriteFile([]byte("db 10-1"))
-	_ = backupDir.Join("testinst-12345-" + stamp10_2 + ".sql.gz").WriteFile([]byte("db 10-2"))
+	_ = core.WriteFileDefault(core.JoinPath(backupDir, "testinst-12345-"+stamp10_0+".sql.gz"), []byte("db 10-0"))
+	_ = core.WriteFileDefault(core.JoinPath(backupDir, "testinst-12345-"+stamp10_1+".sql.gz"), []byte("db 10-1"))
+	_ = core.WriteFileDefault(core.JoinPath(backupDir, "testinst-12345-"+stamp10_2+".sql.gz"), []byte("db 10-2"))
 
 	// Quiet prune without --force must fail with a reason and delete
 	// nothing, not report "Cleanup aborted." and exit 0.
@@ -1284,7 +1289,7 @@ func TestCLIManageBackups(t *testing.T) {
 	if errQuiet == nil || !strings.Contains(errQuiet.Error(), "--force") {
 		t.Errorf("quiet prune without --force must fail and name --force, got %v", errQuiet)
 	}
-	if exists, _ := backupDir.Join("testinst-12345-" + stamp10_2 + ".sql.gz").Exists(); !exists {
+	if exists, _ := core.PathExists(core.JoinPath(backupDir, "testinst-12345-"+stamp10_2+".sql.gz")); !exists {
 		t.Fatalf("quiet prune without --force deleted a snapshot")
 	}
 
@@ -1301,7 +1306,7 @@ func TestCLIManageBackups(t *testing.T) {
 	}
 
 	// Verify file was deleted
-	exists, _ := backupDir.Join("testinst-12345-" + stamp10_2 + ".sql.gz").Exists()
+	exists, _ := core.PathExists(core.JoinPath(backupDir, "testinst-12345-"+stamp10_2+".sql.gz"))
 	if exists {
 		t.Errorf("Expected file testinst-12345-%s.sql.gz to be deleted", stamp10_2)
 	}
@@ -1314,20 +1319,20 @@ func TestInstanceDuplicateCLI(t *testing.T) {
 	sourceInternal := "testinst-12345"
 
 	// Create source instance directory and compose file
-	srcDir := core.WorkDir.Join(core.InstancesWord, sourceInternal)
-	if err := srcDir.MkdirAll(); err != nil {
+	srcDir := core.JoinPath(core.WorkDir, core.InstancesWord, sourceInternal)
+	if err := core.MkdirAllDefault(srcDir); err != nil {
 		t.Fatalf("failed to create source dir: %v", err)
 	}
-	if err := srcDir.Join(core.ComposeFilename).WriteFile([]byte("services:\n  eln:\n    image: eln-test:4.0\n    ports:\n      - \"4000:4000\"\n")); err != nil {
+	if err := core.WriteFileDefault(core.JoinPath(srcDir, core.ComposeFilename), []byte("services:\n  eln:\n    image: eln-test:4.0\n    ports:\n      - \"4000:4000\"\n")); err != nil {
 		t.Fatalf("failed to write source compose file: %v", err)
 	}
-	if err := srcDir.Join(core.OrcComposeFilename).WriteFile([]byte("services:\n  eln:\n    environment:\n      - PUBLIC_URL=http://localhost:4000\n")); err != nil {
+	if err := core.WriteFileDefault(core.JoinPath(srcDir, core.OrcComposeFilename), []byte("services:\n  eln:\n    environment:\n      - PUBLIC_URL=http://localhost:4000\n")); err != nil {
 		t.Fatalf("failed to write source cli compose: %v", err)
 	}
 
 	// Create a mock backup for the source instance
-	backupDir := core.WorkDir.Join(core.InstancesWord, sourceInternal, core.InstanceBackupFolder)
-	if err := backupDir.MkdirAll(); err != nil {
+	backupDir := core.JoinPath(core.WorkDir, core.InstancesWord, sourceInternal, core.InstanceBackupFolder)
+	if err := core.MkdirAllDefault(backupDir); err != nil {
 		t.Fatalf("failed to create backup dir: %v", err)
 	}
 
@@ -1336,7 +1341,7 @@ func TestInstanceDuplicateCLI(t *testing.T) {
 	dbFile := toSprintf("%s-%s.sql.gz", sourceInternal, stamp)
 	dataFile := toSprintf("%s-%s.data.tar.gz", sourceInternal, stamp)
 
-	fDb, err := os.Create(backupDir.Join(dbFile).String())
+	fDb, err := os.Create(core.JoinPath(backupDir, dbFile))
 	if err != nil {
 		t.Fatalf("failed to create mock db backup file: %v", err)
 	}
@@ -1344,10 +1349,10 @@ func TestInstanceDuplicateCLI(t *testing.T) {
 	_, _ = gwDb.Write([]byte("-- " + core.PgDumpHeader + "\nSELECT 1;\n-- " + core.PgDumpTrailer + "\n"))
 	_ = gwDb.Close()
 	_ = fDb.Close()
-	if err := backupDir.Join(dataFile).WriteFile([]byte("mock data")); err != nil {
+	if err := core.WriteFileDefault(core.JoinPath(backupDir, dataFile), []byte("mock data")); err != nil {
 		t.Fatalf("failed to write mock data backup: %v", err)
 	}
-	coretest.WriteFullSetParts(t, backupDir.Join(strings.TrimSuffix(dataFile, core.SnapshotDataSuffix)).String())
+	coretest.WriteFullSetParts(t, core.JoinPath(backupDir, strings.TrimSuffix(dataFile, core.SnapshotDataSuffix)))
 
 	// Capture execution of CLI command
 	output := captureOutput(func() {
@@ -1366,10 +1371,10 @@ func TestInstanceDuplicateCLI(t *testing.T) {
 	}
 
 	// Verify duplicate compose file exists
-	dupDir := core.WorkDir.Join(core.InstancesWord, dupName)
-	exists, _ := dupDir.Join(core.ComposeFilename).Exists()
+	dupDir := core.JoinPath(core.WorkDir, core.InstancesWord, dupName)
+	exists, _ := core.PathExists(core.JoinPath(dupDir, core.ComposeFilename))
 	if !exists {
-		t.Errorf("expected duplicate compose file to exist at %s", dupDir.Join(core.ComposeFilename).String())
+		t.Errorf("expected duplicate compose file to exist at %s", core.JoinPath(dupDir, core.ComposeFilename))
 	}
 }
 
@@ -1522,11 +1527,14 @@ func TestGuiConnectResolvesRemoteSessionAndTunnels(t *testing.T) {
 	defer func() { sshTunnelCommand = origCmd }()
 
 	var sawTunnelArgs []string
+	arm, stop := interruptAfter(1200 * time.Millisecond)
+	defer stop()
 	sshTunnelCommand = func(name string, arg ...string) *exec.Cmd {
 		argsStr := strings.Join(arg, " ")
 		if strings.Contains(argsStr, "-N") && strings.Contains(argsStr, "-L") {
 			sawTunnelArgs = arg
-			return exec.Command("sleep", "1.2")
+			arm()
+			return exec.Command("sleep", "30")
 		}
 		// The remote session-info lookup (~/.chemorc_state's gui_state section).
 		return exec.Command("echo", fmt.Sprintf("gui_state:\n    port: %d\n    token: faketoken", freePort))
@@ -1580,11 +1588,14 @@ func TestGuiConnectSkipsSSHResolutionWhenAllFlagsGiven(t *testing.T) {
 	defer func() { sshTunnelCommand = origCmd }()
 
 	resolutionCallSeen := false
+	arm, stop := interruptAfter(1200 * time.Millisecond)
+	defer stop()
 	sshTunnelCommand = func(name string, arg ...string) *exec.Cmd {
 		argsStr := strings.Join(arg, " ")
 		if strings.Contains(argsStr, "-N") && strings.Contains(argsStr, "-L") {
 			// The tunnel's own SSH call - expected, let it run briefly then exit.
-			return exec.Command("sleep", "1.2")
+			arm()
+			return exec.Command("sleep", "30")
 		}
 		// Anything else here means the SSH-based session resolution ran,
 		// which it must not when --remote-gui-port/--token are both given.
@@ -1897,12 +1908,7 @@ func (b *browserStub) urls() []string {
 }
 
 func (b *browserStub) contains(url string) bool {
-	for _, u := range b.urls() {
-		if u == url {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(b.urls(), url)
 }
 
 // stubOpenBrowser replaces openBrowser for one test. The dashboard URL carries
@@ -2028,7 +2034,7 @@ func TestTheFinalErrorLineCarriesTheReference(t *testing.T) {
 		if name == "plantedfail" && ref != core.RunID()+"/"+failedOp {
 			t.Errorf("ref %q, want the failed action's %s/%s", ref, core.RunID(), failedOp)
 		}
-		want := "`" + rootCmd.Name() + " " + name + "` failed (reference " + ref + "); details in " + core.LogFilename
+		want := "`" + rootCmd.Name() + " " + name + "` failed (reference " + ref + "); details in " + core.LogDisplayName
 		if last["message"] != want || last["level"] != "error" || last["error"] == nil {
 			t.Errorf("%s: final line %v, want message %q at error with the error", name, last, want)
 		}
@@ -2048,17 +2054,17 @@ func TestRunWithSpinnerRunsActionWithoutTerminal(t *testing.T) {
 	err := runWithSpinner(" Pinging instance called x.", func(context.Context) error {
 		ran = true
 		return nil
-	}, context.Background())
+	}, t.Context())
 	if err != nil || !ran {
 		t.Fatalf("action ran=%v err=%v, want it run without error", ran, err)
 	}
 }
 
 // TestMain keeps the package's log out of the package folder. root.go's init
-// opens chem_orc.log in the working directory, which for a test run is cli/,
-// before any test sets up a temp dir. So the logger is re-opened inside a temp
-// dir, the file init made is removed, and after the run it fails if any
-// chem_orc.log* turned up in cli/ again.
+// opens the log in the working directory's logs/ folder, which for a test run
+// is cli/, before any test sets up a temp dir. So the logger is re-opened
+// inside a temp dir, the folder init made is removed, and after the run it
+// fails if any log file turned up in cli/logs again.
 func TestMain(m *testing.M) {
 	pkgDir, err := os.Getwd()
 	if err != nil {
@@ -2070,25 +2076,20 @@ func TestMain(m *testing.M) {
 		fmt.Fprintln(os.Stderr, "TestMain:", err)
 		os.Exit(1)
 	}
+	strayLogs := filepath.Join(pkgDir, core.LogFolder)
 	_ = os.Chdir(logDir)
 	core.InitLog()
 	_ = os.Chdir(pkgDir)
-	stray, _ := filepath.Glob(filepath.Join(pkgDir, core.LogFilename+"*"))
-	strayWarn, _ := filepath.Glob(filepath.Join(pkgDir, core.LogWarnFilename+"*"))
-	stray = append(stray, strayWarn...)
-	for _, f := range stray {
-		_ = os.Remove(f)
-	}
+	_ = os.RemoveAll(strayLogs)
 
 	code := m.Run()
 
-	stray, _ = filepath.Glob(filepath.Join(pkgDir, core.LogFilename+"*"))
-	strayWarn, _ = filepath.Glob(filepath.Join(pkgDir, core.LogWarnFilename+"*"))
-	if stray = append(stray, strayWarn...); len(stray) > 0 {
-		fmt.Fprintf(os.Stderr, "FAIL: the cli tests left log files in the package folder: %v\n", stray)
-		for _, f := range stray {
-			_ = os.Remove(f)
+	if entries, _ := os.ReadDir(strayLogs); len(entries) > 0 {
+		fmt.Fprintf(os.Stderr, "FAIL: the cli tests left log files in %s: %d entries\n", strayLogs, len(entries))
+		for _, e := range entries {
+			fmt.Fprintln(os.Stderr, "  ", e.Name())
 		}
+		_ = os.RemoveAll(strayLogs)
 		code = 1
 	}
 	_ = os.RemoveAll(logDir)

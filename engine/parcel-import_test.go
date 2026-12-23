@@ -3,6 +3,7 @@ package engine
 import (
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -11,12 +12,11 @@ import (
 	"github.com/Chemotion/chemOrc/core/coretest"
 	"github.com/Chemotion/chemOrc/engine/config"
 	"github.com/Chemotion/chemOrc/engine/parcel"
-	"github.com/chigopher/pathlib"
 )
 
 func TestImportParcelUsesEmbeddedComposeAndCreatesInstance(t *testing.T) {
 	coretest.CoreTestFixture(t)
-	core.Conf.SetConfigFile(core.WorkDir.Join(core.DefaultConfigFilepath).String())
+	core.Conf.SetConfigFile(core.WorkPath(core.DefaultConfigFilepath))
 	config.DefaultConfigsFS = fstest.MapFS{
 		"payload/compose.yml": &fstest.MapFile{Data: []byte(parcelTestComposeBody)},
 	}
@@ -31,14 +31,14 @@ func TestImportParcelUsesEmbeddedComposeAndCreatesInstance(t *testing.T) {
 		return nil
 	}
 
-	composePath := pathlib.NewPath(t.TempDir()).Join("compose.yml")
-	if err := composePath.WriteFile([]byte(parcelTestComposeBody)); err != nil {
+	composePath := filepath.Join(t.TempDir(), "compose.yml")
+	if err := core.WriteFileDefault(composePath, []byte(parcelTestComposeBody)); err != nil {
 		t.Fatalf("failed to write fixture compose file: %v", err)
 	}
-	parcelPath := pathlib.NewPath(t.TempDir()).Join("test.parcel.tar").String()
+	parcelPath := filepath.Join(t.TempDir(), "test.parcel.tar")
 	origStub := parcelTestStubDocker
 	_ = origStub // keep the same stub active across export+import
-	if err := parcel.ExportParcel(composePath.String(), parcelPath, "", ""); err != nil {
+	if err := parcel.ExportParcel(composePath, parcelPath, "", ""); err != nil {
 		t.Fatalf("ExportParcel failed: %v", err)
 	}
 
@@ -79,8 +79,8 @@ func TestImportParcelSelectsInstanceWhenNoneSelected(t *testing.T) {
 			origCurrent := core.CurrentInstance
 			t.Cleanup(func() { core.CurrentInstance = origCurrent })
 			core.CurrentInstance = tc.selectedBefore
-			cfg := core.WorkDir.Join(core.DefaultConfigFilepath)
-			core.Conf.SetConfigFile(cfg.String())
+			cfg := core.JoinPath(core.WorkDir, core.DefaultConfigFilepath)
+			core.Conf.SetConfigFile(cfg)
 			core.Conf.Set(core.JoinKey(core.StateWord, "airgap"), true)
 			core.Conf.Set(core.JoinKey(core.StateWord, core.SelectorWord), tc.selectedBefore)
 			if tc.selectedBefore != "" { // a selection is only kept when it is an instance
@@ -98,7 +98,7 @@ func TestImportParcelSelectsInstanceWhenNoneSelected(t *testing.T) {
 			t.Cleanup(func() { core.CallVirtualizerDir = origCallVirtualizerDir })
 			core.CallVirtualizerDir = func(dir string, args []string) error { return nil }
 
-			parcelPath := pathlib.NewPath(t.TempDir()).Join("p.tar").String()
+			parcelPath := filepath.Join(t.TempDir(), "p.tar")
 			if err := parcel.ExportParcel("embedded", parcelPath, "", ""); err != nil {
 				t.Fatalf("ExportParcel failed: %v", err)
 			}
@@ -110,7 +110,7 @@ func TestImportParcelSelectsInstanceWhenNoneSelected(t *testing.T) {
 			if core.CurrentInstance != tc.want {
 				t.Errorf("CurrentInstance = %q, want %q", core.CurrentInstance, tc.want)
 			}
-			written, err := core.ReadYAML(cfg.String())
+			written, err := core.ReadYAML(cfg)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -177,7 +177,7 @@ func parcelTestStubDocker(t *testing.T) (loadCalled *bool) {
 func TestLoadParcelLoadsOnly(t *testing.T) {
 	coretest.CoreTestFixture(t)
 	loadCalled := parcelTestStubDocker(t)
-	parcelPath := pathlib.NewPath(t.TempDir()).Join("spectra.parcel").String()
+	parcelPath := filepath.Join(t.TempDir(), "spectra.parcel")
 	if err := parcel.ExportImageParcel("c:spectra-4.1.0", parcelPath, "", ""); err != nil {
 		t.Fatal(err)
 	}
@@ -197,7 +197,7 @@ func TestLoadParcelLoadsOnly(t *testing.T) {
 func TestLoadParcelRefusedWithoutFreeSpace(t *testing.T) {
 	coretest.CoreTestFixture(t)
 	loadCalled := parcelTestStubDocker(t)
-	parcelPath := pathlib.NewPath(t.TempDir()).Join("spectra.parcel").String()
+	parcelPath := filepath.Join(t.TempDir(), "spectra.parcel")
 	if err := parcel.ExportImageParcel("c:spectra-4.1.0", parcelPath, "", ""); err != nil {
 		t.Fatal(err)
 	}

@@ -78,6 +78,7 @@ var argSuggestions = map[string][]suggest{
 	"instance settings config delete":       {configNames},
 	"instance settings services enable":     {serviceNames},
 	"instance settings services disable":    {serviceNames},
+	"instance settings services address":    {serviceNames, words(addressHere)},
 	"instance settings services version":    {serviceNames},
 	"instance settings services rollback":   {serviceNames},
 	"system completion enable":              {words(core.CompletionShells...)},
@@ -97,7 +98,7 @@ var periodWords = []string{"disabled", "hourly", "daily", "weekly", "monthly"}
 
 // fileFlags are the flags whose value is a file or folder of this machine.
 var fileFlags = []string{
-	flagKeyFile, flagOutput, flagScan, flagCredentialsFile, flagStorageKeyFile, flagArchivePasswordFile,
+	flagKeyFile, flagOutput, flagScan, flagCredentialsFile, flagStorageLoginsFile, flagStorageKeyFile, flagArchivePasswordFile, flagAdminPasswordFile, flagFolderPath,
 	"db", "data", "folder", "settings", "secrets", "from", "out", "output", "request", flagSave, flagSecretFile,
 	flagSSLCert, flagSSLKey, flagSSLChain,
 }

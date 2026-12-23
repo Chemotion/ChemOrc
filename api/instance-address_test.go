@@ -32,11 +32,11 @@ func addressRequest(t *testing.T, method, query, body string) (int, addressRespo
 func TestAddressAPI(t *testing.T) {
 	for _, running := range []bool{false, true} {
 		teardown := apiTestSetup(t)
-		instDir := core.WorkDir.Join(core.InstancesWord, "testinst-12345")
-		if err := instDir.MkdirAll(); err != nil {
+		instDir := core.JoinPath(core.WorkDir, core.InstancesWord, "testinst-12345")
+		if err := core.MkdirAllDefault(instDir); err != nil {
 			t.Fatal(err)
 		}
-		if err := instDir.Join(core.ComposeFilename).WriteFile([]byte("services:\n  db:\n    image: d\n  eln:\n    image: e\n")); err != nil {
+		if err := core.WriteFileDefault(core.JoinPath(instDir, core.ComposeFilename), []byte("services:\n  db:\n    image: d\n  eln:\n    image: e\n")); err != nil {
 			t.Fatal(err)
 		}
 		apiTestRunningState = running
@@ -58,7 +58,7 @@ func TestAddressAPI(t *testing.T) {
 		if _, got, _ := addressRequest(t, "GET", "", ""); got.Address != "https://eln.example.org" {
 			t.Errorf("GET after: %+v", got)
 		}
-		orc, _ := os.ReadFile(instDir.Join(core.OrcComposeFilename).String())
+		orc, _ := os.ReadFile(core.JoinPath(instDir, core.OrcComposeFilename))
 		if !strings.Contains(string(orc), "eln.example.org") {
 			t.Errorf("the PUBLIC_URL did not follow:\n%s", orc)
 		}

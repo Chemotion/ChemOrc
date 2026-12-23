@@ -3,8 +3,10 @@ package engine
 import (
 	"encoding/json"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Chemotion/chemOrc/core"
@@ -107,7 +109,7 @@ func readJobQueue(givenName string) (*JobQueue, error) {
 
 // instanceComposeDir is the folder of the instance's compose files.
 func instanceComposeDir(givenName string) string {
-	return core.WorkDir.Join(core.InstancesWord, core.GetInternalName(givenName)).String()
+	return core.WorkPath(core.InstancesWord, core.GetInternalName(givenName))
 }
 
 // containerState is what `docker inspect` says of a container.
@@ -137,7 +139,7 @@ func readContainerStates(givenName string) ([]containerState, error) {
 		return nil, err
 	}
 	var states []containerState
-	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
 		f := strings.Split(strings.TrimSpace(line), "|")
 		if len(f) != 8 || strings.EqualFold(f[1], "true") {
 			continue
@@ -161,6 +163,37 @@ func withoutService(service string) string {
 		return ": " + stops
 	}
 	return ""
+}
+
+// unusedContainer says whether a container is one the ELN does not use,
+// because it gets the service elsewhere or not at all.
+func unusedContainer(service string, services []compose.ServiceStatus) bool {
+	return slices.ContainsFunc(services, func(s compose.ServiceStatus) bool {
+		return s.Unused && slices.Contains(compose.CompanionsOf(s.Name), service)
+	})
+}
+
+// probeService is compose.ProbeService; tests replace it.
+var probeService = compose.ProbeService
+
+// elsewhereProblems asks the other servers the ELN gets services from, all at
+// once, and says which don't answer as they should.
+func elsewhereProblems(givenName string, services []compose.ServiceStatus) []HealthProblem {
+	results := make([]compose.ServiceCheck, len(services))
+	var wg sync.WaitGroup
+	for i, s := range services {
+		if s.Source == core.ServiceElsewhere {
+			wg.Go(func() { results[i] = probeService(givenName, s.Name, s.Address) })
+		}
+	}
+	wg.Wait()
+	var found []HealthProblem
+	for i, s := range services {
+		if results[i].State == compose.CheckFails {
+			found = append(found, HealthProblem{Service: s.Name, Text: core.ToSprintf("%s, which the ELN gets from another server, does not work: %s%s", s.Name, results[i].Text, withoutService(s.Name))})
+		}
+	}
+	return found
 }
 
 // containerProblems says what is wrong with a container, nil for nothing.
@@ -271,7 +304,7 @@ func diskProblems(givenName string, up bool) []HealthProblem {
 	if len(f) < 4 {
 		return found
 	}
-	if kb, err := strconv.ParseUint(f[3], 10, 64); err == nil && kb*1024 < core.DiskLowBytes && !sameDisk(kb*1024, onHost) {
+	if kb, err := strconv.ParseUint(f[3], 10, 64); err == nil && kb*1024 < core.DiskLowBytes && !(errHost == nil && onHost < core.DiskLowBytes && sameDisk(kb*1024, onHost)) {
 		low("where Docker keeps the database", kb*1024)
 	}
 	return found
@@ -312,23 +345,27 @@ func ReadInstanceHealth(givenName string) (InstanceHealth, error) {
 		h.Problems = append(h.Problems, diskProblems(givenName, false)...)
 		return h, nil
 	}
+	wanted, errWanted := compose.ListInstanceServices(givenName)
+	if errWanted != nil {
+		core.LogDebugErr(errWanted, "Could not tell the services %s should have", givenName)
+	}
+	h.Problems = append(h.Problems, elsewhereProblems(givenName, wanted)...)
 	now := time.Now()
 	for _, c := range states {
+		if unusedContainer(c.Service, wanted) {
+			continue // the ELN does not ask it
+		}
 		phase := ""
 		if c.Health == "unhealthy" {
 			phase = compose.StartupPhase(givenName, c.Service)
 		}
 		h.Problems = append(h.Problems, containerProblems(c, phase, now)...)
 	}
-	if wanted, err := compose.ListInstanceServices(givenName); err == nil {
-		for _, s := range wanted {
-			if s.Enabled && !seen[s.Name] {
-				h.Services++
-				h.Problems = append(h.Problems, HealthProblem{Service: s.Name, Text: core.ToSprintf("%s is switched on but has no container%s. Restart the instance to bring it back", s.Name, withoutService(s.Name))})
-			}
+	for _, s := range wanted {
+		if s.Enabled && !s.Unused && !seen[s.Name] {
+			h.Services++
+			h.Problems = append(h.Problems, HealthProblem{Service: s.Name, Text: core.ToSprintf("%s is switched on but has no container%s. Restart the instance to bring it back", s.Name, withoutService(s.Name))})
 		}
-	} else {
-		core.LogDebugErr(err, "Could not tell the services %s should have", givenName)
 	}
 	if dbRuns {
 		if h.Jobs, err = readJobQueue(givenName); err != nil {

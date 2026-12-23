@@ -5,6 +5,7 @@
   // state is worked out from facts, so the list is right after days of
   // waiting for the provider's people. See oidc-guide.svelte.js.
   import DataState from "./DataState.svelte";
+  import Lede from "./Lede.svelte";
   import { STATE_SIGNS, STATE_WORDS, mailtoLink } from "../state/shibboleth-guide.svelte.js";
   import { canSave, describeChange } from "../state/oidc-guide.svelte.js";
 
@@ -163,19 +164,21 @@
 
 <section class="guide panel" aria-labelledby="oidc-guide-title" data-testid="oidc-guide">
   <div class="guide-head">
-    <h3 id="oidc-guide-title" tabindex="-1" bind:this={heading}>Set up OpenID Connect sign-in</h3>
+    <h5 id="oidc-guide-title" tabindex="-1" bind:this={heading}>Set up OpenID Connect sign-in</h5>
     <button type="button" class="btn btn-neutral" onclick={() => onClose()}>Close</button>
   </div>
-  <p class="intro">
-    With OpenID Connect your users sign in to the ELN with an account at another service, such as your institution's login service. The people who run that service (the provider) have to
-    register the ELN first, and that can take days. This list shows where you are. You can close it and come back at any time.
-  </p>
+  <Lede
+    short="Let users sign in with an account elsewhere. The list shows where you are."
+    full="With OpenID Connect your users sign in to the ELN with an account at another service, such as your institution's login service. The people who run that service (the provider) have to register the ELN first, and that can take days. This list shows where you are. You can close it and come back at any time."
+    label="OpenID Connect sign-in"
+    style="margin: 0; color: var(--text-secondary); font-size: 14px; max-width: 70ch;"
+  />
   <p class="live" role="status" aria-live="polite">{guide.announcement}</p>
 
   <DataState loading={guide.loading} error={guide.loadError} empty={!guide.guide} failedText="The list could not be read." onRetry={() => guide.refresh()}>
     {#if guide.guide}
       {#each guide.guide.instances as inst (inst.name)}
-        <h4 class="group">Instance <span class="instance-name">{inst.name}</span> <span class="address">{inst.address}</span></h4>
+        <h6 class="group">Instance <span class="instance-name">{inst.name}</span> <span class="address">{inst.address}</span></h6>
         <div class="steps">
           {#each inst.steps as step, i (step.key)}
             <details class="step" open={guide.isOpen(inst.name, inst.steps, step.key)} ontoggle={(e) => stepOpen(e, inst, step.key)}>
@@ -209,7 +212,7 @@
 <style>
   .guide { padding: 20px; display: flex; flex-direction: column; gap: 12px; }
   .guide-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
-  .guide-head h3 { margin: 0; font-size: 20px; font-weight: 600; }
+  .guide-head h5 { margin: 0; font-size: 20px; font-weight: 600; }
   .intro { margin: 0; color: var(--text-secondary); font-size: 14px; max-width: 70ch; }
   .live { margin: 0; min-height: 1.4em; font-size: 13px; color: var(--text-secondary); }
   .group { margin: 12px 0 0; font-size: 15px; font-weight: 600; }

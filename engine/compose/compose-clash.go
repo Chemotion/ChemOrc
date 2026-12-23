@@ -5,12 +5,12 @@ import (
 	"io"
 	"path/filepath"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 
 	"github.com/Chemotion/chemOrc/core"
 	"github.com/rs/zerolog"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 // ClashTraefikHost is the kind of a clash of two Traefik Host rules; the
@@ -184,9 +184,9 @@ func mergeService(sc *serviceClaims, service, file string, node *yaml.Node) {
 				if published == "" {
 					continue
 				}
-				hostIP, port := "", published
-				if i := strings.LastIndex(published, ":"); i >= 0 {
-					hostIP, port = published[:i], published[i+1:]
+				hostIP, port, found := strings.CutLast(published, ":")
+				if !found {
+					hostIP, port = "", published
 				}
 				sc.ports = append(sc.ports, claim{kind: TiedHostPort, value: port, hostIP: hostIP, file: file, line: at.Line, where: base + ".ports"})
 			}
@@ -272,7 +272,7 @@ func InstanceClashes(givenName string) ([]Clash, error) {
 	if !ok {
 		return nil, core.ToError("instance %s not found", givenName)
 	}
-	mine, err := instanceClaims(core.WorkDir.Join(core.InstancesWord, self.Name).String())
+	mine, err := instanceClaims(core.WorkPath(core.InstancesWord, self.Name))
 	if err != nil {
 		return nil, err
 	}
@@ -282,10 +282,10 @@ func InstanceClashes(givenName string) ([]Clash, error) {
 			others = append(others, other)
 		}
 	}
-	sort.Strings(others)
+	slices.Sort(others)
 	var clashes []Clash
 	for _, other := range others {
-		theirs, err := instanceClaims(core.WorkDir.Join(core.InstancesWord, instances[other].Name).String())
+		theirs, err := instanceClaims(core.WorkPath(core.InstancesWord, instances[other].Name))
 		if err != nil {
 			core.LogDebugErr(err, "Skipping the compose files of %s in the clash check", other)
 			continue

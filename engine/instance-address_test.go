@@ -15,11 +15,11 @@ import (
 // compose.orc.yml.
 func overridePublicURL(t *testing.T, internal string) string {
 	t.Helper()
-	raw, err := os.ReadFile(core.WorkDir.Join(core.InstancesWord, internal, core.OrcComposeFilename).String())
+	raw, err := os.ReadFile(core.WorkPath(core.InstancesWord, internal, core.OrcComposeFilename))
 	if err != nil {
 		t.Fatalf("read override: %v", err)
 	}
-	for _, line := range strings.Split(string(raw), "\n") {
+	for line := range strings.SplitSeq(string(raw), "\n") {
 		if v, ok := strings.CutPrefix(strings.TrimSpace(line), "- PUBLIC_URL="); ok {
 			return v
 		}
@@ -93,7 +93,7 @@ func TestInstanceSetAddressInvalid(t *testing.T) {
 	if got := core.Conf.GetString(core.JoinKey(core.InstancesWord, "alpha", "accessAddress")); got != "http://localhost:4000" {
 		t.Errorf("config changed to %q", got)
 	}
-	if exists, _ := core.WorkDir.Join(core.InstancesWord, "alpha-a1b2c3", core.OrcComposeFilename).Exists(); exists {
+	if exists, _ := core.PathExists(core.JoinPath(core.WorkDir, core.InstancesWord, "alpha-a1b2c3", core.OrcComposeFilename)); exists {
 		t.Error("an override was written for an invalid address")
 	}
 }
@@ -113,7 +113,7 @@ func TestInstanceSetAddressDryRun(t *testing.T) {
 	if string(before) != string(after) {
 		t.Error("a dry run changed chem_orc.yml")
 	}
-	if exists, _ := core.WorkDir.Join(core.InstancesWord, "alpha-a1b2c3", core.OrcComposeFilename).Exists(); exists {
+	if exists, _ := core.PathExists(core.JoinPath(core.WorkDir, core.InstancesWord, "alpha-a1b2c3", core.OrcComposeFilename)); exists {
 		t.Error("a dry run wrote the override")
 	}
 }
@@ -143,7 +143,7 @@ func TestInstanceSetAddressBehindProxy(t *testing.T) {
 	if got := core.Conf.GetString(core.JoinKey(core.InstancesWord, "alpha", "accessAddress")); got != "http://eln.example.org:4000" {
 		t.Errorf("accessAddress = %q: the instance's own address is kept", got)
 	}
-	nginx, err := os.ReadFile(core.WorkDir.Join("proxy", "nginx.conf").String())
+	nginx, err := os.ReadFile(core.WorkPath("proxy", "nginx.conf"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,5 +180,37 @@ func TestInstanceSetAddressWarnsAboutPlainHTTP(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+// A compose.orc.yml that can't be used is left alone, and the address the
+// instance had stays on record.
+func TestInstanceSetAddressKeepsAllOnAnUnusableOrcFile(t *testing.T) {
+	coretest.StubDockerOK(t)
+	coretest.ConfigBaselineFixture(t)
+	instanceFolder(t, "alpha-a1b2c3")
+	orc := core.WorkPath(core.InstancesWord, "alpha-a1b2c3", core.OrcComposeFilename)
+	if err := os.WriteFile(orc, []byte("null\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	config, err := os.ReadFile(core.Conf.ConfigFileUsed())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := InstanceSetAddress("alpha", "https://eln.example.org"); err == nil || !strings.Contains(err.Error(), "nothing was changed") {
+		t.Fatalf("err = %v", err)
+	}
+	if got := core.Conf.GetString(core.JoinKey(core.InstancesWord, "alpha", "accessAddress")); got != "http://localhost:4000" {
+		t.Errorf("accessAddress = %q", got)
+	}
+	if after, _ := os.ReadFile(orc); string(after) != "null\n" {
+		t.Errorf("the file changed:\n%s", after)
+	}
+	after, err := os.ReadFile(core.Conf.ConfigFileUsed())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(after), "eln.example.org") != strings.Contains(string(config), "eln.example.org") {
+		t.Errorf("the new address is on record:\n%s", after)
 	}
 }

@@ -36,7 +36,7 @@ While the proxy runs the Shibboleth sign-in, take Shibboleth off first.`,
 		// the ELN's Shibboleth address must not be reachable without a proxy
 		// that guards it
 		if shown := signin.ShownButtons(); len(shown) > 0 {
-			return toError("the ELN of %s shows the Shibboleth button. Switch it off first: `%s %s sign-in --%s -i <name>`", strings.Join(shown, ", "), core.CommandForCLI, strings.Join(shibbolethPath, " "), flagOff)
+			return toError("the ELN of %s shows the Shibboleth button, or may show it when it starts again (a stopped instance set up for Shibboleth, or one that doesn't answer). Switch it off first: `%s %s sign-in --%s -i <name>`", strings.Join(shown, ", "), core.CommandForCLI, strings.Join(shibbolethPath, " "), flagOff)
 		}
 		sure, err := confirmAction("Take the reverse proxy away? Instances with a web address of their own can't be reached by it until you set up a proxy again", true, "")
 		if err != nil || !sure {
@@ -50,7 +50,7 @@ While the proxy runs the Shibboleth sign-in, take Shibboleth off first.`,
 			return toError("could not take the reverse proxy away: %w", err)
 		}
 		core.ShowDone("The reverse proxy is gone; its folder is kept aside, with its certificates.", "remove the reverse proxy")
-		if len(restart) > 0 {
+		if len(restart) > 0 && !core.DryRun() {
 			core.ZBoth.Info().Msgf("%s keep(s) the proxy's address until restarted.", strings.Join(restart, ", "))
 		}
 		return offerRestartOf(restart)
@@ -63,8 +63,8 @@ While the proxy runs the Shibboleth sign-in, take Shibboleth off first.`,
 // in quiet mode).
 func confirmOtherContainers(cmd *cobra.Command, action string) error {
 	err := proxy.CheckOtherContainers(action, flagOn(cmd, flagForce))
-	var others *proxy.OtherContainersError
-	if !errors.As(err, &others) {
+	others, ok := errors.AsType[*proxy.OtherContainersError](err)
+	if !ok {
 		return err
 	}
 	if quietMode() {

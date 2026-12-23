@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"errors"
 	"io"
 	"strings"
 	"testing"
@@ -129,5 +130,54 @@ func TestReadInstanceHealth(t *testing.T) {
 	h, err = ReadInstanceHealth("testinst")
 	if err != nil || h.Up || h.Jobs != nil || len(h.Problems) != 0 || asked != 0 {
 		t.Errorf("off: %+v, %v, %d commands in it", h, err, asked)
+	}
+}
+
+// Another server is asked instead of a container, all of them at once, and
+// only one that fails is a problem.
+func TestElsewhereProblems(t *testing.T) {
+	orig := probeService
+	t.Cleanup(func() { probeService = orig })
+	states := map[string]string{"spectra": compose.CheckFails, "converter": compose.CheckUnknown, "ketchersvc": compose.CheckAnswers, "indigo_service": compose.CheckWorks}
+	probeService = func(_, service, address string) compose.ServiceCheck {
+		if address != "https://"+service+".example.org" {
+			t.Errorf("%s asked at %s", service, address)
+		}
+		return compose.ServiceCheck{State: states[service], Text: "it refuses the connection"}
+	}
+	services := []compose.ServiceStatus{{Name: "eln", Enabled: true, Source: core.ServiceHere}, {Name: "pdftext", Source: core.ServiceOff}}
+	for name := range states {
+		services = append(services, compose.ServiceStatus{Name: name, Source: core.ServiceElsewhere, Address: "https://" + name + ".example.org"})
+	}
+	got := elsewhereProblems("testinst", services)
+	if len(got) != 1 || got[0].Service != "spectra" || !strings.Contains(got[0].Text, "gets from another server, does not work: it refuses the connection: ") {
+		t.Errorf("%+v", got)
+	}
+}
+
+func TestUnusedContainer(t *testing.T) {
+	services := []compose.ServiceStatus{{Name: "spectra", Enabled: true, Unused: true}, {Name: "converter", Enabled: true}}
+	for service, want := range map[string]bool{"spectra": true, "msconvert": true, "converter": false, "eln": false} {
+		if unusedContainer(service, services) != want {
+			t.Errorf("%s: want %v", service, want)
+		}
+	}
+}
+
+// When the free space of the instance's folder can't be read, a low
+// database disk is still reported, however near that unknown is to zero.
+func TestDiskProblemsKeepsALowDatabaseDiskWhenTheHostIsUnreadable(t *testing.T) {
+	origDir, origFree := core.ExecCommandDir, core.FreeSpace
+	t.Cleanup(func() { core.ExecCommandDir, core.FreeSpace = origDir, origFree })
+	origConf := core.Conf
+	core.Conf = core.NewSafeViper()
+	core.Conf.Set("instances.testinst.name", "testinst-1234")
+	t.Cleanup(func() { core.Conf = origConf })
+	core.FreeSpace = func(string) (uint64, error) { return 0, errors.New("no such folder") }
+	core.ExecCommandDir = func(string, io.Reader, string, ...string) ([]byte, error) {
+		return []byte("Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/sda 1000 1 1024 1% /var/lib/postgresql/data\n"), nil
+	}
+	if got := problemTexts(diskProblems("testinst", true)); !strings.Contains(got, "where Docker keeps the database") {
+		t.Errorf("the low database disk was hidden: %q", got)
 	}
 }

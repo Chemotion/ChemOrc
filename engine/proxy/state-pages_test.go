@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/Chemotion/chemOrc/core"
-	"github.com/chigopher/pathlib"
 )
 
 // stateTestSetup is a work folder with a proxy that routes inst1 at
@@ -19,7 +18,7 @@ import (
 func stateTestSetup(t *testing.T) (status *string) {
 	t.Helper()
 	origWorkDir, origConf, origExec := core.WorkDir, core.Conf, core.ExecCommand
-	core.WorkDir, core.Conf = *pathlib.NewPath(t.TempDir()), core.NewSafeViper()
+	core.WorkDir, core.Conf = t.TempDir(), core.NewSafeViper()
 	core.Conf.Set("instances.inst1.name", "inst1-name")
 	core.Conf.Set("instances.inst1.port", 4000)
 	core.Conf.Set("instances.inst1.accessaddress", "http://ELN.example.org")
@@ -27,7 +26,7 @@ func stateTestSetup(t *testing.T) (status *string) {
 	*status = "Up 2 minutes"
 	core.ExecCommand = func(io.Reader, string, ...string) ([]byte, error) { return []byte(*status + "\n"), nil }
 	t.Cleanup(func() { core.WorkDir, core.Conf, core.ExecCommand = origWorkDir, origConf, origExec })
-	dir := core.ProxyCompanion.Dir().String()
+	dir := core.ProxyCompanion.Dir()
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +116,7 @@ func TestStatePageLeavesOthersAlone(t *testing.T) {
 	}
 	core.Conf.Set("instances.inst1.accessaddress", "http://localhost")
 	core.ActionStart("on", "inst1")(nil, nil)
-	if _, err := os.Stat(filepath.Join(core.ProxyCompanion.Dir().String(), core.ProxyPagesFolder)); err == nil {
+	if _, err := os.Stat(filepath.Join(core.ProxyCompanion.Dir(), core.ProxyPagesFolder)); err == nil {
 		t.Error("an instance without an address of its own got a page")
 	}
 }
@@ -170,7 +169,7 @@ func TestStatePagesInTheProxies(t *testing.T) {
 		t.Error("the alias module is loaded twice")
 	}
 	traefik := GenerateTraefikCompose(80, 443, "self-signed", "")
-	for _, want := range []string{"  proxy-pages:\n", "traefik.http.routers.inst1-state.priority=1", "traefik.http.routers.inst1-state.entrypoints=websecure", "traefik.http.routers.inst1-state.tls=true", "./pages.conf:/etc/nginx/conf.d/default.conf:ro"} {
+	for _, want := range []string{"  proxy-pages:\n", "traefik.http.routers.inst1-state.priority=2", "traefik.http.routers.inst1-state.entrypoints=websecure", "traefik.http.routers.inst1-state.tls=true", "./pages.conf:/etc/nginx/conf.d/default.conf:ro"} {
 		if !strings.Contains(traefik, want) {
 			t.Errorf("Traefik's compose file lacks %q", want)
 		}

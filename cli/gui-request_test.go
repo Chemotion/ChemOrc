@@ -7,7 +7,7 @@ import (
 
 // On Windows the dashboard URL went through `cmd /c start <url>`, which
 // parses it as a command line: an `&` in it (a query, a user-chosen
-// --server-token) ended the command and ran the rest. rundll32 takes the URL
+// --token) ended the command and ran the rest. rundll32 takes the URL
 // as one argument.
 func TestBrowserCommand(t *testing.T) {
 	const dash = "http://127.0.0.1:24366/?token=a&calc.exe"

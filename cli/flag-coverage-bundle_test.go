@@ -1,10 +1,7 @@
 package cli
 
 import (
-	"archive/tar"
-	"compress/gzip"
-	"io"
-	"os"
+	"archive/zip"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -15,27 +12,16 @@ import (
 // bundleMembers lists the member names of a support bundle.
 func bundleMembers(t *testing.T, path string) []string {
 	t.Helper()
-	f, err := os.Open(path)
+	zr, err := zip.OpenReader(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer f.Close()
-	gz, err := gzip.NewReader(f)
-	if err != nil {
-		t.Fatal(err)
-	}
+	defer zr.Close()
 	var names []string
-	tr := tar.NewReader(gz)
-	for {
-		h, err := tr.Next()
-		if err == io.EOF {
-			return names
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-		names = append(names, h.Name)
+	for _, f := range zr.File {
+		names = append(names, f.Name)
 	}
+	return names
 }
 
 // --with-pii adds the ELN's own log files to the bundle and says so in the
@@ -46,11 +32,11 @@ func TestSupportBundleWithPII(t *testing.T) {
 		name := map[bool]string{false: "default", true: "with-pii"}[withPII]
 		t.Run(name, func(t *testing.T) {
 			defer testSetup(t)()
-			logDir := core.WorkDir.Join(core.InstancesWord, "testinst-12345", "shared", "log")
-			if err := logDir.MkdirAll(); err != nil {
+			logDir := core.JoinPath(core.WorkDir, core.InstancesWord, "testinst-12345", "shared", "log")
+			if err := core.MkdirAllDefault(logDir); err != nil {
 				t.Fatal(err)
 			}
-			if err := logDir.Join("production.log").WriteFile([]byte("user anna@example.org signed in\n")); err != nil {
+			if err := core.WriteFileDefault(core.JoinPath(logDir, "production.log"), []byte("user anna@example.org signed in\n")); err != nil {
 				t.Fatal(err)
 			}
 			args := []string{"system", "maintain", "support-bundle"}
@@ -60,7 +46,7 @@ func TestSupportBundleWithPII(t *testing.T) {
 			if _, err := runEncCLI(t, args...); err != nil {
 				t.Fatal(err)
 			}
-			bundles, _ := filepath.Glob(core.SupportBundlePrefix + "*.tar.gz")
+			bundles, _ := filepath.Glob(core.SupportBundlePrefix + "*" + core.SupportBundleSuffix)
 			if len(bundles) != 1 {
 				t.Fatalf("bundles written: %v", bundles)
 			}

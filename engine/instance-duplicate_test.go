@@ -13,7 +13,7 @@ import (
 // snapshotSetFiles lists the files in backups/<internal>/ by stamp.
 func snapshotSetFiles(t *testing.T, internal string) map[string][]string {
 	t.Helper()
-	entries, err := os.ReadDir(core.WorkDir.Join(core.InstancesWord, internal, core.InstanceBackupFolder).String())
+	entries, err := os.ReadDir(core.WorkPath(core.InstancesWord, internal, core.InstanceBackupFolder))
 	if err != nil {
 		t.Fatalf("failed to list snapshot folder: %v", err)
 	}
@@ -49,9 +49,9 @@ func TestInstanceDuplicate(t *testing.T) {
 	if dupName == "" {
 		t.Fatalf("expected dupinst to be configured")
 	}
-	dupDir := core.WorkDir.Join(core.InstancesWord, dupName)
-	if exists, _ := dupDir.Join(core.ComposeFilename).Exists(); !exists {
-		t.Errorf("expected duplicate compose file to exist at %s", dupDir.Join(core.ComposeFilename).String())
+	dupDir := core.JoinPath(core.WorkDir, core.InstancesWord, dupName)
+	if exists, _ := core.PathExists(core.JoinPath(dupDir, core.ComposeFilename)); !exists {
+		t.Errorf("expected duplicate compose file to exist at %s", core.JoinPath(dupDir, core.ComposeFilename))
 	}
 
 	// One snapshot set, all three parts under one stamp (an external archive stamped with the
@@ -79,7 +79,7 @@ func TestInstanceDuplicate(t *testing.T) {
 	}
 	assertNewSecret(t, "duplicate's SECRET_KEY_BASE", dup[backup.SecretKeyBase])
 	// Nothing left behind in the source instance.
-	left, _ := backup.ContainerBackupFiles(core.WorkDir.Join(core.InstancesWord, sourceInternal, "backup").String())
+	left, _ := backup.ContainerBackupFiles(core.WorkPath(core.InstancesWord, sourceInternal, "backup"))
 	if len(left) != 0 {
 		t.Errorf("the container's backup files were left in shared/backup: %v", left)
 	}
@@ -89,7 +89,7 @@ func TestInstanceDuplicate(t *testing.T) {
 	for s := range sets {
 		stamp = s
 	}
-	if !strings.Contains(externalRestore, core.WorkDir.Join(core.InstancesWord, sourceInternal, core.InstanceBackupFolder).String()+":/archive:ro") ||
+	if !strings.Contains(externalRestore, core.WorkPath(core.InstancesWord, sourceInternal, core.InstanceBackupFolder)+":/archive:ro") ||
 		!strings.Contains(externalRestore, stamp+core.SnapshotFolderSuffix) {
 		t.Errorf("expected the set's external archive to be restored, got %q", externalRestore)
 	}

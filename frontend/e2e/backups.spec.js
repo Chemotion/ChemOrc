@@ -1,11 +1,13 @@
-import { test, expect, dialog, toasts } from "./fixtures.js";
-import { apiError, reply, SCHEDULE_PERIODS } from "./mocks.js";
+import { test, expect, dialog, toasts, openSettings } from "./fixtures.js";
+import { apiError, PRUNE_TABLES, reply, SCHEDULE_PERIODS } from "./mocks.js";
 
-// The Backups block of the Instance page: manual snapshots, the schedules,
+// The Backups page: manual snapshots, the schedules,
 // the place of the archives, encryption, retention, the lists with their
 // verify / prune controls, the restore from files and the restore wizard.
 
 const block = (page) => page.getByTestId("backups-block");
+const archivesTab = (page) => block(page).getByRole("tab", { name: /^Archives/ }).click();
+const backupRow = (page, name) => block(page).locator(`tr[data-backup="${name}"]`);
 
 const SNAPSHOTS = [
   { timestampStr: "20261201-020000", time: "2026-12-01T02:00:00Z", full: true, keep: true, reason: "within retention", elnVersion: "4.0.2", encrypted: false, keyPresent: false },
@@ -31,7 +33,7 @@ test.describe("manual snapshots", () => {
     const { page } = app;
     lists(app);
     app.on("POST /api/instances/testinst/backup", ({ body }) => ({ status: "success", message: `${body.portion} done.` }));
-    await app.open();
+    await app.open("Backups");
     const before = app.sent("GET", "/api/instances/testinst/backups").length;
     await block(page).getByRole("button", { name: "Full Snapshot" }).click();
     await expect(toasts(page).getByText("full done.")).toBeVisible();
@@ -45,7 +47,7 @@ test.describe("manual snapshots", () => {
   test("a failed snapshot shows the error and the buttons stay usable", async ({ app }) => {
     const { page } = app;
     app.on("POST /api/instances/testinst/backup", apiError(500, "no space left on device"));
-    await app.open();
+    await app.open("Backups");
     await block(page).getByRole("button", { name: "Full Snapshot" }).click();
     await expect(toasts(page).getByText("no space left on device")).toBeVisible();
     await expect(block(page).getByRole("button", { name: "Full Snapshot" })).toBeEnabled();
@@ -56,13 +58,17 @@ test.describe("manual snapshots", () => {
 
 test.describe("restore from files", () => {
   const open = async (app) => {
-    await app.open();
-    await block(app.page).getByRole("button", { name: "Restore Backup" }).click();
-    return dialog(app.page, "Restore Instance from Backup");
+    await app.open("Backups");
+    await block(app.page).getByRole("button", { name: "From Backup Files…" }).click();
+    const modal = dialog(app.page, "Restore Instance from Backup");
+    // the address starts as the prefix and has to be completed
+    await modal.getByLabel("Access Address").fill("http://localhost");
+    await expect(modal.getByRole("button", { name: "Restore & Create" })).toBeEnabled();
+    return modal;
   };
 
   test("sends the form with its files and shows the result", async ({ app }) => {
-    app.on("POST /api/instances/testinst/restore", { status: "success", message: "Restore started." });
+    app.on("POST /api/instances/from-backup", { status: "success", message: "Restore started." });
     const modal = await open(app);
     await expect(modal.getByLabel("New Instance Name")).toHaveValue("testinst");
     await modal.getByLabel("New Instance Name").fill("restored");
@@ -73,7 +79,7 @@ test.describe("restore from files", () => {
     await modal.getByRole("button", { name: "Restore & Create" }).click();
     await expect(toasts(app.page).getByText("Restore started.")).toBeVisible();
     await expect(modal).toHaveCount(0);
-    expect(app.sent("POST", "/api/instances/testinst/restore")[0].body).toEqual({
+    expect(app.sent("POST", "/api/instances/from-backup")[0].body).toEqual({
       givenName: "restored",
       accessAddress: "http://localhost",
       port: "4002",
@@ -95,7 +101,7 @@ test.describe("restore from files", () => {
 
   test("an encrypted backup asks for the key file and sends it again", async ({ app }) => {
     let first = true;
-    app.on("POST /api/instances/testinst/restore", () => {
+    app.on("POST /api/instances/from-backup", () => {
       if (first) {
         first = false;
         return reply(422, { error: "the backup is encrypted", missingKeyId: "key1" });
@@ -109,13 +115,13 @@ test.describe("restore from files", () => {
     await modal.getByRole("button", { name: "Restore & Create" }).click();
     await expect(toasts(app.page).getByText("Restore started.")).toBeVisible();
     expect(seen[0]).toContain("key1");
-    const calls = app.sent("POST", "/api/instances/testinst/restore");
+    const calls = app.sent("POST", "/api/instances/from-backup");
     expect(calls[0].body.keyFile).toBeUndefined();
     expect(calls[1].body.keyFile).toBe("/keys/key1.txt");
   });
 
   test("a refused restore shows the error and keeps the form", async ({ app }) => {
-    app.on("POST /api/instances/testinst/restore", apiError(500, "the dump is not a database dump"));
+    app.on("POST /api/instances/from-backup", apiError(500, "the dump is not a database dump"));
     const modal = await open(app);
     await modal.getByLabel("Database Backup File (Absolute path)").fill("/b/x");
     await modal.getByLabel("Data Backup File (Absolute path)").fill("/b/y");
@@ -247,10 +253,9 @@ test.describe("restore wizard (by replacement)", () => {
       result: { stamp: "s", oldName: "testinst", newName: "testinst", retiredName: "testinst-r", retiredRemoved: false },
       porting: []
     });
-    await app.open();
-    await block(page).getByRole("button", { name: "Incremental Archives" }).click();
-    const row = block(page).locator("tr", { has: page.getByText("abcdef01") });
-    await row.getByRole("button", { name: "Restore" }).click();
+    await app.open("Backups");
+    await archivesTab(page);
+    await backupRow(page, "abcdef01").getByRole("button", { name: "Restore abcdef01" }).click();
     const modal = dialog(page, /Restore testinst/);
     await expect(modal.getByText("abcdef0123456789")).toBeVisible();
     await modal.getByRole("button", { name: "Next" }).click();
@@ -264,7 +269,7 @@ test.describe("all instances", () => {
   test("Snapshot All and Archive All send the job and report who was done", async ({ app }) => {
     const { page } = app;
     app.on("POST /api/system/backups/run", ({ body }) => ({ done: ["testinst"], failed: body.job === "archive" ? { other: "restic is missing" } : {} }));
-    await app.open();
+    await app.open("Backups");
     await block(page).getByRole("button", { name: "Snapshot All Instances" }).click();
     await expect(toasts(page).getByText("The snapshot is done for: testinst.")).toBeVisible();
     await block(page).getByRole("button", { name: "Archive All Instances" }).click();
@@ -272,113 +277,56 @@ test.describe("all instances", () => {
     expect(app.sent("POST", "/api/system/backups/run").map((c) => c.body)).toEqual([{ job: "snapshot" }, { job: "archive" }]);
   });
 
-  test("the prunes of all instances ask first, then send their job", async ({ app }) => {
-    const { page } = app;
-    app.on("POST /api/system/backups/run", { done: ["testinst"], failed: {} });
-    await app.open();
-    const declined = app.answer(false);
-    await block(page).getByRole("button", { name: "Prune Snapshots of All Instances" }).click();
-    await expect.poll(() => declined.length).toBe(1);
-    expect(declined[0]).toContain("snapshots past the retention");
-    expect(app.sent("POST", "/api/system/backups/run")).toHaveLength(0);
-    app.answer(true);
-    await block(page).getByRole("button", { name: "Prune Snapshots of All Instances" }).click();
-    await expect(toasts(page).getByText("The snapshot prune is done for: testinst.")).toBeVisible();
-    app.answer(true);
-    await block(page).getByRole("button", { name: "Prune Archives of All Instances" }).click();
-    await expect.poll(() => app.sent("POST", "/api/system/backups/run").length).toBe(2);
-    expect(app.sent("POST", "/api/system/backups/run").map((c) => c.body)).toEqual([{ job: "prune-snapshot" }, { job: "prune-archive" }]);
-  });
-
   test("a refused run shows the error", async ({ app }) => {
     const { page } = app;
     app.on("POST /api/system/backups/run", apiError(400, "unknown job"));
-    await app.open();
+    await app.open("Backups");
     await block(page).getByRole("button", { name: "Snapshot All Instances" }).click();
     await expect(toasts(page).getByText("unknown job")).toBeVisible();
     await expect(block(page).getByRole("button", { name: "Snapshot All Instances" })).toBeEnabled();
   });
-
-  test("the schedule switches send the whole schedule", async ({ app }) => {
-    const { page, state } = app;
-    state.allSchedule = { supported: true, snapshotEnabled: false, snapshotCron: "", snapshotVerify: false, pruneEnabled: false, pruneCron: "", archiveEnabled: false, archiveCron: "" };
-    app.on("GET /api/system/backups/schedule", () => ({ ...state.allSchedule, periods: SCHEDULE_PERIODS }));
-    app.on("POST /api/system/backups/schedule", ({ body }) => {
-      state.allSchedule = { ...state.allSchedule, ...body };
-      return { status: "success" };
-    });
-    await app.open();
-    const sw = (id) => page.locator(`#${id}`).locator("xpath=..").locator(".slider");
-    await expect(page.locator("#all-snapshot-verify")).toHaveCount(0);
-    await sw("all-snapshot-toggle").click();
-    await expect(toasts(page).getByText("The schedule for all instances was updated.")).toBeVisible();
-    let [first] = app.sent("POST", "/api/system/backups/schedule");
-    expect(first.body).toMatchObject({ snapshotEnabled: true, snapshotCron: "0 2 * * *", archiveEnabled: false });
-    await expect(page.locator("#all-snapshot-verify")).toBeAttached();
-    await sw("all-snapshot-verify").click();
-    await expect.poll(() => app.sent("POST", "/api/system/backups/schedule").length).toBe(2);
-    expect(app.sent("POST", "/api/system/backups/schedule")[1].body).toMatchObject({ snapshotEnabled: true, snapshotVerify: true });
-    await sw("all-archive-toggle").click();
-    await expect.poll(() => app.sent("POST", "/api/system/backups/schedule").length).toBe(3);
-    expect(app.sent("POST", "/api/system/backups/schedule")[2].body).toMatchObject({ archiveEnabled: true, archiveCron: "0 3 * * *", pruneEnabled: true, pruneCron: "0 4 * * *" });
-  });
-
-  test("a failed schedule change shows the error and the switch is back", async ({ app }) => {
-    const { page } = app;
-    app.on("POST /api/system/backups/schedule", apiError(500, "crontab is not writable"));
-    await app.open();
-    await page.locator("#all-snapshot-toggle").locator("xpath=..").locator(".slider").click();
-    await expect(toasts(page).getByText("crontab is not writable")).toBeVisible();
-    await expect(page.locator("#all-snapshot-toggle")).not.toBeChecked();
-  });
-
-  test("a schedule that cannot be read says so and Try again reads it", async ({ app }) => {
-    const { page } = app;
-    let fail = true;
-    app.on("GET /api/system/backups/schedule", () =>
-      fail ? apiError(500, "no crontab") : { supported: true, snapshotEnabled: false, snapshotCron: "", pruneEnabled: false, pruneCron: "", archiveEnabled: false, archiveCron: "", periods: SCHEDULE_PERIODS }
-    );
-    await app.open();
-    await expect(page.getByText("The schedule of all instances could not be loaded.")).toBeVisible();
-    fail = false;
-    await page.locator("#all-instances-section").getByRole("button", { name: "Try again" }).click();
-    await expect(page.locator("#all-snapshot-toggle")).toBeVisible();
-  });
 });
 
 test.describe("this instance's schedule", () => {
-  test("creation, pruning and the daily archives are saved as one schedule", async ({ app }) => {
+  test("the schedule and each place's clean-up are saved apart, each leaving the other's changes", async ({ app }) => {
     const { page, state } = app;
-    state.schedule = { ...state.schedule, snapshotEnabled: false, pruneEnabled: false };
-    await app.open();
-    const create = page.locator("#backup-enabled-toggle");
-    await expect(create).not.toBeChecked();
-    await create.locator("xpath=..").locator(".slider").click();
-    await expect(page.locator("#backup-period-select")).toHaveValue("daily");
+    state.schedule = { ...state.schedule, snapshotEnabled: false };
+    await app.open("Backups");
+    await openSettings(page, "schedule");
+    await openSettings(page, "kept");
+    await expect(page.locator("#backup-enabled-toggle")).toHaveCount(0);
+    await expect(page.locator("#backup-period-select")).toHaveValue("disabled");
     await page.locator("#backup-period-select").selectOption("weekly");
     await page.getByLabel("Verify each scheduled snapshot").check();
-    await page.locator("#prune-enabled-toggle").locator("xpath=..").locator(".slider").click();
-    await page.locator("#prune-period-select").selectOption("custom");
-    await page.locator("#prune-cron-expr").fill("15 5 * * 1");
+    await expect(page.locator("#prune-snapshot-local-select")).toHaveValue("disabled");
+    await page.locator("#prune-snapshot-local-select").selectOption("custom");
+    await page.locator("#prune-snapshot-local-cron").fill("15 5 * * 1");
     expect(app.writes()).toEqual([]);
+    await page.locator("#btn-save-retention").click();
+    await expect(toasts(page).getByText("Saved how long backups are kept.")).toBeVisible();
+    await expect(page.locator("#backup-period-select")).toHaveValue("weekly");
+    await expect(page.getByText("The schedule has unsaved changes.")).toBeVisible();
     await page.locator("#btn-save-backup-schedule").click();
     await expect(toasts(page).getByText("Backup schedule updated successfully.")).toBeVisible();
-    const [call] = app.sent("POST", "/api/instances/testinst/backups/schedule");
-    expect(call.body).toEqual({
-      supported: true,
-      snapshotEnabled: true,
-      snapshotCron: "0 2 * * 0",
-      snapshotVerify: true,
-      pruneEnabled: true,
-      pruneCron: "15 5 * * 1",
-      archiveEnabled: false,
-      archiveCron: "0 3 * * *"
-    });
+    const sent = app.sent("POST", "/api/instances/testinst/backups/schedule").map((c) => c.body);
+    const prunes = {
+      "snapshot-local": { enabled: true, cron: "15 5 * * 1" },
+      "snapshot-remote": { enabled: false, cron: "15 4 * * *" },
+      "archive-local": { enabled: false, cron: "30 4 * * 0" },
+      "archive-remote": { enabled: false, cron: "45 4 * * 0" }
+    };
+    expect(sent).toEqual([
+      { supported: true, snapshotEnabled: false, snapshotCron: "0 2 * * *", snapshotVerify: false, archiveEnabled: false, archiveCron: "0 3 * * *", prunes },
+      { supported: true, snapshotEnabled: true, snapshotCron: "0 2 * * 0", snapshotVerify: true, archiveEnabled: false, archiveCron: "0 3 * * *", prunes }
+    ]);
+    // the numbers did not change
+    expect(app.sent("POST", "/api/instances/testinst/backups/retention")).toHaveLength(0);
   });
 
   test("a custom cron expression of the creation is sent as typed", async ({ app }) => {
     const { page } = app;
-    await app.open();
+    await app.open("Backups");
+    await openSettings(page, "schedule");
     await page.locator("#backup-period-select").selectOption("custom");
     await page.locator("#backup-cron-expr").fill("5 1 * * *");
     await page.locator("#btn-save-backup-schedule").click();
@@ -386,23 +334,53 @@ test.describe("this instance's schedule", () => {
     expect(app.sent("POST", "/api/instances/testinst/backups/schedule")[0].body).toMatchObject({ snapshotEnabled: true, snapshotCron: "5 1 * * *" });
   });
 
-  test("the daily archives switch saves at once and turns pruning on", async ({ app }) => {
+  test("the period of the archives changes the draft, and Save Schedule saves it with the clean-up of the archives here, weekly", async ({ app }) => {
     const { page } = app;
-    await app.open();
-    await page.locator("#archive-enabled-toggle").locator("xpath=..").locator(".slider").click();
+    await app.open("Backups");
+    await openSettings(page, "schedule");
+    await page.locator("#archive-period-select").selectOption("weekly");
+    expect(app.sent("POST", "/api/instances/testinst/backups/schedule")).toHaveLength(0);
+    await expect(page.locator("#prune-archive-local-select")).toHaveValue("weekly");
+    await page.locator("#btn-save-backup-schedule").click();
     await expect(toasts(page).getByText("Backup schedule updated successfully.")).toBeVisible();
     expect(app.sent("POST", "/api/instances/testinst/backups/schedule")[0].body).toMatchObject({
       archiveEnabled: true,
-      archiveCron: "0 3 * * *",
-      pruneEnabled: true,
-      pruneCron: "0 4 * * *"
+      archiveCron: "0 3 * * 0",
+      prunes: { "archive-local": { enabled: true, cron: "30 4 * * 0" }, "snapshot-local": { enabled: false } }
     });
+    await expect(page.locator("#prune-archive-local-select")).toHaveValue("weekly");
+  });
+
+  test("a custom cron expression of the archives is sent as typed", async ({ app }) => {
+    const { page } = app;
+    await app.open("Backups");
+    await openSettings(page, "schedule");
+    await page.locator("#archive-period-select").selectOption("custom");
+    await page.locator("#archive-cron-expr").fill("10 5 * * 6");
+    await page.locator("#btn-save-backup-schedule").click();
+    await expect(toasts(page).getByText("Backup schedule updated successfully.")).toBeVisible();
+    expect(app.sent("POST", "/api/instances/testinst/backups/schedule")[0].body).toMatchObject({ archiveEnabled: true, archiveCron: "10 5 * * 6" });
+  });
+
+  test("the schedule has the snapshots and the archives side by side, on a narrow screen one below the other", async ({ app }) => {
+    const { page } = app;
+    await app.open("Backups");
+    await openSettings(page, "schedule");
+    const box = (id) => page.locator(id).boundingBox();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    let [s, a] = [await box("#backup-period-select"), await box("#archive-period-select")];
+    expect(a.x).toBeGreaterThan(s.x + s.width);
+    expect(Math.abs(a.y - s.y)).toBeLessThan(2);
+    await page.setViewportSize({ width: 600, height: 900 });
+    [s, a] = [await box("#backup-period-select"), await box("#archive-period-select")];
+    expect(a.y).toBeGreaterThan(s.y + s.height);
   });
 
   test("a refused schedule shows the error and the page stays usable", async ({ app }) => {
     const { page } = app;
     app.on("POST /api/instances/testinst/backups/schedule", apiError(500, "crontab: permission denied"));
-    await app.open();
+    await app.open("Backups");
+    await openSettings(page, "schedule");
     await page.locator("#btn-save-backup-schedule").click();
     await expect(toasts(page).getByText("crontab: permission denied")).toBeVisible();
     await expect(page.locator("#btn-save-backup-schedule")).toBeEnabled();
@@ -411,10 +389,44 @@ test.describe("this instance's schedule", () => {
   test("without a scheduler the switches are off and the notice says why", async ({ app }) => {
     const { page, state } = app;
     state.schedule = { ...state.schedule, supported: false };
-    await app.open();
+    await app.open("Backups");
     await expect(page.getByText("Backup scheduling is not available on this system")).toBeVisible();
-    await expect(page.locator("#backup-enabled-toggle")).toBeDisabled();
+    await openSettings(page, "schedule");
+    await expect(page.locator("#backup-period-select")).toBeDisabled();
     await expect(page.locator("#btn-save-backup-schedule")).toBeDisabled();
+  });
+});
+
+test.describe("the folder of the backups on this computer", () => {
+  test("choosing another folder asks with the size before the move; Back to the Instance's Folder moves them back", async ({ app }) => {
+    const { page } = app;
+    await app.open("Backups");
+    await openSettings(page, "places");
+    const folder = page.locator("#snapshot-folder-section");
+    await expect(folder.getByText("/work/instances/testinst-12345/backup")).toBeVisible();
+    await folder.getByRole("button", { name: "Choose Another Folder" }).click();
+    await folder.getByLabel("Folder").fill("/mnt/disk2/eln-snapshots");
+    await folder.getByRole("button", { name: "Check the Folder" }).click();
+    await expect(folder.getByText(/This moves 1\.5 KiB/)).toBeVisible();
+    const declined = app.answer(false);
+    await folder.getByRole("button", { name: "Save and Move" }).click();
+    await expect.poll(() => declined.length).toBe(1);
+    expect(declined[0]).toContain("This moves 1.5 KiB");
+    await expect(folder.getByText("Nothing was changed.")).toBeVisible();
+    app.answer(true);
+    await folder.getByRole("button", { name: "Save and Move" }).click();
+    await expect(toasts(page).getByText("The snapshots are kept in /mnt/disk2/eln-snapshots from now on.")).toBeVisible();
+    await expect(folder.getByText("/mnt/disk2/eln-snapshots", { exact: true })).toBeVisible();
+    app.answer(true);
+    await folder.getByRole("button", { name: "Back to the Instance's Folder" }).click();
+    await expect(folder.getByText("/work/instances/testinst-12345/backup", { exact: true })).toBeVisible();
+    expect(app.sent("POST", "/api/instances/testinst/backups/folder").map((r) => r.body)).toEqual([
+      { kind: "snapshot", path: "/mnt/disk2/eln-snapshots" },
+      { kind: "snapshot", path: "/mnt/disk2/eln-snapshots" },
+      { kind: "snapshot", path: "/mnt/disk2/eln-snapshots", move: true },
+      { kind: "snapshot", path: "" },
+      { kind: "snapshot", path: "", move: true }
+    ]);
   });
 });
 
@@ -422,9 +434,10 @@ test.describe("where the archives are", () => {
   test("Test connection shows a refusal, and Close leaves the form without a request to save", async ({ app }) => {
     const { page } = app;
     app.on("POST /api/instances/testinst/backups/location/test", apiError(400, "the bucket does not exist"));
-    await app.open();
+    await app.open("Backups");
+    await openSettings(page, "places");
     const place = page.locator("#archive-location-section");
-    await place.getByRole("button", { name: "Change" }).click();
+    await place.getByRole("button", { name: /^(Change|Set a remote place)$/ }).click();
     const test = place.getByRole("button", { name: "Test connection" });
     await expect(test).toBeDisabled();
     await place.getByLabel("Location").fill("s3:https://s3.example.org/none");
@@ -438,7 +451,9 @@ test.describe("where the archives are", () => {
   test("Keep them in the instance's folder again asks first", async ({ app }) => {
     const { page, state } = app;
     state.archiveLocation = "s3:https://s3.example.org/b/x";
-    await app.open();
+    state.archiveLocal = true;
+    await app.open("Backups");
+    await openSettings(page, "places");
     const place = page.locator("#archive-location-section");
     const dismissed = app.answer(false);
     await place.getByRole("button", { name: "Keep them in the instance's folder again" }).click();
@@ -449,15 +464,16 @@ test.describe("where the archives are", () => {
     await place.getByRole("button", { name: "Keep them in the instance's folder again" }).click();
     await expect(toasts(page).getByText("The archives are kept in the instance's folder again.")).toBeVisible();
     expect(app.sent("DELETE", "/api/instances/testinst/backups/location")).toHaveLength(1);
-    await expect(place.getByText("In the instance's folder")).toBeVisible();
+    await expect(place.getByText("No remote place: the archives are kept on this computer only.")).toBeVisible();
   });
 
   test("an SFTP server takes the typed key file with the test; Keep them in the folder works inside the form", async ({ app }) => {
     const { page, state } = app;
     state.archiveLocation = "s3:https://s3.example.org/b/x";
-    await app.open();
+    await app.open("Backups");
+    await openSettings(page, "places");
     const place = page.locator("#archive-location-section");
-    await place.getByRole("button", { name: "Change" }).click();
+    await place.getByRole("button", { name: /^(Change|Set a remote place)$/ }).click();
     await place.getByLabel("Storage").selectOption("sftp");
     await place.getByLabel("Location").fill("sftp://backup@server.example.org//backups/eln");
     await place.getByLabel("The private SSH key", { exact: true }).fill("-----BEGIN KEY-----");
@@ -466,18 +482,22 @@ test.describe("where the archives are", () => {
     const test = state.locationCalls.find((c) => c.path.endsWith("/test"));
     expect(test.body).toMatchObject({ location: "sftp://backup@server.example.org//backups/eln", keyFile: "-----BEGIN KEY-----" });
 
-    // the button inside the open form asks first, then returns the archives to the folder
-    app.answer(true);
+    // the button inside the open form asks first, with the server's words
+    // about the only copies there, then returns the archives to the folder
+    const asked = app.answer(true);
     await place.getByRole("button", { name: "Keep them in the instance's folder again" }).click();
-    await expect.poll(() => app.sent("DELETE", "/api/instances/testinst/backups/location").length).toBe(1);
+    await expect.poll(() => app.sent("DELETE", "/api/instances/testinst/backups/location").length).toBe(2);
+    expect(asked[0]).toContain("those are the only copies");
+    await expect(toasts(page).getByText(/The archives are kept in the instance's folder again/)).toBeVisible();
   });
 
   test("a refused save shows the error and the form stays", async ({ app }) => {
     const { page } = app;
     app.on("POST /api/instances/testinst/backups/location", apiError(400, "the location needs a password"));
-    await app.open();
+    await app.open("Backups");
+    await openSettings(page, "places");
     const place = page.locator("#archive-location-section");
-    await place.getByRole("button", { name: "Change" }).click();
+    await place.getByRole("button", { name: /^(Change|Set a remote place)$/ }).click();
     await place.getByLabel("Location").fill("s3:https://s3.example.org/b/x");
     await place.getByRole("button", { name: "Save", exact: true }).click();
     await expect(place.getByText("the location needs a password")).toBeVisible();
@@ -492,23 +512,25 @@ test.describe("where the archives are", () => {
         ? apiError(500, "chem_orc.yml is unreadable")
         : { location: "", folder: "/f", set: [], hasKeyFile: false, folderArchives: false, backends: [] }
     );
-    await app.open();
+    await app.open("Backups");
+    await openSettings(page, "places");
     const place = page.locator("#archive-location-section");
     await expect(place.getByText("The place of the archives could not be loaded.")).toBeVisible();
     fail = false;
     await place.getByRole("button", { name: "Try again" }).click();
-    await expect(place.getByRole("button", { name: "Change" })).toBeVisible();
+    await expect(place.getByRole("button", { name: "Set a remote place" })).toBeVisible();
     void state;
   });
 });
 
 test.describe("encryption", () => {
-  const status = (over = {}) => ({ enabled: false, algorithm: "age", recipient: "", keyId: "", keyStored: false, keyPath: "", format: "age", warning: "Lose the key and the snapshots are lost.", ...over });
+  const status = (over = {}) => ({ enabled: false, algorithm: "age", recipient: "", keyId: "", keyStored: false, keyFile: "", format: "age", warning: "Lose the key and the snapshots are lost.", ...over });
 
   test("Turn on asks, shows the key-loss warning, and sends the confirmation", async ({ app }) => {
     const { page } = app;
-    app.on("POST /api/instances/testinst/backups/encryption", ({ body }) => status({ enabled: body.enabled, keyId: "k-123", keyStored: true, keyPath: "/keys/k-123" }));
-    await app.open();
+    app.on("POST /api/instances/testinst/backups/encryption", ({ body }) => status({ enabled: body.enabled, keyId: "k-123", keyStored: true, keyFile: "/keys/k-123" }));
+    await app.open("Backups");
+    await openSettings(page, "encryption");
     const section = page.locator("#backup-encryption-section");
     await expect(section.getByText("OFF", { exact: true })).toBeVisible();
     await expect(section.locator("#backup-key-loss-warning")).toHaveText("Lose the key and the encrypted backups are unreadable.");
@@ -527,9 +549,10 @@ test.describe("encryption", () => {
 
   test("New key and Turn off send their own bodies, each after a confirmation", async ({ app }) => {
     const { page } = app;
-    app.on("GET /api/instances/testinst/backups/encryption", status({ enabled: true, keyId: "k-1", keyStored: true, keyPath: "/keys/k-1" }));
+    app.on("GET /api/instances/testinst/backups/encryption", status({ enabled: true, keyId: "k-1", keyStored: true, keyFile: "/keys/k-1" }));
     app.on("POST /api/instances/testinst/backups/encryption", ({ body }) => status({ enabled: body.enabled, keyId: "k-2" }));
-    await app.open();
+    await app.open("Backups");
+    await openSettings(page, "encryption");
     const section = page.locator("#backup-encryption-section");
     const asked = app.answer(true);
     await section.getByRole("button", { name: "New key" }).click();
@@ -546,8 +569,9 @@ test.describe("encryption", () => {
 
   test("Turn off declined sends nothing", async ({ app }) => {
     const { page } = app;
-    app.on("GET /api/instances/testinst/backups/encryption", status({ enabled: true, keyId: "k-1", keyStored: true, keyPath: "/keys/k-1" }));
-    await app.open();
+    app.on("GET /api/instances/testinst/backups/encryption", status({ enabled: true, keyId: "k-1", keyStored: true, keyFile: "/keys/k-1" }));
+    await app.open("Backups");
+    await openSettings(page, "encryption");
     const asked = app.answer(false);
     await page.locator("#backup-encryption-section").getByRole("button", { name: "Turn off" }).click();
     await expect.poll(() => asked.length).toBe(1);
@@ -557,7 +581,8 @@ test.describe("encryption", () => {
   test("a refused switch shows the error and the state stays", async ({ app }) => {
     const { page } = app;
     app.on("POST /api/instances/testinst/backups/encryption", apiError(500, "age is not installed"));
-    await app.open();
+    await app.open("Backups");
+    await openSettings(page, "encryption");
     app.answer(true);
     await page.locator("#backup-encryption-section").getByRole("button", { name: "Turn on" }).click();
     await expect(toasts(page).getByText("age is not installed")).toBeVisible();
@@ -568,7 +593,8 @@ test.describe("encryption", () => {
     const { page } = app;
     let fail = true;
     app.on("GET /api/instances/testinst/backups/encryption", () => (fail ? apiError(500, "no keys folder") : status()));
-    await app.open();
+    await app.open("Backups");
+    await openSettings(page, "encryption");
     const section = page.locator("#backup-encryption-section");
     await expect(section.getByText("The encryption could not be loaded.")).toBeVisible();
     fail = false;
@@ -578,7 +604,7 @@ test.describe("encryption", () => {
 });
 
 test.describe("retention", () => {
-  test("Save Retention sends the three numbers; Defaults restores the shown defaults", async ({ app }) => {
+  test("Save sends the three numbers; Defaults restores the shown defaults", async ({ app }) => {
     const { page } = app;
     app.on("GET /api/instances/testinst/backups/retention", {
       retention: { keepDays: 10, keepWeekly: 2, keepMonthly: 3 },
@@ -586,24 +612,26 @@ test.describe("retention", () => {
       weeklyUntilDays: 35
     });
     app.on("POST /api/instances/testinst/backups/retention", { status: "success" });
-    await app.open();
+    await app.open("Backups");
+    await openSettings(page, "kept");
     const keepDays = page.locator("#retention-keep-days");
     await expect(keepDays).toHaveValue("10");
-    await page.getByRole("button", { name: "Defaults" }).click();
+    await page.locator("#backup-retention-section").getByRole("button", { name: "Defaults" }).first().click();
     await expect(keepDays).toHaveValue("7");
     await expect(page.locator("#retention-keep-weekly")).toHaveValue("4");
     await expect(page.locator("#retention-keep-monthly")).toHaveValue("6");
     expect(app.sent("POST", "/api/instances/testinst/backups/retention")).toHaveLength(0);
     await keepDays.fill("14");
     await page.locator("#btn-save-retention").click();
-    await expect(toasts(page).getByText("Backup retention updated.")).toBeVisible();
+    await expect(toasts(page).getByText("Saved how long backups are kept.")).toBeVisible();
     expect(app.sent("POST", "/api/instances/testinst/backups/retention")[0].body).toEqual({ keepDays: 14, keepWeekly: 4, keepMonthly: 6 });
   });
 
   test("a refused retention shows the error", async ({ app }) => {
     const { page } = app;
     app.on("POST /api/instances/testinst/backups/retention", apiError(400, "keepDays must be between 0 and 3650"));
-    await app.open();
+    await app.open("Backups");
+    await openSettings(page, "kept");
     await page.locator("#btn-save-retention").click();
     await expect(toasts(page).getByText("keepDays must be between 0 and 3650")).toBeVisible();
     await expect(page.locator("#btn-save-retention")).toBeEnabled();
@@ -615,7 +643,8 @@ test.describe("retention", () => {
     app.on("GET /api/instances/testinst/backups/retention", () =>
       fail ? apiError(500, "no settings") : { retention: { keepDays: 7, keepWeekly: 4, keepMonthly: 6 }, defaults: { keepDays: 7, keepWeekly: 4, keepMonthly: 6 }, weeklyUntilDays: 35 }
     );
-    await app.open();
+    await app.open("Backups");
+    await openSettings(page, "kept");
     const section = page.locator("#backup-retention-section");
     await expect(section.getByText("The retention could not be loaded.")).toBeVisible();
     fail = false;
@@ -625,81 +654,119 @@ test.describe("retention", () => {
 });
 
 test.describe("snapshot list", () => {
-  test("shows keep and prune marks, verifies a set, and cleans up the pruned ones", async ({ app }) => {
+  test("shows what the next clean-up deletes, verifies a set, and deletes the old ones", async ({ app }) => {
     const { page } = app;
     lists(app);
     app.on("POST /api/instances/testinst/backups/verify", ({ body }) => ({ kind: "snapshot", target: body.target, time: "2026-12-10T10:00:00Z", ok: true, files: 5 }));
     app.on("POST /api/instances/testinst/backups/prune", { message: "Successfully deleted 1 old snapshot files.", deletedCount: 1 });
-    await app.open();
-    const row = (stamp) => block(page).locator("tr", { has: page.getByText(stamp) });
-    await expect(row("20261201-020000").getByText("KEEP")).toBeVisible();
-    await expect(row("20261101-020000").getByText("PRUNE")).toBeVisible();
+    await app.open("Backups");
+    const row = (stamp) => backupRow(page, stamp);
+    await expect(row("20261201-020000")).not.toContainText("deleted by the next clean-up");
+    await expect(row("20261101-020000").getByText("deleted by the next clean-up")).toBeVisible();
+    await expect(row("20261101-020000").getByText("on this computer: older than retention")).toBeVisible();
     await expect(row("20261101-020000").getByText("(key not here)")).toBeVisible();
     await row("20261201-020000").getByRole("button", { name: "Verify" }).click();
     await expect(toasts(page).getByText("Snapshot 20261201-020000 read back intact.")).toBeVisible();
     expect(app.sent("POST", "/api/instances/testinst/backups/verify")[0].body).toEqual({ target: "20261201-020000" });
     const declined = app.answer(false);
-    await block(page).getByRole("button", { name: "Clean Up Snapshots" }).click();
+    await block(page).getByRole("button", { name: "Delete Old Snapshots Now" }).click();
     await expect.poll(() => declined.length).toBe(1);
-    expect(declined[0]).toContain("Delete the 1 snapshot marked PRUNE");
+    expect(declined[0]).toContain("Delete the 1 old snapshot on this computer");
     expect(app.sent("POST", "/api/instances/testinst/backups/prune")).toHaveLength(0);
     app.answer(true);
-    await block(page).getByRole("button", { name: "Clean Up Snapshots" }).click();
+    await block(page).getByRole("button", { name: "Delete Old Snapshots Now" }).click();
     await expect(toasts(page).getByText("Successfully deleted 1 old snapshot files.")).toBeVisible();
     expect(app.sent("POST", "/api/instances/testinst/backups/prune")[0].query).toBe("");
+  });
+
+  test("a row's Restore opens the wizard with that snapshot chosen", async ({ app }) => {
+    const { page } = app;
+    const two = [SNAPSHOTS[0], { ...SNAPSHOTS[0], timestampStr: "20261115-020000", time: "2026-11-15T02:00:00Z" }];
+    app.on("GET /api/instances/testinst/backups", ({ query }) => (query.get("type") === "archive" ? [] : two));
+    app.on("POST /api/instances/testinst/replace", {
+      status: "success",
+      message: "ok",
+      result: { stamp: "20261115-020000", oldName: "testinst", newName: "testinst", retiredName: "testinst-r", retiredRemoved: false },
+      porting: []
+    });
+    await app.open("Backups");
+    await backupRow(page, "20261115-020000").getByRole("button", { name: "Restore 20261115-020000" }).click();
+    const modal = dialog(page, /Restore testinst/);
+    await expect(modal.getByLabel("Full snapshot to restore")).toHaveValue("20261115-020000");
+    await modal.getByRole("button", { name: "Next" }).click();
+    await modal.getByRole("button", { name: "Restore", exact: true }).click();
+    await expect.poll(() => app.sent("POST", "/api/instances/testinst/replace").length).toBe(1);
+    expect(app.sent("POST", "/api/instances/testinst/replace")[0].body).toMatchObject({ stamp: "20261115-020000", archiveId: "" });
+    expect(app.sent("POST", "/api/instances/testinst/replace")[0].body.remote).toBeUndefined();
+  });
+
+  test("a chosen snapshot that is gone is not replaced by another", async ({ app }) => {
+    const { page } = app;
+    app.on("GET /api/instances/testinst/backups", ({ query }) =>
+      query.get("type") === "restorable" ? [SNAPSHOTS[0]] : query.get("type") === "archive" ? [] : [{ ...SNAPSHOTS[0], timestampStr: "20261115-020000" }]
+    );
+    await app.open("Backups");
+    await backupRow(page, "20261115-020000").getByRole("button", { name: "Restore 20261115-020000" }).click();
+    const modal = dialog(page, /Restore testinst/);
+    await expect(modal.getByText("The snapshot you chose is no longer there: choose another")).toBeAttached();
+    await expect(modal.getByRole("button", { name: "Next" })).toBeDisabled();
+    await modal.getByLabel("Full snapshot to restore").selectOption("20261201-020000");
+    await expect(modal.getByRole("button", { name: "Next" })).toBeEnabled();
   });
 
   test("a damaged set is reported as damaged", async ({ app }) => {
     const { page } = app;
     lists(app);
     app.on("POST /api/instances/testinst/backups/verify", { kind: "snapshot", target: "20261201-020000", time: "2026-12-10T10:00:00Z", ok: false, reason: "data.tar.gz is truncated" });
-    await app.open();
-    await block(page).locator("tr", { has: page.getByText("20261201-020000") }).getByRole("button", { name: "Verify" }).click();
+    await app.open("Backups");
+    await backupRow(page, "20261201-020000").getByRole("button", { name: "Verify" }).click();
     await expect(toasts(page).getByText("Snapshot 20261201-020000 is DAMAGED: data.tar.gz is truncated")).toBeVisible();
   });
 
-  test("a refused verify or prune shows the error", async ({ app }) => {
+  test("a refused verify or delete shows the error", async ({ app }) => {
     const { page } = app;
     lists(app);
     app.on("POST /api/instances/testinst/backups/verify", apiError(500, "cannot read the set"));
     app.on("POST /api/instances/testinst/backups/prune", apiError(500, "prune failed"));
-    await app.open();
-    await block(page).locator("tr", { has: page.getByText("20261201-020000") }).getByRole("button", { name: "Verify" }).click();
+    await app.open("Backups");
+    await backupRow(page, "20261201-020000").getByRole("button", { name: "Verify" }).click();
     await expect(toasts(page).getByText("cannot read the set")).toBeVisible();
     app.answer(true);
-    await block(page).getByRole("button", { name: "Clean Up Snapshots" }).click();
+    await block(page).getByRole("button", { name: "Delete Old Snapshots Now" }).click();
     await expect(toasts(page).getByText("prune failed")).toBeVisible();
-    await expect(block(page).getByRole("button", { name: "Clean Up Snapshots" })).toBeEnabled();
+    await expect(block(page).getByRole("button", { name: "Delete Old Snapshots Now" })).toBeEnabled();
   });
 
-  test("Refresh List reads the list again; a failing list says so and Try again reads it", async ({ app }) => {
+  test("Refresh reads the list again; a failing list says so and Try again reads it", async ({ app }) => {
     const { page } = app;
     let fail = false;
     app.on("GET /api/instances/testinst/backups", () => (fail ? apiError(500, "backups folder missing") : SNAPSHOTS));
-    await app.open();
+    await app.open("Backups");
+    await expect(backupRow(page, "20261201-020000")).toBeVisible();
     const before = app.sent("GET", "/api/instances/testinst/backups").length;
     fail = true;
-    await block(page).getByRole("button", { name: "Refresh List" }).click();
+    await block(page).getByRole("button", { name: "Refresh" }).click();
     await expect(block(page).getByText("The snapshots could not be loaded.")).toBeVisible();
-    expect(app.sent("GET", "/api/instances/testinst/backups").length).toBe(before + 1);
+    // the snapshots and the archives are read again
+    expect(app.sent("GET", "/api/instances/testinst/backups").length).toBe(before + 2);
     fail = false;
-    await block(page).getByRole("button", { name: "Try again" }).last().click();
-    await expect(block(page).getByText("20261201-020000")).toBeVisible();
+    await page.locator("#snapshots-section").getByRole("button", { name: "Try again" }).click();
+    await expect(backupRow(page, "20261201-020000")).toBeVisible();
   });
 });
 
 test.describe("archive list", () => {
-  test("creates, verifies and prunes archives, each confirmed where it deletes", async ({ app }) => {
+  test("creates, verifies and deletes old archives, each confirmed where it deletes", async ({ app }) => {
     const { page } = app;
     lists(app);
     app.on("POST /api/instances/testinst/backup", { status: "success", message: "Archive completed successfully." });
     app.on("POST /api/instances/testinst/backups/verify", { kind: "archive", time: "2026-12-10T10:00:00Z", ok: true });
-    app.on("POST /api/instances/testinst/backups/prune", { message: "Successfully pruned old restic archive snapshots." });
-    await app.open();
-    await block(page).getByRole("button", { name: "Incremental Archives" }).click();
-    await expect(block(page).locator("tr", { has: page.getByText("abcdef01") }).getByText("KEEP")).toBeVisible();
-    await expect(block(page).locator("tr", { has: page.getByText("01234567") }).getByText("PRUNE")).toBeVisible();
-    await block(page).getByRole("button", { name: "Create Incremental Archive Now" }).click();
+    app.on("POST /api/instances/testinst/backups/prune", { message: "Deleted the old archives." });
+    await app.open("Backups");
+    await archivesTab(page);
+    await expect(backupRow(page, "abcdef01")).not.toContainText("deleted by the next clean-up");
+    await expect(backupRow(page, "01234567").getByText("deleted by the next clean-up")).toBeVisible();
+    await block(page).getByRole("button", { name: "Archive", exact: true }).click();
     await expect(toasts(page).getByText("Archive completed successfully.")).toBeVisible();
     expect(app.sent("POST", "/api/instances/testinst/backup")[0].body).toEqual({ portion: "full", type: "archive" });
     await block(page).getByRole("button", { name: "Verify Archive" }).click();
@@ -707,13 +774,13 @@ test.describe("archive list", () => {
     expect(app.sent("POST", "/api/instances/testinst/backups/verify")[0].body).toEqual({ target: "" });
     // declining the confirmation sends nothing
     const declined = app.answer(false);
-    await block(page).getByRole("button", { name: "Prune Old Archives" }).click();
+    await block(page).getByRole("button", { name: "Delete Old Archives Now" }).click();
     await expect.poll(() => declined.length).toBe(1);
-    expect(declined[0]).toContain("Delete the archives past the retention");
+    expect(declined[0]).toContain("Delete the 1 old archive on this computer");
     expect(app.sent("POST", "/api/instances/testinst/backups/prune")).toHaveLength(0);
     app.answer(true);
-    await block(page).getByRole("button", { name: "Prune Old Archives" }).click();
-    await expect(toasts(page).getByText("Successfully pruned old restic archive snapshots.")).toBeVisible();
+    await block(page).getByRole("button", { name: "Delete Old Archives Now" }).click();
+    await expect(toasts(page).getByText("Deleted the old archives.")).toBeVisible();
     expect(app.sent("POST", "/api/instances/testinst/backups/prune")[0].query).toBe("?type=archive");
   });
 
@@ -722,28 +789,33 @@ test.describe("archive list", () => {
     let fail = false;
     app.on("GET /api/instances/testinst/backups", ({ query }) => (query.get("type") === "archive" ? (fail ? apiError(500, "restic: repository locked") : ARCHIVES) : SNAPSHOTS));
     app.on("POST /api/instances/testinst/backup", apiError(500, "restic is not installed"));
-    await app.open();
-    await block(page).getByRole("button", { name: "Incremental Archives" }).click();
-    await block(page).getByRole("button", { name: "Create Incremental Archive Now" }).click();
+    await app.open("Backups");
+    await archivesTab(page);
+    await block(page).getByRole("button", { name: "Archive", exact: true }).click();
     await expect(toasts(page).getByText("restic is not installed")).toBeVisible();
     fail = true;
-    await block(page).getByRole("button", { name: "Refresh List" }).click();
+    await block(page).getByRole("button", { name: "Refresh" }).click();
     await expect(block(page).getByText("The archives could not be loaded.")).toBeVisible();
     fail = false;
-    await block(page).getByRole("button", { name: "Try again" }).last().click();
-    await expect(block(page).getByText("No incremental archives found.").or(block(page).getByText("abcdef01"))).toBeVisible();
+    await page.locator("#archives-section").getByRole("button", { name: "Try again" }).click();
+    await expect(backupRow(page, "abcdef01")).toBeVisible();
   });
 
-  test("Snapshots returns to the list of snapshots", async ({ app }) => {
+  test("the snapshots and the archives have a tab each, which the keyboard reaches", async ({ app }) => {
     const { page } = app;
     lists(app);
-    await app.open();
-    await block(page).getByRole("button", { name: "Incremental Archives" }).click();
-    await expect(block(page).getByText("abcdef01")).toBeVisible();
-    await expect(block(page).getByText("20261201-020000")).toHaveCount(0);
-    await block(page).getByRole("button", { name: "Snapshots", exact: true }).click();
-    await expect(block(page).getByText("20261201-020000")).toBeVisible();
-    await expect(block(page).getByText("abcdef01")).toHaveCount(0);
+    await app.open("Backups");
+    await expect(block(page).getByRole("tab", { name: "Snapshots 2" })).toHaveAttribute("aria-selected", "true");
+    await expect(backupRow(page, "abcdef01")).toHaveCount(0);
+    await block(page).getByRole("tab", { name: "Snapshots 2" }).focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(block(page).getByRole("tab", { name: "Archives 2" })).toBeFocused();
+    await expect(page.locator("#archives-section")).toBeVisible();
+    await expect(backupRow(page, "abcdef01")).toBeVisible();
+    await expect(backupRow(page, "20261201-020000")).toHaveCount(0);
+    // the tab stays while the page is open
+    await block(page).getByRole("button", { name: "Refresh" }).click();
+    await expect(block(page).getByRole("tab", { name: "Archives 2" })).toHaveAttribute("aria-selected", "true");
   });
 
   test("a last check of the archive that cannot be read says so and Try again reads it", async ({ app }) => {
@@ -753,13 +825,13 @@ test.describe("archive list", () => {
     app.on("GET /api/instances/testinst/backups/verify", () =>
       fail ? apiError(500, "the record is unreadable") : { archive: { kind: "archive", time: "2026-12-10T10:00:00Z", ok: true } }
     );
-    await app.open();
-    await block(page).getByRole("button", { name: "Incremental Archives" }).click();
+    await app.open("Backups");
+    await archivesTab(page);
     await expect(block(page).getByText("The last check could not be read: the record is unreadable")).toBeVisible();
     fail = false;
     const before = app.sent("GET", "/api/instances/testinst/backups/verify").length;
-    await block(page).getByRole("button", { name: "Try again" }).last().click();
-    await expect(block(page).getByText("intact")).toBeVisible();
+    await page.locator("#archive-verification").getByRole("button", { name: "Try again" }).click();
+    await expect(page.locator("#archive-verification").getByText("intact")).toBeVisible();
     expect(app.sent("GET", "/api/instances/testinst/backups/verify").length).toBe(before + 1);
   });
 
@@ -767,10 +839,143 @@ test.describe("archive list", () => {
     const { page } = app;
     lists(app);
     app.on("POST /api/instances/testinst/backups/verify", apiError(500, "restic check failed"));
-    await app.open();
-    await block(page).getByRole("button", { name: "Incremental Archives" }).click();
+    await app.open("Backups");
+    await archivesTab(page);
     await block(page).getByRole("button", { name: "Verify Archive" }).click();
     await expect(toasts(page).getByText("restic check failed")).toBeVisible();
     await expect(block(page).getByRole("button", { name: "Verify Archive" })).toBeEnabled();
   });
+});
+
+test.describe("remote places", () => {
+  test("a remote place for the snapshots is set, kept in both places, and a set there is restored", async ({ app }) => {
+    const { page, state } = app;
+    state.locationOthers = [];
+    app.on("POST /api/instances/testinst/replace", {
+      status: "success",
+      message: "ok",
+      result: { stamp: "20261210-050000", oldName: "testinst", newName: "testinst", retiredName: "testinst-r", retiredRemoved: false },
+      porting: []
+    });
+    await app.open("Backups");
+    await openSettings(page, "places");
+    const place = page.locator("#snapshot-location-section");
+    await expect(place.getByText("No remote place: the snapshots are kept on this computer only.")).toBeVisible();
+    await place.getByRole("button", { name: "Set a remote place" }).click();
+    await place.getByLabel("Location").fill("s3:https://s3.example.org/my-bucket/testinst-snapshots");
+    await place.getByLabel(/^Access Key ID/).fill("the-key-id");
+    await place.getByLabel(/^Secret Access Key/).fill("the-secret");
+    await place.getByLabel("Keep them on this computer too").check();
+    await place.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(toasts(page).getByText(/The snapshots are kept on this computer and at/)).toBeVisible();
+    const save = state.locationCalls.find((c) => c.method === "POST" && c.body.kind === "snapshot");
+    expect(save.body).toMatchObject({ kind: "snapshot", local: true, location: "s3:https://s3.example.org/my-bucket/testinst-snapshots" });
+    // the archives keep their own place
+    await expect(page.locator("#archive-location-section").getByText("No remote place: the archives are kept on this computer only.")).toBeVisible();
+
+    await expect(place.getByLabel("Kept")).toHaveValue("both");
+    await expect(place.locator("#snapshot-run-note")).toContainText("Each snapshot run sends the set it takes there");
+    await backupRow(page, "20261210-050000").getByRole("button", { name: "Restore 20261210-050000" }).click();
+    const modal = dialog(page, /Restore testinst/);
+    await expect(modal.getByText(/fetched to this computer first/)).toBeVisible();
+    await modal.getByRole("button", { name: "Next" }).click();
+    await modal.getByRole("button", { name: "Restore", exact: true }).click();
+    await expect.poll(() => app.sent("POST", "/api/instances/testinst/replace").length).toBe(1);
+    expect(app.sent("POST", "/api/instances/testinst/replace")[0].body).toMatchObject({ stamp: "20261210-050000", remote: true });
+  });
+});
+
+test.describe("layout", () => {
+  const box = (page, sel) => page.locator(sel).boundingBox();
+  const show = async (app, width) => {
+    const { page } = app;
+    lists(app);
+    await page.setViewportSize({ width, height: 800 });
+    await app.open("Backups");
+    await expect(backupRow(page, "20261201-020000")).toBeVisible();
+    return {
+      page: await block(page).boundingBox(),
+      snapshots: await box(page, '[data-testid="status-snapshot"]'),
+      archives: await box(page, '[data-testid="status-archive"]'),
+      list: await box(page, "#snapshots-section")
+    };
+  };
+  // how far the list is wider than the room it has
+  const cutOff = (page) => page.locator("#snapshots-section table").evaluate((t) => t.parentElement.scrollWidth - t.parentElement.clientWidth);
+
+  for (const width of [1024, 1440]) {
+    test(`at ${width}px the status cards are side by side and no column of the list is cut off`, async ({ app }) => {
+      const b = await show(app, width);
+      expect(b.archives.x).toBeGreaterThan(b.snapshots.x + b.snapshots.width);
+      expect(b.list.width).toBeGreaterThan(b.page.width - 50);
+      expect(await cutOff(app.page)).toBe(0);
+    });
+  }
+
+  test("on a narrow screen the status of the archives comes under the snapshots'", async ({ app }) => {
+    const b = await show(app, 800);
+    expect(b.archives.y).toBeGreaterThan(b.snapshots.y + b.snapshots.height - 1);
+    expect(b.snapshots.width).toBeGreaterThan(b.page.width - 2);
+  });
+});
+
+test("an instance below the managed ELN version is not asked for its places; after the upgrade they are read", async ({ app }) => {
+  const { page } = app;
+  const refused = apiError(412, "ELN 3: upgrade first", { status: "upgrade-required" });
+  app.on("GET /api/instances/testinst", { status: "Exited", upgradeRequired: "ELN 3: upgrade first" });
+  app.on("GET /api/instances/testinst/backups/location", refused);
+  app.on("GET /api/instances/testinst/backups/encryption", refused);
+  await page.clock.install();
+  await app.open("Backups");
+  await openSettings(page, "kept");
+  await openSettings(page, "places");
+  await expect(block(page).locator("#archive-retention-section").getByRole("heading", { name: "On this computer" })).toBeVisible();
+  expect(app.sent("GET", "/api/instances/testinst/backups/location")).toHaveLength(0);
+  expect(app.sent("GET", "/api/instances/testinst/backups/encryption")).toHaveLength(0);
+
+  delete app.state.overrides["GET /api/instances/testinst/backups/location"];
+  delete app.state.overrides["GET /api/instances/testinst/backups/encryption"];
+  app.on("GET /api/instances/testinst", { status: "Exited" });
+  await page.clock.runFor(10_000);
+  await expect.poll(() => app.sent("GET", "/api/instances/testinst/backups/location").length).toBe(2);
+  await expect.poll(() => app.sent("GET", "/api/instances/testinst/backups/encryption").length).toBe(1);
+  await expect(block(page).locator("#archive-location-section").getByRole("button", { name: "Set a remote place" })).toBeVisible();
+});
+
+test("a changed schedule says it is not saved, also while folded, and is saved from there", async ({ app }) => {
+  const { page } = app;
+  await app.open("Backups");
+  await openSettings(page, "schedule");
+  const archivesPanel = block(page).locator("#settings-schedule");
+  const archivePeriod = archivesPanel.locator("#archive-period-select");
+  await expect(archivePeriod).toHaveValue("disabled");
+  await expect(page.getByText("The schedule has unsaved changes.")).toHaveCount(0);
+  await archivePeriod.selectOption("daily");
+  await expect(archivesPanel.getByText("The schedule has unsaved changes.")).toBeVisible();
+  await openSettings(page, "schedule");
+  await expect(archivesPanel.getByText("unsaved changes", { exact: true })).toBeVisible();
+  await openSettings(page, "schedule");
+  expect(app.sent("POST", "/api/instances/testinst/backups/schedule")).toHaveLength(0);
+  app.on("POST /api/instances/testinst/backups/schedule", ({ body }) => {
+    app.on("GET /api/instances/testinst/backups/schedule", { ...body, periods: SCHEDULE_PERIODS, ...PRUNE_TABLES });
+    return {};
+  });
+  await archivesPanel.getByRole("button", { name: "Save Schedule", exact: true }).click();
+  await expect(toasts(page).getByText("Backup schedule updated successfully.")).toBeVisible();
+  expect(app.sent("POST", "/api/instances/testinst/backups/schedule")[0].body).toMatchObject({ archiveEnabled: true });
+  await expect(page.getByText("The schedule has unsaved changes.")).toHaveCount(0);
+});
+
+test("the kept logins are read again after a place is given up", async ({ app }) => {
+  const { page } = app;
+  app.state.archiveLocation = "s3:https://s3.example.org/my-bucket/testinst-archives";
+  await app.open("Backups");
+  await openSettings(page, "places");
+  const kept = { key: "testinst-aside", stamp: "", places: [{ kind: "archive", location: app.state.archiveLocation }], backupKeys: 0, hasPassword: true, backupsKept: false };
+    app.on("GET /api/system/credentials/kept", { kept: [kept], credentials: { exists: true, unsaved: false, version: "1", filename: "chem_orc.credentials", warning: "" } });
+  app.answer(true);
+  await page.locator("#archive-location-section").getByRole("button", { name: "Keep them in the instance's folder again" }).click();
+  await expect.poll(() => app.sent("GET", "/api/system/credentials/kept").length).toBeGreaterThan(1);
+  await page.getByRole("button", { name: "Instance", exact: true }).click();
+  await expect(page.getByTestId("kept-logins-panel").getByText("testinst-aside")).toBeVisible();
 });

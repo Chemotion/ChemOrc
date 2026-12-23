@@ -145,7 +145,7 @@ func sortFileNames(names []string) {
 func messageOf(content string) string {
 	header, rest, _ := strings.Cut(content, "\n\n")
 	subject := ""
-	for _, line := range strings.Split(header, "\n") {
+	for line := range strings.SplitSeq(header, "\n") {
 		if s, ok := strings.CutPrefix(line, "Subject: [PATCH] "); ok {
 			subject = s
 		}
@@ -412,5 +412,20 @@ func TestCheckApplyOnReleaseTags(t *testing.T) {
 	dir = feedDir(t, true, map[string]string{p3 + "/v1.patch": v3})
 	if rc, out := check(t, dir, "-eln", eln); rc != 1 || !strings.Contains(out, "[rule 14]") || !strings.Contains(out, "on v4.0.0 it does not apply") {
 		t.Errorf("rc %d\n%s", rc, out)
+	}
+}
+
+// The order is the version order, and the same for any input order: versions
+// that compare equal, or can't be compared, are ordered by their text.
+func TestSortVersions(t *testing.T) {
+	want := "4.0.2 4.0.10 4.1.0 4.1.0+a 4.1.0+b"
+	for _, in := range [][]string{
+		{"4.1.0+b", "4.1.0", "4.0.10", "4.1.0+a", "4.0.2"},
+		{"4.0.2", "4.1.0+a", "4.1.0+b", "4.0.10", "4.1.0"},
+	} {
+		sortVersions(in)
+		if got := strings.Join(in, " "); got != want {
+			t.Errorf("sorted to %s, want %s", got, want)
+		}
 	}
 }

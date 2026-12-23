@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/Chemotion/chemOrc/core"
-	"github.com/chigopher/pathlib"
 )
 
 // The address the Shibboleth error pages name is the site's own: it is
@@ -16,7 +15,7 @@ func TestShibbolethContact(t *testing.T) {
 	stubNetworkDocker(t, nil)
 	t.Chdir(t.TempDir())
 	origWorkDir, origCall := core.WorkDir, core.CallVirtualizerDir
-	core.WorkDir = *pathlib.NewPath(".")
+	core.WorkDir = "."
 	core.CallVirtualizerDir = func(string, []string) error { return nil }
 	t.Cleanup(func() { core.WorkDir, core.CallVirtualizerDir = origWorkDir, origCall })
 	emptyProxyConf(t)
@@ -25,7 +24,7 @@ func TestShibbolethContact(t *testing.T) {
 		return ConfigureProxyAt(0, "apache", 80, 443, core.SSLSelfSigned, "", true, "https://idp.example.org/metadata", 0, contact, nil)
 	}
 	sp := func() string {
-		b, err := os.ReadFile(core.ProxyCompanion.Dir().Join("shibboleth2.xml").String())
+		b, err := os.ReadFile(core.JoinPath(core.ProxyCompanion.Dir(), "shibboleth2.xml"))
 		if err != nil {
 			t.Fatal(err)
 		}

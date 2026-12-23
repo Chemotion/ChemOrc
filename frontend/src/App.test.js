@@ -2,6 +2,7 @@ import { render, screen, fireEvent, waitFor, within, cleanup } from '@testing-li
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import App from './App.svelte';
 import { tick } from 'svelte';
+import { flushPromises } from './test-flush.js';
 
 // xterm needs canvas and matchMedia, which jsdom lacks; the tests only
 // look at the console's websocket
@@ -17,6 +18,18 @@ vi.mock('xterm', () => ({
   }
 }));
 vi.mock('xterm-addon-fit', () => ({ FitAddon: class { fit() {} } }));
+
+// switches to another instance with the button beside the side bar's title
+const switchTo = async (name) => {
+  await fireEvent.click(await screen.findByRole('button', { name: 'Switch instance' }));
+  await fireEvent.click(within(screen.getByRole('group', { name: 'Instances' })).getByRole('button', { name }));
+};
+
+// opens the Backups page, once the dashboard has its instance
+const openBackups = async () => {
+  await screen.findByRole('group', { name: 'testinst' });
+  await fireEvent.click(screen.getByRole('button', { name: 'Backups' }));
+};
 
 describe('App Dashboard', () => {
   // App.svelte wraps window.fetch on mount (unconditionally, since a reload with
@@ -45,6 +58,8 @@ describe('App Dashboard', () => {
   let mockConfigWasRunning;
   let lastRestoreInstanceBody;
   let lastRollbackBody;
+  // the place of the snapshots GET .../backups/location?kind=snapshot answers
+  let mockSnapshotPlace;
   let mockPrivileges; // GET .../privileges
   let mockPrivilegesRestartNeeded; // the POST's restartNeeded
   let lastPrivilegesBody;
@@ -91,6 +106,7 @@ describe('App Dashboard', () => {
     lastAllRunBody = null;
     lastRestoreInstanceBody = null;
     lastRollbackBody = null;
+    mockSnapshotPlace = { kind: 'snapshot', location: '', local: true, set: [], backends: [] };
     // Backs the structured config endpoints (GET/POST/DELETE
     // /api/instances/testinst/config/spectra) — a plain object, not the raw
     // "configs/file" YAML text used by config/converter.yml below.
@@ -105,7 +121,11 @@ describe('App Dashboard', () => {
     // Mock global fetch
     fetchSpy = globalThis.fetch = vi.fn((url, options) => {
       let data = {};
-      if (url.endsWith('/api/instances')) {
+      if (url.endsWith('/api/instances/testinst/backups/location?kind=snapshot')) {
+        data = mockSnapshotPlace;
+      } else if (url.endsWith('/api/instances/testinst/backups?type=remote-snapshot')) {
+        data = [{ id: 'feedface01', stamp: '20261210-050000', time: '2026-12-10T05:00:00Z', full: true, keep: true, reason: 'newest', elnVersion: '4.0.2' }];
+      } else if (url.endsWith('/api/instances')) {
         data = ['testinst'];
       } else if (url.endsWith('/api/instances/selected/name')) {
         data = { selected: 'testinst' };
@@ -121,6 +141,8 @@ describe('App Dashboard', () => {
         }
       } else if (url.endsWith('/api/instances/testinst/users')) {
         data = ['user1@example.com', 'user2@example.com'];
+      } else if (url.endsWith('/api/system/chemorc-update')) {
+        data = { current: '3.1.2', latest: '3.1.2', available: false, airgapped: false, checkFailed: false };
       } else if (url.includes('/api/system/compose-sources')) {
         lastComposeSourcesURL = url;
         if (mockComposeSourcesFails) return Promise.resolve(new Response('{"error":"gone"}', { status: 500 }));
@@ -138,7 +160,7 @@ describe('App Dashboard', () => {
           certificateWarnings: mockCertificateWarnings,
           criticalPatches: mockCriticalPatches
         };
-      } else if (url.endsWith('/api/instances/testinst/restore')) {
+      } else if (url.endsWith('/api/instances/from-backup')) {
         // Restore-into-new-instance (getRestoreInstanceForm's endpoint) -
         // record the request body so tests can assert its shape (e.g. that
         // it sends folderFile, not a dead "image" field).
@@ -146,17 +168,17 @@ describe('App Dashboard', () => {
         data = { message: 'Restore process initiated successfully.' };
       } else if (url.endsWith('/api/instances/testinst/services')) {
         data = [
-          { name: 'db', enabled: true },
-          { name: 'eln', enabled: true },
-          { name: 'spectra', enabled: true, optional: true, file: 'config/spectra.yml' },
-          { name: 'msconvert', enabled: true, optional: true, goes_with: 'spectra' },
-          { name: 'converter', enabled: true, optional: true, file: 'config/converter.yml' },
-          { name: 'ketchersvc', enabled: false, optional: true, file: 'config/ketcher_service.yml' },
-          { name: 'indigo_service', enabled: false, optional: true, file: 'config/indigo_service.yml' },
-          { name: 'pdftext', enabled: true, optional: true, file: 'config/sds_text_service.yml' }
+          { name: 'db', enabled: true, source: 'here' },
+          { name: 'eln', enabled: true, source: 'here' },
+          { name: 'spectra', enabled: true, source: 'here', optional: true, file: 'config/spectra.yml', purpose: 'Shows spectra and predicts NMR spectra' },
+          { name: 'msconvert', enabled: true, source: 'here', optional: true, goes_with: 'spectra' },
+          { name: 'converter', enabled: true, source: 'here', optional: true, file: 'config/converter.yml' },
+          { name: 'ketchersvc', enabled: false, source: 'off', optional: true, file: 'config/ketcher_service.yml' },
+          { name: 'indigo_service', enabled: false, source: 'off', optional: true, file: 'config/indigo_service.yml' },
+          { name: 'pdftext', enabled: true, source: 'here', optional: true, file: 'config/sds_text_service.yml' }
         ];
-      } else if (url.endsWith('/api/instances/testinst/services/ketchersvc/toggle')) {
-        data = { message: 'toggled', enabled: true, warnings: ['ketchersvc is off: x'] };
+      } else if (url.endsWith('/api/instances/testinst/services/ketchersvc/source')) {
+        data = { source: 'here' };
       } else if (url.endsWith('/api/instances/testinst/networks')) {
         if (options && options.method === 'POST') {
           lastNetworksBody = JSON.parse(options.body);
@@ -189,6 +211,8 @@ describe('App Dashboard', () => {
           result: { newName: 'testinst', retiredName: 'retired-testinst-2026-12-07', retiredRemoved: false },
           porting: ['instance: testinst-ab12 -> testinst-cd34']
         };
+      } else if (url.includes('/api/instances/testinst/backups?type=archive')) {
+        data = [];
       } else if (url.includes('/api/instances/testinst/backups?type=')) {
         data = [
           { timestampStr: '20260606-180000', time: '2026-06-06T18:00:00Z', dbFile: 'backup-20260606-180000.sql.gz', keep: true, reason: 'Within last 7 days' },
@@ -203,7 +227,7 @@ describe('App Dashboard', () => {
           { name: 'config/ketcher_service.yml', kind: 'ketcher_service', exists: false },
           { name: 'config/indigo_service.yml', kind: 'indigo_service', exists: false },
           { name: 'config/sds_text_service.yml', kind: 'sds_text_service', exists: false },
-          { name: '.env', kind: 'env', exists: false }
+          { name: '.env', kind: 'env', exists: false, purpose: 'Environment settings of the ELN' }
         ];
       } else if (url.includes('/api/instances/testinst/configs/file')) {
         if (options && options.method === 'POST') {
@@ -285,12 +309,14 @@ describe('App Dashboard', () => {
       } else if (url.endsWith('/api/system/cleanup/retired')) {
         data = [{ givenName: 'retired-old-2026-12-01', internal: 'old-ab12', since: '2026-12-01', replacedBy: 'old', volumeBytes: 1048576, imageBytes: 0 }];
       } else if (url.endsWith('/api/system/backups/schedule')) {
-        data = { supported: true, snapshotEnabled: false, archiveEnabled: false, pruneEnabled: false };
+        data = { supported: true, snapshotEnabled: false, archiveEnabled: false };
       } else if (url.endsWith('/api/system/backups/run')) {
         lastAllRunBody = JSON.parse(options.body);
         data = { done: ['testinst'], failed: {} };
       } else if (url.endsWith('/api/system/cleanup/stale')) {
         data = [{ Type: 'volume', Name: 'stale_vol', Instance: 'old-one', LabelKey: 'chemorc.instance' }];
+      } else if (url.endsWith('/api/system/cleanup/images')) {
+        data = { tracked: [], untracked: [], kept: [] };
       } else if (url.endsWith('/api/system/cleanup/prune')) {
         data = { message: 'Successfully pruned 1 stale resources.', deletedCount: 1 };
       } else if (url.endsWith('/api/system/addresses')) {
@@ -334,11 +360,12 @@ describe('App Dashboard', () => {
 
   it('renders the backup tools: a full snapshot and a database-only one', async () => {
     render(App);
+    expect(await screen.findByRole('button', { name: 'Restore from Backup' })).toBeInTheDocument();
+    await openBackups();
 
     await waitFor(() => {
       expect(screen.getByRole('button', { name: 'Full Snapshot' })).toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Database Only' })).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: 'Restore from Backup' })).toBeInTheDocument();
     });
     expect(screen.queryByRole('button', { name: 'Backup Ext' })).not.toBeInTheDocument();
   });
@@ -347,7 +374,7 @@ describe('App Dashboard', () => {
     render(App);
 
     // the rail's Instance tab names the selected instance
-    await screen.findByRole('button', { name: 'Instance (testinst)' });
+    await screen.findByRole('group', { name: 'testinst' });
 
     await fireEvent.click(screen.getByRole('button', { name: 'Users' }));
 
@@ -364,34 +391,19 @@ describe('App Dashboard', () => {
     });
   });
 
-  it('renders modular services section and handles toggling services', async () => {
+  it('switches a service of the running instance with a restart', async () => {
     render(App);
-
-    await waitFor(() => {
-      expect(screen.getByText('Services and Configurations')).toBeInTheDocument();
-      expect(screen.queryByText('eln')).not.toBeInTheDocument();
-      expect(screen.queryByText('db')).not.toBeInTheDocument();
-      expect(screen.getByText('ketchersvc')).toBeInTheDocument();
-    });
-
-    // ketchersvc is disabled (scoped to its own row).
-    const ketcherRow = screen.getByText('ketchersvc').closest('.svc-row');
-    await waitFor(() => {
-      expect(within(ketcherRow).getByText('Disabled')).toBeInTheDocument();
-    });
-
-    const checkbox = within(ketcherRow).getByRole('checkbox');
-    expect(checkbox).toBeInTheDocument();
-    expect(checkbox).not.toBeChecked();
-
-    // Trigger enable
-    await fireEvent.click(checkbox);
-
-    // After toggle, mock returns toggled success. App.svelte fetches services again.
-    // Let's verify that toggle was called.
-    await waitFor(() => {
-      expect(fetchSpy).toHaveBeenCalledWith(expect.stringContaining('/api/instances/testinst/services/ketchersvc/toggle'), expect.any(Object));
-    });
+    await openServices();
+    const toggle = await screen.findByRole('checkbox', { name: 'Service ketchersvc on' });
+    expect(toggle).not.toBeChecked();
+    await waitFor(() => expect(toggle).toBeEnabled());
+    await fireEvent.click(toggle);
+    await fireEvent.click(screen.getByRole('button', { name: 'Restart ELN to Apply Changes' }));
+    await waitFor(() => expect(fetchSpy).toHaveBeenCalledWith(
+      expect.stringContaining('/api/instances/testinst/services/ketchersvc/source'),
+      expect.objectContaining({ method: 'POST', body: JSON.stringify({ source: 'here', address: '' }) })
+    ));
+    await waitFor(() => expect(fetchSpy).toHaveBeenCalledWith(expect.stringContaining('/api/instances/testinst/restart'), expect.any(Object)));
   });
 
   // An instance below ELN 4 may only be upgraded,
@@ -409,10 +421,14 @@ describe('App Dashboard', () => {
     }
     // (allowed ones wait for the dashboard to finish loading)
     await waitFor(() => {
-      for (const name of ['Stop', 'Upgrade', 'Full Snapshot', 'Database Only', 'Remove Instance']) {
+      for (const name of ['Stop', 'Upgrade', 'Remove Instance']) {
         expect(screen.getByRole('button', { name })).not.toBeDisabled();
       }
     });
+    await openBackups();
+    for (const name of ['Full Snapshot', 'Database Only']) {
+      await waitFor(() => expect(screen.getByRole('button', { name })).not.toBeDisabled());
+    }
   });
 
   // A retired instance is shown greyed, with the suggestion to
@@ -422,13 +438,40 @@ describe('App Dashboard', () => {
     render(App);
     expect(await screen.findByText(/replaced this instance on 2026-12-07/)).toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole('button', { name: 'Restore from Backup' })).toBeDisabled());
+    await openBackups();
     expect(screen.getByRole('button', { name: 'Full Snapshot' })).toBeDisabled();
+    await fireEvent.click(screen.getByRole('button', { name: 'Instance' }));
     await fireEvent.click(screen.getByRole('button', { name: 'Remove it' }));
     expect(await screen.findByText('Confirm Delete')).toBeInTheDocument();
   });
 
-  it('runs a snapshot of all instances from the Backups block', async () => {
+  it('reads the backups only once their page is open', async () => {
     render(App);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Duplicate' })).not.toBeDisabled());
+    const listCalls = () => fetchSpy.mock.calls.filter(([url]) => String(url).includes('/api/instances/testinst/backups')).length;
+    expect(listCalls()).toBe(0);
+    await openBackups();
+    await waitFor(() => expect(listCalls()).toBeGreaterThan(0));
+  });
+
+  it('opens the Backups page from a #backups link, and takes the hash off', async () => {
+    window.location.hash = '#backups';
+    render(App);
+    expect(await screen.findByRole('heading', { name: 'Backups of testinst', level: 2 })).toBeInTheDocument();
+    expect(window.location.hash).toBe('');
+  });
+
+  it('opens the Backups page from a #backups link followed later', async () => {
+    render(App);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Duplicate' })).not.toBeDisabled());
+    window.location.hash = '#backups';
+    window.dispatchEvent(new HashChangeEvent('hashchange'));
+    expect(await screen.findByRole('heading', { name: 'Backups of testinst', level: 2 })).toBeInTheDocument();
+  });
+
+  it('runs a snapshot of all instances from the Backups page', async () => {
+    render(App);
+    await openBackups();
     const run = await screen.findByRole('button', { name: 'Snapshot All Instances' });
     await waitFor(() => expect(run).not.toBeDisabled());
     await fireEvent.click(run);
@@ -438,7 +481,7 @@ describe('App Dashboard', () => {
 
   it('lists the retired instances in the Advanced cleanup', async () => {
     render(App);
-    await screen.findByRole('button', { name: 'Instance (testinst)' });
+    await screen.findByRole('group', { name: 'testinst' });
     await fireEvent.click(screen.getByRole('button', { name: 'Advanced' }));
     await fireEvent.click(await screen.findByRole('button', { name: 'Scan Retired' }));
     expect(await screen.findByText('retired-old-2026-12-01')).toBeInTheDocument();
@@ -472,30 +515,28 @@ describe('App Dashboard', () => {
   // and never asks the backend about it.
   it('has no NMRium row and never fetches an NMRium endpoint', async () => {
     render(App);
-
-    await waitFor(() => {
-      expect(screen.getByText('ketchersvc')).toBeInTheDocument();
-    });
+    await openServices();
+    await screen.findByTestId('service-ketchersvc');
     expect(screen.queryByText('NMRium')).not.toBeInTheDocument();
     expect(screen.queryByText('Register for NMRium Hosting')).not.toBeInTheDocument();
     const nmriumCalls = fetchSpy.mock.calls.filter(([url]) => String(url).includes('nmrium'));
     expect(nmriumCalls).toEqual([]);
   });
 
-  it('renders the Backups block and handles viewing and pruning backups', async () => {
+  it('renders the Backups page and handles viewing and pruning backups', async () => {
     render(App);
+    await openBackups();
 
-    // the Instance page holds the Backups block
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: 'Backups', level: 2 })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Backups of testinst', level: 2 })).toBeInTheDocument();
       expect(screen.getByText('20260606-180000')).toBeInTheDocument();
-      expect(screen.getByText('Within last 7 days')).toBeInTheDocument();
+      expect(screen.getByTitle('Within last 7 days')).toBeInTheDocument();
       expect(screen.getByText('20260520-120000')).toBeInTheDocument();
-      expect(screen.getByText('Exceeds weekly limit')).toBeInTheDocument();
+      expect(screen.getByText(/Exceeds weekly limit/)).toBeInTheDocument();
     });
 
-    // Clean Up button should be enabled
-    const pruneBtn = screen.getByRole('button', { name: 'Clean Up Snapshots' });
+    // the button that deletes them should be enabled
+    const pruneBtn = screen.getByRole('button', { name: 'Delete Old Snapshots Now' });
     expect(pruneBtn).toBeInTheDocument();
     // the initial load may still be finishing: the button stays disabled until the last request ends
     await waitFor(() => expect(pruneBtn).not.toBeDisabled());
@@ -503,7 +544,7 @@ describe('App Dashboard', () => {
     // Trigger prune: it asks first, naming how many go
     await fireEvent.click(pruneBtn);
     const question = await screen.findByRole('dialog', { name: 'Delete Old Snapshots' });
-    expect(question).toHaveTextContent(/Delete the \d+ snapshots? marked PRUNE/);
+    expect(question).toHaveTextContent(/Delete the \d+ old snapshots? on this computer/);
     await fireEvent.click(within(question).getByRole('button', { name: 'Delete' }));
 
     // Should call fetch prune endpoint
@@ -511,19 +552,20 @@ describe('App Dashboard', () => {
       expect(fetchSpy).toHaveBeenCalledWith(expect.stringContaining('/api/instances/testinst/backups/prune'), expect.any(Object));
     });
 
-    // another tab hides the Backups block
+    // another tab hides the backups
     await fireEvent.click(screen.getByRole('button', { name: 'Users' }));
     await waitFor(() => {
-      expect(screen.queryByRole('heading', { name: 'Backups', level: 2 })).not.toBeInTheDocument();
+      expect(screen.queryByRole('heading', { name: 'Backups of testinst', level: 2 })).not.toBeInTheDocument();
     });
   });
 
   it('restores an instance from backup with no dead Docker Image field and a working instance folder field', async () => {
     render(App);
 
+    await openBackups();
     let restoreBackupBtn;
     await waitFor(() => {
-      restoreBackupBtn = screen.getByRole('button', { name: 'Restore Backup' });
+      restoreBackupBtn = screen.getByRole('button', { name: 'From Backup Files…' });
       expect(restoreBackupBtn).toBeInTheDocument();
     });
     await fireEvent.click(restoreBackupBtn);
@@ -561,60 +603,38 @@ describe('App Dashboard', () => {
     expect(lastRestoreInstanceBody).not.toHaveProperty('image');
   });
 
-  // Finds the "Services & Configurations" row for a given config's display
-  // text (e.g. "config/converter.yml" or the "spectra" service row it
-  // shares a row with) and scopes queries to it, since multiple rows now
-  // have "Edit"/"Delete" buttons (spectra structured + converter raw).
-  function configRow(displayText) {
-    return screen.getByText(displayText).closest('.svc-row');
+  const openServices = async () => fireEvent.click(await screen.findByRole('button', { name: 'Services' }));
+  const serviceLine = (name) => screen.getByTestId(`service-${name}`);
+
+  // openLine opens a service on the Services page and waits for its files,
+  // which are read apart from the services; it returns the queries of its line.
+  async function openLine(name) {
+    await openServices();
+    await fireEvent.click(await screen.findByRole('button', { name: `Details of ${name}` }));
+    const line = within(serviceLine(name));
+    await line.findByRole('button', { name: 'Edit Settings File' });
+    return line;
   }
 
-  it('renders one row per optional service in the API order, with its file, then .env', async () => {
+  it('lists the services in the API order, the optional ones first, each with what it is for', async () => {
     render(App);
-
-    await waitFor(() => {
-      expect(screen.getByText('.env')).toBeInTheDocument();
-    });
-    const names = [...document.querySelectorAll('.svc-row .svc-name')].map((e) => e.textContent.trim());
-    expect(names).toEqual(['spectra', 'msconvert', 'converter', 'ketchersvc', 'indigo_service', 'pdftext', '.env']);
-    // the API's services without "optional" (eln, db) get no row
-    expect(names).not.toContain('eln');
-
-    // ketchersvc and pdftext show the files they are linked to; msconvert has none
-    expect(configRow('ketchersvc').textContent).toContain('config/ketcher_service.yml');
-    expect(configRow('pdftext').textContent).toContain('config/sds_text_service.yml');
-    expect(configRow('msconvert').textContent).not.toContain('config/');
-    // msconvert goes on and off with spectra: a tag, no switch; its Logs button stays
-    const msconvert = configRow('msconvert');
-    expect(msconvert.querySelector('input[type="checkbox"]')).toBeNull();
-    expect(msconvert.querySelector('[data-testid="goes-with-tag"]')).toHaveTextContent('With spectra');
-    expect(msconvert.querySelector('[data-testid="goes-with-tag"]')).toHaveAttribute('title', 'msconvert is switched on and off together with spectra');
-    expect(within(msconvert).getByRole('button', { name: 'Logs' })).toBeInTheDocument();
-    expect(configRow('spectra').querySelector('input[type="checkbox"]')).not.toBeNull();
-    // no row for a file the API does not list as editable
-    for (const gone of ['config/database.yml', 'config/scifinder_n.yml', 'config/datacollectors.yml']) {
-      expect(screen.queryByText(gone)).not.toBeInTheDocument();
-    }
-
-    // spectra and converter have the instance's own copy, the others the image's file
-    expect(configRow('spectra').textContent).toContain('Own copy');
-    expect(configRow('converter').textContent).toContain('Own copy');
-    expect(configRow('ketchersvc').textContent).toContain("Image's file");
-    expect(configRow('.env').textContent).toContain("Image's file");
+    await openServices();
+    await screen.findByTestId('service-spectra');
+    const names = [...document.querySelectorAll('.svc-line .svc-name')].map((e) => e.textContent.trim());
+    expect(names).toEqual(['spectra', 'msconvert', 'converter', 'ketchersvc', 'indigo_service', 'pdftext', 'db', 'eln']);
+    expect(serviceLine('spectra')).toHaveTextContent('Shows spectra and predicts NMR spectra');
+    // msconvert goes on and off with spectra: no switch
+    expect(serviceLine('msconvert').querySelector('input[type="checkbox"]')).toBeNull();
+    expect(within(serviceLine('msconvert')).getByText('With spectra')).toHaveAttribute('title', 'msconvert is switched on and off together with spectra');
+    // the .env is on the Instance page
+    expect(screen.queryByText(/\.env/)).not.toBeInTheDocument();
   });
 
   it('renders a structured key/value form (not a textarea) for a structured config kind, and supports add/save/delete', async () => {
     render(App);
 
-    // Wait for the fetched configs list to actually land (not just the
-    // statically-known row label, which renders before that fetch settles)
-    // so the row's kind and status are known.
-    await waitFor(() => {
-      expect(within(configRow('config/spectra.yml')).getByText('Own copy')).toBeInTheDocument();
-    });
-
-    const spectraRow = within(configRow('config/spectra.yml'));
-    await fireEvent.click(spectraRow.getByRole('button', { name: 'Edit' }));
+    const spectraRow = await openLine('spectra');
+    await fireEvent.click(spectraRow.getByRole('button', { name: 'Edit Settings File' }));
 
     await waitFor(() => {
       expect(screen.getByRole('heading', { name: 'Edit Configuration: config/spectra.yml', level: 2 })).toBeInTheDocument();
@@ -697,12 +717,8 @@ describe('App Dashboard', () => {
   it('edits config/converter.yml key by key like the others, and restores the image\'s file', async () => {
     render(App);
 
-    await waitFor(() => {
-      expect(within(configRow('config/converter.yml')).getByText('Own copy')).toBeInTheDocument();
-    });
-
-    const converterRow = within(configRow('config/converter.yml'));
-    await fireEvent.click(converterRow.getByRole('button', { name: 'Edit' }));
+    const converterRow = await openLine('converter');
+    await fireEvent.click(converterRow.getByRole('button', { name: 'Edit Settings File' }));
 
     await waitFor(() => {
       expect(screen.getByRole('heading', { name: 'Edit Configuration: config/converter.yml', level: 2 })).toBeInTheDocument();
@@ -717,7 +733,7 @@ describe('App Dashboard', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Close' }));
 
     // Restore (the whole-file DELETE): the image's own file comes back.
-    const deleteBtn = converterRow.getByRole('button', { name: 'Restore' });
+    const deleteBtn = converterRow.getByRole('button', { name: 'Restore Settings File' });
     await fireEvent.click(deleteBtn);
 
     await waitFor(() => {
@@ -738,14 +754,12 @@ describe('App Dashboard', () => {
   it('offers a restart after a structured config change while the instance is running, but not while stopped', async () => {
     render(App);
 
-    await waitFor(() => {
-      expect(within(configRow('config/spectra.yml')).getByText('Own copy')).toBeInTheDocument();
-    });
+    const line = await openLine('spectra');
 
     // 1. Instance not running (per mockConfigWasRunning=false) -> saving a
     // changed value must not offer a restart.
     mockConfigWasRunning = false;
-    await fireEvent.click(within(configRow('config/spectra.yml')).getByRole('button', { name: 'Edit' }));
+    await fireEvent.click(line.getByRole('button', { name: 'Edit Settings File' }));
     await waitFor(() => {
       expect(screen.getByLabelText('host')).toBeInTheDocument();
     });
@@ -860,6 +874,30 @@ describe('App Dashboard', () => {
     });
   });
 
+  it.each([
+    ['fails', 500, { error: 'the proxy could not be reloaded' }, /the proxy could not be reloaded/],
+    ['is refused as another operation runs', 409, { status: 'busy', error: 'busy', operation: 'backup' }, /Another operation is already running/]
+  ])('the proxy routing box shows what is true when the change %s', async (_, status, answer, shown) => {
+    mockProxyConfigured = { proxyType: 'nginx', httpPort: 80, httpsPort: 443, sslType: 'none' };
+    const base = fetchSpy.getMockImplementation();
+    fetchSpy.mockImplementation((url, options) => {
+      if (url.endsWith('/api/instances/testinst/address')) {
+        return Promise.resolve(new Response(JSON.stringify({ address: 'https://eln.example.org', routed: true, noProxy: false }), { status: 200 }));
+      }
+      if (url.endsWith('/api/instances/testinst/proxy-routing')) return Promise.resolve(new Response(JSON.stringify(answer), { status }));
+      return base(url, options);
+    });
+    render(App);
+    const box = await screen.findByRole('checkbox', { name: /Through the reverse proxy/ });
+    await waitFor(() => expect(box).not.toBeDisabled());
+    expect(box).toBeChecked();
+    await fireEvent.click(box);
+    expect(await screen.findByText(shown)).toBeInTheDocument();
+    expect(fetchSpy.mock.calls.find(([u]) => String(u).endsWith('/proxy-routing'))[1].body).toBe('{"routed":false}');
+    await waitFor(() => expect(box).not.toBeDisabled());
+    expect(box).toBeChecked();
+  });
+
   it('shows what your own keys leave a service without', async () => {
     mockPrivileges = {
       level: 'minimal', services: ['dbupgrade'], adminKeys: [],
@@ -875,10 +913,10 @@ describe('App Dashboard', () => {
   it('toggles new instance modal and displays correct compose source select fields', async () => {
     render(App);
 
-    // Click "+ New" button to open modal
+    // the button beside the title opens the modal
     let newInstanceButton;
     await waitFor(() => {
-      newInstanceButton = screen.getByRole('button', { name: '+ New' });
+      newInstanceButton = screen.getByRole('button', { name: 'New instance' });
       expect(newInstanceButton).toBeInTheDocument();
     });
 
@@ -1117,7 +1155,7 @@ describe('App Dashboard', () => {
     await fireEvent.click(await screen.findByRole('button', { name: 'Remove Instance' }));
     await fireEvent.input(await screen.findByLabelText('Type testinst to confirm'), { target: { value: 'testinst' } });
     await fireEvent.click(screen.getByRole('button', { name: 'Remove Permanently' }));
-    expect(await screen.findByRole('button', { name: 'Instance (other-eln)' })).toBeInTheDocument();
+    expect(await screen.findByRole('group', { name: 'other-eln' })).toBeInTheDocument();
     await waitFor(() => expect(screen.getAllByText('Action completed successfully').length).toBeGreaterThan(0));
   });
 
@@ -1128,7 +1166,7 @@ describe('App Dashboard', () => {
   it('navigates to Plugins and Advanced and fetches proxy/dozzle/stale status', async () => {
     render(App);
 
-    await screen.findByRole('button', { name: 'Instance (testinst)' });
+    await screen.findByRole('group', { name: 'testinst' });
 
     await fireEvent.click(screen.getByRole('button', { name: 'Advanced' }));
     await waitFor(() => {
@@ -1144,21 +1182,66 @@ describe('App Dashboard', () => {
 
     await waitFor(() => {
       expect(screen.getByText('Reverse Proxy Settings')).toBeInTheDocument();
-      expect(screen.getByText('Dozzle Log Viewer')).toBeInTheDocument();
-      expect(screen.getByText('Air-gap Parcels')).toBeInTheDocument();
+      expect(screen.getByText('Log Viewer (Dozzle)')).toBeInTheDocument();
+      expect(screen.queryByTestId('parcel-panel')).not.toBeInTheDocument();
     });
     // the port field starts from the server's default (not from
     // its own 9999, against the CLI's 24367)
     await waitFor(() => expect(screen.getByLabelText('Dozzle Port')).toHaveValue(24367));
   });
 
+  it('holds the air-gap parcels on their own Beta page, its steps in order', async () => {
+    render(App);
+    await screen.findByRole('group', { name: 'testinst' });
+    await fireEvent.click(screen.getByRole('button', { name: 'Isolated Installations (Beta)' }));
+    expect(await screen.findByRole('heading', { name: /Isolated Installations/ })).toHaveTextContent('Beta');
+    expect(await screen.findByTestId('airgap-off')).toHaveTextContent('Networked');
+    const here = screen.getByTestId('airgap-this');
+    const remotes = screen.getAllByTestId('airgap-remote');
+    expect(screen.getAllByRole('heading', { name: /\((isolated|networked)\)$/ }).map((h) => h.textContent)).toEqual([
+      'Remote computer (isolated)',
+      'This Computer (networked)',
+      'Remote computer (isolated)'
+    ]);
+    expect(screen.getAllByTestId('airgap-step').map((s) => s.dataset.step)).toEqual(['1', '2', '3', '4']);
+    // a networked computer builds the parcel; the isolated one asks and uses it
+    expect(within(here).getByRole('button', { name: 'Build and Download Parcel' })).toBeInTheDocument();
+    expect(screen.getAllByTestId('airgap-handover')[1]).toHaveTextContent('Carry the downloaded parcel to the isolated computer.');
+    expect(screen.queryByRole('button', { name: 'Load Images' })).not.toBeInTheDocument();
+    expect(screen.queryByTestId('parcel-request-card')).not.toBeInTheDocument();
+    expect(remotes[0]).toHaveTextContent('chemOrc system maintain parcel request --name <instance>');
+    expect(remotes[1]).toHaveTextContent('chemOrc system maintain parcel upgrade <instance>.parcel.tar.gz --name <instance>');
+    for (const remote of remotes) expect(within(remote).queryAllByRole('button')).toEqual([]);
+  });
+
+  it('swaps the computers on an air-gapped installation, the steps staying in order', async () => {
+    mockAirgapped = true;
+    render(App);
+    await screen.findByRole('group', { name: 'testinst' });
+    await fireEvent.click(screen.getByRole('button', { name: 'Isolated Installations (Beta)' }));
+    expect(await screen.findByTestId('airgap-on')).toHaveTextContent('Air-gapped');
+    const here = screen.getAllByTestId('airgap-this');
+    const remote = screen.getByTestId('airgap-remote');
+    expect(screen.getAllByRole('heading', { name: /\((isolated|networked)\)$/ }).map((h) => h.textContent)).toEqual([
+      'This Computer (isolated)',
+      'Remote computer (networked)',
+      'This Computer (isolated)'
+    ]);
+    expect(screen.getAllByTestId('airgap-step').map((s) => s.dataset.step)).toEqual(['1', '2', '3', '4']);
+    expect(within(here[0]).getByTestId('parcel-request-card')).toBeInTheDocument();
+    expect(within(here[1]).getByRole('button', { name: 'Load Images' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Build and Download Parcel' })).not.toBeInTheDocument();
+    expect(remote).toHaveTextContent('chemOrc system maintain parcel export --request <instance>.parcel-request.yml --out <instance>.parcel.tar.gz');
+    expect(within(remote).queryAllByRole('button')).toEqual([]);
+  });
+
   // The link to Dozzle shows while it runs, at the path the dashboard's
   // server serves it under: the same link locally and through `gui connect`.
   it('offers an Open Dozzle link only while Dozzle runs, at the path the API reports', async () => {
     render(App);
-    await screen.findByRole('button', { name: 'Instance (testinst)' });
+    await screen.findByRole('group', { name: 'testinst' });
     await fireEvent.click(screen.getByRole('button', { name: 'Plugins' }));
-    await screen.findByText('Dozzle Log Viewer');
+    await screen.findByText('Log Viewer (Dozzle)');
     await waitFor(() => expect(screen.getByLabelText('Dozzle Port')).toHaveValue(24367));
     expect(screen.queryByRole('link', { name: 'Open Dozzle' })).not.toBeInTheDocument();
 
@@ -1198,23 +1281,35 @@ describe('App Dashboard', () => {
 
   it('links the running System Dashboard and says whose figures it shows', async () => {
     render(App);
-    await screen.findByRole('button', { name: 'Instance (testinst)' });
+    await screen.findByRole('group', { name: 'testinst' });
     await fireEvent.click(screen.getByRole('button', { name: 'Plugins' }));
     const card = within(await screen.findByTestId('plugin-glances'));
     expect(await card.findByRole('link', { name: 'Open System Dashboard' })).toHaveAttribute('href', '/glances/');
     expect(card.getByText(/virtual machine Docker runs in/)).toBeInTheDocument();
   });
 
-  // The Network Dashboard can be set up before there is a proxy; it opens
-  // once it runs. What was typed and not saved survives.
-  it('sets up and starts the Network Dashboard without a proxy', async () => {
+  // The Network Dashboard reads the proxy's log: without a proxy its card
+  // stays, blocked with the reason. With one it is set up and started, and
+  // opens once it runs. What was typed and not saved survives.
+  it('blocks the Network Dashboard without a proxy, and sets it up with one', async () => {
     mockProxyStatus = 'Not Configured';
     render(App);
-    await screen.findByRole('button', { name: 'Instance (testinst)' });
+    await screen.findByRole('group', { name: 'testinst' });
     await fireEvent.click(screen.getByRole('button', { name: 'Plugins' }));
-    const card = within(await screen.findByTestId('plugin-goaccess'));
+    let card = within(await screen.findByTestId('plugin-goaccess'));
     await waitFor(() => expect(card.getByLabelText('Network Dashboard Port')).toHaveValue(24368));
-    expect(card.getByText(/There is no reverse proxy yet/)).toBeInTheDocument();
+    expect(card.getByText(/needs a reverse proxy/)).toBeInTheDocument();
+    expect(card.getByRole('button', { name: 'Save Configuration' })).toBeDisabled();
+    expect(card.getByRole('button', { name: /Start Network Dashboard/ })).toBeDisabled();
+    cleanup();
+
+    mockProxyConfigured = { proxyType: 'nginx', httpPort: 80, httpsPort: 443, sslType: 'none' };
+    render(App);
+    await screen.findByRole('group', { name: 'testinst' });
+    await fireEvent.click(screen.getByRole('button', { name: 'Plugins' }));
+    card = within(await screen.findByTestId('plugin-goaccess'));
+    await waitFor(() => expect(card.getByLabelText('Network Dashboard Port')).toHaveValue(24368));
+    expect(card.queryByText(/needs a reverse proxy/)).toBeNull();
     expect(card.getByRole('button', { name: 'Open Network Dashboard' })).toBeDisabled();
     expect(card.getByRole('button', { name: /Start Network Dashboard/ })).toBeDisabled();
 
@@ -1233,15 +1328,16 @@ describe('App Dashboard', () => {
   // Traefik's dashboard is linked while Traefik is the configured proxy.
   it('offers an Open Traefik Dashboard link only when Traefik is the proxy, and runs', async () => {
     render(App);
-    await screen.findByRole('button', { name: 'Instance (testinst)' });
+    await screen.findByRole('group', { name: 'testinst' });
     await fireEvent.click(screen.getByRole('button', { name: 'Plugins' }));
     await screen.findByText('Reverse Proxy Settings');
     expect(screen.queryByRole('link', { name: 'Open Traefik Dashboard' })).not.toBeInTheDocument();
     cleanup();
 
     mockTraefikPath = '/traefik/';
+    mockProxyConfigured = { proxyType: 'traefik', httpPort: 80, httpsPort: 443, sslType: 'none' };
     render(App);
-    await screen.findByRole('button', { name: 'Instance (testinst)' });
+    await screen.findByRole('group', { name: 'testinst' });
     await fireEvent.click(screen.getByRole('button', { name: 'Plugins' }));
     expect(await screen.findByRole('button', { name: 'Open Traefik Dashboard' })).toBeDisabled();
     await fireEvent.click(screen.getByRole('button', { name: 'Start Proxy' }));
@@ -1253,7 +1349,7 @@ describe('App Dashboard', () => {
   it("explains what Let's Encrypt needs and prefills the address given before", async () => {
     render(App);
 
-    await screen.findByRole('button', { name: 'Instance (testinst)' });
+    await screen.findByRole('group', { name: 'testinst' });
 
     await fireEvent.click(screen.getByRole('button', { name: 'Plugins' }));
     const sslType = await screen.findByLabelText('SSL Setup Mode');
@@ -1287,14 +1383,14 @@ describe('App Dashboard', () => {
     unmount();
     mockCertificateWarnings = [];
     render(App);
-    await screen.findByRole('button', { name: 'Instance (testinst)' });
+    await screen.findByRole('group', { name: 'testinst' });
     expect(screen.queryByText(/certificate/)).toBeNull();
   });
 
   it('offers the compose sources of /api/system/compose-sources in the upgrade modal', async () => {
     render(App);
 
-    await screen.findByRole('button', { name: 'Instance (testinst)' });
+    await screen.findByRole('group', { name: 'testinst' });
 
     await fireEvent.click(await screen.findByRole('button', { name: 'Upgrade' }));
     const select = await screen.findByLabelText('Compose file');
@@ -1327,7 +1423,7 @@ describe('App Dashboard', () => {
   it('shows no note when this chemOrc ships the newest ELN', async () => {
     mockComposeSources = { ...mockComposeSources, sources: mockComposeSources.sources.filter((s) => s.kind !== 'newer') };
     render(App);
-    await screen.findByRole('button', { name: 'Instance (testinst)' });
+    await screen.findByRole('group', { name: 'testinst' });
     await fireEvent.click(await screen.findByRole('button', { name: 'Upgrade' }));
     await screen.findByRole('option', { name: /built into/ });
     expect(screen.queryByTestId('compose-source-newer')).toBeNull();
@@ -1367,7 +1463,7 @@ describe('App Dashboard', () => {
 
   it('opens the patch modal from the dashboard and asks for the patches', async () => {
     render(App);
-    await screen.findByRole('button', { name: 'Instance (testinst)' });
+    await screen.findByRole('group', { name: 'testinst' });
     await fireEvent.click(await screen.findByRole('button', { name: 'Patch' }));
     expect(await screen.findByRole('heading', { name: 'Patches of testinst' })).toBeInTheDocument();
     await waitFor(() =>
@@ -1380,7 +1476,7 @@ describe('App Dashboard', () => {
   // one; the choices go as they are and the porting summary is shown.
   it('restores through the wizard, the newest snapshot preselected', async () => {
     render(App);
-    await screen.findByRole('button', { name: 'Instance (testinst)' });
+    await screen.findByRole('group', { name: 'testinst' });
 
     await fireEvent.click(await screen.findByRole('button', { name: 'Restore from Backup' }));
     const picker = await screen.findByLabelText('Full snapshot to restore');
@@ -1406,11 +1502,27 @@ describe('App Dashboard', () => {
     expect(screen.getByText('instance: testinst-ab12 -> testinst-cd34')).toBeInTheDocument();
   });
 
+  // A snapshot at the remote place is restored through the same wizard: it
+  // names the set and the place, and the request asks the server to fetch it.
+  it('restores a snapshot from the remote place through the wizard', async () => {
+    mockSnapshotPlace = { kind: 'snapshot', location: 's3:https://s3.example.org/b/snaps', local: false, set: [], backends: [] };
+    render(App);
+    await openBackups();
+    await fireEvent.click(await screen.findByRole('button', { name: 'Restore 20261210-050000' }));
+    expect(await screen.findByText(/fetched to this computer first/)).toBeInTheDocument();
+    await fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    const takeName = await screen.findByRole('checkbox', { name: /takes the name/ });
+    const submit = within(takeName.closest('form')).getByRole('button', { name: 'Restore' });
+    await waitFor(() => expect(submit).not.toBeDisabled());
+    await fireEvent.click(submit);
+    await waitFor(() => expect(lastRollbackBody).toMatchObject({ stamp: '20261210-050000', archiveId: '', remote: true, takeName: true }));
+  });
+
   // Upgrade, rollback, duplicate and restore refresh the dashboard
   // after success; the refresh must not clear the success message at once.
   it('keeps the success message after an action refreshes the dashboard', async () => {
     render(App);
-    await screen.findByRole('button', { name: 'Instance (testinst)' });
+    await screen.findByRole('group', { name: 'testinst' });
 
     await fireEvent.click(await screen.findByRole('button', { name: 'Upgrade' }));
     await fireEvent.change(await screen.findByLabelText('Action'), { target: { value: 'pull-only' } });
@@ -1425,7 +1537,7 @@ describe('App Dashboard', () => {
   it('shows the API-client warning the upgrade endpoint returns', async () => {
     upgradeWarning = 'ELN 4.0.2 changes the REST API. See https://github.com/Chemotion/ChemotionApi';
     render(App);
-    await screen.findByRole('button', { name: 'Instance (testinst)' });
+    await screen.findByRole('group', { name: 'testinst' });
 
     await fireEvent.click(await screen.findByRole('button', { name: 'Upgrade' }));
     await fireEvent.change(await screen.findByLabelText('Action'), { target: { value: 'pull-only' } });
@@ -1437,11 +1549,22 @@ describe('App Dashboard', () => {
     )).toBeInTheDocument();
   });
 
-  it('starts and stops the reverse proxy from the Plugins page', async () => {
+  it('keeps Start Proxy off, with a hint, until a configuration is saved', async () => {
     render(App);
-    await screen.findByRole('button', { name: 'Instance (testinst)' });
+    await screen.findByRole('group', { name: 'testinst' });
+    await fireEvent.click(screen.getByRole('button', { name: 'Plugins' }));
+    await screen.findByText('Reverse Proxy Settings');
+    expect(screen.getByRole('button', { name: 'Start Proxy' })).toBeDisabled();
+    expect(screen.getByText('Save the settings first.')).toBeInTheDocument();
+  });
+
+  it('starts and stops the reverse proxy from the Plugins page', async () => {
+    mockProxyConfigured = { proxyType: 'nginx', httpPort: 80, httpsPort: 443, sslType: 'none' };
+    render(App);
+    await screen.findByRole('group', { name: 'testinst' });
     await fireEvent.click(screen.getByRole('button', { name: 'Plugins' }));
     await waitFor(() => expect(screen.getByText('Reverse Proxy Settings')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Start Proxy' })).not.toBeDisabled());
 
     await fireEvent.click(screen.getByRole('button', { name: 'Start Proxy' }));
     await waitFor(() => {
@@ -1458,7 +1581,7 @@ describe('App Dashboard', () => {
 
   it('saves proxy configuration with edited fields from the Plugins page', async () => {
     render(App);
-    await screen.findByRole('button', { name: 'Instance (testinst)' });
+    await screen.findByRole('group', { name: 'testinst' });
     await fireEvent.click(screen.getByRole('button', { name: 'Plugins' }));
     await waitFor(() => expect(screen.getByText('Reverse Proxy Settings')).toBeInTheDocument());
 
@@ -1481,7 +1604,7 @@ describe('App Dashboard', () => {
   it('starts the proxy form from what is configured', async () => {
     mockProxyConfigured = { proxyType: 'apache', httpPort: 8081, httpsPort: 8444, sslType: 'custom', shibboleth: false };
     render(App);
-    await screen.findByRole('button', { name: 'Instance (testinst)' });
+    await screen.findByRole('group', { name: 'testinst' });
     await fireEvent.click(screen.getByRole('button', { name: 'Plugins' }));
     await waitFor(() => expect(screen.getByLabelText('Proxy Type')).toHaveValue('apache'));
     expect(screen.getByLabelText('HTTP Port')).toHaveValue(8081);
@@ -1499,7 +1622,7 @@ describe('App Dashboard', () => {
   it('says which instances need a restart after a proxy configure', async () => {
     mockProxied = ['web', 'lab'];
     render(App);
-    await screen.findByRole('button', { name: 'Instance (testinst)' });
+    await screen.findByRole('group', { name: 'testinst' });
     await fireEvent.click(screen.getByRole('button', { name: 'Plugins' }));
     await waitFor(() => expect(screen.getByText('Reverse Proxy Settings')).toBeInTheDocument());
 
@@ -1514,7 +1637,7 @@ describe('App Dashboard', () => {
   it("offers Traefik's dashboard port with Traefik only and sends it", async () => {
     mockProxyConfigured = { proxyType: 'traefik', httpPort: 80, httpsPort: 443, sslType: 'none', dashboardPort: 24371 };
     render(App);
-    await screen.findByRole('button', { name: 'Instance (testinst)' });
+    await screen.findByRole('group', { name: 'testinst' });
     await fireEvent.click(screen.getByRole('button', { name: 'Plugins' }));
     const field = await screen.findByLabelText('Traefik dashboard port (this machine only)');
     expect(field).toHaveValue(24371);
@@ -1535,7 +1658,7 @@ describe('App Dashboard', () => {
   it('names the running instances to restart after the proxy type changed', async () => {
     mockRestart = ['web'];
     render(App);
-    await screen.findByRole('button', { name: 'Instance (testinst)' });
+    await screen.findByRole('group', { name: 'testinst' });
     await fireEvent.click(screen.getByRole('button', { name: 'Plugins' }));
     await waitFor(() => expect(screen.getByText('Reverse Proxy Settings')).toBeInTheDocument());
 
@@ -1551,7 +1674,7 @@ describe('App Dashboard', () => {
   it('leaves Shibboleth to the guide, and has no Let\'s Encrypt when air-gapped', async () => {
     mockAirgapped = true;
     render(App);
-    await screen.findByRole('button', { name: 'Instance (testinst)' });
+    await screen.findByRole('group', { name: 'testinst' });
     await fireEvent.click(screen.getByRole('button', { name: 'Plugins' }));
     await fireEvent.change(await screen.findByLabelText('Proxy Type'), { target: { value: 'apache' } });
     expect(screen.queryByLabelText('Enable Shibboleth SSO integration')).not.toBeInTheDocument();
@@ -1570,9 +1693,9 @@ describe('App Dashboard', () => {
 
   it('starts Dozzle from Plugins, and scans/prunes stale resources from Advanced', async () => {
     render(App);
-    await screen.findByRole('button', { name: 'Instance (testinst)' });
+    await screen.findByRole('group', { name: 'testinst' });
     await fireEvent.click(screen.getByRole('button', { name: 'Plugins' }));
-    await waitFor(() => expect(screen.getByText('Dozzle Log Viewer')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('Log Viewer (Dozzle)')).toBeInTheDocument());
 
     await fireEvent.click(screen.getByRole('button', { name: 'Start Dozzle' }));
     await waitFor(() => {
@@ -1582,7 +1705,7 @@ describe('App Dashboard', () => {
 
     await fireEvent.click(screen.getByRole('button', { name: 'Advanced' }));
     await waitFor(() => expect(screen.getByText('stale_vol')).toBeInTheDocument());
-    await fireEvent.click(screen.getByRole('button', { name: 'Prune All Stale Resources' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Prune Containers, Volumes and Networks' }));
     const question = await screen.findByRole('dialog', { name: 'Remove Stale Resources' });
     expect(question).toHaveTextContent('volume');
     await fireEvent.click(within(question).getByRole('button', { name: 'Remove' }));
@@ -1649,7 +1772,7 @@ describe('App Dashboard', () => {
     };
     try {
       render(App);
-      await screen.findByRole('button', { name: 'Instance (testinst)' });
+      await screen.findByRole('group', { name: 'testinst' });
       await fireEvent.click(screen.getByRole('button', { name: 'Consoles' }));
       await waitFor(() => expect(sockets.length).toBeGreaterThan(0));
       expect(sockets).toHaveLength(1);
@@ -1662,7 +1785,7 @@ describe('App Dashboard', () => {
       // back to the shell, away to the dashboard and back: no console ends,
       // none is started again
       await fireEvent.click(screen.getByRole('button', { name: 'Shell' }));
-      await fireEvent.click(screen.getByRole('button', { name: 'Instance (testinst)' }));
+      await fireEvent.click(screen.getByRole('button', { name: 'Instance' }));
       await waitFor(() => expect(screen.queryByRole('heading', { name: /^Consoles of/ })).not.toBeInTheDocument());
       await fireEvent.click(screen.getByRole('button', { name: 'Consoles' }));
       expect(await screen.findByRole('heading', { name: 'Consoles of testinst' })).toBeInTheDocument();
@@ -1675,27 +1798,32 @@ describe('App Dashboard', () => {
 
   // The rail: one tab per area, in this order; the Instance tab names the
   // selected instance.
-  it('shows the rail tabs in order, the Instance tab carrying the instance name', async () => {
+  it('shows the rail in two groups, the first under the name of the selected instance', async () => {
     render(App);
-    const tab = await screen.findByRole('button', { name: 'Instance (testinst)' });
-    expect(tab.querySelector('.instance-name')).toHaveTextContent('testinst');
+    const group = await screen.findByRole('group', { name: 'testinst' });
+    const names = (el) => within(el).getAllByRole('button').map((b) => b.textContent.trim());
+    expect(names(group)).toEqual(['Instance', 'Backups', 'Services', 'Users', 'Logs', 'Consoles', 'Help']);
+    expect(within(group).getByRole('button', { name: 'Instance' })).toHaveAttribute('aria-current', 'page');
     const rail = screen.getByRole('navigation', { name: 'Main' });
     const labels = within(rail).getAllByRole('button').map((b) => b.textContent.replace(/\s+/g, ' ').trim());
     expect(labels).toEqual([
-      'Instance (testinst)',
+      'Instance',
+      'Backups',
+      'Services',
       'Users',
       'Logs',
       'Consoles',
+      'Help',
       'Workspace File Explorer',
       'Plugins',
+      'Isolated Installations (Beta)',
       'Advanced'
     ]);
-    expect(tab).toHaveAttribute('aria-current', 'page');
   });
 
   it('shows chemOrc\'s own log on the Logs tab, read from /api/system/log', async () => {
     render(App);
-    await screen.findByRole('button', { name: 'Instance (testinst)' });
+    await screen.findByRole('group', { name: 'testinst' });
     await fireEvent.click(screen.getByRole('button', { name: 'Logs' }));
     const log = await screen.findByTestId('chemorc-log');
     expect(await within(log).findByText('2026-12-09 10:00:00 INF Instance started  instance=testinst', { normalizer: (t) => t })).toBeInTheDocument();
@@ -1717,13 +1845,13 @@ describe('App Dashboard', () => {
     const base = fetchSpy.getMockImplementation();
     fetchSpy.mockImplementation((url, options) => {
       if (String(url).endsWith('/api/instances/testinst/services')) {
-        return Promise.resolve(new Response(JSON.stringify([{ name: 'spectra', enabled: true, optional: true, file: 'config/spectra.yml' }]), { status: 200 }));
+        return Promise.resolve(new Response(JSON.stringify([{ name: 'spectra', enabled: true, source: 'here', optional: true, file: 'config/spectra.yml', runtime: { state: 'running' } }]), { status: 200 }));
       }
       return base(url, options);
     });
     render(App);
-    const row = (await screen.findByText('spectra')).closest('.svc-row');
-    await fireEvent.click(await within(row).findByRole('button', { name: 'Logs' }));
+    await openLine('spectra');
+    await fireEvent.click(within(serviceLine('spectra')).getByRole('button', { name: 'Logs' }));
     expect(await screen.findByTestId('service-logs')).toBeInTheDocument();
     expect(screen.getByLabelText('Service')).toHaveValue('spectra');
     await waitFor(() =>
@@ -1731,24 +1859,29 @@ describe('App Dashboard', () => {
     );
   });
 
-  it('holds Telemetry and the Support Bundle in the Installation section of the Instance tab', async () => {
+  it('has Telemetry on the Advanced page and the Support Bundle on the Help page', async () => {
     render(App);
-    const section = await screen.findByTestId('installation');
-    expect(within(section).getByRole('heading', { name: 'Installation — applies to all instances' })).toBeInTheDocument();
-    expect(within(section).getByTestId('telemetry-card')).toBeInTheDocument();
-    expect(within(section).getByTestId('support-bundle-panel')).toBeInTheDocument();
-    // and nowhere else on the page
-    expect(screen.getAllByTestId('telemetry-card')).toHaveLength(1);
-    // the Access & consoles block is gone
-    expect(screen.queryByText(/Access & consoles/)).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Manage Users' })).not.toBeInTheDocument();
+    await screen.findByRole('group', { name: 'testinst' });
+    // neither is on the Instance page
+    expect(screen.queryByTestId('telemetry-card')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('support-bundle-panel')).not.toBeInTheDocument();
+    await fireEvent.click(screen.getByRole('button', { name: 'Advanced' }));
+    expect(await screen.findByTestId('telemetry-card')).toBeInTheDocument();
+    await fireEvent.click(screen.getByRole('button', { name: 'Help' }));
+    expect(await screen.findByTestId('support-bundle-panel')).toBeInTheDocument();
+    expect(screen.queryByTestId('telemetry-card')).not.toBeInTheDocument();
   });
 
-  it('gives every Operations entry a description and an (i) explanation, the danger ones last', async () => {
+  it('gives every Operations entry a description and an (i) explanation; Advanced and the danger ones sit apart', async () => {
     render(App);
     const ops = await screen.findByTestId('operations');
-    const entries = within(ops).getAllByTestId('op-entry');
-    expect(entries.length).toBeGreaterThanOrEqual(12);
+    const advanced = await screen.findByTestId('instance-advanced');
+    const danger = await screen.findByTestId('ops-danger');
+    // neither is inside the Operations list
+    expect(ops.contains(advanced)).toBe(false);
+    expect(ops.contains(danger)).toBe(false);
+    const entries = [...within(ops).getAllByTestId('op-entry'), ...within(advanced).getAllByTestId('op-entry'), ...within(danger).getAllByTestId('op-entry')];
+    expect(entries.length).toBeGreaterThanOrEqual(11);
     for (const entry of entries) {
       const desc = entry.querySelector('.op-desc');
       expect(desc && desc.textContent.trim().length).toBeGreaterThan(10);
@@ -1759,14 +1892,14 @@ describe('App Dashboard', () => {
       // keyboard reachable: a real button, not a hover-only span
       expect(info.tagName).toBe('BUTTON');
     }
-    const titles = entries.map((e) => e.querySelector('.op-title').textContent);
-    for (const t of ['Power', 'Ping', 'Upgrade', 'Patches', 'Service versions', 'Address', 'Minimal privileges', 'Per-link networks', 'Duplicate', 'Restore from Backup', "Reset ELN's code (reset app volume)", 'Remove instance']) {
-      expect(titles).toContain(t);
+    const titlesOf = (box) => within(box).getAllByTestId('op-entry').map((e) => e.querySelector('.op-title').textContent);
+    for (const t of ['Power', 'Ping', 'Upgrade', 'Patches', 'Address', 'Duplicate', 'Restore from Backup']) {
+      expect(titlesOf(ops)).toContain(t);
     }
-    // the destructive ones are grouped last, under the danger heading
-    const danger = within(ops).getByTestId('ops-danger');
-    expect(within(danger).getAllByTestId('op-entry').map((e) => e.querySelector('.op-title').textContent)).toEqual(["Reset ELN's code (reset app volume)", 'Remove instance']);
-    expect(titles.slice(-2)).toEqual(["Reset ELN's code (reset app volume)", 'Remove instance']);
+    expect(titlesOf(advanced)).toEqual(['Minimal privileges', 'Per-link networks']);
+    expect(within(advanced).getByRole('heading', { name: 'Advanced' })).toBeInTheDocument();
+    expect(titlesOf(danger)).toEqual(["Reset ELN's code (reset app volume)", 'Remove instance']);
+    expect(within(danger).getByRole('heading', { name: /Danger zone/ })).toBeInTheDocument();
   });
 
   it('says a restore retires the instance', async () => {
@@ -1809,7 +1942,8 @@ describe('App Dashboard', () => {
 
   it('Escape closes the restore-from-backup modal', async () => {
     render(App);
-    await fireEvent.click(await screen.findByRole('button', { name: 'Restore Backup' }));
+    await openBackups();
+    await fireEvent.click(screen.getByRole('button', { name: 'From Backup Files…' }));
     expect(await screen.findByText('Restore Instance from Backup')).toBeInTheDocument();
     await fireEvent.keyDown(window, { key: 'Escape' });
     await waitFor(() => expect(screen.queryByText('Restore Instance from Backup')).not.toBeInTheDocument());
@@ -1843,6 +1977,31 @@ describe('App Dashboard', () => {
     await waitFor(() => expect(screen.queryByText('Command Execution Log')).not.toBeInTheDocument());
   });
 
+  // The hint of a long start points to the Logs page; that page has to be
+  // readable while the command log, which cannot be closed, is up.
+  it('the logs link of the waiting hint shows the Logs page, not the command log', async () => {
+    const base = fetchSpy.getMockImplementation();
+    let finish;
+    fetchSpy.mockImplementation((url, options) => {
+      if (url.endsWith('/api/instances/testinst/stop')) {
+        return new Promise((resolve) => {
+          finish = () => resolve(new Response('{"status":"success","message":"stopped"}\n', { status: 200 }));
+        });
+      }
+      if (url.endsWith('/api/operations/current')) {
+        return Promise.resolve(new Response(JSON.stringify({ active: true, title: 'Stop', logsHint: { instance: 'testinst', service: 'eln', dozzle: '', minutes: 25 } }), { status: 200 }));
+      }
+      return base(url, options);
+    });
+    render(App);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Stop' })).not.toBeDisabled());
+    await fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
+    await fireEvent.click(await screen.findByRole('link', { name: 'its Logs page' }));
+
+    await waitFor(() => expect(screen.getByTestId('service-logs')).toBeInTheDocument());
+    expect(screen.queryByText('Command Execution Log')).not.toBeInTheDocument();
+  });
+
   // A failed switch left the dashboard showing the new instance while the
   // backend still managed the old one.
   it('stays on the current instance and shows the error when the switch fails', async () => {
@@ -1857,13 +2016,12 @@ describe('App Dashboard', () => {
       return base(url, options);
     });
     render(App);
-    const picker = await screen.findByLabelText('Selected instance');
-    await waitFor(() => expect(picker.value).toBe('testinst'));
+    await screen.findByRole('group', { name: 'testinst' });
     await waitFor(() => expect(screen.getByRole('button', { name: 'Stop' })).not.toBeDisabled());
 
-    await fireEvent.change(picker, { target: { value: 'other' } });
+    await switchTo('other');
     expect(await screen.findByText(/instance other is broken/)).toBeInTheDocument();
-    expect(picker.value).toBe('testinst');
+    expect(screen.getByRole('group', { name: 'testinst' })).toBeInTheDocument();
     expect(fetchSpy.mock.calls.some(([u]) => /\/api\/instances\/other(\/(services|configs|users)|\?|$)/.test(String(u)))).toBe(false);
   });
 
@@ -1890,16 +2048,77 @@ describe('App Dashboard', () => {
       return base(url, options);
     });
     render(App);
-    const picker = await screen.findByLabelText('Selected instance');
     await waitFor(() => expect(screen.getByRole('button', { name: 'Stop' })).not.toBeDisabled());
 
-    await fireEvent.change(picker, { target: { value: 'other' } });
+    await switchTo('other');
     await waitFor(() => expect(release).toBeDefined());
-    await fireEvent.change(picker, { target: { value: 'third' } });
+    await switchTo('third');
     await waitFor(() => expect(fetchSpy.mock.calls.some(([u]) => String(u).endsWith('/api/instances/third/services'))).toBe(true));
     release();
     await new Promise((r) => setTimeout(r, 50));
     expect(fetchSpy.mock.calls.some(([u]) => String(u).endsWith('/api/instances/other/configs'))).toBe(false);
+  });
+
+  // What a switch reads, and in which order: each area once, the page's own
+  // reads (users, backups) only while that page is shown.
+  it.each([
+    ['Instance', ['', 'services', 'configs', 'privileges', 'networks', 'address']],
+    ['Users', ['', 'users', 'services', 'configs', 'privileges', 'networks', 'address']],
+    ['Backups', ['', 'services', 'configs', 'privileges', 'networks', 'address', 'backups?type=snapshot', 'backups/schedule']]
+  ])('a switch on the %s page reads the areas of the new instance in order', async (page, expected) => {
+    const base = fetchSpy.getMockImplementation();
+    fetchSpy.mockImplementation((url, options) => {
+      if (url.endsWith('/api/instances')) return Promise.resolve(new Response(JSON.stringify(['testinst', 'other']), { status: 200 }));
+      return base(url.replace('/instances/other', '/instances/testinst'), options);
+    });
+    render(App);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Stop' })).not.toBeDisabled());
+    await fireEvent.click(within(screen.getByRole('navigation', { name: 'Main' })).getByRole('button', { name: page }));
+    fetchSpy.mockClear();
+    await switchTo('other');
+    const reads = () =>
+      fetchSpy.mock.calls
+        .filter(([u, o]) => !o?.method || o.method === 'GET')
+        .map(([u]) => /\/api\/instances\/other(?:\/(.*))?$/.exec(String(u)))
+        .filter(Boolean)
+        .map((m) => m[1] || '');
+    const inOrder = () => reads().filter((r) => expected.includes(r));
+    await waitFor(() => expect(inOrder().length).toBeGreaterThanOrEqual(expected.length));
+    await flushPromises();
+    expect(inOrder()).toEqual(expected);
+    if (page !== 'Users') expect(reads()).not.toContain('users');
+    if (page !== 'Backups') expect(reads().filter((r) => r.startsWith('backups'))).toEqual([]);
+  });
+
+  it('a #logs link to an instance that is not there says so and opens no page', async () => {
+    render(App);
+    await screen.findByRole('group', { name: 'testinst' });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Stop' })).not.toBeDisabled());
+    window.location.hash = '#logs/gone/eln';
+    expect(await screen.findByText('The link names the instance gone, which is not there.')).toBeInTheDocument();
+    expect(window.location.hash).toBe('');
+    expect(screen.queryByTestId('service-logs')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Stop' })).toBeInTheDocument();
+  });
+
+  // The restart offer sits on top of the editor a saved key leaves open.
+  it('Escape closes the restart offer first, then the editor below it', async () => {
+    mockConfigWasRunning = true;
+    render(App);
+    const line = await openLine('spectra');
+    await waitFor(() => expect(line.getByRole('button', { name: 'Edit Settings File' })).toBeEnabled());
+    await fireEvent.click(line.getByRole('button', { name: 'Edit Settings File' }));
+    const field = await screen.findByDisplayValue('5000');
+    await fireEvent.input(field, { target: { value: '5001' } });
+    const save = field.closest('.structured-config-row').querySelector('button.btn-save');
+    await waitFor(() => expect(save).toBeEnabled());
+    await fireEvent.click(save);
+    expect(await screen.findByText('Restart Instance to Apply Changes')).toBeInTheDocument();
+    await fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByText('Restart Instance to Apply Changes')).not.toBeInTheDocument());
+    expect(screen.getByDisplayValue('5001')).toBeInTheDocument();
+    await fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByDisplayValue('5001')).not.toBeInTheDocument());
   });
 
   // The fetch wrapper must not stay installed after unmount, or wrappers
@@ -1985,7 +2204,7 @@ describe('App operation-in-progress overlay', () => {
       } else if (url.endsWith('/api/instances/testinst')) {
         data = { status: 'Up' };
       } else if (url.endsWith('/api/instances/testinst/services')) {
-        data = [{ name: 'ketchersvc', enabled: false, optional: true, file: 'config/ketcher_service.yml' }];
+        data = [{ name: 'ketchersvc', enabled: false, source: 'off', optional: true, file: 'config/ketcher_service.yml' }];
       } else if (url.endsWith('/api/instances/testinst/configs')) {
         data = [];
       } else if (url.endsWith('/api/system/info')) {
@@ -1997,7 +2216,7 @@ describe('App operation-in-progress overlay', () => {
         };
       } else if (url.endsWith('/api/workspace/files')) {
         data = [];
-      } else if (url.endsWith('/api/instances/testinst/services/ketchersvc/toggle')) {
+      } else if (url.endsWith('/api/instances/testinst/services/ketchersvc/source')) {
         // The single-operation gate rejects this tab's own mutation because
         // another session already holds it.
         status = 409;
@@ -2018,15 +2237,11 @@ describe('App operation-in-progress overlay', () => {
 
     render(App);
 
-    // Scope to the ketchersvc row specifically, so a bare role="checkbox"
-    // query can't grab another row's.
-    let checkbox;
-    await waitFor(() => {
-      const ketcherRow = screen.getByText('ketchersvc').closest('.svc-row');
-      checkbox = within(ketcherRow).getByRole('checkbox');
-      expect(checkbox).toBeInTheDocument();
-    });
+    await fireEvent.click(await screen.findByRole('button', { name: 'Services' }));
+    const checkbox = await screen.findByRole('checkbox', { name: 'Service ketchersvc on' });
+    await waitFor(() => expect(checkbox).toBeEnabled());
     await fireEvent.click(checkbox);
+    await fireEvent.click(screen.getByRole('button', { name: 'Restart ELN to Apply Changes' }));
 
     await waitFor(() => {
       const overlay = screen.getByRole('alert');
@@ -2077,11 +2292,15 @@ describe('App blank slate (no instances installed)', () => {
       expect(screen.getByText('No instance selected.')).toBeInTheDocument();
     });
 
-    // The top-bar instance switcher and its "+ New" button are meaningless with
-    // zero instances (the dropdown would just show "-- choose --") and are
-    // redundant with the Instance page's own "+ New Instance" empty-state button.
-    expect(screen.queryByLabelText('Selected instance')).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: '+ New' })).not.toBeInTheDocument();
+    // nothing to switch to: the button beside the title makes a new instance
+    expect(screen.queryByRole('button', { name: 'Switch instance' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'New instance' })).toHaveTextContent('➕');
+    expect(screen.getByRole('group', { name: 'No instance yet' })).toBeInTheDocument();
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Backups' }));
+    await waitFor(() => expect(screen.getByTestId('no-instance')).toHaveTextContent('There is no instance yet.'));
+    expect(screen.queryByTestId('backups-block')).not.toBeInTheDocument();
+    await fireEvent.click(screen.getByRole('button', { name: 'Instance' }));
 
     // the Instance page shows no backup controls, only the way to a new instance
     expect(screen.getByRole('button', { name: 'Instance' })).toBeInTheDocument();
@@ -2162,6 +2381,15 @@ describe('App login/logout gate', () => {
     expect(apiCalls.map(([u]) => String(u))).toEqual(['/api/instances']);
   });
 
+  it('stops the start-up reads and says so when the server limits the requests', async () => {
+    instancesStatus = 429;
+    render(App);
+    await waitFor(() => expect(screen.getByText(/limiting the requests from this address/)).toBeInTheDocument());
+    await flushPromises();
+    const apiCalls = fetchSpy.mock.calls.filter(([u]) => String(u).includes('/api/'));
+    expect(apiCalls.map(([u]) => String(u))).toEqual(['/api/instances']);
+  });
+
   it('says so when the server answers 429 to the token', async () => {
     render(App);
     await waitFor(() => expect(screen.getByRole('heading', { name: 'Log In' })).toBeInTheDocument());
@@ -2199,6 +2427,21 @@ describe('App login/logout gate', () => {
     await waitFor(() => {
       expect(screen.queryByRole('heading', { name: 'Log In' })).not.toBeInTheDocument();
     });
+  });
+
+  // the start of the page asks what runs only when it is logged in already
+  it('shows the running operation of another session after a login too', async () => {
+    const base = fetchSpy.getMockImplementation();
+    fetchSpy.mockImplementation((url, options) => {
+      if (url.endsWith('/api/operations/current')) return Promise.resolve(new Response('{"active":true,"operation":"upgrade"}', { status: 200 }));
+      return base(url, options);
+    });
+    render(App);
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Log In' })).toBeInTheDocument());
+    instancesStatus = 200;
+    await fireEvent.input(screen.getByPlaceholderText('word-word-word-word'), { target: { value: 'acid-zoom-crane-jolt' } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Log In' }));
+    expect(await screen.findByText(/Another session is running:/)).toBeInTheDocument();
   });
 
   it('shows an error and stays on the gate for an invalid token', async () => {
@@ -2254,6 +2497,22 @@ describe('App login/logout gate', () => {
     expect(screen.queryByText('Connection Failed')).not.toBeInTheDocument();
   });
 
+  it('closes the dialogs of the session: the next login does not find one open', async () => {
+    instancesStatus = 200;
+    render(App);
+    await waitFor(() => expect(screen.getByRole('button', { name: '+ New Instance' })).toBeInTheDocument());
+    await fireEvent.click(screen.getByRole('button', { name: '+ New Instance' }));
+    await waitFor(() => expect(screen.getByText('Configure New Instance')).toBeInTheDocument());
+    await fireEvent.click(screen.getByRole('button', { name: 'Log Out' }));
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Log In' })).toBeInTheDocument());
+    const input = screen.getByPlaceholderText('word-word-word-word');
+    await fireEvent.input(input, { target: { value: 'acid-zoom-crane-jolt' } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Log In' }));
+    await waitFor(() => expect(screen.queryByRole('heading', { name: 'Log In' })).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Log Out' })).toBeInTheDocument());
+    expect(screen.queryByText('Configure New Instance')).not.toBeInTheDocument();
+  });
+
   it('hides the messages of the session and ignores Escape while logged out', async () => {
     instancesStatus = 200;
     render(App);
@@ -2271,5 +2530,50 @@ describe('App login/logout gate', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Log Out' })).toBeInTheDocument());
     expect(screen.getByRole('button', { name: 'dark' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'light' })).toBeInTheDocument();
+  });
+});
+
+// The Logs page opened by a link that names another instance (#logs/<instance>/<service>).
+describe('App logs page of a linked instance', () => {
+  beforeEach(() => {
+    window.sessionStorage.clear();
+    window.history.replaceState({}, '', '/#logs/other/eln');
+    globalThis.fetch = vi.fn((url) => {
+      let data = {};
+      if (url.endsWith('/api/instances')) {
+        data = ['testinst', 'other', 'third'];
+      } else if (url.endsWith('/api/instances/selected/name')) {
+        data = { selected: 'testinst' };
+      } else if (/\/api\/instances\/[a-z]+$/.test(url)) {
+        data = { status: 'Up' };
+      } else if (url.includes('/logs?')) {
+        data = { logs: 'line one' };
+      } else if (url.endsWith('/services') || url.endsWith('/configs') || url.endsWith('/api/workspace/files')) {
+        data = [];
+      } else if (url.endsWith('/api/system/info')) {
+        data = {
+          cliVersion: '3.1.2', cpuCores: 8, os: 'linux', arch: 'amd64', dockerVersion: '20.10.12',
+          disk: { total: '100.0 GiB', free: '50.0 GiB' }, memory: { total: '16.0 GiB', free: '8.0 GiB' }
+        };
+      } else if (url.endsWith('/api/operations/current')) {
+        data = { active: false };
+      }
+      return Promise.resolve(new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+    });
+  });
+
+  it('names the linked service in the Service list', async () => {
+    render(App);
+    const select = await screen.findByLabelText('Service');
+    await waitFor(() => expect(within(select).getByRole('option', { name: 'eln' })).toBeInTheDocument());
+    expect(select.options[select.selectedIndex].textContent).toBe('eln');
+  });
+
+  it('stops showing the linked instance when another one is chosen', async () => {
+    render(App);
+    await waitFor(() => expect(screen.getByText('other', { selector: 'h3 .instance-name' })).toBeInTheDocument());
+    await switchTo('third');
+    await waitFor(() => expect(screen.getByText('third', { selector: 'h3 .instance-name' })).toBeInTheDocument());
+    expect(screen.queryByText('other', { selector: 'h3 .instance-name' })).toBeNull();
   });
 });

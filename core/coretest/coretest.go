@@ -5,7 +5,6 @@
 package coretest
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"net"
@@ -14,15 +13,14 @@ import (
 	"testing"
 
 	"github.com/Chemotion/chemOrc/core"
-	"github.com/chigopher/pathlib"
 	"github.com/rs/zerolog"
 )
 
 // CaptureLog points ZLog at a buffer at trace level for one test, with
 // NotifyUI recording what the interface was given.
-func CaptureLog(t *testing.T) (*bytes.Buffer, *[]string) {
+func CaptureLog(t *testing.T) (*LogBuffer, *[]string) {
 	t.Helper()
-	var buf bytes.Buffer
+	var buf LogBuffer
 	var notified []string
 	origLog, origNotify, origLevel := core.ZLog, core.NotifyUI, zerolog.GlobalLevel()
 	t.Cleanup(func() { core.ZLog, core.NotifyUI = origLog, origNotify; zerolog.SetGlobalLevel(origLevel) })
@@ -47,7 +45,7 @@ func CoreTestFixture(t *testing.T) {
 		core.Conf = origConf
 		core.CurrentInstance = origCurrentInstance
 	})
-	core.WorkDir = *pathlib.NewPath(t.TempDir())
+	core.WorkDir = t.TempDir()
 	core.Conf = core.NewSafeViper()
 	// InstanceCreate sets CurrentInstance on a first run; a value left over
 	// from an earlier test turns the next "first run" into a normal config
@@ -60,10 +58,10 @@ func CoreTestFixture(t *testing.T) {
 var ErrStubFailed = errors.New("stubbed docker command failed: exit status 1")
 
 // LogLines decodes the JSON lines in buf.
-func LogLines(t *testing.T, buf *bytes.Buffer) []map[string]any {
+func LogLines(t *testing.T, buf interface{ String() string }) []map[string]any {
 	t.Helper()
 	var lines []map[string]any
-	for _, raw := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
+	for raw := range strings.SplitSeq(strings.TrimSpace(buf.String()), "\n") {
 		if raw == "" {
 			continue
 		}
@@ -100,7 +98,7 @@ func WithTestHome(t *testing.T) string {
 func SpectraConfigTestFixture(t *testing.T, givenName, internalName, image string) {
 	t.Helper()
 	CoreTestFixture(t)
-	core.Conf.SetConfigFile(core.WorkDir.Join(core.DefaultConfigFilepath).String())
+	core.Conf.SetConfigFile(core.WorkPath(core.DefaultConfigFilepath))
 	if err := core.WriteConfig(true); err != nil {
 		t.Fatalf("failed to write initial config: %v", err)
 	}
@@ -111,7 +109,7 @@ func SpectraConfigTestFixture(t *testing.T, givenName, internalName, image strin
 	if err := core.WriteConfig(false); err != nil {
 		t.Fatalf("failed to write updated config: %v", err)
 	}
-	if err := core.WorkDir.Join(core.InstancesWord, internalName).MkdirAll(); err != nil {
+	if err := core.MkdirAllDefault(core.WorkPath(core.InstancesWord, internalName)); err != nil {
 		t.Fatalf("failed to create instance dir: %v", err)
 	}
 }
@@ -172,4 +170,64 @@ func FreePorts(t *testing.T, n int) []int {
 		ports = append(ports, l.Addr().(*net.TCPAddr).Port)
 	}
 	return ports
+}
+
+// SetArchivePassword makes pass the archive password of the instance folder
+// internal in the credentials file ("" removes it).
+func SetArchivePassword(t *testing.T, internal, pass string) {
+	t.Helper()
+	if err := core.UpdateInstanceCredentials(internal, "test", func(c *core.InstanceCredentials) error {
+		c.ArchivePassword = pass
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// DropCredentials removes the entry of the instance folder internal from the
+// credentials file.
+func DropCredentials(t *testing.T, internal string) {
+	t.Helper()
+	if err := core.UpdateCredentials("test drop of "+internal, func(c *core.Credentials) error {
+		delete(c.Instances, internal)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// ArchivePasswordOf is the archive password of the instance folder internal
+// in the credentials file.
+func ArchivePasswordOf(t *testing.T, internal string) string {
+	t.Helper()
+	c, err := core.ReadCredentials()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c.Of(internal).ArchivePassword
+}
+
+// SetPlace makes location the remote place of kind of the instance folder
+// internal in the credentials file.
+func SetPlace(t *testing.T, internal, kind, location string) {
+	t.Helper()
+	if err := core.UpdateInstanceCredentials(internal, "test", func(c *core.InstanceCredentials) error {
+		if c.Places == nil {
+			c.Places = map[string]core.CredentialsPlace{}
+		}
+		c.Places[kind] = core.CredentialsPlace{Location: location}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// CredentialsFileText is the content of the credentials file ("" without).
+func CredentialsFileText(t *testing.T) string {
+	t.Helper()
+	content, err := os.ReadFile(core.CredentialsPath())
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	return string(content)
 }

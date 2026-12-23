@@ -25,12 +25,12 @@ func TestScheduledSnapshotVerify(t *testing.T) {
 	coretest.SpectraConfigTestFixture(t, "vinst", "vinst-123", "")
 	crontab := mockCrontabFor(t)
 
-	on := BackupSchedule{SnapshotEnabled: true, SnapshotCron: "0 2 * * *", SnapshotVerify: true, PruneEnabled: true, PruneCron: "0 4 * * *"}
+	on := BackupSchedule{SnapshotEnabled: true, SnapshotCron: "0 2 * * *", SnapshotVerify: true, Prunes: PruneSchedule{SnapshotLocal: JobTime{Enabled: true, Cron: "0 4 * * *"}}}
 	if err := SetBackupSchedule("vinst", on); err != nil {
 		t.Fatal(err)
 	}
 	snapshotLine := ""
-	for _, line := range strings.Split(*crontab, "\n") {
+	for line := range strings.SplitSeq(*crontab, "\n") {
 		if strings.Contains(line, "'snapshot' '-q'") {
 			snapshotLine = line
 		}
@@ -79,6 +79,7 @@ func TestScheduleVerifyNeedsASnapshotJob(t *testing.T) {
 
 // The "all instances" schedule takes it too.
 func TestAllInstancesScheduleVerify(t *testing.T) {
+	coretest.OfferAllInstancesUpkeep(t)
 	coretest.SpectraConfigTestFixture(t, "vinst", "vinst-123", "")
 	crontab := mockCrontabFor(t)
 	if err := SetAllInstancesSchedule(BackupSchedule{SnapshotEnabled: true, SnapshotCron: "0 2 * * *", SnapshotVerify: true}); err != nil {

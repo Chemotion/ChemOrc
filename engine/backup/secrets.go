@@ -3,11 +3,11 @@ package backup
 import (
 	"bufio"
 	"os"
-	"sort"
+	"slices"
 	"strings"
 
 	"github.com/Chemotion/chemOrc/core"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 // Keys of a snapshot set's secrets file (SnapshotSecretsSuffix): the eln
@@ -40,7 +40,7 @@ func InstanceSecrets(givenName string) (map[string]string, error) {
 	}
 	secrets := map[string]string{}
 	for _, file := range []string{core.OrcComposeFilename, "docker-compose.cli.yml"} {
-		path := core.WorkDir.Join(core.InstancesWord, name, file).String()
+		path := core.WorkPath(core.InstancesWord, name, file)
 		if !core.ExistingFile(path) {
 			continue
 		}
@@ -97,7 +97,7 @@ func WriteSecretsFile(path string, secrets map[string]string) error {
 	for k := range secrets {
 		keys = append(keys, k)
 	}
-	sort.Strings(keys)
+	slices.Sort(keys)
 	var b strings.Builder
 	b.WriteString("# chemOrc: the keys of this snapshot's database. Keep this file private.\n")
 	for _, k := range keys {

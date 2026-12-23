@@ -2,7 +2,7 @@ package core
 
 import (
 	"errors"
-	"sort"
+	"slices"
 )
 
 // ErrELNBelowMinimum marks a refusal because an ELN (an instance's, or the
@@ -57,6 +57,6 @@ func InstancesBelowMinimumELN() (names []string) {
 			names = append(names, givenName)
 		}
 	}
-	sort.Strings(names)
+	slices.Sort(names)
 	return
 }

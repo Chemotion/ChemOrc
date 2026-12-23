@@ -35,10 +35,10 @@ func instanceElnImage(givenName string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	dir := core.WorkDir.Join(core.InstancesWord, name)
+	dir := core.WorkPath(core.InstancesWord, name)
 	image := ""
 	for _, f := range []string{core.ComposeFilename, core.OrcComposeFilename} {
-		content, err := os.ReadFile(dir.Join(f).String())
+		content, err := os.ReadFile(core.JoinPath(dir, f))
 		if err != nil {
 			continue
 		}
@@ -89,7 +89,7 @@ func restoreElnAppFile(givenName, name, content string, found bool) error {
 	if internal == "" {
 		return core.ToError("invalid instance name")
 	}
-	dir := core.WorkDir.Join(core.InstancesWord, internal).String()
+	dir := core.WorkPath(core.InstancesWord, internal)
 	script := `mkdir -p "$(dirname "$1")" && cat > "$1"`
 	var stdin *strings.Reader
 	if found {

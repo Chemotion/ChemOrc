@@ -7,7 +7,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"sort"
+	"slices"
 	"testing"
 )
 
@@ -84,6 +84,6 @@ func DiffTrees(before, after map[string]TreeEntry, allow []string) []string {
 			out = append(out, "created:  "+p)
 		}
 	}
-	sort.Strings(out)
+	slices.Sort(out)
 	return out
 }

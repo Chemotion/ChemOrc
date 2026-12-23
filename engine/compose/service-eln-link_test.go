@@ -15,6 +15,12 @@ const imageSdsFile = "shared:\n  :url: 'http://pdftext:8080'\n  :timeout: 30\n"
 
 const sdsFile = "config/sds_text_service.yml"
 
+var imageServiceFiles = map[string]string{
+	sdsFile:                      imageSdsFile,
+	"config/spectra.yml":         "shared:\n  :chemspectra:\n    :url: http://spectra:4000/\n  :nmriumwrapper:\n    :url: /nmrium/default/\n",
+	"config/ketcher_service.yml": "production:\n    :url: 'http://ketchersvc:4000/render'\n",
+}
+
 // elnLinkInstance makes an instance with every optional service, the eln
 // image holding the sds file, and the container side stubbed. restores
 // counts what went into the app volume.
@@ -23,7 +29,7 @@ func elnLinkInstance(t *testing.T) (instName, internal string) {
 	instName, internal = "linkinst", "linkinst-123"
 	coretest.SpectraConfigTestFixture(t, instName, internal, "")
 	core.CurrentInstance = instName
-	instDir := core.WorkDir.Join(core.InstancesWord, internal)
+	instDir := core.WorkPath(core.InstancesWord, internal)
 	compose := `services:
   db:
     image: postgres:15
@@ -38,17 +44,15 @@ func elnLinkInstance(t *testing.T) (instName, internal string) {
   pdftext:
     image: complat/chemotion:pdftext-4.0.2
 `
-	if err := instDir.Join(core.ComposeFilename).WriteFile([]byte(compose)); err != nil {
+	if err := core.WriteFileDefault(core.JoinPath(instDir, core.ComposeFilename), []byte(compose)); err != nil {
 		t.Fatal(err)
 	}
 	stubComposeRm(t, nil)
 	origRead, origRestore := config.ImageFileReader, config.AppFileRestorer
 	t.Cleanup(func() { config.ImageFileReader, config.AppFileRestorer = origRead, origRestore })
 	config.ImageFileReader = func(_, name string) (string, bool, error) {
-		if name == sdsFile {
-			return imageSdsFile, true, nil
-		}
-		return "", false, nil
+		content, found := imageServiceFiles[name]
+		return content, found, nil
 	}
 	config.AppFileRestorer = func(string, string, string, bool) error { return nil }
 	return instName, internal
@@ -56,7 +60,11 @@ func elnLinkInstance(t *testing.T) (instName, internal string) {
 
 // pullinSds is the pulled-in sds file ("" when there is none).
 func pullinSds(internal string) string {
-	b, err := os.ReadFile(core.WorkDir.Join(core.InstancesWord, internal, core.PullinFolder, sdsFile).String())
+	return pullin(internal, sdsFile)
+}
+
+func pullin(internal, file string) string {
+	b, err := os.ReadFile(core.WorkPath(core.InstancesWord, internal, core.PullinFolder, file))
 	if err != nil {
 		return ""
 	}
@@ -110,23 +118,27 @@ func TestPdftextOnWithoutACopyChangesNoFile(t *testing.T) {
 	}
 }
 
-// The other services have no off value: the ELN's files stay as they are.
-func TestOtherServicesLeaveTheElnFilesAlone(t *testing.T) {
+// Without an address the ELN does not try a service that is off: no value is
+// written, and the image's comes back.
+func TestOtherServicesOffHaveNoAddress(t *testing.T) {
 	instName, internal := elnLinkInstance(t)
-	for _, svc := range []string{"ketchersvc", "spectra"} {
+	for svc, c := range map[string]struct{ file, off, on string }{
+		"ketchersvc": {"config/ketcher_service.yml", ":url: ~", "http://ketchersvc:4000/render"},
+		"spectra":    {"config/spectra.yml", ":url: ~", "http://spectra:4000/"},
+	} {
 		for _, enable := range []bool{false, true} {
 			res, err := ToggleService(instName, svc, enable)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if res.ElnFile != "" || res.ElnFileChanged {
-				t.Errorf("%s (enable %v) touched an ELN file: %+v", svc, enable, res)
+			if res.ElnFile != c.file || !res.ElnFileChanged {
+				t.Errorf("%s (enable %v): %+v", svc, enable, res)
+			}
+			want := map[bool]string{false: c.off, true: c.on}[enable]
+			if got := pullin(internal, c.file); !strings.Contains(got, want) {
+				t.Errorf("%s (enable %v): no %q in\n%s", svc, enable, want, got)
 			}
 		}
-	}
-	pulled := core.WorkDir.Join(core.InstancesWord, internal, core.PullinFolder)
-	if exists, _ := pulled.Exists(); exists {
-		t.Errorf("nothing should have been pulled in: %s", pulled)
 	}
 }
 
@@ -210,12 +222,12 @@ func TestANewRowDrivesANewService(t *testing.T) {
 	orig := core.ServiceElnLinks
 	t.Cleanup(func() { core.ServiceElnLinks = orig })
 	core.ServiceElnLinks = append(append([]core.ServiceElnLink{}, orig...), core.ServiceElnLink{
-		Service: "newmodule", File: "config/ketcher_service.yml", Key: "url", WritesOff: true, OffValue: "http://off:1",
+		Service: "newmodule", File: "config/ketcher_service.yml", Key: "url", OffValue: "http://off:1",
 		Stops: "the new module's feature stops working"})
 	instName, internal := elnLinkInstance(t)
-	compose := core.WorkDir.Join(core.InstancesWord, internal, core.ComposeFilename)
-	b, _ := compose.ReadFile()
-	if err := compose.WriteFile(append(b, []byte("  newmodule:\n    image: example.org/newmodule:1\n")...)); err != nil {
+	compose := core.WorkPath(core.InstancesWord, internal, core.ComposeFilename)
+	b, _ := os.ReadFile(compose)
+	if err := core.WriteFileDefault(compose, append(b, []byte("  newmodule:\n    image: example.org/newmodule:1\n")...)); err != nil {
 		t.Fatal(err)
 	}
 	config.ImageFileReader = func(_, name string) (string, bool, error) {
@@ -231,7 +243,7 @@ func TestANewRowDrivesANewService(t *testing.T) {
 	if res.ElnFile != "config/ketcher_service.yml" || len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0], "the new module's feature stops working") {
 		t.Errorf("result: %+v", res)
 	}
-	b, _ = core.WorkDir.Join(core.InstancesWord, internal, core.PullinFolder, "config/ketcher_service.yml").ReadFile()
+	b, _ = os.ReadFile(core.WorkPath(core.InstancesWord, internal, core.PullinFolder, "config/ketcher_service.yml"))
 	if !strings.Contains(string(b), ":url: http://off:1") {
 		t.Errorf("the row's off value was not written:\n%s", b)
 	}
@@ -251,5 +263,38 @@ func TestListServiceDetailsSaysWhatAServiceGoesWith(t *testing.T) {
 	}
 	if got["msconvert"] != "spectra" || got["spectra"] != "" || got["pdftext"] != "" {
 		t.Errorf("goes_with = %v", got)
+	}
+}
+
+// A toggle that can't write chem_orc.yml leaves the service as it was: the
+// model and the ELN's file.
+func TestToggleServiceRollsBackWhenTheConfigCannotBeWritten(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("a read-only folder stops nobody who is root")
+	}
+	instName, internal := elnLinkInstance(t)
+	core.Conf.SetConfigFile(core.WorkPath(core.DefaultConfigFilepath))
+	if err := core.WriteConfig(true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ToggleService(instName, "pdftext", true); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := core.ServiceModels(instName)
+	work := core.WorkDir
+	if err := os.Chmod(work, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(work, 0o755) })
+
+	if _, err := ToggleService(instName, "pdftext", false); err == nil {
+		t.Fatal("expected the failed write to be an error")
+	}
+	after, _ := core.ServiceModels(instName)
+	if after["pdftext"].Enabled != before["pdftext"].Enabled {
+		t.Errorf("pdftext stayed switched in memory: %+v", after["pdftext"])
+	}
+	if strings.Contains(pullinSds(internal), ":url: ''") {
+		t.Errorf("the ELN's file keeps the off value:\n%s", pullinSds(internal))
 	}
 }

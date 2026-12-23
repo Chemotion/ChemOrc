@@ -3,8 +3,6 @@ package core
 import (
 	"errors"
 	"testing"
-
-	"github.com/chigopher/pathlib"
 )
 
 // coreTestFixture, captureLog, logLines, withTestHome and errStubFailed have
@@ -27,7 +25,7 @@ func coreTestFixture(t *testing.T) {
 		Conf = origConf
 		CurrentInstance = origCurrentInstance
 	})
-	WorkDir = *pathlib.NewPath(t.TempDir())
+	WorkDir = t.TempDir()
 	Conf = NewSafeViper()
 	// InstanceCreate sets CurrentInstance on a first run; a value left over
 	// from an earlier test turns the next "first run" into a normal config

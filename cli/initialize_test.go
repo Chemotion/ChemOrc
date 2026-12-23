@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/Chemotion/chemOrc/core"
-	"github.com/chigopher/pathlib"
 )
 
 // TestAirgapFlagPersistsAcrossInvocations proves --airgap works exactly as
@@ -128,9 +127,9 @@ func TestAirgappedAdvancedUpdateRefusesCleanly(t *testing.T) {
 
 	origDownloadFile := core.DownloadFile
 	defer func() { core.DownloadFile = origDownloadFile }()
-	core.DownloadFile = func(fileURL, downloadLocation string) (pathlib.Path, error) {
+	core.DownloadFile = func(fileURL, downloadLocation string) (string, error) {
 		t.Errorf("air-gapped `system maintain update` must not attempt a download, but it requested %s", fileURL)
-		return pathlib.Path{}, nil
+		return "", nil
 	}
 
 	_ = captureOutput(func() {

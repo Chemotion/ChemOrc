@@ -1,0 +1,75 @@
+=== error
+=== files
+compose.orc.yml: -rw-------
+compose.override.yml: -rw-------
+.env: -rw-------
+shared/log: dtrwxrwxrwx
+=== commands
+docker volume inspect g-1_chemotion_named --format {{index .Labels "net.chemotion.cli.project"}}|{{index .Labels "net.chemotion.orc.installation"}}|{{index .Labels "net.chemotion.orc.managed"}}
+docker volume inspect g-1_ --format {{index .Labels "net.chemotion.cli.project"}}|{{index .Labels "net.chemotion.orc.installation"}}|{{index .Labels "net.chemotion.orc.managed"}}
+docker volume inspect g-1_ --format {{index .Labels "net.chemotion.cli.project"}}|{{index .Labels "net.chemotion.orc.installation"}}|{{index .Labels "net.chemotion.orc.managed"}}
+docker volume inspect g-1_chemotion_spectra --format {{index .Labels "net.chemotion.cli.project"}}|{{index .Labels "net.chemotion.orc.installation"}}|{{index .Labels "net.chemotion.orc.managed"}}
+docker volume inspect g-1_ --format {{index .Labels "net.chemotion.cli.project"}}|{{index .Labels "net.chemotion.orc.installation"}}|{{index .Labels "net.chemotion.orc.managed"}}
+docker volume inspect g-1_prefixed --format {{index .Labels "net.chemotion.cli.project"}}|{{index .Labels "net.chemotion.orc.installation"}}|{{index .Labels "net.chemotion.orc.managed"}}
+=== log
+{"choice":"off","decision":"service on/off","instance":"g","level":"info","message":"other of g is off: removed in compose.orc.yml","service":"other","source":"model"}
+{"choice":"default","decision":"service image","eln_version":"","instance":"g","level":"info","matrix":"none","message":"The services of g run the images of compose.yml","services":["db","other"]}
+{"choice":"minimal","decision":"privileges","file":"compose.orc.yml","instance":"g","level":"info","message":"g: minimal privileges in compose.orc.yml for db","services":["db"]}
+{"choice":"shared","decision":"networks","instance":"g","level":"info","message":"The services of g share the network of compose.yml","reason":"the default; per-link is opt-in"}
+=== shown
+info|g: minimal privileges in compose.orc.yml for db
+=== compose.orc.yml
+name: g-1
+services:
+  other: !reset null
+  db:
+    labels:
+      - net.chemotion.orc.project=g-1
+      - net.chemotion.orc.managed=true
+      - net.chemotion.orc.installation=2637955ca918c1077ff75d004e5fb433
+    cap_drop: [ALL]
+    cap_add: [DAC_OVERRIDE, SETGID, SETUID]
+    security_opt: ["no-new-privileges:true"]
+networks:
+  chemotion:
+    labels:
+      - net.chemotion.orc.project=g-1
+      - net.chemotion.orc.managed=true
+      - net.chemotion.orc.installation=2637955ca918c1077ff75d004e5fb433
+volumes:
+  named:
+    name: g-1_chemotion_named
+    labels:
+      - net.chemotion.orc.project=g-1
+      - net.chemotion.orc.managed=true
+      - net.chemotion.orc.installation=2637955ca918c1077ff75d004e5fb433
+  unnamed:
+    name: g-1_
+    labels:
+      - net.chemotion.orc.project=g-1
+      - net.chemotion.orc.managed=true
+      - net.chemotion.orc.installation=2637955ca918c1077ff75d004e5fb433
+  empty:
+    name: g-1_
+    labels:
+      - net.chemotion.orc.project=g-1
+      - net.chemotion.orc.managed=true
+      - net.chemotion.orc.installation=2637955ca918c1077ff75d004e5fb433
+  spectra:
+    name: g-1_chemotion_spectra
+    labels:
+      - net.chemotion.orc.project=g-1
+      - net.chemotion.orc.managed=true
+      - net.chemotion.orc.installation=2637955ca918c1077ff75d004e5fb433
+  scalar:
+    name: g-1_
+    labels:
+      - net.chemotion.orc.project=g-1
+      - net.chemotion.orc.managed=true
+      - net.chemotion.orc.installation=2637955ca918c1077ff75d004e5fb433
+  prefixed:
+    name: g-1_prefixed
+    labels:
+      - net.chemotion.orc.project=g-1
+      - net.chemotion.orc.managed=true
+      - net.chemotion.orc.installation=2637955ca918c1077ff75d004e5fb433

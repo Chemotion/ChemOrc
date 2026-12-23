@@ -96,12 +96,10 @@ func TestParcelExportRoutes(t *testing.T) {
 	request := parcelTestFile(t)
 
 	for _, c := range []struct{ path, body, want string }{
-		{"/api/system/parcel/export", `{}`, "name the parcel file to write"},
 		{"/api/system/parcel/export", `{"out":` + jsonPath(out) + `,"request":` + jsonPath(request) + `,"platform":"linux/amd64"}`, "can't be combined"},
 		{"/api/system/parcel/export", `{"out":` + jsonPath(out) + `,"request":"/nonexistent/r.yml"}`, "cannot use the parcel request"},
 		{"/api/system/parcel/image", `{"out":` + jsonPath(out) + `}`, "name the image"},
 		{"/api/system/parcel/image", `{"image":"--evil","out":` + jsonPath(out) + `}`, "name the image"},
-		{"/api/system/parcel/image", `{"image":"complat/chemotion:spectra-4.0.1"}`, "name the parcel file to write"},
 	} {
 		rec := doRequest(t, "POST", c.path, c.body)
 		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), c.want) {

@@ -68,10 +68,10 @@ describe("the workspace states", () => {
   });
 
   it("a secret file shows how to read it in a terminal, not its content, and can't be edited or downloaded", async () => {
-    globalThis.fetch = vi.fn(() => json({ path: "instances/a/archive/restic-password.txt", secret: true, content: "", instruction: "To see it, run: cat '/w/instances/a/archive/restic-password.txt'" }));
+    globalThis.fetch = vi.fn(() => json({ path: "instances/a/backup/main-4.0.2-20260701-020000.secrets.env", secret: true, content: "", instruction: "To see it, run: cat '/w/instances/a/backup/main-4.0.2-20260701-020000.secrets.env'" }));
     render(WorkspaceFileModal, { workspace: ws });
-    await ws.openWorkspaceFile("instances/a/archive/restic-password.txt");
-    expect(await screen.findByTestId("secret-file-note")).toHaveTextContent("cat '/w/instances/a/archive/restic-password.txt'");
+    await ws.openWorkspaceFile("instances/a/backup/main-4.0.2-20260701-020000.secrets.env");
+    expect(await screen.findByTestId("secret-file-note")).toHaveTextContent("cat '/w/instances/a/backup/main-4.0.2-20260701-020000.secrets.env'");
     expect(screen.queryByPlaceholderText("File content...")).toBeNull();
     expect(screen.getByRole("button", { name: "Edit" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Download File" })).toBeDisabled();
@@ -89,13 +89,13 @@ describe("the workspace states", () => {
     const files = [
       { path: "instances", isDir: true, size: 0 },
       { path: "instances/a-1", isDir: true, size: 0, instance: "a" },
-      { path: "instances/a-1/restic-password.txt", isDir: false, size: 9, instance: "a", secret: true },
+      { path: "instances/a-1/a-1-4.0.2-20260701-020000.secrets.env", isDir: false, size: 9, instance: "a", secret: true },
     ];
     render(WorkspaceExplorer, { workspaceFiles: files, workspaceFilesLoading: false, BACKEND_URL: "" });
     await fireEvent.click(screen.getByText("instances"));
     await fireEvent.click(await screen.findByText("a-1"));
     expect(await screen.findByTitle(/Holds a backup credential/)).toHaveTextContent("🔒");
-    expect(screen.getByText("restic-password.txt")).toBeInTheDocument();
+    expect(screen.getByText("a-1-4.0.2-20260701-020000.secrets.env")).toBeInTheDocument();
     expect(screen.queryByTitle("Download file")).toBeNull();
   });
 

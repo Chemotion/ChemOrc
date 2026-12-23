@@ -29,7 +29,7 @@ func TestCheckPortsRefusals(t *testing.T) {
 	// to busy: on a shared machine any other port may be taken.
 	ports := coretest.FreePorts(t, 3)
 	free, toolPort, otherFree := ports[0], ports[1], ports[2]
-	tool := webtool.Register(&webtool.Tool{
+	tool := webtool.RegisterForTest(t, &webtool.Tool{
 		Companion:   &core.Companion{Name: "portstool", Folder: "portstool", ComposeFile: core.ComposeFilename},
 		Title:       "Portstool",
 		DefaultPort: toolPort,
@@ -64,6 +64,16 @@ func TestCheckPortsRefusals(t *testing.T) {
 			t.Errorf("%+v: %v, want a refusal with %q", c, err, c.want)
 		}
 	}
+	// the port of an instance, stopped or not, is the instance's
+	core.Conf.Set(core.JoinKey(core.InstancesWord, "alpha", "name"), "alpha-a1b2c3")
+	core.Conf.Set(core.JoinKey(core.InstancesWord, "alpha", "port"), otherFree)
+	if err := CheckPorts("nginx", otherFree, 0, 0, core.SSLNone); err == nil || !strings.Contains(err.Error(), "alpha") {
+		t.Errorf("the port of an instance: %v, want a refusal naming it", err)
+	}
+	if port, err := FreeDashboardPort(); err != nil || port == otherFree {
+		t.Errorf("dashboard port %d, %v", port, err)
+	}
+	core.Conf.Set(core.JoinKey(core.InstancesWord, "alpha", "port"), 0)
 	// no HTTPS, no check of its port
 	if err := CheckPorts("nginx", free, 0, 0, core.SSLNone); err != nil {
 		t.Errorf("http only: %v", err)
@@ -77,11 +87,11 @@ func TestCheckPortsRefusals(t *testing.T) {
 	}
 
 	// a configured proxy: its ports are the tools' no-go, and its own while it runs
-	if err := writeProxyCompose(core.ProxyCompanion.Dir().String(), "services: {}\n", ProxySettings{Type: "nginx", HTTPPort: busy, HTTPSPort: otherFree, SSL: core.SSLSelfSigned}); err != nil {
-		if mkErr := core.ProxyCompanion.Dir().MkdirAll(); mkErr != nil {
+	if err := writeProxyCompose(core.ProxyCompanion.Dir(), "services: {}\n", ProxySettings{Type: "nginx", HTTPPort: busy, HTTPSPort: otherFree, SSL: core.SSLSelfSigned}); err != nil {
+		if mkErr := core.MkdirAllDefault(core.ProxyCompanion.Dir()); mkErr != nil {
 			t.Fatal(mkErr)
 		}
-		if err := writeProxyCompose(core.ProxyCompanion.Dir().String(), "services: {}\n", ProxySettings{Type: "nginx", HTTPPort: busy, HTTPSPort: otherFree, SSL: core.SSLSelfSigned}); err != nil {
+		if err := writeProxyCompose(core.ProxyCompanion.Dir(), "services: {}\n", ProxySettings{Type: "nginx", HTTPPort: busy, HTTPSPort: otherFree, SSL: core.SSLSelfSigned}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -109,10 +119,10 @@ func TestInstancesToRestartAfterATypeChange(t *testing.T) {
 		core.Conf.Set(core.JoinKey(core.InstancesWord, name, "name"), name+"-1")
 		core.Conf.Set(core.JoinKey(core.InstancesWord, name, "accessAddress"), addr)
 	}
-	if err := core.ProxyCompanion.Dir().MkdirAll(); err != nil {
+	if err := core.MkdirAllDefault(core.ProxyCompanion.Dir()); err != nil {
 		t.Fatal(err)
 	}
-	if err := writeProxyCompose(core.ProxyCompanion.Dir().String(), "services: {}\n", ProxySettings{Type: "traefik", HTTPPort: 80, SSL: core.SSLNone}); err != nil {
+	if err := writeProxyCompose(core.ProxyCompanion.Dir(), "services: {}\n", ProxySettings{Type: "traefik", HTTPPort: 80, SSL: core.SSLNone}); err != nil {
 		t.Fatal(err)
 	}
 	if got := InstancesToRestart("nginx"); len(got) != 1 || got[0] != "web" {
@@ -137,7 +147,7 @@ func TestTraefikDashboardPort(t *testing.T) {
 		t.Errorf("without a proxy: %d", got)
 	}
 	// a tool sits on the default port, as when its own are taken
-	tool := webtool.Register(&webtool.Tool{
+	tool := webtool.RegisterForTest(t, &webtool.Tool{
 		Companion:   &core.Companion{Name: "dashtool", Folder: "dashtool", ComposeFile: core.ComposeFilename},
 		Title:       "Dashtool",
 		DefaultPort: core.TraefikDashboardDefaultPort,

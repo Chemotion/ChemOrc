@@ -34,6 +34,10 @@ type Freshness struct {
 	Retired   bool   `json:"retired"`
 	Stale     bool   `json:"stale"`
 	Warning   string `json:"warning"`
+	// SnapshotOverdue and ArchiveOverdue: that kind has a schedule, and its
+	// newest backup is older than the limit of it.
+	SnapshotOverdue bool `json:"snapshotOverdue"`
+	ArchiveOverdue  bool `json:"archiveOverdue"`
 }
 
 // staleDefault is the limit without a schedule.
@@ -49,10 +53,47 @@ func WriteArchiveStamp(internal string, at time.Time) error {
 	return os.WriteFile(filepath.Join(core.InstanceArchiveDir(internal), core.ArchiveStampFilename), []byte(at.Format(time.RFC3339)+"\n"), 0644)
 }
 
+// writeSnapshotStamp records, in the snapshot folder of the instance whose
+// internal name is internal, at as the time of its newest full snapshot
+// (core.SnapshotStampFilename), unless a newer one is recorded. A failure
+// is logged: only the age shown is wrong then.
+func writeSnapshotStamp(internal string, at time.Time) {
+	if core.DryRun() {
+		return
+	}
+	dir := core.InstanceBackupDir(internal)
+	if old := readStamp(dir, core.SnapshotStampFilename); old != nil && !old.Before(at) {
+		return
+	}
+	if err := os.WriteFile(filepath.Join(dir, core.SnapshotStampFilename), []byte(at.Format(time.RFC3339)+"\n"), core.SnapshotFileMode); err != nil {
+		core.LogWarn(err, "The time of the newest snapshot of %s could not be recorded; its age will show wrong", internal)
+	}
+}
+
 // readArchiveStamp is the time WriteArchiveStamp recorded in the archive
 // folder dir; nil without one.
 func readArchiveStamp(dir string) *time.Time {
-	content, err := os.ReadFile(filepath.Join(dir, core.ArchiveStampFilename))
+	return readStamp(dir, core.ArchiveStampFilename)
+}
+
+// ArchiveFolderTime is the time of the newest archive the archive folder
+// dir records (WriteArchiveStamp), else when its list of archives last
+// changed; zero when neither is known.
+func ArchiveFolderTime(dir string) time.Time {
+	if at := readArchiveStamp(dir); at != nil {
+		return *at
+	}
+	for _, p := range []string{filepath.Join(dir, "snapshots"), dir} {
+		if info, err := os.Stat(p); err == nil {
+			return info.ModTime()
+		}
+	}
+	return time.Time{}
+}
+
+// readStamp is the time recorded in the file name in dir; nil without one.
+func readStamp(dir, name string) *time.Time {
+	content, err := os.ReadFile(filepath.Join(dir, name))
 	if err != nil {
 		return nil
 	}
@@ -64,20 +105,26 @@ func readArchiveStamp(dir string) *time.Time {
 	return &at
 }
 
-// newestFullSnapshot is the time of the newest full snapshot of givenName;
-// nil without one.
+// newestFullSnapshot is the time of the newest full snapshot of givenName:
+// of the sets here, or the one recorded when it was sent to a remote place
+// that keeps them only there (writeSnapshotStamp), the newer; nil without
+// either.
 func newestFullSnapshot(givenName string) *time.Time {
+	newest := readStamp(core.InstanceBackupDir(core.GetInternalName(givenName)), core.SnapshotStampFilename)
 	all, err := GetSnapshotsInfo(givenName)
 	if err != nil {
-		return nil
+		return newest
 	}
 	for _, s := range all { // newest first
 		if s.Full {
-			at := s.Time
-			return &at
+			if newest == nil || s.Time.After(*newest) {
+				at := s.Time
+				newest = &at
+			}
+			break
 		}
 	}
-	return nil
+	return newest
 }
 
 // HumanAge says d in words, in its largest whole unit ("3 days", "1 hour").
@@ -88,6 +135,7 @@ func HumanAge(d time.Duration) string {
 		}
 		return strconv.Itoa(n) + " " + word + "s"
 	}
+	d = max(d, 0) // a clock that was set back
 	switch {
 	case d >= 24*time.Hour:
 		return unit(int(d/(24*time.Hour)), "day")
@@ -136,7 +184,7 @@ func BackupFreshness(givenName string, now time.Time) Freshness {
 
 	// since: how long the instance has had to be backed up
 	since := now
-	if info, err := os.Stat(core.WorkDir.Join(core.InstancesWord, internal, core.ComposeFilename).String()); err == nil {
+	if info, err := os.Stat(core.WorkPath(core.InstancesWord, internal, core.ComposeFilename)); err == nil {
 		since = info.ModTime()
 	}
 	overdue := func(newest *time.Time, limit time.Duration) (bool, string) {
@@ -158,15 +206,17 @@ func BackupFreshness(givenName string, now time.Time) Freshness {
 	} else {
 		var limits []string
 		for _, kind := range []struct {
-			what   string
-			newest *time.Time
-			every  time.Duration
-		}{{"full snapshot", f.Snapshot, snapEvery}, {"archive", f.Archive, archEvery}} {
+			what    string
+			newest  *time.Time
+			every   time.Duration
+			overdue *bool
+		}{{"full snapshot", f.Snapshot, snapEvery, &f.SnapshotOverdue}, {"archive", f.Archive, archEvery, &f.ArchiveOverdue}} {
 			if kind.every == 0 {
 				continue
 			}
 			limits = append(limits, kind.what+" "+HumanAge(2*kind.every))
 			if late, age := overdue(kind.newest, 2*kind.every); late {
+				*kind.overdue = !f.Retired
 				why = append(why, core.ToSprintf("newest %s %s, scheduled every %s", kind.what, age, HumanAge(kind.every)))
 			}
 		}

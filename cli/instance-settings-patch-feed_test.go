@@ -20,7 +20,7 @@ func writeFeedState(t *testing.T, instance string, offers ...patch.FeedOffer) {
 	t.Helper()
 	state := map[string]any{"instances": map[string]any{instance: map[string]any{"eln": "4.0.2", "checked": time.Now().UTC(), "offers": offers}}}
 	content, _ := json.Marshal(state)
-	if err := os.WriteFile(core.WorkDir.Join(core.PatchFeedStateFilename).String(), content, 0600); err != nil {
+	if err := os.WriteFile(core.WorkPath(core.PatchFeedStateFilename), content, 0600); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -236,11 +236,31 @@ func TestNoPatchesPublishedYet(t *testing.T) {
 		t.Errorf("available:\n%s", output)
 	}
 	state, _ := json.Marshal(map[string]any{"notPublished": time.Now().UTC()})
-	if err := os.WriteFile(core.WorkDir.Join(core.PatchFeedStateFilename).String(), state, 0600); err != nil {
+	if err := os.WriteFile(core.WorkPath(core.PatchFeedStateFilename), state, 0600); err != nil {
 		t.Fatal(err)
 	}
 	output = captureOutput(func() { reportPatchFeed("testinst") })
 	if !strings.Contains(output, "Patches: no patches published yet.") {
 		t.Errorf("check status:\n%s", output)
+	}
+}
+
+// With nothing to list, the commands say so in a sentence.
+func TestPatchListAndAvailableSayWhenEmpty(t *testing.T) {
+	teardown := testSetup(t)
+	defer teardown()
+	patchCLIStub(t, "eln\n", map[string]string{"list": "[patch] no patches: /chemotion/app is the v4.0.2 release tree.\n"}, nil)
+	output := captureOutput(func() {
+		rootCmd.SetArgs([]string{"instance", "settings", "patch", "list"})
+		if err := rootCmd.Execute(); err != nil {
+			t.Errorf("list: %v", err)
+		}
+	})
+	if !strings.Contains(output, "No patches applied.") {
+		t.Errorf("list:\n%s", output)
+	}
+	output = captureOutput(func() { printAvailable(&patch.AvailableReport{Instance: "testinst", ELN: "4.0.2"}) })
+	if !strings.Contains(output, "No patches available for ELN 4.0.2.") || strings.Contains(output, "none") {
+		t.Errorf("available:\n%s", output)
 	}
 }

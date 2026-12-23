@@ -38,7 +38,7 @@ func stubComposeConfig(t *testing.T, config string, failErr error) {
 // and Compose's own view of them, in one private file of the set.
 func TestTakeSnapshot_StoresComposeFiles(t *testing.T) {
 	internal := coretest.DuplicateTestSetup(t, "snapcompose")
-	instanceDir := core.WorkDir.Join(core.InstancesWord, internal).String()
+	instanceDir := core.WorkPath(core.InstancesWord, internal)
 	if err := os.WriteFile(filepath.Join(instanceDir, core.AdminComposeFilename), []byte(adminTestCompose), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +73,7 @@ func TestTakeSnapshot_StoresComposeFiles(t *testing.T) {
 		}
 	}
 	// no scratch folder of the config capture is left behind
-	leftovers, _ := filepath.Glob(filepath.Join(core.WorkDir.Join(core.InstancesWord, internal, core.InstanceBackupFolder).String(), ".*"))
+	leftovers, _ := filepath.Glob(filepath.Join(core.WorkPath(core.InstancesWord, internal, core.InstanceBackupFolder), ".*"))
 	if len(leftovers) != 0 {
 		t.Errorf("left behind: %v", leftovers)
 	}
@@ -113,17 +113,16 @@ func TestTakeSnapshot_ComposeConfigFailureIsLoggedOnly(t *testing.T) {
 
 func TestSetFilePrefix(t *testing.T) {
 	for in, want := range map[string]string{
-		"/b/x-4.0.2-20261206-101500.sql.gz":              "/b/x-4.0.2-20261206-101500",
-		"/b/x-4.0.2-20261206-101500.data.tar.gz":         "/b/x-4.0.2-20261206-101500",
-		"/b/x-4.0.2-20261206-101500.data.data.tar.gz":    "/b/x-4.0.2-20261206-101500",
-		"/b/x-4.0.2-20261206-101500.folder.tar.gz":       "/b/x-4.0.2-20261206-101500",
-		"/b/x-4.0.2-20261206-101500.settings.yml":        "/b/x-4.0.2-20261206-101500",
-		"/b/x-4.0.2-20261206-101500.restic-password.txt": "/b/x-4.0.2-20261206-101500",
-		"/b/x-4.0.2-20261206-101500.compose.tar.gz":      "/b/x-4.0.2-20261206-101500",
-		"/b/x-4.0.2-20261206-101500.installation.yml":    "/b/x-4.0.2-20261206-101500",
-		"/b/x-4.0.2-20261206-101500.manifest.yml":        "/b/x-4.0.2-20261206-101500",
-		"/b/x-4.0.2-20261206-101500.sql.gz.age":          "/b/x-4.0.2-20261206-101500",
-		"/b/x-4.0.2-20261206-101500.data.tar.gz.age":     "/b/x-4.0.2-20261206-101500",
+		"/b/x-4.0.2-20261206-101500.sql.gz":           "/b/x-4.0.2-20261206-101500",
+		"/b/x-4.0.2-20261206-101500.data.tar.gz":      "/b/x-4.0.2-20261206-101500",
+		"/b/x-4.0.2-20261206-101500.data.data.tar.gz": "/b/x-4.0.2-20261206-101500",
+		"/b/x-4.0.2-20261206-101500.folder.tar.gz":    "/b/x-4.0.2-20261206-101500",
+		"/b/x-4.0.2-20261206-101500.settings.yml":     "/b/x-4.0.2-20261206-101500",
+		"/b/x-4.0.2-20261206-101500.compose.tar.gz":   "/b/x-4.0.2-20261206-101500",
+		"/b/x-4.0.2-20261206-101500.installation.yml": "/b/x-4.0.2-20261206-101500",
+		"/b/x-4.0.2-20261206-101500.manifest.yml":     "/b/x-4.0.2-20261206-101500",
+		"/b/x-4.0.2-20261206-101500.sql.gz.age":       "/b/x-4.0.2-20261206-101500",
+		"/b/x-4.0.2-20261206-101500.data.tar.gz.age":  "/b/x-4.0.2-20261206-101500",
 		"/b/notes.txt": "",
 	} {
 		if got, _ := SetFilePrefix(in); got != want {
@@ -162,8 +161,8 @@ func TestSnapshotSetsCarryTheComposeArchive(t *testing.T) {
 	coretest.CoreTestFixture(t)
 	instName, internal := "setcompose", "setcompose-123"
 	core.Conf.Set(core.JoinKey(core.InstancesWord, instName, "name"), internal)
-	backupDir := core.WorkDir.Join(core.InstancesWord, internal, core.InstanceBackupFolder)
-	if err := backupDir.MkdirAll(); err != nil {
+	backupDir := core.WorkPath(core.InstancesWord, internal, core.InstanceBackupFolder)
+	if err := core.MkdirAllDefault(backupDir); err != nil {
 		t.Fatal(err)
 	}
 	now := time.Now()
@@ -175,10 +174,10 @@ func TestSnapshotSetsCarryTheComposeArchive(t *testing.T) {
 	kept := older.Add(time.Hour).Format(core.FileStampLayout)
 	for _, stamp := range []string{withCompose, without, pruned, kept} {
 		for _, suffix := range []string{core.SnapshotDBSuffix, core.SnapshotDataSuffix, core.SnapshotFolderSuffix, core.SnapshotSettingsSuffix} {
-			_ = backupDir.Join(internal + "-4.0.2-" + stamp + suffix).WriteFile([]byte("x"))
+			_ = core.WriteFileDefault(core.JoinPath(backupDir, internal+"-4.0.2-"+stamp+suffix), []byte("x"))
 		}
 		if stamp != without {
-			_ = backupDir.Join(internal + "-4.0.2-" + stamp + core.SnapshotComposeSuffix).WriteFile([]byte("x"))
+			_ = core.WriteFileDefault(core.JoinPath(backupDir, internal+"-4.0.2-"+stamp+core.SnapshotComposeSuffix), []byte("x"))
 		}
 	}
 
@@ -194,7 +193,7 @@ func TestSnapshotSetsCarryTheComposeArchive(t *testing.T) {
 			}
 			continue
 		}
-		if set.Compose != backupDir.Join(internal+"-4.0.2-"+s.TimestampStr+core.SnapshotComposeSuffix).String() {
+		if set.Compose != core.JoinPath(backupDir, internal+"-4.0.2-"+s.TimestampStr+core.SnapshotComposeSuffix) {
 			t.Errorf("set %s: compose archive %q", s.TimestampStr, set.Compose)
 		}
 		if strings.HasSuffix(s.DataFile, core.SnapshotComposeSuffix) {
@@ -202,13 +201,13 @@ func TestSnapshotSetsCarryTheComposeArchive(t *testing.T) {
 		}
 	}
 
-	if _, err := PruneSnapshots(instName); err != nil {
+	if _, _, err := PruneSnapshots(instName); err != nil {
 		t.Fatal(err)
 	}
-	if core.ExistingFile(backupDir.Join(internal + "-4.0.2-" + pruned + core.SnapshotComposeSuffix).String()) {
+	if core.ExistingFile(core.JoinPath(backupDir, internal+"-4.0.2-"+pruned+core.SnapshotComposeSuffix)) {
 		t.Error("pruning a set left its compose archive")
 	}
-	if !core.ExistingFile(backupDir.Join(internal + "-4.0.2-" + kept + core.SnapshotComposeSuffix).String()) {
+	if !core.ExistingFile(core.JoinPath(backupDir, internal+"-4.0.2-"+kept+core.SnapshotComposeSuffix)) {
 		t.Error("pruning removed the compose archive of a kept set")
 	}
 }

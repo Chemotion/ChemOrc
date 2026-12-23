@@ -51,7 +51,7 @@ func TestPrepareRecovery_RefusesDamagedEncryptedSet(t *testing.T) {
 	if got := len(core.AllInstances()); got != before {
 		t.Errorf("instances: %d before, %d after the refusal", before, got)
 	}
-	if staged, _ := filepath.Glob(core.WorkDir.Join(core.InstancesWord, ".recover-*").String()); len(staged) != 0 {
+	if staged, _ := filepath.Glob(core.WorkPath(core.InstancesWord, ".recover-*")); len(staged) != 0 {
 		t.Errorf("staging left: %v", staged)
 	}
 }

@@ -50,7 +50,7 @@ func TestCompanionRegistryDrivesTheLists(t *testing.T) {
 		Images: []string{"example.org/testcompanion:1.0"}, ExtraFiles: []string{"*.toml"}}
 	withCompanion(t, fake)
 
-	if got := GetInstanceNameFromDir(filepath.Join(WorkDir.String(), "testcompanion")); got != "testcompanion" {
+	if got := GetInstanceNameFromDir(filepath.Join(WorkDir, "testcompanion")); got != "testcompanion" {
 		t.Errorf("GetInstanceNameFromDir of the companion's folder = %q", got)
 	}
 	patterns := HistoryPatterns()
@@ -68,10 +68,10 @@ func TestCompanionRegistryDrivesTheLists(t *testing.T) {
 	if fake.IsConfigured() {
 		t.Error("configured without a compose file")
 	}
-	if err := fake.Dir().MkdirAll(); err != nil {
+	if err := MkdirAllDefault(fake.Dir()); err != nil {
 		t.Fatal(err)
 	}
-	if err := WorkDir.Join("testcompanion", ComposeFilename).WriteFile([]byte("services: {}\n")); err != nil {
+	if err := WriteFileDefault(WorkPath("testcompanion", ComposeFilename), []byte("services: {}\n")); err != nil {
 		t.Fatal(err)
 	}
 	if !fake.IsConfigured() {

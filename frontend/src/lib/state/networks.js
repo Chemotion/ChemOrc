@@ -1,10 +1,10 @@
 // Networks (instances.<name>.networks): the dashboard's side of
 // `instance settings networks shared|per-link`. Same plain-controller shape
-// as privileges.js: the state lives in App.svelte, which passes setters in
-// `bindings`, and offers the restart after a change that needs one (the
+// as privileges.js: the state lives in instance-areas.svelte.js, which passes
+// setters in `bindings`, and offers the restart after a change that needs one (the
 // CLI's --restart / prompt).
 
-import { reportError } from "../util/http-error.js";
+import { reportError, readJSON } from "../util/http-error.js";
 import { createAreaFetcher, getJSON } from "./load-state.svelte.js";
 
 export const NETWORKS_SHARED = "shared";
@@ -38,7 +38,7 @@ export function createNetworksController({ backendUrl, notify, bindings }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ mode })
       });
-      const data = await res.json();
+      const data = await readJSON(res);
       if (!res.ok) {
         reportError(res, data, notify.setError, `Failed to set the networks to ${mode}`);
         return null;

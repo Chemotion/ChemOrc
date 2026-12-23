@@ -116,11 +116,11 @@ func TestCheckIdpMetadataFromAddress(t *testing.T) {
 func TestStoreIdpMetadata(t *testing.T) {
 	coretest.CoreTestFixture(t)
 	good := []byte(realIdpMetadata(t, "", true, true))
-	path, _, err := StoreIdpMetadata(core.ProxyCompanion.Dir().String(), good)
+	path, _, err := StoreIdpMetadata(core.ProxyCompanion.Dir(), good)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := StoreIdpMetadata(core.ProxyCompanion.Dir().String(), []byte("<x/>")); err == nil {
+	if _, _, err := StoreIdpMetadata(core.ProxyCompanion.Dir(), []byte("<x/>")); err == nil {
 		t.Error("useless metadata was stored")
 	}
 	if kept, err := os.ReadFile(path); err != nil || string(kept) != string(good) {

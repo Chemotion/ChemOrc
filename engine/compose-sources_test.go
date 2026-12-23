@@ -74,6 +74,8 @@ func TestComposeSources(t *testing.T) {
 			[]string{"built-in:" + builtIn, "pinned:4.0.1:current", "pinned:4.0.3", "own:"}},
 		{"upgrade from the built-in version", ComposeForUpgrade, builtIn, "", order,
 			[]string{"built-in:" + builtIn + ":current", "pinned:4.0.3", "own:"}},
+		{"upgrade from newer than built-in: built-in not selectable", ComposeForUpgrade, "4.0.3", "", order,
+			[]string{"built-in:" + builtIn + ":not-selectable", "pinned:4.0.3:current", "own:"}},
 		{"upgrade from ELN 3: every version", ComposeForUpgrade, "3.1.5", "", order,
 			[]string{"built-in:" + builtIn, "pinned:4.0.1", "pinned:4.0.3", "own:"}},
 		{"upgrade from an unreadable version: every version", ComposeForUpgrade, "unknown", "", order,
@@ -95,8 +97,11 @@ func TestComposeSources(t *testing.T) {
 			if got := sourceSummary(list); strings.Join(got, " ") != strings.Join(tc.want, " ") {
 				t.Errorf("sources = %v, want %v", got, tc.want)
 			}
-			if list.Default != core.ComposeEmbedded || list.Sources[0].Value != core.ComposeEmbedded {
-				t.Errorf("default = %q, first = %q, want %q", list.Default, list.Sources[0].Value, core.ComposeEmbedded)
+			if list.Sources[0].Value != core.ComposeEmbedded {
+				t.Errorf("first = %q, want %q", list.Sources[0].Value, core.ComposeEmbedded)
+			}
+			if def := list.Find(list.Default); def == nil || !def.Selectable {
+				t.Errorf("default %q is not a selectable source", list.Default)
 			}
 			for _, s := range list.Sources {
 				if s.Kind == ComposeSourcePinned && s.Version == builtIn {

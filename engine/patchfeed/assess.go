@@ -2,7 +2,8 @@ package patchfeed
 
 import (
 	"fmt"
-	"sort"
+	"slices"
+	"strings"
 )
 
 // Why a patch is not offered to an instance (Assessment.Reason). These are
@@ -127,7 +128,7 @@ func (idx *Index) Assess(eln string, applied map[string]int) []Assessment {
 		}
 		out = append(out, a)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Entry.ID < out[j].Entry.ID })
+	slices.SortFunc(out, func(a, b Assessment) int { return strings.Compare(a.Entry.ID, b.Entry.ID) })
 	// The severity of a chain: a patch takes the highest severity of the
 	// offered patches that require it, directly or not.
 	byID := map[string]*Assessment{}
@@ -186,7 +187,7 @@ func (idx *Index) Tree(as []Assessment, show func(Assessment) bool) []TreeLine {
 			roots = append(roots, id)
 		}
 	}
-	sort.Strings(roots)
+	slices.Sort(roots)
 	var out []TreeLine
 	var walk func(id string, depth int, path map[string]bool)
 	walk = func(id string, depth int, path map[string]bool) {
@@ -197,7 +198,7 @@ func (idx *Index) Tree(as []Assessment, show func(Assessment) bool) []TreeLine {
 		out = append(out, TreeLine{Assessment: a, Depth: depth, State: a.Status(), IsUpgrade: a.Upgrade()})
 		path[id] = true
 		kids := children[id]
-		sort.Strings(kids)
+		slices.Sort(kids)
 		for _, k := range kids {
 			walk(k, depth+1, path)
 		}

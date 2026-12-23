@@ -14,7 +14,6 @@ import (
 
 	"github.com/Chemotion/chemOrc/core"
 	"github.com/Chemotion/chemOrc/core/coretest"
-	"github.com/chigopher/pathlib"
 )
 
 // testTool is a tool in a work folder of its own; the docker compose calls
@@ -25,7 +24,7 @@ func testTool(t *testing.T, name string, port int) (*Tool, *[]string) {
 	t.Cleanup(func() {
 		core.WorkDir, core.Conf, core.CallVirtualizerDir, tools = origDir, origConf, origCall, origTools
 	})
-	core.WorkDir = *pathlib.NewPath(t.TempDir())
+	core.WorkDir = t.TempDir()
 	core.Conf = core.NewSafeViper()
 	var calls []string
 	core.CallVirtualizerDir = func(_ string, args []string) error {
@@ -146,7 +145,7 @@ func TestFilesCoversTheExtraFiles(t *testing.T) {
 	if err := tool.WriteCompose(composeWithPort(24001)); err != nil {
 		t.Fatal(err)
 	}
-	conf := tool.Companion.Dir().Join("conf").String()
+	conf := core.JoinPath(tool.Companion.Dir(), "conf")
 	if err := os.MkdirAll(conf, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -310,5 +309,40 @@ func TestStartRefusesATakenPort(t *testing.T) {
 	status = core.StatusUp
 	if err := tool.Restart(); err != nil {
 		t.Errorf("restart of a tool that runs: %v", err)
+	}
+}
+
+// The port of an instance that is stopped is its own all the same: a tool is
+// refused it and never offered it.
+func TestToolsKeepClearOfInstancePorts(t *testing.T) {
+	p := coretest.FreePorts(t, 3)
+	instance, free := p[0], p[1]
+	tool, _ := testTool(t, "first", p[2])
+	core.Conf.Set(core.JoinKey(core.InstancesWord, "alpha", "name"), "alpha-a1b2c3")
+	core.Conf.Set(core.JoinKey(core.InstancesWord, "alpha", "port"), instance)
+	coretest.AllPortsFree(t)
+	if err := tool.CheckPort(instance); err == nil || !strings.Contains(err.Error(), "alpha") {
+		t.Errorf("the port of an instance: %v, want a refusal naming it", err)
+	}
+	if err := tool.CheckPort(free); err != nil {
+		t.Errorf("a free port: %v", err)
+	}
+	tool.DefaultPort = instance
+	if port, err := tool.FreePort(); err != nil || port == instance {
+		t.Errorf("free port %d, %v: the instance's was offered", port, err)
+	}
+}
+
+// A tool registered for a test is gone once the test ends.
+func TestRegisterForTestRestores(t *testing.T) {
+	before := len(tools)
+	t.Run("registers", func(t *testing.T) {
+		RegisterForTest(t, &Tool{Companion: &core.Companion{Name: "leaktool", Folder: "leaktool", ComposeFile: core.ComposeFilename}, Title: "Leaktool"})
+		if len(tools) != before+1 {
+			t.Fatalf("not registered: %d tools", len(tools))
+		}
+	})
+	if len(tools) != before || slices.ContainsFunc(tools, func(tool *Tool) bool { return tool.Title == "Leaktool" }) {
+		t.Errorf("the test's tool stayed registered: %d tools", len(tools))
 	}
 }

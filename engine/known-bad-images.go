@@ -1,7 +1,7 @@
 package engine
 
 import (
-	"sort"
+	"slices"
 
 	"github.com/Chemotion/chemOrc/core"
 	"github.com/Chemotion/chemOrc/engine/compose"
@@ -34,7 +34,7 @@ func ApplyKnownBadImages() []KnownBadImages {
 	for name := range instances {
 		names = append(names, name)
 	}
-	sort.Strings(names)
+	slices.Sort(names)
 	var applied []KnownBadImages
 	for _, givenName := range names {
 		changes, err := compose.PendingImageChanges(givenName)

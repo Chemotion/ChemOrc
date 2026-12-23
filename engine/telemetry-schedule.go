@@ -44,7 +44,7 @@ func telemetryCronExpr() string {
 }
 
 func telemetryWorkDir() string {
-	workDir, err := filepath.Abs(core.WorkDir.String())
+	workDir, err := filepath.Abs(core.WorkDir)
 	if err != nil {
 		return "."
 	}

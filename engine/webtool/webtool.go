@@ -8,6 +8,7 @@ package webtool
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -46,6 +47,14 @@ func Register(t *Tool) *Tool {
 	return t
 }
 
+// RegisterForTest registers a tool for the test t only: the tools are as
+// they were once t ends.
+func RegisterForTest(t interface{ Cleanup(func()) }, tool *Tool) *Tool {
+	before := tools
+	t.Cleanup(func() { tools = before })
+	return Register(tool)
+}
+
 // Configured reports whether it has been set up (its compose file exists).
 func (t *Tool) Configured() bool {
 	_, err := os.Stat(t.Companion.ComposePath())
@@ -69,7 +78,7 @@ func (t *Tool) ComposeContent() []byte {
 func (t *Tool) Files() []byte {
 	content := t.ComposeContent()
 	for _, pattern := range t.Companion.ExtraFiles {
-		paths, _ := filepath.Glob(filepath.Join(t.Companion.Dir().String(), filepath.FromSlash(pattern)))
+		paths, _ := filepath.Glob(filepath.Join(t.Companion.Dir(), filepath.FromSlash(pattern)))
 		for _, path := range paths { // in a fixed order
 			data, err := os.ReadFile(path)
 			if err != nil {
@@ -86,7 +95,7 @@ func (t *Tool) Files() []byte {
 // be every installation's project on this machine, and one would replace
 // another's.
 func (t *Tool) WriteCompose(content string) error {
-	dir := t.Companion.Dir().String()
+	dir := t.Companion.Dir()
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return err
 	}
@@ -144,14 +153,39 @@ func (t *Tool) URL() (string, error) {
 var ProxyPorts = func() []int { return nil }
 
 // Owner names what a port belongs to when it is not t's: another tool (by
-// the port its compose file has or the one it is offered on) or the reverse
-// proxy; "" when it is nobody's.
+// the port its compose file has or the one it is offered on), the reverse
+// proxy or an instance, each running or not; "" when it is nobody's.
 func (t *Tool) Owner(port int) string {
 	if owner := ToolOwner(port, t); owner != "" {
 		return owner
 	}
+	if owner := ProxyOwner(port); owner != "" {
+		return owner
+	}
+	return InstanceOwner(port)
+}
+
+// ProxyOwner names the reverse proxy when the port is one of its, running
+// or not; "" when it is not.
+func ProxyOwner(port int) string {
 	if slices.Contains(ProxyPorts(), port) {
 		return "the reverse proxy"
+	}
+	return ""
+}
+
+// InstanceOwner names the instance of this work folder whose host port is
+// the port, running or not (a stopped one looks free to a bind, and then
+// fails to start); "" when none has it.
+func InstanceOwner(port int) string {
+	insts, err := core.GetInstances()
+	if err != nil {
+		return ""
+	}
+	for _, given := range slices.Sorted(maps.Keys(insts)) {
+		if int(insts[given].Port) == port {
+			return "the instance " + given
+		}
 	}
 	return ""
 }
@@ -186,6 +220,15 @@ func (t *Tool) CheckPort(port int) error {
 	return core.CheckPortAvailable(port)
 }
 
+// instancePorts are the host ports of the instances, running or not.
+func instancePorts() map[int]bool {
+	ports := map[int]bool{}
+	for _, port := range core.AllPorts() {
+		ports[int(port)] = true
+	}
+	return ports
+}
+
 // FreePort is the first free port from DefaultPort on, leaving out those
 // that belong to another tool or to the reverse proxy, running or not.
 func (t *Tool) FreePort() (int, error) {
@@ -197,6 +240,9 @@ func (t *Tool) FreePort() (int, error) {
 		}
 	}
 	for _, port := range ProxyPorts() {
+		taken[port] = true
+	}
+	for port := range instancePorts() {
 		taken[port] = true
 	}
 	last := t.DefaultPort + core.ToolPortTries - 1
@@ -242,7 +288,7 @@ func (t *Tool) Start() error {
 	if err := t.portFree(); err != nil {
 		return fmt.Errorf("failed to start %s: %w", t.Title, err)
 	}
-	if err := core.PullMissing("", t.Companion.Dir().String()); err != nil {
+	if err := core.PullMissing("", t.Companion.Dir()); err != nil {
 		return fmt.Errorf("failed to download %s: %w", t.Title, err)
 	}
 	return t.up("start", "up", "-d")
@@ -294,7 +340,7 @@ type Saved struct {
 func (t *Tool) paths() []string {
 	paths := []string{t.Companion.ComposePath()}
 	for _, pattern := range t.Companion.ExtraFiles {
-		found, _ := filepath.Glob(filepath.Join(t.Companion.Dir().String(), filepath.FromSlash(pattern)))
+		found, _ := filepath.Glob(filepath.Join(t.Companion.Dir(), filepath.FromSlash(pattern)))
 		paths = append(paths, found...)
 	}
 	return paths
@@ -386,7 +432,7 @@ func (t *Tool) notConfigured() error {
 func (t *Tool) compose(action string, args ...string) (err error) {
 	done := core.ActionStart(t.Companion.Name+" "+action, "")
 	defer func() { done(err, recover()) }()
-	if err = core.CallVirtualizerDir(t.Companion.Dir().String(), append([]string{"compose"}, args...)); err != nil {
+	if err = core.CallVirtualizerDir(t.Companion.Dir(), append([]string{"compose"}, args...)); err != nil {
 		return fmt.Errorf("failed to %s %s: %w", action, t.Title, err)
 	}
 	return nil

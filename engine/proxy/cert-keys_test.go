@@ -16,7 +16,6 @@ import (
 
 	"github.com/Chemotion/chemOrc/core"
 	"github.com/Chemotion/chemOrc/core/coretest"
-	"github.com/chigopher/pathlib"
 )
 
 // chemOrc's own certificates have ECDSA P-256 keys (CertKeyCurve): the
@@ -60,7 +59,7 @@ func TestTraefikSelfSignedUsesChemOrcCert(t *testing.T) {
 	stubNetworkDocker(t, nil)
 	t.Chdir(t.TempDir())
 	origWorkDir := core.WorkDir
-	core.WorkDir = *pathlib.NewPath(".")
+	core.WorkDir = "."
 	t.Cleanup(func() { core.WorkDir = origWorkDir })
 	emptyProxyConf(t)
 
@@ -90,7 +89,7 @@ func TestExistingCertificatesAreKept(t *testing.T) {
 	stubNetworkDocker(t, nil)
 	t.Chdir(t.TempDir())
 	origWorkDir := core.WorkDir
-	core.WorkDir = *pathlib.NewPath(".")
+	core.WorkDir = "."
 	t.Cleanup(func() { core.WorkDir = origWorkDir })
 	emptyProxyConf(t)
 
@@ -116,7 +115,7 @@ func TestProxyCryptoDecisionLines(t *testing.T) {
 	stubNetworkDocker(t, nil)
 	t.Chdir(t.TempDir())
 	origWorkDir := core.WorkDir
-	core.WorkDir = *pathlib.NewPath(".")
+	core.WorkDir = "."
 	t.Cleanup(func() { core.WorkDir = origWorkDir })
 	emptyProxyConf(t)
 
@@ -179,7 +178,7 @@ func TestShibbolethKeyBitsSetting(t *testing.T) {
 	stubNetworkDocker(t, nil)
 	t.Chdir(t.TempDir())
 	origWorkDir := core.WorkDir
-	core.WorkDir = *pathlib.NewPath(".")
+	core.WorkDir = "."
 	t.Cleanup(func() { core.WorkDir = origWorkDir })
 	emptyProxyConf(t)
 	stubIdpMetadata(t, testIdpMetadata("https://idp.example.org/idp/shibboleth"))

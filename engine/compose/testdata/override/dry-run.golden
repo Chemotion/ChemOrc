@@ -1,0 +1,25 @@
+=== error
+=== files
+compose.orc.yml: none
+compose.override.yml: none
+.env: none
+shared/log: none
+=== commands
+docker volume inspect g-1_chemotion_app --format {{index .Labels "net.chemotion.cli.project"}}|{{index .Labels "net.chemotion.orc.installation"}}|{{index .Labels "net.chemotion.orc.managed"}}
+docker volume inspect g-1_chemotion_data --format {{index .Labels "net.chemotion.cli.project"}}|{{index .Labels "net.chemotion.orc.installation"}}|{{index .Labels "net.chemotion.orc.managed"}}
+docker volume inspect g-1_chemotion_db --format {{index .Labels "net.chemotion.cli.project"}}|{{index .Labels "net.chemotion.orc.installation"}}|{{index .Labels "net.chemotion.orc.managed"}}
+docker volume inspect g-1_chemotion_spectra --format {{index .Labels "net.chemotion.cli.project"}}|{{index .Labels "net.chemotion.orc.installation"}}|{{index .Labels "net.chemotion.orc.managed"}}
+=== log
+{"level":"info","message":"[DRY-RUN] WriteOverrideCompose would create ./instances/g-1/shared/log"}
+{"level":"info","message":"[DRY-RUN] would make sure ./instances/g-1 has .env and compose.override.yml"}
+{"choice":"compose.yml","decision":"port binding","instance":"g","level":"info","message":"The port of g is published as compose.yml says: no proxy routes it","reason":"no proxy routes the instance"}
+{"choice":"default","decision":"service image","eln_version":"4.0.2","instance":"g","level":"info","matrix":"embedded","message":"The services of g run the images of compose.yml","services":["dbupgrade","db","msconvert","spectra","worker","eln","ketchersvc","converter","pdftext","indigo_service"]}
+{"choice":"standard","decision":"privileges","file":"compose.orc.yml","instance":"g","level":"debug","message":"g: standard privileges (the images' own): no privilege keys in compose.orc.yml"}
+{"choice":"shared","decision":"networks","instance":"g","level":"info","message":"The services of g share the network of compose.yml","reason":"the default; per-link is opt-in"}
+{"level":"info","message":"[DRY-RUN] WriteOverrideCompose would write ./instances/g-1/compose.orc.yml"}
+=== shown
+info|[DRY-RUN] WriteOverrideCompose would create ./instances/g-1/shared/log
+info|[DRY-RUN] would make sure ./instances/g-1 has .env and compose.override.yml
+debug|g: standard privileges (the images' own): no privilege keys in compose.orc.yml
+info|[DRY-RUN] WriteOverrideCompose would write ./instances/g-1/compose.orc.yml
+=== compose.orc.yml

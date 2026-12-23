@@ -15,7 +15,7 @@ import (
 	"github.com/Chemotion/chemOrc/engine/compose"
 	"github.com/Chemotion/chemOrc/engine/config"
 	"github.com/Chemotion/chemOrc/engine/parcel"
-	"github.com/chigopher/pathlib"
+	"github.com/Chemotion/chemOrc/engine/patch"
 	"github.com/rs/zerolog"
 )
 
@@ -87,10 +87,10 @@ func TestUpgradeRequiredAllUpToDate(t *testing.T) {
 type upgradeTestFixture struct {
 	givenName        string
 	internalName     string
-	instanceDir      *pathlib.Path
-	oldComposePath   *pathlib.Path
+	instanceDir      string
+	oldComposePath   string
 	oldComposeBody   string
-	newComposeSource *pathlib.Path
+	newComposeSource string
 	newComposeBody   string
 }
 
@@ -106,7 +106,7 @@ func upgradeTestSetup(t *testing.T) *upgradeTestFixture {
 	t.Cleanup(func() { core.ZBoth = origZBoth })
 	core.ZBoth = zerolog.New(os.Stderr).With().Timestamp().Logger()
 
-	core.Conf.SetConfigFile(core.WorkDir.Join(core.DefaultConfigFilepath).String())
+	core.Conf.SetConfigFile(core.WorkPath(core.DefaultConfigFilepath))
 	if err := core.WriteConfig(true); err != nil {
 		t.Fatalf("failed to write initial config: %v", err)
 	}
@@ -121,23 +121,23 @@ func upgradeTestSetup(t *testing.T) *upgradeTestFixture {
 		t.Fatalf("failed to persist instance config: %v", err)
 	}
 
-	instanceDir := core.WorkDir.Join(core.InstancesWord, internalName)
-	if err := instanceDir.MkdirAll(); err != nil {
+	instanceDir := core.JoinPath(core.WorkDir, core.InstancesWord, internalName)
+	if err := core.MkdirAllDefault(instanceDir); err != nil {
 		t.Fatalf("failed to create instance dir: %v", err)
 	}
 
 	oldComposeBody := "services:\n  eln:\n    image: org/chemotion:eln-4.0.0\n    ports:\n      - \"4000:4000\"\n"
-	oldComposePath := instanceDir.Join(core.ComposeFilename)
-	if err := oldComposePath.WriteFile([]byte(oldComposeBody)); err != nil {
+	oldComposePath := core.JoinPath(instanceDir, core.ComposeFilename)
+	if err := core.WriteFileDefault(oldComposePath, []byte(oldComposeBody)); err != nil {
 		t.Fatalf("failed to write old compose file: %v", err)
 	}
-	if err := instanceDir.Join(core.OrcComposeFilename).WriteFile([]byte("services:\n  eln:\n    environment:\n      - PUBLIC_URL=http://localhost:4000\n")); err != nil {
+	if err := core.WriteFileDefault(core.JoinPath(instanceDir, core.OrcComposeFilename), []byte("services:\n  eln:\n    environment:\n      - PUBLIC_URL=http://localhost:4000\n")); err != nil {
 		t.Fatalf("failed to write old cli compose file: %v", err)
 	}
 
 	newComposeBody := "services:\n  eln:\n    image: org/chemotion:eln-4.1.0\n    ports:\n      - \"4000:4000\"\n"
-	newComposeSource := core.WorkDir.Join("candidate.compose.yml")
-	if err := newComposeSource.WriteFile([]byte(newComposeBody)); err != nil {
+	newComposeSource := core.JoinPath(core.WorkDir, "candidate.compose.yml")
+	if err := core.WriteFileDefault(newComposeSource, []byte(newComposeBody)); err != nil {
 		t.Fatalf("failed to write candidate compose file: %v", err)
 	}
 
@@ -226,13 +226,13 @@ func TestInstanceUpgradeRefusesUnknownStatus(t *testing.T) {
 	if status := core.InstanceStatus(fx.givenName); status != "unknown" {
 		t.Fatalf("setup: status = %q, want unknown", status)
 	}
-	if err := InstanceUpgrade(fx.givenName, fx.newComposeSource.String(), false); err == nil {
+	if err := InstanceUpgrade(fx.givenName, fx.newComposeSource, false); err == nil {
 		t.Fatal("InstanceUpgrade accepted an instance whose status is unknown")
 	}
 	if len(destructive) > 0 {
 		t.Errorf("ran %v on an instance whose status is unknown", destructive)
 	}
-	if body, _ := fx.instanceDir.Join(core.ComposeFilename).ReadFile(); string(body) != fx.oldComposeBody {
+	if body, _ := os.ReadFile(core.JoinPath(fx.instanceDir, core.ComposeFilename)); string(body) != fx.oldComposeBody {
 		t.Errorf("compose file changed:\n%s", body)
 	}
 }
@@ -249,9 +249,9 @@ func TestIsShutDown(t *testing.T) {
 
 // upgradeTestFindBackupCompose looks for the "old.<timestamp>.compose.yml"
 // backup file InstanceUpgrade leaves behind in the instance dir on success.
-func upgradeTestFindBackupCompose(t *testing.T, instanceDir *pathlib.Path) (string, bool) {
+func upgradeTestFindBackupCompose(t *testing.T, instanceDir string) (string, bool) {
 	t.Helper()
-	entries, err := os.ReadDir(instanceDir.String())
+	entries, err := os.ReadDir(instanceDir)
 	if err != nil {
 		t.Fatalf("failed to list instance dir: %v", err)
 	}
@@ -267,7 +267,7 @@ func TestInstanceUpgradeImageNotFoundAbortsAndRestoresOldCompose(t *testing.T) {
 	fx := upgradeTestSetup(t)
 	upgradeTestStubVirtualizer(t, "image-inspect")
 
-	err := InstanceUpgrade(fx.givenName, fx.newComposeSource.String(), true)
+	err := InstanceUpgrade(fx.givenName, fx.newComposeSource, true)
 	if err == nil {
 		t.Fatal("expected InstanceUpgrade to fail when the new image is not found locally")
 	}
@@ -275,7 +275,7 @@ func TestInstanceUpgradeImageNotFoundAbortsAndRestoresOldCompose(t *testing.T) {
 		t.Errorf("expected error to mention image unavailability, got: %v", err)
 	}
 
-	body, readErr := fx.instanceDir.Join(core.ComposeFilename).ReadFile()
+	body, readErr := os.ReadFile(core.JoinPath(fx.instanceDir, core.ComposeFilename))
 	if readErr != nil {
 		t.Fatalf("failed to read compose file after rollback: %v", readErr)
 	}
@@ -294,7 +294,7 @@ func TestInstanceUpgradeComposeDownFailureRestoresOldCompose(t *testing.T) {
 	fx := upgradeTestSetup(t)
 	upgradeTestStubVirtualizer(t, "compose-down")
 
-	err := InstanceUpgrade(fx.givenName, fx.newComposeSource.String(), true)
+	err := InstanceUpgrade(fx.givenName, fx.newComposeSource, true)
 	if err == nil {
 		t.Fatal("expected InstanceUpgrade to fail when compose down fails")
 	}
@@ -305,7 +305,7 @@ func TestInstanceUpgradeComposeDownFailureRestoresOldCompose(t *testing.T) {
 		t.Errorf("error does not carry the docker command's error: %v", err)
 	}
 
-	body, readErr := fx.instanceDir.Join(core.ComposeFilename).ReadFile()
+	body, readErr := os.ReadFile(core.JoinPath(fx.instanceDir, core.ComposeFilename))
 	if readErr != nil {
 		t.Fatalf("failed to read compose file after rollback: %v", readErr)
 	}
@@ -321,7 +321,7 @@ func TestInstanceUpgradeVolumeRemovalFailureRestoresOldCompose(t *testing.T) {
 	fx := upgradeTestSetup(t)
 	upgradeTestStubVirtualizer(t, "volume-rm")
 
-	err := InstanceUpgrade(fx.givenName, fx.newComposeSource.String(), true)
+	err := InstanceUpgrade(fx.givenName, fx.newComposeSource, true)
 	if err == nil {
 		t.Fatal("expected InstanceUpgrade to fail when volume removal fails")
 	}
@@ -329,7 +329,7 @@ func TestInstanceUpgradeVolumeRemovalFailureRestoresOldCompose(t *testing.T) {
 		t.Errorf("expected error to mention the failed volume removal, got: %v", err)
 	}
 
-	body, readErr := fx.instanceDir.Join(core.ComposeFilename).ReadFile()
+	body, readErr := os.ReadFile(core.JoinPath(fx.instanceDir, core.ComposeFilename))
 	if readErr != nil {
 		t.Fatalf("failed to read compose file after rollback: %v", readErr)
 	}
@@ -344,10 +344,15 @@ func TestInstanceUpgradeVolumeRemovalFailureRestoresOldCompose(t *testing.T) {
 func TestInstanceUpgradeComposeUpFailureRestoresOldCompose(t *testing.T) {
 	fx := upgradeTestSetup(t)
 	upgradeTestStubVirtualizer(t, "compose-up")
+	orcPath := core.JoinPath(fx.instanceDir, core.OrcComposeFilename)
+	orcBefore, _ := os.ReadFile(orcPath)
 
-	err := InstanceUpgrade(fx.givenName, fx.newComposeSource.String(), true)
+	err := InstanceUpgrade(fx.givenName, fx.newComposeSource, true)
 	if err == nil {
 		t.Fatal("expected InstanceUpgrade to fail when compose up fails")
+	}
+	if orc, _ := os.ReadFile(orcPath); string(orc) != string(orcBefore) {
+		t.Errorf("%s is not as before:\n%s", core.OrcComposeFilename, orc)
 	}
 	if !strings.Contains(err.Error(), "Failed to initialize upgraded") {
 		t.Errorf("expected error to mention the failed initialization, got: %v", err)
@@ -358,7 +363,7 @@ func TestInstanceUpgradeComposeUpFailureRestoresOldCompose(t *testing.T) {
 		}
 	}
 
-	body, readErr := fx.instanceDir.Join(core.ComposeFilename).ReadFile()
+	body, readErr := os.ReadFile(core.JoinPath(fx.instanceDir, core.ComposeFilename))
 	if readErr != nil {
 		t.Fatalf("failed to read compose file after rollback: %v", readErr)
 	}
@@ -373,16 +378,57 @@ func TestInstanceUpgradeComposeUpFailureRestoresOldCompose(t *testing.T) {
 	}
 }
 
+// Once the app volume is removed its local patches are gone, even when
+// re-creating the containers then fails.
+func TestInstanceUpgradeComposeUpFailureClearsLocalPatches(t *testing.T) {
+	fx := upgradeTestSetup(t)
+	upgradeTestStubVirtualizer(t, "compose-up")
+	core.Conf.Set(core.JoinKey(core.InstancesWord, fx.givenName, core.LocalPatchesKey),
+		[]any{map[string]any{"sha": "abc", "subject": "s", "source": "x", "added": "now"}})
+
+	if err := InstanceUpgrade(fx.givenName, fx.newComposeSource, true); err == nil {
+		t.Fatal("expected InstanceUpgrade to fail when compose up fails")
+	}
+	if left := patch.LocalPatches(fx.givenName); len(left) != 0 {
+		t.Errorf("local patches %v survived the removal of the app volume", left)
+	}
+}
+
+// The configuration saved after the app volume is gone must not keep the
+// pins the failed upgrade dropped for the new release.
+func TestInstanceUpgradeComposeUpFailureKeepsPinsOnDisk(t *testing.T) {
+	fx := upgradeTestSetup(t)
+	upgradeTestStubVirtualizer(t, "compose-up")
+	core.SetServiceModel(fx.givenName, "eln", core.ServiceModel{Enabled: true, Image: "org/chemotion:eln-4.0.0"})
+	core.SetServiceModel(fx.givenName, "spectra", core.ServiceModel{Enabled: true, Image: "org/spectra:pinned", Unsupported: true})
+	core.Conf.Set(core.JoinKey(core.InstancesWord, fx.givenName, core.LocalPatchesKey),
+		[]any{map[string]any{"sha": "abc", "subject": "s", "source": "x", "added": "now"}})
+	if err := core.WriteConfig(false); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := InstanceUpgrade(fx.givenName, fx.newComposeSource, true); err == nil {
+		t.Fatal("expected InstanceUpgrade to fail when compose up fails")
+	}
+	onDisk, err := core.ReadYAML(core.Conf.ConfigFileUsed())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := onDisk.GetString(core.ServiceModelKey(fx.givenName, "spectra") + ".image"); got != "org/spectra:pinned" {
+		t.Errorf("the saved configuration lost the pin: image %q", got)
+	}
+}
+
 func TestInstanceUpgradeSuccessSwapsComposeAndUpdatesImage(t *testing.T) {
 	fx := upgradeTestSetup(t)
 	upgradeTestStubVirtualizer(t, "")
 
-	err := InstanceUpgrade(fx.givenName, fx.newComposeSource.String(), true)
+	err := InstanceUpgrade(fx.givenName, fx.newComposeSource, true)
 	if err != nil {
 		t.Fatalf("expected InstanceUpgrade to succeed, got: %v", err)
 	}
 
-	body, readErr := fx.instanceDir.Join(core.ComposeFilename).ReadFile()
+	body, readErr := os.ReadFile(core.JoinPath(fx.instanceDir, core.ComposeFilename))
 	if readErr != nil {
 		t.Fatalf("failed to read compose file after upgrade: %v", readErr)
 	}
@@ -404,11 +450,11 @@ func TestInstanceUpgradeSuccessSwapsComposeAndUpdatesImage(t *testing.T) {
 func TestInstanceUpgradeRebuildsPulledInConfigs(t *testing.T) {
 	fx := upgradeTestSetup(t)
 	upgradeTestStubVirtualizer(t, "")
-	pulled := fx.instanceDir.Join(core.PullinFolder, "config", "spectra.yml")
-	if err := pulled.Parent().MkdirAll(); err != nil {
+	pulled := core.JoinPath(fx.instanceDir, core.PullinFolder, "config", "spectra.yml")
+	if err := core.MkdirAllDefault(filepath.Dir(pulled)); err != nil {
 		t.Fatal(err)
 	}
-	if err := pulled.WriteFile([]byte("production:\n  :nmriumwrapper:\n    :url: /old/\n")); err != nil {
+	if err := core.WriteFileDefault(pulled, []byte("production:\n  :nmriumwrapper:\n    :url: /old/\n")); err != nil {
 		t.Fatal(err)
 	}
 	core.Conf.Set(core.JoinKey(core.InstancesWord, fx.givenName, "config", "spectra"), []string{"chemspectra.url=http://mine/"})
@@ -420,10 +466,10 @@ func TestInstanceUpgradeRebuildsPulledInConfigs(t *testing.T) {
 		readFrom = append(readFrom, image)
 		return "production:\n  :nmriumwrapper:\n    :url: /new/\n", true, nil
 	}
-	if err := InstanceUpgrade(fx.givenName, fx.newComposeSource.String(), true); err != nil {
+	if err := InstanceUpgrade(fx.givenName, fx.newComposeSource, true); err != nil {
 		t.Fatal(err)
 	}
-	body, _ := pulled.ReadFile()
+	body, _ := os.ReadFile(pulled)
 	if !strings.Contains(string(body), "/new/") || !strings.Contains(string(body), "http://mine/") || strings.Contains(string(body), "/old/") {
 		t.Errorf("pulled-in copy:\n%s", body)
 	}
@@ -447,11 +493,11 @@ func TestInstanceUpgradeEmptyPortsListDoesNotPanic(t *testing.T) {
 	// but empty - IsSet would have been true, GetStringSlice()[0] would have
 	// panicked.
 	emptyPortsBody := "services:\n  eln:\n    image: org/chemotion:eln-4.0.0\n    ports: []\n"
-	if err := fx.oldComposePath.WriteFile([]byte(emptyPortsBody)); err != nil {
+	if err := core.WriteFileDefault(fx.oldComposePath, []byte(emptyPortsBody)); err != nil {
 		t.Fatalf("failed to overwrite old compose file: %v", err)
 	}
 
-	err := InstanceUpgrade(fx.givenName, fx.newComposeSource.String(), true)
+	err := InstanceUpgrade(fx.givenName, fx.newComposeSource, true)
 	if err != nil {
 		t.Fatalf("expected InstanceUpgrade to succeed (port change is best-effort), got: %v", err)
 	}
@@ -498,8 +544,8 @@ func TestUpgradeFromParcelUsesEmbeddedComposeNoPull(t *testing.T) {
 
 	// Build the parcel first, while CallVirtualizer still permits a
 	// "compose ... pull" call (the export side has network access).
-	parcelPath := pathlib.NewPath(t.TempDir()).Join("test.parcel.tar").String()
-	if err := parcel.ExportParcel(fx.newComposeSource.String(), parcelPath, "", ""); err != nil {
+	parcelPath := filepath.Join(t.TempDir(), "test.parcel.tar")
+	if err := parcel.ExportParcel(fx.newComposeSource, parcelPath, "", ""); err != nil {
 		t.Fatalf("ExportParcel failed: %v", err)
 	}
 
@@ -522,7 +568,7 @@ func TestUpgradeFromParcelUsesEmbeddedComposeNoPull(t *testing.T) {
 	if err := UpgradeFromParcel(parcelPath, fx.givenName); err == nil || !strings.Contains(err.Error(), "was not upgraded") {
 		t.Fatalf("err = %v, want a refusal for the failed snapshot", err)
 	}
-	if body, _ := fx.oldComposePath.ReadFile(); string(body) != fx.oldComposeBody {
+	if body, _ := os.ReadFile(fx.oldComposePath); string(body) != fx.oldComposeBody {
 		t.Error("a failed snapshot still changed the compose file")
 	}
 	stubSnapshotBefore(t, func() error { return nil })
@@ -555,13 +601,13 @@ func TestInstanceUpgradeCarriesBindAddressAndPort(t *testing.T) {
 			fx := upgradeTestSetup(t)
 			upgradeTestStubVirtualizer(t, "")
 			body := "services:\n  eln:\n    image: org/chemotion:eln-4.0.0\n    ports:\n      - \"" + tc.old + "\"\n"
-			if err := fx.oldComposePath.WriteFile([]byte(body)); err != nil {
+			if err := core.WriteFileDefault(fx.oldComposePath, []byte(body)); err != nil {
 				t.Fatal(err)
 			}
-			if err := InstanceUpgrade(fx.givenName, fx.newComposeSource.String(), true); err != nil {
+			if err := InstanceUpgrade(fx.givenName, fx.newComposeSource, true); err != nil {
 				t.Fatalf("upgrade failed: %v", err)
 			}
-			prefix, port, set, err := core.PublishedExposure(fx.instanceDir.Join(core.ComposeFilename).String())
+			prefix, port, set, err := core.PublishedExposure(core.JoinPath(fx.instanceDir, core.ComposeFilename))
 			if err != nil || !set || prefix+port+":4000" != tc.want {
 				t.Errorf("new compose publishes %q%q (set=%v, err=%v), want %q", prefix, port, set, err, tc.want)
 			}
@@ -582,14 +628,14 @@ func TestInstanceUpgradeUnreadablePortsAbortsUntouched(t *testing.T) {
 			fx := upgradeTestSetup(t)
 			upgradeTestStubVirtualizer(t, "")
 			body := "services:\n  eln:\n    image: org/chemotion:eln-4.0.0\n    ports:\n" + ports
-			if err := fx.oldComposePath.WriteFile([]byte(body)); err != nil {
+			if err := core.WriteFileDefault(fx.oldComposePath, []byte(body)); err != nil {
 				t.Fatal(err)
 			}
-			err := InstanceUpgrade(fx.givenName, fx.newComposeSource.String(), true)
+			err := InstanceUpgrade(fx.givenName, fx.newComposeSource, true)
 			if err == nil || !strings.Contains(err.Error(), "nothing was changed") {
 				t.Fatalf("want an abort that says nothing was changed, got %v", err)
 			}
-			if got, _ := fx.oldComposePath.ReadFile(); string(got) != body {
+			if got, _ := os.ReadFile(fx.oldComposePath); string(got) != body {
 				t.Errorf("old compose file was modified:\n%s", got)
 			}
 			if _, found := upgradeTestFindBackupCompose(t, fx.instanceDir); found {
@@ -625,7 +671,7 @@ func TestInstanceUpgradePullsOnlyWhenAsked(t *testing.T) {
 				}
 				return stubbedNoDir(args)
 			}
-			if err := InstanceUpgrade(fx.givenName, fx.newComposeSource.String(), pull); err != nil {
+			if err := InstanceUpgrade(fx.givenName, fx.newComposeSource, pull); err != nil {
 				t.Fatalf("upgrade failed: %v", err)
 			}
 			if pull && pulls == 0 {
@@ -735,11 +781,11 @@ func TestInstanceUpgradeRefusedWithoutSpaceForImages(t *testing.T) {
 	t.Cleanup(func() { core.FreeSpace = orig })
 	core.FreeSpace = func(string) (uint64, error) { return 1, nil }
 
-	err := InstanceUpgrade(fx.givenName, fx.newComposeSource.String(), true)
+	err := InstanceUpgrade(fx.givenName, fx.newComposeSource, true)
 	if err == nil || !strings.Contains(err.Error(), "not enough free space") || !strings.Contains(err.Error(), storage) {
 		t.Fatalf("want a refusal naming %s, got %v", storage, err)
 	}
-	body, _ := fx.instanceDir.Join(core.ComposeFilename).ReadFile()
+	body, _ := os.ReadFile(core.JoinPath(fx.instanceDir, core.ComposeFilename))
 	if string(body) != fx.oldComposeBody {
 		t.Error("the old compose file was touched")
 	}
@@ -810,8 +856,8 @@ func stubSnapshotBefore(t *testing.T, take func() error) {
 // containers down.
 func TestUpgradeFromParcelTurnsRunningInstanceOff(t *testing.T) {
 	calls, err := parcelUpgradeOfRunningInstance(t, func(fx *upgradeTestFixture) string {
-		p := pathlib.NewPath(t.TempDir()).Join("test.parcel.tar").String()
-		if err := parcel.ExportParcel(fx.newComposeSource.String(), p, "", ""); err != nil {
+		p := filepath.Join(t.TempDir(), "test.parcel.tar")
+		if err := parcel.ExportParcel(fx.newComposeSource, p, "", ""); err != nil {
 			t.Fatalf("ExportParcel failed: %v", err)
 		}
 		return p
@@ -855,7 +901,7 @@ func TestInstanceUpgradeRemovesTheAppVolumeWithForce(t *testing.T) {
 		}
 		return inner(dir, args)
 	}
-	if err := InstanceUpgrade(fx.givenName, fx.newComposeSource.String(), true); err != nil {
+	if err := InstanceUpgrade(fx.givenName, fx.newComposeSource, true); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.HasPrefix(removal, "volume rm -f ") {
@@ -905,31 +951,31 @@ func TestInstanceUpgrade(t *testing.T) {
 	defer func() { core.ZBoth = origZBoth }()
 	core.ZBoth = zerolog.New(os.Stderr).With().Timestamp().Logger()
 
-	instDir := core.WorkDir.Join(core.InstancesWord, "testinst-123")
-	if err := instDir.MkdirAll(); err != nil {
+	instDir := core.JoinPath(core.WorkDir, core.InstancesWord, "testinst-123")
+	if err := core.MkdirAllDefault(instDir); err != nil {
 		t.Fatalf("Failed to create instDir: %v", err)
 	}
 
 	oldComposeContent := []byte("services:\n  eln:\n    image: eln-old:3.0.0\n    ports:\n      - \"4000:4000\"\n")
-	if err := instDir.Join(core.ComposeFilename).WriteFile(oldComposeContent); err != nil {
+	if err := core.WriteFileDefault(core.JoinPath(instDir, core.ComposeFilename), oldComposeContent); err != nil {
 		t.Fatalf("Failed to write old compose: %v", err)
 	}
 
 	cliComposeContent := []byte("services:\n  eln:\n    environment:\n      - PUBLIC_URL=http://localhost:4000\n")
-	if err := instDir.Join(core.OrcComposeFilename).WriteFile(cliComposeContent); err != nil {
+	if err := core.WriteFileDefault(core.JoinPath(instDir, core.OrcComposeFilename), cliComposeContent); err != nil {
 		t.Fatalf("Failed to write cli compose: %v", err)
 	}
 
-	core.Conf.SetConfigFile(core.WorkDir.Join(core.DefaultConfigFilepath).String())
+	core.Conf.SetConfigFile(core.WorkPath(core.DefaultConfigFilepath))
 	core.Conf.Set(core.JoinKey(core.InstancesWord, "testinst", "name"), "testinst-123")
 	core.Conf.Set(core.JoinKey(core.InstancesWord, "testinst", "image"), "eln-old:3.0.0")
 	core.Conf.Set(core.JoinKey(core.InstancesWord, "testinst", "port"), 4000)
 	_ = core.Conf.WriteConfig()
 
-	core.DownloadFile = func(fileURL, downloadLocation string) (pathlib.Path, error) {
-		path := pathlib.NewPath(downloadLocation)
-		_ = path.WriteFile([]byte("services:\n  eln:\n    image: eln-new:4.1.2\n    ports:\n      - \"4000:4000\"\n"))
-		return *path, nil
+	core.DownloadFile = func(fileURL, downloadLocation string) (string, error) {
+		path := downloadLocation
+		_ = core.WriteFileDefault(path, []byte("services:\n  eln:\n    image: eln-new:4.1.2\n    ports:\n      - \"4000:4000\"\n"))
+		return path, nil
 	}
 
 	var virtualizerCalls []string

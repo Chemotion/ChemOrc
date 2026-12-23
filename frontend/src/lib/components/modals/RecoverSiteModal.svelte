@@ -8,6 +8,7 @@
   import { modal } from "../../util/modal.js";
   import ArchiveLocationFields from "../ArchiveLocationFields.svelte";
   import ErrorText from "../ErrorText.svelte";
+  import Lede from "../Lede.svelte";
 
   let { recover } = $props();
   const s = $derived(recover.state);
@@ -15,8 +16,8 @@
   const noun = (n) => (n === 1 ? "1 instance" : `${n} instances`);
   const chosenCount = $derived(s.sources.filter((x) => x.recoverable && s.chosen[x.givenName]).length);
   const showSchedules = $derived(s.sources.some((x) => x.recoverable && s.chosen[x.givenName] && x.hasSchedule));
-  const showBackups = $derived(s.sources.some((x) => x.recoverable && s.chosen[x.givenName] && (x.hasBackupsToCopy || x.archiveLocation)));
-  const anyAtLocation = $derived(s.sources.some((x) => x.recoverable && s.chosen[x.givenName] && x.archiveLocation));
+  const showBackups = $derived(s.sources.some((x) => x.recoverable && s.chosen[x.givenName] && (x.hasBackupsToCopy || x.archiveLocation || x.snapshotLocation)));
+  const anyAtLocation = $derived(s.sources.some((x) => x.recoverable && s.chosen[x.givenName] && (x.archiveLocation || x.snapshotLocation)));
   const missing = $derived(recover.missingKeys());
   const failedCount = $derived(s.result ? s.result.failed : 0);
 </script>
@@ -34,15 +35,18 @@
       {#if s.step === "where"}
         <form onsubmit={(e) => { e.preventDefault(); recover.scan(); }}>
           <div class="modal-body" style="display: flex; flex-direction: column; gap: 16px;">
-            <p style="margin: 0; font-size: 13px;">
-              Rebuild every instance whose backups you have, each under its own name and address. Use this after moving to
-              this machine, or when the work folder was lost. Nothing is changed until you choose the instances.
-            </p>
+            <Lede
+              short="Rebuild instances from the backups you have."
+              full="Rebuild every instance whose backups you have, each under its own name and address. Use this after moving to this machine, or when the work folder was lost. Nothing is changed until you choose the instances."
+              label="Recovering a site"
+              style="margin: 0; font-size: 13px;"
+            />
             <div class="form-group">
               <label for="recover-mode">Where are the backups?</label>
               <select id="recover-mode" value={s.mode} disabled={s.working} onchange={(e) => recover.setMode(e.target.value)}>
                 <option value="folder">In a folder on this machine</option>
-                <option value="location">At a bucket or server</option>
+                <option value="location">Archives at a bucket or server</option>
+                <option value="snapshots">Snapshots at a bucket or server</option>
               </select>
             </div>
             {#if s.mode === "folder"}
@@ -63,11 +67,19 @@
                 idPrefix="recover"
                 onselectscheme={(scheme) => recover.selectScheme(scheme)}
                 onkeyfile={(text) => recover.readKeyFile(text)}
-                passwordLabel="Password of the archives"
-                passwordNote="The password the archives were made with. It is used for this recovery only and not kept."
-                neededNote="The password does not open the archives there. Check it."
+                passwordLabel={`Password of the ${recover.kinds()}`}
+                passwordNote={`The password the ${recover.kinds()} were sent with (the archive password of the instance). It is used for this recovery only and not kept.`}
+                neededNote={`The password does not open the ${recover.kinds()} there. Check it.`}
               />
             {/if}
+            <div class="form-group">
+              <label for="recover-credentials">Copy of the credentials file (optional, absolute path on the machine chemOrc runs on)</label>
+              <input id="recover-credentials" type="text" bind:value={s.credentialsFile} placeholder="e.g. /home/user/old-machine-credentials" autocomplete="off" spellcheck="false" disabled={s.working} />
+              <span style="font-size: 12px; color: var(--text-muted, #a0aec0);">
+                The copy kept of the old installation's credentials file. It has the logins of the remote places, the archive passwords
+                and the backup keys; with it nothing else needs to be typed. It is read for this recovery only.
+              </span>
+            </div>
             {#if s.error}
               <span class="danger-text" role="alert" id="recover-error"><ErrorText text={s.error} /></span>
             {/if}
@@ -102,7 +114,7 @@
                       <label for="recover-stamp-{src.givenName}">Snapshot to rebuild from</label>
                       <select id="recover-stamp-{src.givenName}" bind:value={s.stamps[src.givenName]} disabled={s.working}>
                         {#each src.sets as set, i (set.stamp)}
-                          <option value={set.stamp}>{set.stamp}, {set.label}{i === 0 ? " (newest)" : ""}</option>
+                          <option value={set.stamp}>{set.stamp ? set.stamp + ", " : ""}{set.label}{i === 0 && set.stamp ? " (newest)" : ""}</option>
                         {/each}
                       </select>
                     </div>
@@ -142,7 +154,7 @@
               <div class="setting-row">
                 <label for="recover-copy">
                   {#if anyAtLocation}
-                    Keep using the archives at their location, and copy the backups found into the new instances
+                    Keep using the backups at their remote place, and copy the backups found into the new instances
                   {:else}
                     Copy the backups found (snapshots, the archive and its password) into the new instances
                   {/if}
@@ -154,7 +166,7 @@
               </div>
               <span style="font-size: 12px; color: var(--text-muted, #a0aec0); margin-top: -8px;">
                 One continuous history of backups, as before. The folder scanned is left as it is.
-                {#if anyAtLocation}Archives at a bucket or server stay there; the new instance adds to them and prunes them, so switch this on only if the old machine no longer archives or prunes there.{/if}
+                {#if anyAtLocation}Backups at a bucket or server stay there; the new instance adds to them and prunes them, so switch this on only if the old machine no longer sends or prunes there.{/if}
               </span>
             {/if}
             {#if s.canAdoptInstallation}

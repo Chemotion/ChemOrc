@@ -1,12 +1,12 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/Chemotion/chemOrc/core"
 	"github.com/Chemotion/chemOrc/engine"
-	color "github.com/mitchellh/colorstring"
 	"github.com/spf13/cobra"
 )
 
@@ -216,7 +216,7 @@ func resolvePositionalOrPrompt(args []string, index int, msg string) (string, er
 	if quietMode() {
 		return "", toError("required value not provided: expected %d positional argument(s) in quiet mode", index+1)
 	}
-	return prompter.String(msg, textValidate)
+	return prompter.String(msg, newPathValidate)
 }
 
 // resolveConfirm answers an OPTIONAL yes/no question, one where either answer
@@ -274,9 +274,9 @@ func handlePendingMigration() error {
 	}
 	// One-time notice for users coming from 0.2 (the takeover runs exactly
 	// once): the 0.2 commands were regrouped in 3.0 into instance and system.
-	core.ZBoth.Info().Msg(color.Color(toSprintf(
-		"[yellow][bold]Note:[reset] the commands of 0.2 moved in version 3.0. What acts on the chosen instance (backups, logs, users, upgrade, config, consoles) and making new instances is now under `%s instance`, for example `%s instance backup snapshot` or `%s instance new fresh`; what acts on the whole installation (the instance list, proxy, Dozzle, update, cleanup, workspace files) is under `%s system`, for example `%s system instances`. Run `%s --help` to see the new tree.",
-		core.CommandForCLI, core.CommandForCLI, core.CommandForCLI, core.CommandForCLI, core.CommandForCLI, core.CommandForCLI)))
+	core.ZBoth.Info().Msg(core.Paint("Note:", core.TextYellow, core.TextBold) + toSprintf(
+		" the commands of 0.2 moved in version 3.0. What acts on the chosen instance (backups, logs, users, upgrade, config, consoles) and making new instances is now under `%s instance`, for example `%s instance backup snapshot` or `%s instance new fresh`; what acts on the whole installation (the instance list, proxy, Dozzle, update, cleanup, workspace files) is under `%s system`, for example `%s system instances`. Run `%s --help` to see the new tree.",
+		core.CommandForCLI, core.CommandForCLI, core.CommandForCLI, core.CommandForCLI, core.CommandForCLI, core.CommandForCLI))
 	// chemCLI 0.2 installed ELN 3 and older, which chemOrc no longer
 	// manages: say which instances must be upgraded first.
 	warnBelowMinimumELN()
@@ -307,7 +307,7 @@ func pickComposeToUse(purpose, currentVersion, action string) (string, error) {
 			continue
 		}
 		if s.Kind == engine.ComposeSourceOwn {
-			return prompter.String("Enter the path or URL of your compose file", textValidate)
+			return prompter.String("Enter the path or URL of your compose file", newPathValidate)
 		}
 		return s.Value, nil
 	}
@@ -371,6 +371,10 @@ func labeledSubItems(cmd *cobra.Command, pairs ...[2]string) []menuItem {
 	return items
 }
 
+// errMenuBack is what a menu returns when the user chose "back": the menu
+// above, which dispatched it, shows itself again.
+var errMenuBack = toError("back to the menu above")
+
 // runMenu presents a menu and re-dispatches the chosen entry through cobra, so
 // flag parsing, Args validation and pre-run hooks all apply uniformly. Call it as
 // the tail of a parent command's RunE:
@@ -378,12 +382,33 @@ func labeledSubItems(cmd *cobra.Command, pairs ...[2]string) []menuItem {
 //	return runMenu(cmd, subItems(cmd, "new", "list"), "Choose ...")
 //
 // It appends the exit sentinel (and "back" when reached from a higher menu, i.e.
-// menuDepth > 0). A menu cannot run in quiet mode — that returns an error.
+// menuDepth > 0); "back" ends this menu and the one above shows itself again
+// (a loop, not a nested call). A menu cannot run in quiet mode — that returns
+// an error.
 func runMenu(cmd *cobra.Command, items []menuItem, msg string) error {
 	if quietMode() {
 		return toError("`%s` requires a subcommand in quiet mode; see --help", cmd.CommandPath())
 	}
+	for {
+		choice, target, err := askMenu(items, msg)
+		if err != nil {
+			return err
+		}
+		switch choice {
+		case core.ColoredExit:
+			return errUserExit
+		case "back":
+			return errMenuBack
+		}
+		if err := dispatch(cmd.Root(), target[choice]); !errors.Is(err, errMenuBack) {
+			return err
+		}
+	}
+}
 
+// askMenu shows the menu and returns the choice with the argument path of
+// each entry that was offered.
+func askMenu(items []menuItem, msg string) (string, map[string][]string, error) {
 	labels := make([]string, 0, len(items)+2)
 	styled := make([]styledOption, 0, len(items)+2)
 	target := make(map[string][]string, len(items))
@@ -409,16 +434,7 @@ func runMenu(cmd *cobra.Command, items []menuItem, msg string) error {
 	} else {
 		choice, err = prompter.Select(msg, labels)
 	}
-	if err != nil {
-		return err
-	}
-	switch choice {
-	case core.ColoredExit:
-		return errUserExit
-	case "back":
-		return openParentMenu(cmd)
-	}
-	return dispatch(cmd.Root(), target[choice])
+	return choice, target, err
 }
 
 // dispatch re-runs the given argument path through cobra as a nested execution,
@@ -428,17 +444,12 @@ func dispatch(root *cobra.Command, args []string) error {
 	defer func() { menuDepth-- }()
 	root.SetArgs(args)
 	err := root.Execute()
+	if errors.Is(err, errMenuBack) {
+		historyAfterCommand(nil)
+		return err
+	}
 	historyAfterCommand(err) // the command picked from the menu ends here
 	return err
-}
-
-// openParentMenu re-shows the menu one level up. Used by "back" and by leaf action
-// menus (e.g. proxy/dozzle) that offer a back option.
-func openParentMenu(cmd *cobra.Command) error {
-	if !cmd.HasParent() {
-		return nil
-	}
-	return dispatch(cmd.Root(), commandPathArgs(cmd.Parent()))
 }
 
 // selectInstanceOrError picks an instance interactively, or errors in quiet mode.

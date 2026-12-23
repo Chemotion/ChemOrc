@@ -81,7 +81,7 @@ func TestProxySwitchGoesThroughRemove(t *testing.T) {
 func TestProxyRemoveRefusesWithShibboleth(t *testing.T) {
 	teardown := testSetup(t)
 	defer teardown()
-	if err := os.MkdirAll(core.ProxyCompanion.Dir().String(), 0o755); err != nil {
+	if err := os.MkdirAll(core.ProxyCompanion.Dir(), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	content := "name: x\nx-chemorc-settings:\n  type: apache\n  ssl: none\n  shibboleth: true\nservices: {}\n"
@@ -95,5 +95,21 @@ func TestProxyRemoveRefusesWithShibboleth(t *testing.T) {
 	}
 	if !proxy.ProxyConfigured() {
 		t.Error("the proxy went anyway")
+	}
+}
+
+// Nothing to restart, or a dry run: nothing is asked and nothing restarts.
+func TestOfferRestartOfAsksOnlyWhenThereIsSomethingToRestart(t *testing.T) {
+	teardown := testSetup(t)
+	defer teardown()
+	asked := 0
+	prompter = stubPrompter{confirmFn: func() bool { asked++; return true }}
+	if err := offerRestartOf(nil); err != nil || asked != 0 {
+		t.Errorf("no instances: asked %d times (%v)", asked, err)
+	}
+	core.Conf.Set(core.JoinKey(core.StateWord, "dry-run"), true)
+	defer core.Conf.Set(core.JoinKey(core.StateWord, "dry-run"), false)
+	if err := offerRestartOf([]string{"main"}); err != nil || asked != 0 {
+		t.Errorf("dry run: asked %d times (%v)", asked, err)
 	}
 }

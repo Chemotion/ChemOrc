@@ -1,10 +1,10 @@
 // Address (instances.<name>.accessAddress): the dashboard's side of
 // `instance settings address <url>`. Same plain-controller shape as
-// networks.js: the state lives in App.svelte, which passes setters in
-// `bindings`, and offers the restart after a change that needs one (the
+// networks.js: the state lives in instance-areas.svelte.js, which passes
+// setters in `bindings`, and offers the restart after a change that needs one (the
 // CLI's --restart / prompt).
 
-import { reportError } from "./http-error.js";
+import { reportError, readJSON } from "./http-error.js";
 import { createAreaFetcher, getJSON } from "../state/load-state.svelte.js";
 
 export function createAddressController({ backendUrl, notify, bindings }) {
@@ -13,8 +13,41 @@ export function createAddressController({ backendUrl, notify, bindings }) {
     fetcher.fetchArea(
       "address",
       () => getJSON(`${backendUrl}/api/instances/${instanceName}/address`),
-      (data) => bindings.setAddress(data.address || "")
+      (data) => {
+        bindings.setAddress(data.address || "");
+        bindings.setRouting?.({ routed: data.routed === true, noProxy: data.noProxy === true });
+      }
     );
+
+  // setProxyRouting routes the instance through chemOrc's reverse proxy or
+  // keeps it out (`instance settings address --route`, `--no-route`); it returns the response (with
+  // restartNeeded) or null when it failed.
+  async function setProxyRouting(instanceName, routed) {
+    if (!instanceName) return null;
+    notify.setLoading(true);
+    notify.setError("");
+    notify.setSuccess("");
+    try {
+      const res = await fetch(`${backendUrl}/api/instances/${instanceName}/proxy-routing`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ routed })
+      });
+      const data = await readJSON(res);
+      if (!res.ok) {
+        reportError(res, data, notify.setError, "Failed to change the proxy routing");
+        return null;
+      }
+      bindings.setRouting?.({ routed: data.routed === true, noProxy: data.noProxy === true });
+      notify.setSuccess(data.message || "Saved.");
+      return data;
+    } catch (e) {
+      notify.setError("Request failed: " + e.message);
+      return null;
+    } finally {
+      notify.setLoading(false);
+    }
+  }
 
   // setAddress changes the address; it returns the response (with
   // restartNeeded) or null when it failed.
@@ -29,7 +62,7 @@ export function createAddressController({ backendUrl, notify, bindings }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ address })
       });
-      const data = await res.json();
+      const data = await readJSON(res);
       if (!res.ok) {
         reportError(res, data, notify.setError, "Failed to change the address");
         return null;
@@ -45,5 +78,5 @@ export function createAddressController({ backendUrl, notify, bindings }) {
     }
   }
 
-  return { fetchAddress, setAddress, reset: fetcher.reset };
+  return { fetchAddress, setAddress, setProxyRouting, reset: fetcher.reset };
 }

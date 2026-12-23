@@ -1,5 +1,6 @@
 // Rebuild every instance of a site from its backups (`instance new
-// from-backup --scan` and `--archive-location`): the dashboard's side of
+// from-backup --scan`, `--archive-location` and `--snapshot-location`): the
+// dashboard's side of
 // /api/system/recovery. Three steps: where the backups are (a folder on the
 // machine chemOrc runs on, or a bucket or server), the instances found with
 // the choices, and the result for each instance. The server keeps nothing
@@ -7,17 +8,22 @@
 // the run; it stays in this state only until the dialog is closed or the run
 // is done. A runes module: read by RecoverSiteModal, a runes child.
 
-import { newLocationState, requestBody, schemeOf, clearSecrets, storedFor } from "../util/archive-location.js";
-import { errorText } from "../util/http-error.js";
+import { newLocationState, requestBody, schemeOf, clearSecrets, storedFor } from "../util/backup-place.js";
+import { errorText, isBusyAnswer, readAnswer } from "../util/http-error.js";
 import { getJSON } from "./load-state.svelte.js";
+import { startPlaceWait, endPlaceWait } from "./place-wait.svelte.js";
 
 export function createRecoverSite({ backendUrl, afterRecovered }) {
   const state = $state({
     open: false,
     step: "where", // where | sources | result
-    mode: "folder", // folder | location
+    mode: "folder", // folder | location (archives) | snapshots (at a place)
     folder: "",
-    // the form of a location (archive-location.js); place has the storages
+    // a copy of the credentials file of the installation that made the
+    // backups (a path on the machine chemOrc runs on): it has the logins,
+    // passwords and keys; read for the recovery only
+    credentialsFile: "",
+    // the form of a location (backup-place.js); place has the storages
     where: newLocationState(),
     storagesError: "",
     working: false,
@@ -41,12 +47,22 @@ export function createRecoverSite({ backendUrl, afterRecovered }) {
     state.where.needsPassword = false;
   }
 
+  // opening numbers the dialog's openings and closings: the answer of a request
+  // made before is dropped, so it never moves a dialog that was closed or
+  // opened again.
+  let opening = 0;
+
   function reset() {
+    opening += 1;
+    endPlaceWait();
     clearCredentials();
     state.step = "where";
     state.mode = "folder";
     state.folder = "";
+    state.where.location = "";
+    state.credentialsFile = "";
     state.working = false;
+    state.where.working = false;
     state.error = "";
     state.sources = [];
     state.canAdoptInstallation = false;
@@ -61,14 +77,16 @@ export function createRecoverSite({ backendUrl, afterRecovered }) {
   }
 
   async function loadStorages() {
+    const mine = opening;
     state.storagesError = "";
     try {
       const data = await getJSON(`${backendUrl}/api/system/recovery/storages`);
-      state.where.place = { backends: data.backends || [], location: "", set: [] };
+      if (mine !== opening) return;
+      state.where.place = { backends: data.backends || [], reachSeconds: data.reachSeconds, location: "", set: [] };
       const first = (data.backends || [])[0];
       state.where.scheme = first ? first.scheme : "";
     } catch (e) {
-      state.storagesError = e.message;
+      if (mine === opening) state.storagesError = e.message;
     }
   }
 
@@ -103,34 +121,44 @@ export function createRecoverSite({ backendUrl, afterRecovered }) {
     state.where.keyFile = text || "";
   }
 
-  const canScan = () => (state.mode === "folder" ? state.folder.trim() !== "" : state.where.location.trim() !== "" && state.where.password !== "");
+  // A remote place may need no password typed: the logins kept for it are
+  // looked up, and the scan asks for one when none is found.
+  const canScan = () => (state.mode === "folder" ? state.folder.trim() !== "" : state.where.location.trim() !== "");
+  // kinds: what is at the place of the form, in words
+  const kinds = () => (state.mode === "snapshots" ? "snapshots" : "archives");
 
   // placeBody: where the backups are; sent with the scan and again with the run
   function placeBody() {
-    if (state.mode === "folder") return { folder: state.folder.trim() };
+    const copy = state.credentialsFile.trim();
+    const withCopy = (body) => (copy ? { ...body, credentialsFile: copy } : body);
+    if (state.mode === "folder") return withCopy({ folder: state.folder.trim() });
     const { location, variables, keyFile, password } = requestBody(state.where);
-    return { location, variables, keyFile, password };
+    if (state.mode === "snapshots") return withCopy({ kind: "snapshot", location, variables, keyFile, password });
+    return withCopy({ location, variables, keyFile, password });
   }
 
   // send: one request of the dialog (a function that makes it); resolves
   // {res, data}, or null when it could not be made (the error is in the state).
-  async function send(request) {
-    state.working = true;
+  // withWait: the request tries the place, which may take as long as the API's
+  // limit; a run takes as long as the rebuilding does, so it has no countdown.
+  async function send(request, withWait = false) {
+    const mine = opening;
+    // the form's fields and the countdown of the place read where.working
+    state.working = state.where.working = true;
     state.error = "";
+    // a bucket or server may take a while to answer: the page's overlay says how long
+    const waits = withWait && state.mode !== "folder";
+    if (waits) startPlaceWait(state.where.place && state.where.place.reachSeconds);
     try {
       const res = await request();
-      let data = null;
-      try {
-        data = await res.json();
-      } catch (e) {
-        data = null;
-      }
-      return { res, data };
+      const data = await readAnswer(res);
+      return mine === opening ? { res, data } : null;
     } catch (e) {
-      state.error = "Request failed: " + e.message;
+      if (mine === opening) state.error = "Request failed: " + e.message;
       return null;
     } finally {
-      state.working = false;
+      if (waits && mine === opening) endPlaceWait();
+      if (mine === opening) state.working = state.where.working = false;
     }
   }
 
@@ -139,10 +167,10 @@ export function createRecoverSite({ backendUrl, afterRecovered }) {
 
   async function scan() {
     if (!canScan()) return false;
-    const answer = await send(() => fetch(`${backendUrl}/api/system/recovery/scan`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(placeBody()) }));
+    const answer = await send(() => fetch(`${backendUrl}/api/system/recovery/scan`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(placeBody()) }), true);
     if (!answer) return false;
     const { res, data } = answer;
-    if (res.status === 409) return false; // another operation is running: shown by the page
+    if (res.status === 409 && isBusyAnswer(data)) return false; // another operation is running: shown by the page
     if (!res.ok) {
       state.error = errorText(data, "The backups could not be read.");
       state.where.needsPassword = !!(data && data.needsPassword);
@@ -169,8 +197,10 @@ export function createRecoverSite({ backendUrl, afterRecovered }) {
 
   // What the choices apply to: a switch is shown only where it means something.
   const anySchedule = () => chosenSources().some((s) => s.hasSchedule);
-  const anyBackups = () => chosenSources().some((s) => s.hasBackupsToCopy || s.archiveLocation);
-  const missingKeys = () => [...new Set(chosenSources().flatMap((s) => s.missingKeys || []))];
+  const anyBackups = () => chosenSources().some((s) => s.hasBackupsToCopy || s.archiveLocation || s.snapshotLocation);
+  // the keys the scan found missing, and those the run found missing on top
+  // (a snapshot set's keys are known only when it is read)
+  const missingKeys = () => [...new Set([...chosenSources().flatMap((s) => s.missingKeys || []), ...state.missingKeyIds])];
   const canRun = () => !state.working && chosenSources().length > 0;
 
   function back() {
@@ -198,7 +228,7 @@ export function createRecoverSite({ backendUrl, afterRecovered }) {
     const answer = await send(() => fetch(`${backendUrl}/api/system/recovery/run`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }));
     if (!answer) return false;
     const { res, data } = answer;
-    if (res.status === 409) return false;
+    if (res.status === 409 && isBusyAnswer(data)) return false;
     if (res.status === 422 && data && data.missingKeyIds) {
       state.missingKeyIds = data.missingKeyIds;
       state.error = errorText(data, "A backup key is missing.");
@@ -211,6 +241,8 @@ export function createRecoverSite({ backendUrl, afterRecovered }) {
     state.result = data;
     state.step = "result";
     clearCredentials(); // done with them
+    state.credentialsFile = "";
+    state.keyPaths = {};
     const rebuilt = (data.outcomes || []).filter((o) => o.ok).map((o) => o.name);
     if (afterRecovered) await afterRecovered(rebuilt);
     return true;
@@ -227,6 +259,7 @@ export function createRecoverSite({ backendUrl, afterRecovered }) {
     run,
     back,
     canScan,
+    kinds,
     canRun,
     chosenSources,
     anySchedule,

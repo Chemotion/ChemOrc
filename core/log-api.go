@@ -1,6 +1,7 @@
 package core
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -18,11 +19,17 @@ type fatalError struct {
 	err error
 }
 
+// withCause joins a message and the error behind it: a colon takes the place
+// of a full stop at the message's end.
+func withCause(msg string, err error) string {
+	return strings.TrimSuffix(msg, ".") + ": " + err.Error()
+}
+
 func (e *fatalError) Error() string {
 	if e.err == nil {
-		return e.msg
+		return RedactSecrets(e.msg)
 	}
-	return e.msg + ": " + e.err.Error()
+	return RedactSecrets(withCause(e.msg, e.err))
 }
 
 func (e *fatalError) Unwrap() error { return e.err }
@@ -48,9 +55,9 @@ func (h uiHook) Run(_ *zerolog.Event, level zerolog.Level, message string) {
 		return
 	}
 	if h.err != nil {
-		message += ": " + h.err.Error()
+		message = withCause(message, h.err)
 	}
-	NotifyUI(level.String(), message)
+	NotifyUI(level.String(), RedactSecrets(message))
 }
 
 // coreLog is the logger core's helpers write through: the log file, and the
@@ -112,7 +119,13 @@ func LogDebugErr(err error, format string, args ...any) {
 // *fatalError, which keeps err as its cause, up to the command boundary.
 func LogFatal(err error, format string, args ...any) {
 	msg := sprintfIfArgs(format, args)
-	coreLog(err).Error().Err(err).Msg(msg)
+	logged := err
+	if err != nil {
+		if text := err.Error(); RedactSecrets(text) != text {
+			logged = errors.New(RedactSecrets(text))
+		}
+	}
+	coreLog(err).Error().Err(logged).Msg(RedactSecrets(msg))
 	panic(&fatalError{msg: msg, err: err})
 }
 

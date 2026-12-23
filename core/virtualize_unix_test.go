@@ -62,8 +62,7 @@ func TestFailedDockerCommandLogsAnOpError(t *testing.T) {
 	}
 
 	_, err := ExecCommandDir(dir, nil, Virtualizer, "volume", "rm", "stg3b_data")
-	var opErr *OpError
-	if !errors.As(err, &opErr) || opErr.Op != "docker volume rm" || opErr.ExitCode != 3 {
+	if opErr, ok := errors.AsType[*OpError](err); !ok || opErr.Op != "docker volume rm" || opErr.ExitCode != 3 {
 		t.Errorf("ExecCommandDir returned %#v, want an OpError", err)
 	}
 }

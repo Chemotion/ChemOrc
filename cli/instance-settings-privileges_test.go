@@ -10,7 +10,7 @@ import (
 
 func privilegesFile(t *testing.T, name string) string {
 	t.Helper()
-	raw, err := os.ReadFile(core.WorkDir.Join(core.InstancesWord, "testinst-12345", name).String())
+	raw, err := os.ReadFile(core.WorkPath(core.InstancesWord, "testinst-12345", name))
 	if err != nil {
 		t.Fatal(err)
 	}

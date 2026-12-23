@@ -3,11 +3,63 @@ package core
 import (
 	"bytes"
 	"errors"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 	"os"
 	"strings"
 	"sync"
 )
+
+// guardConfigWrite takes what a write of chem_orc.yml needs and returns what
+// puts it back.
+//
+// Never write while another chemOrc process holds chem_orc.lock (most
+// likely the dashboard): it keeps its own copy of the configuration and
+// would write it back over this change, or this write would undo one of
+// its own. A command that holds the lock writes as usual; one that
+// doesn't (a scheduled backup running beside the dashboard) takes it just
+// for the write when it's free, and gets ErrConfigLocked when it isn't.
+func guardConfigWrite() (release func(), err error) {
+	if Conf.ConfigFileUsed() == "" {
+		// Without a file the lock files would be created in the current folder.
+		return nil, ToError("no configuration file is set to write")
+	}
+	var unlockGUI func()
+	if !HoldsConfigLock() {
+		held, errHeld := AcquireGUILock()
+		if errHeld != nil {
+			return nil, ToError("%w: not writing %s", ErrConfigLocked, Conf.ConfigFileUsed())
+		}
+		unlockGUI = held.Unlock
+		// It may have been written by another process that is done: then
+		// what is in memory here is old, and would undo that.
+		if Conf.ChangedOnDisk() {
+			unlockGUI()
+			return nil, ToError("%w: %s has been changed since it was read here", ErrConfigLocked, Conf.ConfigFileUsed())
+		}
+	}
+	// Acquire lock file to prevent concurrent writes from different processes
+	lockFileObj, errLock := OpenLockFile(SidecarLockPath(Conf.ConfigFileUsed()), os.O_CREATE|os.O_WRONLY)
+	if errLock != nil {
+		if unlockGUI != nil {
+			unlockGUI()
+		}
+		return nil, ToError("failed to open lock file: %w", errLock)
+	}
+	if errAcquire := LockFileBlocking(lockFileObj); errAcquire != nil {
+		_ = lockFileObj.Close()
+		if unlockGUI != nil {
+			unlockGUI()
+		}
+		return nil, ToError("failed to acquire configuration write lock: %w", errAcquire)
+	}
+	return func() {
+		_ = UnlockFile(lockFileObj)
+		_ = lockFileObj.Close()
+		if unlockGUI != nil {
+			unlockGUI()
+		}
+	}, nil
+}
 
 // WriteConfig updates/creates the configuration file
 func WriteConfig(firstRun bool) (err error) {
@@ -15,80 +67,48 @@ func WriteConfig(firstRun bool) (err error) {
 		LogInfo("[DRY-RUN] WriteConfig would persist configuration to %s", Conf.ConfigFileUsed())
 		return nil
 	}
-	// Never write while another chemOrc process holds chem_orc.lock (most
-	// likely the dashboard): it keeps its own copy of the configuration and
-	// would write it back over this change, or this write would undo one of
-	// its own. A command that holds the lock writes as usual; one that
-	// doesn't (a scheduled backup running beside the dashboard) takes it just
-	// for the write when it's free, and gets ErrConfigLocked when it isn't.
-	if !HoldsConfigLock() {
-		held, errHeld := AcquireGUILock()
-		if errHeld != nil {
-			return ToError("%w: not writing %s", ErrConfigLocked, Conf.ConfigFileUsed())
-		}
-		defer held.Unlock()
-		// It may have been written by another process that is done: then
-		// what is in memory here is old, and would undo that.
-		if Conf.ChangedOnDisk() {
-			return ToError("%w: %s has been changed since it was read here", ErrConfigLocked, Conf.ConfigFileUsed())
-		}
+	release, errGuard := guardConfigWrite()
+	if errGuard != nil {
+		return errGuard
 	}
-	// Acquire lock file to prevent concurrent writes from different processes
-	lockFileObj, errLock := OpenLockFile(SidecarLockPath(Conf.ConfigFileUsed()), os.O_CREATE|os.O_WRONLY)
-	if errLock != nil {
-		return ToError("failed to open lock file: %w", errLock)
-	}
-	if errAcquire := LockFileBlocking(lockFileObj); errAcquire != nil {
-		_ = lockFileObj.Close()
-		return ToError("failed to acquire configuration write lock: %w", errAcquire)
-	}
-	defer func() {
-		_ = UnlockFile(lockFileObj)
-		_ = lockFileObj.Close()
-	}()
+	defer release()
 
-	var (
-		keysToPreserve = []string{JoinKey(StateWord, "quiet"), JoinKey(StateWord, "debug")}
-		preserve       = make(map[string]any)
-	)
 	// quiet and debug are per-run flags: the file always keeps the stored
 	// value (false on a first run), while this run keeps what it was started
-	// with. Resetting them in memory on a first run turned a `-q` run
-	// interactive halfway through (the first write happens early, e.g. when
-	// --airgap is recorded).
-	for _, key := range keysToPreserve {
-		preserve[key] = Conf.GetBool(key)
-	}
+	// with. They are written in place of the held values, which stay as they
+	// are: other goroutines read them meanwhile.
+	keysToPreserve := []string{JoinKey(StateWord, "quiet"), JoinKey(StateWord, "debug")}
+	stored := make(map[string]any, len(keysToPreserve))
 	if firstRun {
-		// only an instance that exists is stored as the selection: a
-		// mistyped -i on a first run must not stop every later run
+		// only an instance of the configuration is stored as the selection: a
+		// mistyped -i on a first run must not stop every later run. One that
+		// is still marked as being created counts: this write ends its creation.
 		selected := CurrentInstance
-		if selected != "" && InstanceValidate(selected) != nil {
+		instances, _ := GetInstances()
+		if _, exists := instances[selected]; !exists {
 			selected = ""
 		}
 		Conf.Set(JoinKey(StateWord, SelectorWord), selected)
-		Conf.Set(JoinKey(StateWord, "quiet"), false)
-		Conf.Set(JoinKey(StateWord, "debug"), false)
 		Conf.Set(JoinKey(StateWord, "version"), VersionCLI)
 		Conf.Set(JoinKey(StateWord, "first_port"), FirstInstancePort)
-	} else { // backup values
+		for _, key := range keysToPreserve {
+			stored[key] = false
+		}
+	} else { // the stored values
 		oldConf, err := ReadYAML(Conf.ConfigFileUsed())
 		if err != nil {
 			LogFatal(err, "Unable to read the existing configuration file. To avoid data loss, the configuration was not overwritten.")
 		}
 		for _, key := range keysToPreserve {
-			Conf.Set(key, oldConf.GetBool(key)) // set conf's key to what is read from existing file
+			stored[key] = oldConf.GetBool(key)
 		}
 	}
 	Conf.Set("version", VersionConfig)
 	// write to file
-	if err = Conf.WriteConfig(); err == nil {
+	if err = Conf.WriteConfigWith(stored); err == nil {
 		ZLog.Info().Str("file", Conf.ConfigFileUsed()).Msg("Wrote the configuration file")
 	} else {
 		LogWarn(err, "Failed to update the configuration file.")
-	}
-	for _, key := range keysToPreserve { // restore this run's values
-		Conf.Set(key, preserve[key])
 	}
 	return
 }
@@ -180,10 +200,11 @@ func WriteConfigIfUnlocked(what string) {
 }
 
 // DeleteConfigKey removes the key at path (its top-level section first) from
-// the configuration file, under the same write lock WriteConfig uses; a
-// missing file or key is not an error. Viper can't drop a key it has read
-// (WriteConfig would write it back), so this edits the file itself; a
-// caller that goes on using Conf reads the file again.
+// the configuration file, under the same locks WriteConfig takes (ErrConfigLocked
+// while another chemOrc process holds the configuration, or has changed the
+// file since this one read it); a missing file or key is not an error.
+// Viper can't drop a key it has read (WriteConfig would write it back), so
+// this edits the file itself and drops the key from Conf too.
 func DeleteConfigKey(path ...string) error {
 	cfgPath := Conf.ConfigFileUsed()
 	what := strings.Join(path, ".")
@@ -194,18 +215,11 @@ func DeleteConfigKey(path ...string) error {
 		LogInfo("[DRY-RUN] would remove %s from %s", what, cfgPath)
 		return nil
 	}
-	lockFileObj, errLock := OpenLockFile(SidecarLockPath(cfgPath), os.O_CREATE|os.O_WRONLY)
-	if errLock != nil {
-		return ToError("failed to open lock file: %w", errLock)
+	release, errGuard := guardConfigWrite()
+	if errGuard != nil {
+		return errGuard
 	}
-	if errAcquire := LockFileBlocking(lockFileObj); errAcquire != nil {
-		_ = lockFileObj.Close()
-		return ToError("failed to acquire configuration write lock: %w", errAcquire)
-	}
-	defer func() {
-		_ = UnlockFile(lockFileObj)
-		_ = lockFileObj.Close()
-	}()
+	defer release()
 
 	data, err := os.ReadFile(cfgPath)
 	if err != nil {
@@ -237,6 +251,11 @@ func DeleteConfigKey(path ...string) error {
 	}
 	if err := WriteFileAtomic(cfgPath, buf.Bytes(), PrivateFileMode); err != nil {
 		return err
+	}
+	// the file was checked to be what this process read, so what it holds
+	// now is that, less the key
+	if err := Conf.Replace(strings.Join(path, "."), nil); err != nil {
+		LogDebugErr(err, "Could not drop %s from the configuration in memory", what)
 	}
 	Conf.Saw(buf.Bytes())
 	return nil

@@ -7,22 +7,17 @@ import (
 	"testing"
 
 	"github.com/Chemotion/chemOrc/core"
-	"github.com/chigopher/pathlib"
 )
 
 func TestConfigureProxyNginx(t *testing.T) {
 	stubNetworkDocker(t, nil)
 	tempDir := t.TempDir()
-	origPwd, _ := os.Getwd()
-	_ = os.Chdir(tempDir)
-	defer func() {
-		_ = os.Chdir(origPwd)
-	}()
+	t.Chdir(tempDir)
 
 	// Mock global state
 	origWorkDir := core.WorkDir
 	origConf := core.Conf
-	core.WorkDir = *pathlib.NewPath(".")
+	core.WorkDir = "."
 	core.Conf = core.NewSafeViper()
 	defer func() {
 		core.WorkDir = origWorkDir
@@ -40,8 +35,8 @@ func TestConfigureProxyNginx(t *testing.T) {
 	core.Conf.Set(core.JoinKey(core.InstancesWord, "local", "accessAddress"), "http://localhost:4100")
 
 	// Create instance directory
-	instDir := core.WorkDir.Join(core.InstancesWord, "inst1-name")
-	_ = instDir.MkdirAll()
+	instDir := core.WorkPath(core.InstancesWord, "inst1-name")
+	_ = core.MkdirAllDefault(instDir)
 
 	// Configure Nginx with SSL
 	err := ConfigureProxy("nginx", 80, 443, "self-signed", "", false, "", 0)
@@ -117,7 +112,7 @@ func TestConfigureProxyNginx(t *testing.T) {
 func TestCertificatePerHost(t *testing.T) {
 	origWorkDir := core.WorkDir
 	origConf := core.Conf
-	core.WorkDir = *pathlib.NewPath(t.TempDir())
+	core.WorkDir = t.TempDir()
 	core.Conf = core.NewSafeViper()
 	defer func() {
 		core.WorkDir = origWorkDir
@@ -162,7 +157,7 @@ func TestCertificatePerHost(t *testing.T) {
 		}
 	}
 
-	for i := 0; i < 20; i++ {
+	for range 20 {
 		if GenerateNginxConf("letsencrypt", 80, 443) != nginxConf || GenerateApacheConf("letsencrypt", 443, false) != apacheConf ||
 			generateNginxCompose(80, 443, "letsencrypt", "") != nginxCompose ||
 			GenerateApacheCompose(80, 443, "letsencrypt", "", false, "") != apacheCompose {

@@ -2,6 +2,7 @@ package core
 
 import (
 	"compress/gzip"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -9,7 +10,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/chigopher/pathlib"
 	"github.com/rs/zerolog"
 )
 
@@ -87,7 +87,11 @@ func TestOpenLogPartsFindsEveryFileOldestFirstAndReadsGzip(t *testing.T) {
 	dir := t.TempDir()
 	orig := WorkDir
 	t.Cleanup(func() { WorkDir = orig })
-	WorkDir = *pathlib.NewPath(dir)
+	WorkDir = dir
+	dir = filepath.Join(dir, LogFolder)
+	if err := os.MkdirAll(dir, LogFolderMode); err != nil {
+		t.Fatal(err)
+	}
 	writeGz := func(name, text string) {
 		f, err := os.Create(filepath.Join(dir, name))
 		if err != nil {
@@ -145,5 +149,30 @@ func TestLogFileNamesCoverBothFamilies(t *testing.T) {
 		if !strings.Contains(" "+names+" ", " "+want+" ") {
 			t.Errorf("LogFileNames lacks %s", want)
 		}
+	}
+}
+
+// A log folder that is a link is refused: the log would go wherever the link
+// leads. A folder whose mode can't be tightened is reported, and still used.
+func TestEnsureLogFolderRefusesALinkAndReportsTheMode(t *testing.T) {
+	dir := t.TempDir()
+	real := filepath.Join(dir, "elsewhere")
+	if err := os.Mkdir(real, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "logs")
+	if err := os.Symlink(real, link); err != nil {
+		t.Skip("can't make a link here:", err)
+	}
+	if _, err := ensureLogFolder(link); err == nil || !strings.Contains(err.Error(), "link") {
+		t.Errorf("a linked log folder: %v, want a refusal", err)
+	}
+
+	orig := chmodLogFolder
+	t.Cleanup(func() { chmodLogFolder = orig })
+	chmodLogFolder = func(string, os.FileMode) error { return os.ErrPermission }
+	made, err := ensureLogFolder(filepath.Join(dir, "own"))
+	if !made || !errors.Is(err, ErrLogFolderMode) {
+		t.Errorf("a mode that can't be set: created %v, err %v, want ErrLogFolderMode", made, err)
 	}
 }

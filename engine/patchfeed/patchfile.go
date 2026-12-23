@@ -50,7 +50,7 @@ func ParsePatchFile(name string, content []byte) PatchFile {
 	}
 	subject := ""
 	inSubject := false
-	for _, line := range strings.Split(header, "\n") {
+	for line := range strings.SplitSeq(header, "\n") {
 		switch {
 		case strings.HasPrefix(line, "Subject: "):
 			subject, inSubject = strings.TrimPrefix(line, "Subject: "), true
@@ -68,8 +68,8 @@ func ParsePatchFile(name string, content []byte) PatchFile {
 		f.Problems = append(f.Problems, "it has no Subject: header")
 	}
 	body := rest
-	if i := strings.Index(rest, "\n---\n"); i >= 0 {
-		body = rest[:i]
+	if before, _, ok := strings.Cut(rest, "\n---\n"); ok {
+		body = before
 	} else if strings.HasPrefix(rest, "---\n") {
 		body = ""
 	} else {

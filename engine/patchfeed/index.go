@@ -4,10 +4,11 @@ import (
 	"bytes"
 	"fmt"
 	"regexp"
-	"sort"
+	"slices"
+	"strings"
 	"time"
 
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 // Index is the feed's index file: one entry per patch, its latest
@@ -134,7 +135,7 @@ func ParseIndex(content []byte) (*Index, error) {
 
 // Marshal writes the index as tools/patchfeed writes it: entries by id.
 func (idx *Index) Marshal() ([]byte, error) {
-	sort.Slice(idx.Patches, func(i, j int) bool { return idx.Patches[i].ID < idx.Patches[j].ID })
+	slices.SortFunc(idx.Patches, func(a, b Entry) int { return strings.Compare(a.ID, b.ID) })
 	var buf bytes.Buffer
 	enc := yaml.NewEncoder(&buf)
 	enc.SetIndent(2)

@@ -69,17 +69,10 @@ describe("small modals", () => {
 
   it("the new-instance form: × and Cancel ask the parent to close it", async () => {
     const onclose = vi.fn();
-    render(NewInstanceModal, { props: { show: true, progress: null }, events: { close: onclose } });
+    render(NewInstanceModal, { props: { show: true }, events: { close: onclose } });
     await fireEvent.click(screen.getByRole("button", { name: "Close dialog" }));
     await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(onclose).toHaveBeenCalledTimes(2);
-  });
-
-  it("the new-instance log: Close asks the parent to close it once the run is over", async () => {
-    const onclose = vi.fn();
-    render(NewInstanceModal, { props: { show: true, showTerminalLogs: true, loading: false, terminalOutput: ["done"], progress: null }, events: { close: onclose } });
-    await fireEvent.click(screen.getByRole("button", { name: "Close", exact: true }));
-    expect(onclose).toHaveBeenCalledTimes(1);
   });
 
   it("the other-containers question: × cancels it without confirming", async () => {

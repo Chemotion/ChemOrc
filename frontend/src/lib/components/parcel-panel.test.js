@@ -1,4 +1,4 @@
-import { render, screen, fireEvent, waitFor } from "@testing-library/svelte";
+import { render, screen, fireEvent, waitFor, cleanup } from "@testing-library/svelte";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import ParcelPanel from "./ParcelPanel.svelte";
 import { createSystemToolsState } from "../state/system-tools.svelte.js";
@@ -15,42 +15,56 @@ describe("parcel panel", () => {
   let calls;
   let notify;
   let answer;
-  let suggestions;
-  let suggest;
+  let checks;
+  let check;
+  let downloads;
 
   beforeEach(() => {
     calls = [];
     answer = () => streamed("success", "done");
     notify = { setLoading: vi.fn(), setError: vi.fn(), setSuccess: vi.fn() };
     instances.set(["alpha", "beta"]);
-    suggestions = [];
-    suggest = (url) => {
-      const request = new URL(url, "http://x").searchParams.get("request");
-      if (request === "/srv/unreadable.yml") return Promise.resolve({ ok: false, status: 400, json: () => Promise.resolve({ error: "no" }) });
-      const path = request.replace(/[^/]*$/, "") + "air-4.1.0-linux-amd64-20261209-140559.parcel.tar";
-      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ name: "air-4.1.0-linux-amd64-20261209-140559.parcel.tar", path }) });
-    };
+    checks = [];
+    check = () => Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve('{"name":"p"}') });
+    downloads = [];
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function () {
+      downloads.push(this.getAttribute("href"));
+    });
     globalThis.fetch = vi.fn((url, options) => {
       if (!options || !options.body) {
-        suggestions.push(url);
-        return suggest(url);
+        checks.push(url);
+        return check();
       }
       calls.push({ url, body: JSON.parse(options.body), method: options.method });
       return answer(url);
     });
   });
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
 
-  function setup() {
+  function setup(part) {
     const tools = createSystemToolsState({ backendUrl: "", notify });
-    render(ParcelPanel, { tools });
+    render(ParcelPanel, { tools, part });
   }
 
   const type = (label, value) => fireEvent.input(screen.getByLabelText(label), { target: { value } });
 
+  it("shows only the controls of its own part", () => {
+    setup("use");
+    expect(screen.getByRole("heading", { name: "Use the parcel" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Upgrade Instance" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Build and Download Parcel" })).not.toBeInTheDocument();
+    cleanup();
+    setup("build");
+    expect(screen.getByRole("heading", { name: "Build the parcel" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Load Images" })).not.toBeInTheDocument();
+  });
+
   it("loads the images of a parcel by its path, and shows the answer", async () => {
     answer = () => streamed("success", "Loaded the images of the parcel: a, b");
-    setup();
+    setup("use");
     const load = screen.getByRole("button", { name: "Load Images" });
     expect(load.disabled).toBe(true);
     await type("Parcel file", " /srv/x.parcel ");
@@ -60,7 +74,7 @@ describe("parcel panel", () => {
   });
 
   it("creates an instance from a parcel, and upgrades one with a start", async () => {
-    setup();
+    setup("use");
     await type("Parcel file", "/srv/x.parcel");
     const create = screen.getByRole("button", { name: "Create Instance" });
     expect(create.disabled).toBe(true);
@@ -90,47 +104,106 @@ describe("parcel panel", () => {
   it("marks only a running instance as one that will be turned off", () => {
     selectedInstance.set("beta");
     selectedInstanceStatus.set("Up");
-    setup();
+    setup("use");
     const options = () => [...screen.getByLabelText("Instance to upgrade").querySelectorAll("option")].map((o) => o.textContent.trim());
     expect(options()).toEqual(["instance to upgrade", "alpha", "beta (will be turned off)"]);
     selectedInstanceStatus.set("Exited");
     selectedInstance.set("");
   });
 
-  it("builds a parcel from a request, a compose spec or one image", async () => {
-    setup();
-    const build = screen.getByRole("button", { name: "Build Parcel" });
-    expect(build.disabled).toBe(true);
-    await type("Source of the parcel", "/srv/a.parcel-request.yml");
-    await type("Parcel file to write", "/srv/out.parcel");
-    expect(build.disabled).toBe(false);
-    await fireEvent.click(build);
-    await waitFor(() => expect(calls.length).toBe(1));
-    expect(calls[0]).toEqual({
-      url: "/api/system/parcel/export",
-      method: "POST",
-      body: { request: "/srv/a.parcel-request.yml", out: "/srv/out.parcel" }
+  const name = "air-4.1.0-linux-amd64-20261209-140559.parcel.tar.gz";
+  const built = () =>
+    Promise.resolve({
+      ok: true,
+      status: 200,
+      text: () => Promise.resolve(`pulling\n${JSON.stringify({ status: "success", message: "Built the parcel", download: { id: "abc123", name, keptMinutes: 60 } })}\n`)
+    });
+  const buildButton = () => screen.getByRole("button", { name: "Build and Download Parcel" });
+  const pick = (content) =>
+    fireEvent.change(screen.getByLabelText("Parcel request file"), {
+      target: { files: [new File([content], "a.parcel-request.yml")] }
     });
 
+  it("asks for no path on the server", () => {
+    setup("build");
+    expect(screen.getByLabelText("Parcel request file").getAttribute("accept")).toBe(".yml,.yaml");
+    expect(screen.queryByLabelText("Source of the parcel")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Parcel file to write")).not.toBeInTheDocument();
+  });
+
+  it("builds a parcel from a picked request, a compose spec or one image, never naming a file to write", async () => {
+    setup("build");
+    expect(buildButton().disabled).toBe(true);
+    await pick("chemorc_version: 1\n");
+    expect(buildButton().disabled).toBe(false);
+    await fireEvent.click(buildButton());
+    await waitFor(() => expect(calls.length).toBe(1));
+    expect(calls[0]).toEqual({ url: "/api/system/parcel/export", method: "POST", body: { requestContent: "chemorc_version: 1\n" } });
+
     await fireEvent.change(screen.getByLabelText("What to build from"), { target: { value: "image" } });
+    expect(buildButton().disabled).toBe(true);
     await type("Source of the parcel", "complat/chemotion:spectra-4.0.1");
     await type("Platform", "linux/arm64");
-    await fireEvent.click(screen.getByRole("button", { name: "Build Parcel" }));
+    await waitFor(() => expect(buildButton().disabled).toBe(false));
+    await fireEvent.click(buildButton());
     await waitFor(() => expect(calls.length).toBe(2));
     expect(calls[1].url).toBe("/api/system/parcel/image");
-    expect(calls[1].body).toEqual({ image: "complat/chemotion:spectra-4.0.1", platform: "linux/arm64", out: "/srv/out.parcel" });
+    expect(calls[1].body).toEqual({ image: "complat/chemotion:spectra-4.0.1", platform: "linux/arm64" });
 
     await fireEvent.change(screen.getByLabelText("What to build from"), { target: { value: "compose" } });
     await type("Source of the parcel", "");
-    await fireEvent.click(screen.getByRole("button", { name: "Build Parcel" }));
+    await waitFor(() => expect(buildButton().disabled).toBe(false));
+    await fireEvent.click(buildButton());
     await waitFor(() => expect(calls.length).toBe(3));
-    expect(calls[2].url).toBe("/api/system/parcel/export");
-    expect(calls[2].body.use).toBe("");
+    expect(calls[2]).toEqual({ url: "/api/system/parcel/export", method: "POST", body: { use: "", platform: "linux/arm64" } });
+  });
+
+  it("forgets the picked request when another kind is chosen", async () => {
+    setup("build");
+    await pick("x");
+    await fireEvent.change(screen.getByLabelText("What to build from"), { target: { value: "image" } });
+    await fireEvent.change(screen.getByLabelText("What to build from"), { target: { value: "request" } });
+    expect(buildButton().disabled).toBe(true);
+  });
+
+  it("starts the download by itself and offers it again while the server keeps it", async () => {
+    answer = built;
+    setup("build");
+    await pick("x");
+    await fireEvent.click(buildButton());
+    const done = await screen.findByTestId("parcel-download");
+    expect(done).toHaveTextContent(`${name}: the download has started.`);
+    expect(done).toHaveTextContent("works for one hour");
+    expect(downloads).toEqual(["/api/system/parcel/download?id=abc123"]);
+
+    const again = screen.getByRole("link", { name: "Download again" });
+    expect(again.getAttribute("href")).toBe("/api/system/parcel/download?id=abc123");
+    await fireEvent.click(again);
+    await waitFor(() => expect(downloads.length).toBe(2));
+    expect(checks).toEqual(["/api/system/parcel/download?id=abc123&check=true"]);
+
+    check = () => Promise.resolve({ ok: false, status: 404, json: () => Promise.resolve({ error: "this parcel is no longer kept here; build it again" }) });
+    await fireEvent.click(again);
+    await waitFor(() => expect(notify.setError).toHaveBeenLastCalledWith("this parcel is no longer kept here; build it again"));
+    expect(downloads.length).toBe(2);
+  });
+
+  it("offers no download after a failed build", async () => {
+    answer = built;
+    setup("build");
+    await pick("x");
+    await fireEvent.click(buildButton());
+    await screen.findByTestId("parcel-download");
+    answer = () => streamed("error", "docker save failed");
+    await fireEvent.click(buildButton());
+    await waitFor(() => expect(notify.setError).toHaveBeenLastCalledWith("docker save failed"));
+    expect(screen.queryByTestId("parcel-download")).not.toBeInTheDocument();
+    expect(downloads.length).toBe(1);
   });
 
   it("shows a failed stream and a refused request", async () => {
     answer = () => streamed("error", "the parcel is for another chemOrc version");
-    setup();
+    setup("use");
     await type("Parcel file", "/srv/x.parcel");
     await fireEvent.click(screen.getByRole("button", { name: "Load Images" }));
     await waitFor(() => expect(notify.setError).toHaveBeenCalledWith("the parcel is for another chemOrc version"));
@@ -141,44 +214,5 @@ describe("parcel panel", () => {
     await waitFor(() =>
       expect(notify.setError).toHaveBeenLastCalledWith("/srv/x.parcel is not a file on this machine (reference r/1)")
     );
-  });
-
-  it("labels the request source as a file", () => {
-    setup();
-    expect(screen.getByLabelText("Source of the parcel").getAttribute("placeholder")).toBe("path of the parcel request file");
-  });
-
-  it("offers the parcel file to write once the request is named, never over what the user typed", async () => {
-    setup();
-    const out = () => screen.getByLabelText("Parcel file to write");
-    await type("Source of the parcel", "/srv/a/air.parcel-request.yml");
-    await fireEvent.change(screen.getByLabelText("Source of the parcel"));
-    await waitFor(() => expect(out().value).toBe("/srv/a/air-4.1.0-linux-amd64-20261209-140559.parcel.tar"));
-    expect(suggestions).toEqual(["/api/system/parcel/suggest?request=%2Fsrv%2Fa%2Fair.parcel-request.yml"]);
-
-    // a new request while the field still holds the suggestion: refilled
-    await type("Source of the parcel", "/srv/b/air.parcel-request.yml");
-    await fireEvent.change(screen.getByLabelText("Source of the parcel"));
-    await waitFor(() => expect(out().value).toBe("/srv/b/air-4.1.0-linux-amd64-20261209-140559.parcel.tar"));
-
-    // typed by the user: kept
-    await type("Parcel file to write", "/mnt/usb/mine.tar");
-    await type("Source of the parcel", "/srv/c/air.parcel-request.yml");
-    await fireEvent.change(screen.getByLabelText("Source of the parcel"));
-    await waitFor(() => expect(suggestions.length).toBe(3));
-    expect(out().value).toBe("/mnt/usb/mine.tar");
-  });
-
-  it("offers nothing for a request that can't be read, or for another kind of parcel", async () => {
-    setup();
-    await type("Source of the parcel", "/srv/unreadable.yml");
-    await fireEvent.change(screen.getByLabelText("Source of the parcel"));
-    await waitFor(() => expect(suggestions.length).toBe(1));
-    expect(screen.getByLabelText("Parcel file to write").value).toBe("");
-
-    await fireEvent.change(screen.getByLabelText("What to build from"), { target: { value: "image" } });
-    await type("Source of the parcel", "x/y:1");
-    await fireEvent.change(screen.getByLabelText("Source of the parcel"));
-    expect(suggestions.length).toBe(1);
   });
 });

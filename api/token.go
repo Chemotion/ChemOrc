@@ -61,14 +61,14 @@ func GenerateToken() (string, error) {
 	return APIToken, nil
 }
 
-// SetToken installs an operator-provided token (--server-token)
+// SetToken installs an operator-provided token (--token)
 // and stamps its issue time.
 func SetToken(token string) {
 	setToken(token, true)
 }
 
 // tokenExplicit records whether APIToken was given by the operator
-// (--server-token) rather than generated; only an explicit token may be served
+// (--token) rather than generated; only an explicit token may be served
 // beyond loopback (see Start).
 var tokenExplicit bool
 
@@ -76,6 +76,7 @@ func setToken(token string, explicit bool) {
 	APIToken = token
 	tokenIssuedAt = time.Now()
 	tokenExplicit = explicit
+	renewGoAccessKey()
 }
 
 // tokenExpired reports whether the current token is past its TTL.
@@ -205,10 +206,7 @@ func recordAuthFailure(ip string) {
 	if now.Sub(state.lastLockout) > authLockoutMemory {
 		state.lockouts = 0
 	}
-	cooldown := authLockoutBase << uint(min(state.lockouts, 5))
-	if cooldown > authLockoutMax {
-		cooldown = authLockoutMax
-	}
+	cooldown := min(authLockoutBase<<uint(min(state.lockouts, 5)), authLockoutMax)
 	state.lockouts++
 	state.lastLockout = now
 	state.lockedUntil = now.Add(cooldown)
@@ -271,20 +269,13 @@ func handleExchangeToken(c *marten.Ctx) error {
 		Path:     "/",
 		HttpOnly: true,
 		SameSite: http.SameSiteStrictMode,
-		Secure:   c.Request.TLS != nil || localRequestHost(c.Request.Host),
-		MaxAge:   3600 * 24, // 1 day
+		// not for plain http://localhost: Safari drops such a cookie, and with
+		// it every download by a link
+		Secure: c.Request.TLS != nil,
+		MaxAge: 3600 * 24, // 1 day
 	}
 	http.SetCookie(c.Writer, cookie)
 
 	// the page keeps the session id in memory, never the token
 	return c.JSON(http.StatusOK, marten.M{"status": "success", "session": sessionID})
-}
-
-// localRequestHost reports whether a request's Host (with or without its
-// port) is the local machine: localhost, 127.0.0.1 or ::1.
-func localRequestHost(host string) bool {
-	if h, _, err := net.SplitHostPort(host); err == nil {
-		host = h
-	}
-	return core.IsLocalHost(host)
 }

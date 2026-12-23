@@ -11,7 +11,7 @@ import (
 	"github.com/Chemotion/chemOrc/engine/config"
 	vercompare "github.com/hashicorp/go-version"
 	"github.com/rs/zerolog"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 // Keys of the details of InstanceRestore (and InstanceCreate) that say where
@@ -61,6 +61,10 @@ const (
 	// DetailPrivileges: the privileges the new instance starts with, read
 	// from the set's compose.orc.yml (compose.PrivilegesFromOrc).
 	DetailPrivileges = "privileges"
+	// DetailNoProxy "true": the new instance is kept out of chemOrc's
+	// reverse proxy (core.NoProxyKey). "false": it is routed, whatever the
+	// settings of a backup say; absent: they decide (carryRoutingDetail).
+	DetailNoProxy = "noProxy"
 )
 
 // originSource is DetailComposeOrigin of a duplicate.

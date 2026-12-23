@@ -1,9 +1,10 @@
 <script>
-  // The Advanced page: the history of chemOrc's files, the cleanup, the outgoing addresses,
-  // behind a warning.
+  // The Advanced page: the history of chemOrc's files, the cleanup, the outgoing addresses
+  // and telemetry, behind a warning.
   import HistoryPanel from "../components/HistoryPanel.svelte";
   import CleanupPanel from "../components/CleanupPanel.svelte";
   import AddressesPanel from "../components/AddressesPanel.svelte";
+  import TelemetryPanel from "../components/TelemetryPanel.svelte";
 
   let { settings, tools } = $props();
 </script>
@@ -22,6 +23,7 @@
   {#if tools}<HistoryPanel {tools} />{/if}
   <CleanupPanel {settings} />
   <AddressesPanel />
+  {#if settings}<TelemetryPanel {settings} />{/if}
 </div>
 
 <style>

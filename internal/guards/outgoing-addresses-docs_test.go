@@ -9,7 +9,7 @@ import (
 	"github.com/Chemotion/chemOrc/core"
 )
 
-// docs/outgoing-addresses.md names every address of the table, and the
+// docs/computer/outgoing-addresses.md names every address of the table, and the
 // guides that talk about firewalls and air-gapping lead to it.
 func TestOutgoingAddressesPageNamesEveryHost(t *testing.T) {
 	root := filepath.Join("..", "..")
@@ -20,13 +20,13 @@ func TestOutgoingAddressesPageNamesEveryHost(t *testing.T) {
 		}
 		return string(raw)
 	}
-	page := read("outgoing-addresses.md")
+	page := read("computer/outgoing-addresses.md")
 	for _, a := range core.OutgoingAddresses {
 		if !strings.Contains(page, "`"+a.Host+"`") {
-			t.Errorf("docs/outgoing-addresses.md does not name %s", a.Host)
+			t.Errorf("docs/computer/outgoing-addresses.md does not name %s", a.Host)
 		}
 	}
-	for _, name := range []string{"index.md", "user-guide.md", "airgapped.md"} {
+	for _, name := range []string{"index.md", "computer/maintenance.md", "computer/isolated-installations.md"} {
 		if !strings.Contains(read(name), "outgoing-addresses.md") {
 			t.Errorf("docs/%s does not link to outgoing-addresses.md", name)
 		}

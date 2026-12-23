@@ -4,8 +4,9 @@
   import { onMount } from "svelte";
   import { loading, selectedInstance } from "../state/app-state.js";
   import DataState from "./DataState.svelte";
+  import Lede from "./Lede.svelte";
   import { createLoad, getJSON } from "../state/load-state.svelte.js";
-  import { errorText } from "../util/http-error.js";
+  import { errorText, isBusyAnswer, readJSON } from "../util/http-error.js";
   import { groupAddresses, target, statusWord, statusClass } from "../util/addresses.js";
 
   let { backendUrl = "" } = $props();
@@ -21,6 +22,8 @@
 
   const rows = $derived(tested ? tested.addresses : table?.addresses || []);
   const groups = $derived(groupAddresses(rows));
+  // the addresses of a group a test found blocked or with a wrong certificate
+  const problems = (group) => group.rows.filter((r) => r.status === "blocked" || r.status === "certificate").length;
   const reason = $derived(
     table?.airgapped
       ? "This installation is air-gapped: it contacts none of these addresses, so there is nothing to test."
@@ -40,11 +43,11 @@
       });
       let data = null;
       try {
-        data = await res.json();
+        data = await readJSON(res);
       } catch (e) {
         data = null;
       }
-      if (res.status === 409) return; // another operation runs: the page says so
+      if (res.status === 409 && isBusyAnswer(data)) return; // another operation runs: the page says so
       if (!res.ok) throw new Error(errorText(data, `The test failed (HTTP ${res.status}).`));
       tested = data;
     } catch (e) {
@@ -61,11 +64,7 @@
     <h3 style="margin: 0; font-size: 18px; font-weight: 600;">Outgoing addresses</h3>
     <button class="btn btn-neutral btn-sm" disabled={read.loading || testing || $loading} onclick={refresh}>Refresh</button>
   </div>
-  <p style="font-size: 14px; margin-top: 0; color: var(--text-muted, #a0aec0);">
-    The internet addresses that the ELN, its services, the users' browsers, chemOrc and Docker contact. A site with a
-    strict firewall allows these. What an administrator sets up (a mail server, an archive, an identity provider, data
-    collectors) is not in the list.
-  </p>
+  <Lede short="The internet addresses chemOrc and the ELN contact." full="The internet addresses that the ELN, its services, the users' browsers, chemOrc and Docker contact. A site with a strict firewall allows these. What an administrator sets up (a mail server, an archive, an identity provider, data collectors) is not in the list." label="The internet addresses" style="font-size: 14px; margin-top: 0; color: var(--text-muted, #a0aec0);" />
 
   <DataState
     loading={read.loading}
@@ -79,7 +78,12 @@
       <div class="empty-state-sm">There are none.</div>
     {/if}
     {#each groups as group (group.who)}
-      <h4 style="margin: 16px 0 6px; font-size: 14px; font-weight: 600;">{group.title}</h4>
+      <!-- each list collapsed: the heading says how many and, after a test, how many failed -->
+      <details class="address-group" data-testid="address-group">
+      <summary>
+        <h4 style="display: inline; margin: 0; font-size: 14px; font-weight: 600;">{group.title}</h4>
+        <span class="group-count">({group.rows.length}{#if tested && problems(group)}{" · "}<span class="danger-text">{problems(group)} not reached</span>{/if})</span>
+      </summary>
       <div style="border: 1px solid var(--border-color, #2d3748); border-radius: 6px; overflow: auto;">
         <table style="width: 100%; border-collapse: collapse; text-align: left; font-size: 13px;">
           <thead>
@@ -113,12 +117,10 @@
           </tbody>
         </table>
       </div>
+      </details>
     {/each}
 
-    <p style="font-size: 13px; margin: 16px 0 8px; color: var(--text-muted, #a0aec0);">
-      Test now contacts the listed addresses once, with a plain request: the ELN's from inside its containers, chemOrc's
-      and Docker's from this machine. An address of a user's browser can't be tried from here.
-    </p>
+    <Lede short="Try each address once." full="Test now contacts the listed addresses once, with a plain request: the ELN's from inside its containers, chemOrc's and Docker's from this machine. An address of a user's browser can't be tried from here." label="Test now" style="font-size: 13px; margin: 16px 0 8px; color: var(--text-muted, #a0aec0);" />
     {#if reason}
       <p style="font-size: 13px; margin: 0 0 8px;" data-testid="addresses-reason">{reason}</p>
     {/if}
@@ -133,3 +135,17 @@
     {/if}
   </DataState>
 </div>
+
+<style>
+  .address-group {
+    margin: 12px 0 0;
+  }
+  .address-group summary {
+    cursor: pointer;
+    margin-bottom: 6px;
+  }
+  .group-count {
+    font-size: 13px;
+    color: var(--text-muted, #a0aec0);
+  }
+</style>

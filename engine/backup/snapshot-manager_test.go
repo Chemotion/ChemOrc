@@ -1,26 +1,20 @@
 package backup
 
 import (
-	"os"
 	"testing"
 	"time"
 
 	"github.com/Chemotion/chemOrc/core"
 	"github.com/Chemotion/chemOrc/core/coretest"
-	"github.com/chigopher/pathlib"
 )
 
 func TestSnapshotManager(t *testing.T) {
 	tempDir := t.TempDir()
-	origPwd, _ := os.Getwd()
-	_ = os.Chdir(tempDir)
-	defer func() {
-		_ = os.Chdir(origPwd)
-	}()
+	t.Chdir(tempDir)
 
 	origWorkDir := core.WorkDir
 	origConf := core.Conf
-	core.WorkDir = *pathlib.NewPath(".")
+	core.WorkDir = "."
 	core.Conf = core.NewSafeViper()
 	defer func() {
 		core.WorkDir = origWorkDir
@@ -31,8 +25,8 @@ func TestSnapshotManager(t *testing.T) {
 	core.Conf.Set(core.JoinKey(core.InstancesWord, instName, "name"), "testbackups-123")
 	core.Conf.Set(core.JoinKey(core.InstancesWord, instName, "accessAddress"), "http://localhost:4000")
 
-	backupDir := core.WorkDir.Join(core.InstancesWord, "testbackups-123", core.InstanceBackupFolder)
-	if err := backupDir.MkdirAll(); err != nil {
+	backupDir := core.WorkPath(core.InstancesWord, "testbackups-123", core.InstanceBackupFolder)
+	if err := core.MkdirAllDefault(backupDir); err != nil {
 		t.Fatalf("failed to create backup dir: %v", err)
 	}
 
@@ -45,8 +39,8 @@ func TestSnapshotManager(t *testing.T) {
 
 	// 1. Create a backup from 2 days ago (should keep)
 	stamp2d := formatStamp(now.AddDate(0, 0, -2))
-	_ = backupDir.Join("testbackups-123-" + stamp2d + ".sql.gz").WriteFile([]byte("db 2d"))
-	_ = backupDir.Join("testbackups-123-" + stamp2d + ".data.tar.gz").WriteFile([]byte("data 2d"))
+	_ = core.WriteFileDefault(core.JoinPath(backupDir, "testbackups-123-"+stamp2d+".sql.gz"), []byte("db 2d"))
+	_ = core.WriteFileDefault(core.JoinPath(backupDir, "testbackups-123-"+stamp2d+".data.tar.gz"), []byte("data 2d"))
 
 	// 2. Create 3 backups from 10 days ago (one calendar week). Keep 2 and delete 1.
 	t10_0 := time.Date(now.Year(), now.Month(), now.Day()-10, 12, 0, 0, 0, time.Local) // at noon: the three lie in one calendar week
@@ -57,9 +51,9 @@ func TestSnapshotManager(t *testing.T) {
 	stamp10_1 := formatStamp(t10_1)
 	stamp10_2 := formatStamp(t10_2)
 
-	_ = backupDir.Join("testbackups-123-" + stamp10_0 + ".sql.gz").WriteFile([]byte("db 10-0"))
-	_ = backupDir.Join("testbackups-123-" + stamp10_1 + ".sql.gz").WriteFile([]byte("db 10-1"))
-	_ = backupDir.Join("testbackups-123-" + stamp10_2 + ".sql.gz").WriteFile([]byte("db 10-2"))
+	_ = core.WriteFileDefault(core.JoinPath(backupDir, "testbackups-123-"+stamp10_0+".sql.gz"), []byte("db 10-0"))
+	_ = core.WriteFileDefault(core.JoinPath(backupDir, "testbackups-123-"+stamp10_1+".sql.gz"), []byte("db 10-1"))
+	_ = core.WriteFileDefault(core.JoinPath(backupDir, "testbackups-123-"+stamp10_2+".sql.gz"), []byte("db 10-2"))
 
 	// 3. Create 2 backups from 45 days ago (one calendar month). Keep 1 and delete 1.
 	t45_0 := time.Date(now.Year(), now.Month(), now.Day()-45, 12, 0, 0, 0, time.Local)
@@ -68,8 +62,8 @@ func TestSnapshotManager(t *testing.T) {
 	stamp45_0 := formatStamp(t45_0)
 	stamp45_1 := formatStamp(t45_1)
 
-	_ = backupDir.Join("testbackups-123-" + stamp45_0 + ".sql.gz").WriteFile([]byte("db 45-0"))
-	_ = backupDir.Join("testbackups-123-" + stamp45_1 + ".sql.gz").WriteFile([]byte("db 45-1"))
+	_ = core.WriteFileDefault(core.JoinPath(backupDir, "testbackups-123-"+stamp45_0+".sql.gz"), []byte("db 45-0"))
+	_ = core.WriteFileDefault(core.JoinPath(backupDir, "testbackups-123-"+stamp45_1+".sql.gz"), []byte("db 45-1"))
 
 	// 4. An older one of that day (pruned too) whose version tag
 	// contains "-": it must still be recognised as a snapshot, with that
@@ -77,12 +71,12 @@ func TestSnapshotManager(t *testing.T) {
 	t45_2 := t45_0.Add(-2 * time.Hour)
 	stamp45_2 := formatStamp(t45_2)
 	dbFilename45_2 := "testbackups-123-4.0.2-rc1-" + stamp45_2 + ".sql.gz"
-	_ = backupDir.Join(dbFilename45_2).WriteFile([]byte("db 45-2"))
+	_ = core.WriteFileDefault(core.JoinPath(backupDir, dbFilename45_2), []byte("db 45-2"))
 
 	// 5. Create a backup with version from 1 day ago (should keep, and should parse version)
 	stamp1d := formatStamp(now.AddDate(0, 0, -1))
-	_ = backupDir.Join("testbackups-123-3.1.2-" + stamp1d + ".sql.gz").WriteFile([]byte("db 1d versioned"))
-	_ = backupDir.Join("testbackups-123-3.1.2-" + stamp1d + ".data.tar.gz").WriteFile([]byte("data 1d versioned"))
+	_ = core.WriteFileDefault(core.JoinPath(backupDir, "testbackups-123-3.1.2-"+stamp1d+".sql.gz"), []byte("db 1d versioned"))
+	_ = core.WriteFileDefault(core.JoinPath(backupDir, "testbackups-123-3.1.2-"+stamp1d+".data.tar.gz"), []byte("data 1d versioned"))
 
 	// Call GetSnapshotsInfo
 	snapshots, err := GetSnapshotsInfo(instName)
@@ -132,7 +126,7 @@ func TestSnapshotManager(t *testing.T) {
 	}
 
 	// Run PruneSnapshots
-	deleted, err := PruneSnapshots(instName)
+	deleted, _, err := PruneSnapshots(instName)
 	if err != nil {
 		t.Fatalf("PruneSnapshots failed: %v", err)
 	}
@@ -143,7 +137,7 @@ func TestSnapshotManager(t *testing.T) {
 
 	// Verify files exist
 	exists := func(name string) bool {
-		ex, _ := backupDir.Join(name).Exists()
+		ex, _ := core.PathExists(core.JoinPath(backupDir, name))
 		return ex
 	}
 
@@ -179,16 +173,16 @@ func TestRestorableSnapshots(t *testing.T) {
 		t.Errorf("expected no snapshots and no error, got %v, %v", list, err)
 	}
 
-	backupDir := core.WorkDir.Join(core.InstancesWord, internal, core.InstanceBackupFolder)
-	if err := backupDir.MkdirAll(); err != nil {
+	backupDir := core.WorkPath(core.InstancesWord, internal, core.InstanceBackupFolder)
+	if err := core.MkdirAllDefault(backupDir); err != nil {
 		t.Fatalf("failed to create backup dir: %v", err)
 	}
 	older := time.Now().Add(-2 * time.Hour).Format(core.FileStampLayout)
 	newer := time.Now().Add(-time.Hour).Format(core.FileStampLayout)
 	// the newer set is database-only: not restorable
-	_ = backupDir.Join(internal + "-4.0.2-" + newer + ".sql.gz").WriteFile([]byte("db"))
+	_ = core.WriteFileDefault(core.JoinPath(backupDir, internal+"-4.0.2-"+newer+".sql.gz"), []byte("db"))
 	for _, suffix := range []string{".sql.gz", ".data.tar.gz", ".folder.tar.gz", ".settings.yml", ".secrets.env", ".installation.yml"} {
-		_ = backupDir.Join(internal + "-4.0.2-" + older + suffix).WriteFile([]byte("x"))
+		_ = core.WriteFileDefault(core.JoinPath(backupDir, internal+"-4.0.2-"+older+suffix), []byte("x"))
 	}
 
 	list, err := RestorableSnapshots(instName)
@@ -200,7 +194,7 @@ func TestRestorableSnapshots(t *testing.T) {
 	}
 	set := SnapshotSetOf(instName, list[0])
 	for path, suffix := range map[string]string{set.DB: ".sql.gz", set.Data: ".data.tar.gz", set.Folder: ".folder.tar.gz", set.Settings: ".settings.yml", set.Secrets: ".secrets.env", set.Installation: ".installation.yml"} {
-		if path != backupDir.Join(internal+"-4.0.2-"+older+suffix).String() {
+		if path != core.JoinPath(backupDir, internal+"-4.0.2-"+older+suffix) {
 			t.Errorf("set path %q, want the %s file of %s", path, suffix, older)
 		}
 	}
@@ -220,5 +214,23 @@ func TestSnapshotVersionWithPlusRoundTrips(t *testing.T) {
 		if m[1] != version || m[2] != stamp {
 			t.Errorf("%s parsed as version %q stamp %q, want %q %q", file, m[1], m[2], version, stamp)
 		}
+	}
+}
+
+// A set of the first pre-releases (two-digit year in its stamp) is still
+// listed, with its date.
+func TestSnapshotsInReadsATwoDigitYearStamp(t *testing.T) {
+	coretest.CoreTestFixture(t)
+	dir := core.WorkPath("sets")
+	if err := core.MkdirAllDefault(dir); err != nil {
+		t.Fatal(err)
+	}
+	_ = core.WriteFileDefault(core.JoinPath(dir, "old-123-4.0.2-261215-103000.sql.gz"), []byte("db"))
+	list, err := SnapshotsIn(dir, "old-123")
+	if err != nil || len(list) != 1 {
+		t.Fatalf("%v, %v", list, err)
+	}
+	if list[0].Time.Year() != 2026 || list[0].Time.Month() != 12 || list[0].TimestampStr != "261215-103000" {
+		t.Errorf("set = %+v", list[0])
 	}
 }

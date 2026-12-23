@@ -265,7 +265,7 @@ func TestModifyContainer_SuccessWithTarget(t *testing.T) {
 		t.Fatalf("expected ModifyContainer to report success")
 	}
 
-	expectedFolder := WorkDir.Join(InstancesWord, "inst1-123").String()
+	expectedFolder := WorkPath(InstancesWord, "inst1-123")
 	if !strings.Contains(capturedDir, "inst1-123") {
 		t.Errorf("expected dir to reference the internal instance folder, got %q (expected roughly %q)", capturedDir, expectedFolder)
 	}
@@ -458,16 +458,16 @@ func TestAirgapPullPolicyAppliedByBothExecSeams(t *testing.T) {
 	airgapPullFixture(t, true, false)
 	Conf.Set(JoinKey(StateWord, "dry-run"), true)
 
-	if CallVirtualizerDir(WorkDir.String(), []string{"run", "--rm", ImageBusybox, "true"}) == nil {
+	if CallVirtualizerDir(WorkDir, []string{"run", "--rm", ImageBusybox, "true"}) == nil {
 		t.Error("CallVirtualizerDir ran a missing helper image on an air-gapped host")
 	}
 	if _, err := ExecCommandDir("", nil, Virtualizer, "run", "--rm", ImageRestic, "-r", "/repo", "snapshots"); err == nil || !strings.Contains(err.Error(), ImageRestic) {
 		t.Errorf("ExecCommandDir: expected a refusal naming %s, got %v", ImageRestic, err)
 	}
-	if CallVirtualizerDir(WorkDir.String(), []string{"compose", "up", "-d"}) != nil {
+	if CallVirtualizerDir(WorkDir, []string{"compose", "up", "-d"}) != nil {
 		t.Error("compose up should go ahead (with --pull never)")
 	}
-	if CallVirtualizerDir(WorkDir.String(), []string{"compose", "pull"}) == nil {
+	if CallVirtualizerDir(WorkDir, []string{"compose", "pull"}) == nil {
 		t.Error("compose pull should be refused on an air-gapped host")
 	}
 }

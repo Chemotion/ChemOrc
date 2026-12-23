@@ -1,3 +1,4 @@
+import { readJSON } from "../util/http-error.js";
 // What the running operation is doing (GET /api/operations/current: its
 // title, the step it is on, how far it got, the end of its output), asked
 // once a second while the page waits for it. Reading it is exempt from the
@@ -6,7 +7,7 @@ const ASK_EVERY = 1000; // ms
 // a quick operation is over before anybody could read what it does
 const FIRST_AFTER = 400; // ms
 
-const nothing = () => ({ title: "", step: "", done: 0, total: 0, lines: [], elapsed: 0, pulling: false, notice: "", cancelling: false, cancelPull: null });
+const nothing = () => ({ title: "", step: "", done: 0, total: 0, lines: [], elapsed: 0, pulling: false, notice: "", logsHint: null, cancelling: false, cancelPull: null });
 
 // outside the single-operation gate: it ends what holds it
 export const CANCEL_PULL_PATH = "/api/operations/current/cancel-pull";
@@ -20,7 +21,7 @@ export function createOperationProgress({ backendUrl }) {
   async function ask(mine) {
     try {
       const res = await fetch(`${backendUrl}/api/operations/current`);
-      const data = res.ok ? await res.json() : null;
+      const data = res.ok ? await readJSON(res) : null;
       if (mine !== run) return;
       if (data?.active) {
         // the server knows when it started, but its clock may differ
@@ -34,6 +35,8 @@ export function createOperationProgress({ backendUrl }) {
           elapsed: 0,
           pulling: !!data.pulling, // images are being downloaded: that can be cancelled
           notice: data.notice || "",
+          // a start that waited long for the ELN: where its log is
+          logsHint: data.logsHint || null,
           cancelling: !!data.pulling && now.cancelling,
           cancelPull
         };

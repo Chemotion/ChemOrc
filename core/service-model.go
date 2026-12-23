@@ -9,7 +9,7 @@ import (
 // generated from it (engine/compose, WriteOverrideCompose); compose.yml stays
 // the ELN release, untouched.
 //
-//   - Enabled: whether the service runs. Off: compose.orc.yml removes it
+//   - Enabled: whether its container runs. Off: compose.orc.yml removes it
 //     (`!reset null`) and filters it out of the others' depends_on.
 //   - Image: the image the admin pinned; "" follows the matrix (the image of
 //     compose.yml, or the replacement of a known-bad one). A pin must be in
@@ -19,6 +19,9 @@ import (
 //     rollback of that one service.
 //   - Unsupported: the admin accepts a pin outside the matrix (logged at
 //     every generation). Never for coupled services (eln/worker, db/dbupgrade).
+//   - Address: the other server the ELN was last given for the service, kept
+//     while it is off so that it can go back to it; "" for the container of
+//     this instance. What the ELN uses now is in its own file.
 //
 // Later waves add `config` (the config files that belong to one service) and
 // `networks` (per-link networks); keep this a plain object so they slot in.
@@ -27,6 +30,7 @@ type ServiceModel struct {
 	Image         string `mapstructure:"image" json:"image,omitempty"`
 	PreviousImage string `mapstructure:"previous_image" json:"previous_image,omitempty"`
 	Unsupported   bool   `mapstructure:"unsupported" json:"unsupported,omitempty"`
+	Address       string `mapstructure:"address" json:"address,omitempty"`
 }
 
 // asMap is the model as chem_orc.yml holds it: empty fields left out.
@@ -40,6 +44,9 @@ func (m ServiceModel) asMap() map[string]any {
 	}
 	if m.Unsupported {
 		out["unsupported"] = true
+	}
+	if m.Address != "" {
+		out["address"] = m.Address
 	}
 	return out
 }

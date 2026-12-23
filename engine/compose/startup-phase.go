@@ -1,6 +1,8 @@
 package compose
 
 import (
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -46,11 +48,8 @@ var StartupPhase = func(givenName, service string) string {
 	if !preparesItsStart(service) {
 		return ""
 	}
-	id, err := core.ExecCommand(nil, core.Virtualizer, "ps", "-q",
-		"--filter", "label="+core.LabelProject+"="+core.GetInternalName(givenName),
-		"--filter", "label="+core.LabelComposeService+"="+service)
-	container := strings.TrimSpace(string(id))
-	if err != nil || container == "" || strings.ContainsAny(container, " \n") {
+	container := serviceContainer(givenName, service)
+	if container == "" {
 		return ""
 	}
 	// Docker restarted it: its start failed, whatever it is trying now
@@ -78,6 +77,19 @@ var StartupPhase = func(givenName, service string) string {
 	}
 	delete(lastPreparing, container)
 	return ""
+}
+
+// serviceContainer is the ID of the one container of a service of an
+// instance, "" when there is none, several, or Docker does not answer.
+func serviceContainer(givenName, service string) string {
+	id, err := core.ExecCommand(nil, core.Virtualizer, "ps", "-q",
+		"--filter", "label="+core.LabelProject+"="+core.GetInternalName(givenName),
+		"--filter", "label="+core.LabelComposeService+"="+service)
+	container := strings.TrimSpace(string(id))
+	if err != nil || container == "" || strings.ContainsAny(container, " \n") {
+		return ""
+	}
+	return container
 }
 
 // preparesItsStart says whether a service runs the ELN image, which prepares
@@ -118,10 +130,128 @@ func WaitWhilePreparing(givenName string) (waited bool) {
 			told, stepDone = phase, core.StartStep(givenName, "The ELN is "+phase)
 		}
 		waited = true
+		if core.Interrupted() != nil {
+			core.LogInfo("Not waiting any longer for the ELN of %s: the operation was interrupted.", givenName)
+			return false
+		}
+		hintLogs(givenName)
 		time.Sleep(core.ELNPreparePoll)
 	}
 	core.LogWarn(nil, "The ELN of %s still prepares its start after %s; not waiting any longer.", givenName, core.ELNPrepareLimit)
 	return false
+}
+
+// WaitWhileUnhealthyRunning waits while the eln container still runs and
+// Docker does not call it healthy yet, at most core.ELNUnhealthyLimit. A first
+// start can take longer than the health check allows, whatever the process
+// list shows; the check goes on after its start period and passes once the
+// ELN answers. It reports whether the ELN got healthy after it was not, so
+// that the caller starts what had failed on it again. An ELN already healthy
+// at the first look gives false when another service is unhealthy (that one
+// failed), else true (it turned healthy after compose gave up). A container that
+// exited, restarts over and over (Docker restarted it since the wait began:
+// its restarts come seconds apart once it has run a while, so its state
+// rarely shows them) or has gone, and a question Docker cannot answer, end
+// the wait, and so does a signal that interrupts the operation.
+func WaitWhileUnhealthyRunning(givenName string) bool {
+	started, limit := time.Now(), core.ELNUnhealthyLimit
+	restartsAtStart, restartsKnown := 0, false
+	var stepDone func()
+	defer func() {
+		if stepDone != nil {
+			stepDone()
+		}
+	}()
+	for {
+		states, err := serviceStates(givenName)
+		rt := states[core.PrimaryService]
+		if err != nil || rt.State != "running" || rt.Health == "" {
+			core.LogInfo("Not waiting any longer for the ELN of %s: it is %q (health %q) after %s%s.", givenName, rt.State, rt.Health, time.Since(started).Round(time.Second), errSuffix(err))
+			return false
+		}
+		if rt.Health == "healthy" {
+			if stepDone == nil {
+				// healthy at the first look: either another service is what failed, or the
+				// ELN turned healthy between compose giving up and this look
+				if unhealthy := unhealthyIn(states); len(unhealthy) > 0 {
+					core.LogInfo("The ELN of %s is healthy: what compose found unhealthy is another service (%s).", givenName, strings.Join(unhealthy, ", "))
+					return false
+				}
+				core.LogInfo("The ELN of %s is healthy and no service is unhealthy: it turned healthy after compose gave up; starting the services that wait for it.", givenName)
+				return true
+			}
+			core.LogInfo("The ELN of %s turned healthy after %s; starting the services that wait for it.", givenName, time.Since(started).Round(time.Second))
+			return true
+		}
+		if stepDone == nil {
+			core.LogInfo("The ELN of %s is running but not healthy yet (%s). A first start can take long; waiting up to %s for it.", givenName, rt.Health, limit)
+			stepDone = core.StartStep(givenName, "Waiting for the ELN to become healthy")
+		}
+		if time.Since(started) >= limit {
+			core.LogWarn(nil, "The ELN of %s is still not healthy after %s; not waiting any longer.", givenName, limit)
+			return false
+		}
+		if restarts, ok := restartCount(rt.container); ok && restartsKnown && restarts > restartsAtStart {
+			core.LogDecision(givenName, "eln health wait").Str("choice", "stop").Int("restarts", restarts-restartsAtStart).
+				Msgf("Not waiting any longer for the ELN of %s: it crashed and Docker restarted it %d time(s) in %s. See its log (`instance check logs --service eln`).", givenName, restarts-restartsAtStart, time.Since(started).Round(time.Second))
+			return false
+		} else if ok && !restartsKnown {
+			restartsAtStart, restartsKnown = restarts, true
+		}
+		if core.Interrupted() != nil {
+			core.LogInfo("Not waiting any longer for the ELN of %s: the operation was interrupted.", givenName)
+			return false
+		}
+		hintLogs(givenName)
+		time.Sleep(core.ELNPreparePoll)
+	}
+}
+
+// restartCount is how often Docker restarted the container; false when
+// it is not known (no ID) or Docker can't say. A seam for tests.
+var restartCount = func(container string) (int, bool) {
+	if container == "" {
+		return 0, false
+	}
+	out, err := core.ExecCommand(nil, core.Virtualizer, "inspect", "--format", "{{.RestartCount}}", container)
+	if err != nil {
+		return 0, false
+	}
+	count, err := strconv.Atoi(strings.TrimSpace(string(out)))
+	if err != nil {
+		return 0, false
+	}
+	return count, true
+}
+
+// UnhealthyServices are the services of an instance Docker calls unhealthy
+// (sorted); none when Docker can't be asked.
+func UnhealthyServices(givenName string) []string {
+	states, err := serviceStates(givenName)
+	if err != nil {
+		core.LogDebugErr(err, "Could not read the state of the services of %s", givenName)
+		return nil
+	}
+	return unhealthyIn(states)
+}
+
+// unhealthyIn are the services Docker calls unhealthy in states (sorted).
+func unhealthyIn(states map[string]ServiceRuntime) []string {
+	var unhealthy []string
+	for service, rt := range states {
+		if rt.Health == "unhealthy" {
+			unhealthy = append(unhealthy, service)
+		}
+	}
+	slices.Sort(unhealthy)
+	return unhealthy
+}
+
+func errSuffix(err error) string {
+	if err == nil {
+		return ""
+	}
+	return ": " + err.Error()
 }
 
 // WatchStartup says, until the returned function is called, each thing the

@@ -8,8 +8,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-
-	"github.com/chigopher/pathlib"
 )
 
 // EnsureComposeLayout makes the files COMPOSE_FILE names: .env with the
@@ -133,10 +131,10 @@ func TestEnsureComposeEnvSetsItsLinesBack(t *testing.T) {
 func TestInstanceComposeArgs(t *testing.T) {
 	origWorkDir, origConf := WorkDir, Conf
 	t.Cleanup(func() { WorkDir, Conf = origWorkDir, origConf })
-	WorkDir = *pathlib.NewPath(t.TempDir())
+	WorkDir = t.TempDir()
 	Conf = NewSafeViper()
 	Conf.Set(JoinKey(InstancesWord, "web", "name"), "web-123")
-	dir := WorkDir.Join(InstancesWord, "web-123").String()
+	dir := WorkPath(InstancesWord, "web-123")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +171,7 @@ func TestInstanceComposeArgs(t *testing.T) {
 		"not compose":   {dir, []string{"volume", "rm", "x"}},
 		"names a file":  {dir, []string{"compose", "-f", "docker-compose.yml", "stop"}},
 		"names a file2": {dir, []string{"compose", "--file", "docker-compose.yml", "stop"}},
-		"proxy folder":  {WorkDir.Join("proxy").String(), up},
+		"proxy folder":  {WorkPath("proxy"), up},
 		"no folder":     {"", []string{"compose", "version", "--short"}},
 	} {
 		if got, err := InstanceComposeArgs(tc.dir, tc.args); err != nil || !reflect.DeepEqual(got, tc.args) {
@@ -186,7 +184,7 @@ func TestInstanceComposeArgs(t *testing.T) {
 // instance's compose files are still named.
 func TestInstanceComposeArgsLooksOnlyBeforeTheSubcommand(t *testing.T) {
 	coreTestFixture(t)
-	dir := WorkDir.Join(InstancesWord, "alpha-a1b2c3").String()
+	dir := WorkPath(InstancesWord, "alpha-a1b2c3")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}

@@ -1,7 +1,12 @@
 package engine
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -13,7 +18,6 @@ import (
 
 	"github.com/Chemotion/chemOrc/core"
 	"github.com/Chemotion/chemOrc/core/coretest"
-	"github.com/chigopher/pathlib"
 )
 
 // TestSelfUpdateNonexistentCurrentExecutableDoesNotPanic is the regression
@@ -24,24 +28,27 @@ import (
 func TestSelfUpdateNonexistentCurrentExecutableDoesNotPanic(t *testing.T) {
 	coretest.CoreTestFixture(t)
 
-	origCurrentExecutable := currentExecutable
+	origCurrentExecutable := CurrentExecutable
 	origDownloadFile := core.DownloadFile
 	t.Cleanup(func() {
-		currentExecutable = origCurrentExecutable
+		CurrentExecutable = origCurrentExecutable
 		core.DownloadFile = origDownloadFile
 	})
 
 	missing := filepath.Join(t.TempDir(), "does-not-exist-chemOrc")
-	currentExecutable = func() (string, error) { return missing, nil }
+	CurrentExecutable = func() (string, error) { return missing, nil }
 
-	core.DownloadFile = func(fileURL, downloadLocation string) (pathlib.Path, error) {
-		path := pathlib.NewPath(downloadLocation)
-		_ = path.WriteFile([]byte("fake binary content"))
-		return *path, nil
+	core.DownloadFile = func(fileURL, downloadLocation string) (string, error) {
+		path := downloadLocation
+		_ = core.WriteFileDefault(path, []byte("fake binary content"))
+		return path, nil
 	}
+	stubDigest(t, "fake binary content")
 
-	// Must not panic.
-	SelfUpdate("v9.9.9")
+	// Must not panic, and must say the new version is not in place.
+	if err := SelfUpdate("v9.9.9"); err == nil {
+		t.Error("SelfUpdate reported success though the old executable could not be moved aside")
+	}
 
 	// Since the "old" executable never existed, the rename-swap could never
 	// have succeeded - the new version must NOT be persisted to Conf, or a
@@ -63,24 +70,24 @@ func TestSelfUpdateSwapsNextToTheExecutable(t *testing.T) {
 	if err := os.WriteFile(exe, []byte("old"), 0o640); err != nil {
 		t.Fatal(err)
 	}
-	origExe, origDownload := currentExecutable, core.DownloadFile
-	origWd, _ := os.Getwd()
-	t.Cleanup(func() { currentExecutable, core.DownloadFile = origExe, origDownload; _ = os.Chdir(origWd) })
-	currentExecutable = func() (string, error) { return exe, nil }
+	origExe, origDownload := CurrentExecutable, core.DownloadFile
+	t.Cleanup(func() { CurrentExecutable, core.DownloadFile = origExe, origDownload })
+	CurrentExecutable = func() (string, error) { return exe, nil }
 	var gotURL string
-	core.DownloadFile = func(fileURL, downloadLocation string) (pathlib.Path, error) {
-		p := pathlib.NewPath(downloadLocation)
+	stubDigest(t, "new")
+	core.DownloadFile = func(fileURL, downloadLocation string) (string, error) {
+		p := downloadLocation
 		if strings.HasSuffix(fileURL, core.ComposeFilename) {
-			return *p, core.ToError("offline")
+			return p, core.ToError("offline")
 		}
 		gotURL = fileURL
-		return *p, p.WriteFile([]byte("new"))
+		return p, core.WriteFileDefault(p, []byte("new"))
 	}
-	if err := os.Chdir(elsewhere); err != nil {
-		t.Fatal(err)
-	}
+	t.Chdir(elsewhere)
 
-	SelfUpdate("v9.9.9")
+	if err := SelfUpdate("v9.9.9"); err != nil {
+		t.Fatalf("the swap failed: %v", err)
+	}
 
 	asset, err := ReleaseAssetName(runtime.GOOS, runtime.GOARCH)
 	if err != nil {
@@ -94,6 +101,9 @@ func TestSelfUpdateSwapsNextToTheExecutable(t *testing.T) {
 	}
 	if got, _ := os.ReadFile(exe + ".old"); string(got) != "old" {
 		t.Errorf("old version not kept next to the executable: %q", got)
+	}
+	if stat, err := os.Stat(exe + ".old"); err != nil || (runtime.GOOS != "windows" && stat.Mode().Perm()&0o111 != 0) {
+		t.Errorf("the old version %v can still be run (%v)", stat, err)
 	}
 	if stat, err := os.Stat(exe); err != nil || stat.Mode().Perm() != 0o740 {
 		t.Errorf("new executable mode = %v (%v), want 0740 (0640 | 0100)", stat.Mode().Perm(), err)
@@ -115,17 +125,20 @@ func TestSelfUpdateDryRunChangesNothing(t *testing.T) {
 	if err := os.WriteFile(exe, []byte("old"), 0o750); err != nil {
 		t.Fatal(err)
 	}
-	origExe, origDownload := currentExecutable, core.DownloadFile
-	t.Cleanup(func() { currentExecutable, core.DownloadFile = origExe, origDownload })
-	currentExecutable = func() (string, error) { return exe, nil }
-	core.DownloadFile = func(fileURL, downloadLocation string) (pathlib.Path, error) {
+	origExe, origDownload := CurrentExecutable, core.DownloadFile
+	t.Cleanup(func() { CurrentExecutable, core.DownloadFile = origExe, origDownload })
+	CurrentExecutable = func() (string, error) { return exe, nil }
+	stubDigest(t, "new")
+	core.DownloadFile = func(fileURL, downloadLocation string) (string, error) {
 		t.Errorf("a dry run downloaded %s to %s", fileURL, downloadLocation)
-		p := pathlib.NewPath(downloadLocation)
-		return *p, p.WriteFile([]byte("new"))
+		p := downloadLocation
+		return p, core.WriteFileDefault(p, []byte("new"))
 	}
 	core.Conf.Set(core.JoinKey(core.StateWord, "dry-run"), true)
 
-	SelfUpdate("v9.9.9")
+	if err := SelfUpdate("v9.9.9"); err != nil {
+		t.Errorf("a dry run failed: %v", err)
+	}
 
 	if entries, _ := os.ReadDir(binDir); len(entries) != 1 {
 		t.Errorf("the dry run changed the executable's folder: %v", entries)
@@ -196,6 +209,26 @@ func TestOlderThanThis(t *testing.T) {
 	}
 }
 
+func TestNewerThanThis(t *testing.T) {
+	orig := core.VersionCLI
+	t.Cleanup(func() { core.VersionCLI = orig })
+	for _, c := range []struct {
+		running, latest string
+		newer           bool
+	}{
+		{"3.0.0-rc.1", "3.0.0", true},
+		{"3.0.0", "v3.0.1", true},
+		{"3.0.0", "3.0.0", false},
+		{"3.0.1", "3.0.0", false},
+		{"3.0.0", "latest", false},
+	} {
+		core.VersionCLI = c.running
+		if got := NewerThanThis(c.latest); got != c.newer {
+			t.Errorf("running %s, latest %s: newer = %v", c.running, c.latest, got)
+		}
+	}
+}
+
 // stubUpdateSources replaces GitHub and the compose download; it returns a
 // counter of GitHub calls.
 func stubUpdateSources(t *testing.T, latest string, downloadErr error) *int {
@@ -204,12 +237,12 @@ func stubUpdateSources(t *testing.T, latest string, downloadErr error) *int {
 	t.Cleanup(func() { GetLatestVersion, core.DownloadFile = origLatest, origDownload })
 	calls := 0
 	GetLatestVersion = func() string { calls++; return latest }
-	core.DownloadFile = func(_, dest string) (pathlib.Path, error) {
+	core.DownloadFile = func(_, dest string) (string, error) {
 		if downloadErr != nil {
-			return pathlib.Path{}, downloadErr
+			return "", downloadErr
 		}
-		path := pathlib.NewPath(dest)
-		return *path, path.WriteFile([]byte("services:\n  eln:\n    image: complat/chemotion:eln-4.0.1\n"))
+		path := dest
+		return path, core.WriteFileDefault(path, []byte("services:\n  eln:\n    image: complat/chemotion:eln-4.0.1\n"))
 	}
 	core.ReleaseConfigLock()
 	return &calls
@@ -264,5 +297,115 @@ func TestAutoCheckUpdateRefreshesLatestEln(t *testing.T) {
 	}
 	if time.Since(core.Conf.GetTime(core.JoinKey(core.StateWord, "version_checked_on"))) > time.Minute {
 		t.Error("check time not updated")
+	}
+}
+
+// stubDigest makes ReleaseAssetDigest answer as GitHub would for an asset
+// that holds content.
+func stubDigest(t *testing.T, content string) {
+	t.Helper()
+	orig := ReleaseAssetDigest
+	t.Cleanup(func() { ReleaseAssetDigest = orig })
+	sum := sha256.Sum256([]byte(content))
+	ReleaseAssetDigest = func(string, string) (string, int64, error) {
+		return core.ReleaseDigestPrefix + hex.EncodeToString(sum[:]), int64(len(content)), nil
+	}
+}
+
+// refusalFixture is a program "old" and a download of "new".
+func refusalFixture(t *testing.T) (exe string) {
+	t.Helper()
+	coretest.CoreTestFixture(t)
+	exe = filepath.Join(t.TempDir(), "chemOrc")
+	if err := os.WriteFile(exe, []byte("old"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	origExe, origDownload := CurrentExecutable, core.DownloadFile
+	t.Cleanup(func() { CurrentExecutable, core.DownloadFile = origExe, origDownload })
+	CurrentExecutable = func() (string, error) { return exe, nil }
+	core.DownloadFile = func(_, dest string) (string, error) {
+		p := dest
+		return p, core.WriteFileDefault(p, []byte("new"))
+	}
+	return exe
+}
+
+// A download that is not what GitHub publishes for the asset is never put in
+// place; nothing is left beside the program.
+func TestSelfUpdateRefusesWhatTheDigestDoesNotVouchFor(t *testing.T) {
+	good := sha256.Sum256([]byte("new"))
+	goodDigest := core.ReleaseDigestPrefix + hex.EncodeToString(good[:])
+	other := sha256.Sum256([]byte("other"))
+	cases := map[string]struct {
+		digest string
+		size   int64
+		err    error
+		want   string
+	}{
+		"mismatch":      {digest: core.ReleaseDigestPrefix + hex.EncodeToString(other[:]), size: 3, want: "does not match the checksum GitHub publishes"},
+		"wrong size":    {digest: goodDigest, size: 4, want: "bytes, GitHub publishes 4"},
+		"no digest":     {err: core.ToError("GitHub gives no SHA-256 checksum for x"), want: "no SHA-256 checksum"},
+		"asset unknown": {err: core.ToError("release v9.9.9 has no file x on GitHub"), want: "has no file"},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			exe := refusalFixture(t)
+			orig := ReleaseAssetDigest
+			t.Cleanup(func() { ReleaseAssetDigest = orig })
+			ReleaseAssetDigest = func(string, string) (string, int64, error) { return c.digest, c.size, c.err }
+			err := SelfUpdate("v9.9.9")
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("error %v, want one saying %q", err, c.want)
+			}
+			if got, _ := os.ReadFile(exe); string(got) != "old" {
+				t.Errorf("the program holds %q", got)
+			}
+			if entries, _ := os.ReadDir(filepath.Dir(exe)); len(entries) != 1 {
+				t.Errorf("left beside the program: %v", entries)
+			}
+			if got := core.Conf.GetString(core.JoinKey(core.StateWord, "version")); got != "" {
+				t.Errorf("recorded version %q", got)
+			}
+		})
+	}
+}
+
+// ReleaseAssetDigest reads the asset's digest and size from the release's
+// answer, and refuses an asset without a SHA-256 digest or not in it.
+func TestReleaseAssetDigestReadsGitHubsAnswer(t *testing.T) {
+	coretest.CoreTestFixture(t)
+	const sum = "sha256:470eba96aa"
+	var path string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path = r.URL.Path
+		fmt.Fprintf(w, `{"assets":[{"name":"chemOrc","digest":%q,"size":12},{"name":"chemOrc.exe","digest":"md5:abc","size":1},{"name":"chemOrc.arm.osx","size":1}]}`, sum)
+	}))
+	t.Cleanup(srv.Close)
+	orig := githubAPIBase
+	githubAPIBase = srv.URL
+	t.Cleanup(func() { githubAPIBase = orig })
+
+	digest, size, err := ReleaseAssetDigest("3.0.0", "chemOrc")
+	if err != nil || digest != sum || size != 12 {
+		t.Errorf("got %q, %d, %v", digest, size, err)
+	}
+	if want := "/repos/Chemotion/chemOrc/releases/tags/3.0.0"; path != want {
+		t.Errorf("asked %q, want %q", path, want)
+	}
+	for _, asset := range []string{"chemOrc.exe", "chemOrc.arm.osx", "chemOrc.amd.osx"} {
+		if _, _, err := ReleaseAssetDigest("3.0.0", asset); err == nil || !strings.Contains(err.Error(), core.RepositoryGH+"/releases") {
+			t.Errorf("%s: error %v", asset, err)
+		}
+	}
+}
+
+func TestSameAsThis(t *testing.T) {
+	orig := core.VersionCLI
+	t.Cleanup(func() { core.VersionCLI = orig })
+	core.VersionCLI = "3.0.0"
+	for latest, want := range map[string]bool{"3.0.0": true, "v3.0.0": true, "3.0.1": false, "3.0.0-rc.1": false, "latest": false} {
+		if got := SameAsThis(latest); got != want {
+			t.Errorf("running 3.0.0, latest %q: same = %v", latest, got)
+		}
 	}
 }

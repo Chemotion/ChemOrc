@@ -5,16 +5,17 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"filippo.io/age"
 	"github.com/Chemotion/chemOrc/core"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 // Encryption of snapshot sets: the constants and the
@@ -49,7 +50,7 @@ type SetManifest struct {
 }
 
 // MissingKeyError: a set's file is encrypted with a key that is neither in
-// the work folder's keys folder nor given for this run. Nothing was changed.
+// the credentials file nor given for this run. Nothing was changed.
 type MissingKeyError struct {
 	KeyID string
 	File  string
@@ -60,7 +61,7 @@ func (e *MissingKeyError) Error() string {
 	if id == "" {
 		id = "(unknown: the set has no manifest)"
 	}
-	return core.ToSprintf("%s is encrypted with the backup key %s, which is not here (%s); give its key file", filepath.Base(e.File), id, BackupKeysDir())
+	return core.ToSprintf("%s is encrypted with the backup key %s, which is not in %s; give its key file, or a copy of the %s that holds it", filepath.Base(e.File), id, core.CredentialsPath(), core.CredentialsFilename)
 }
 
 // WrongKeyError: the key given for a set's key id does not open its file.
@@ -107,11 +108,6 @@ func KeyIDFor(recipient string) string {
 	return hex.EncodeToString(sum[:])[:core.BackupKeyIDLength]
 }
 
-// BackupKeysDir is the work folder's keys folder.
-func BackupKeysDir() string {
-	return core.WorkDir.Join(core.BackupKeysFolder).String()
-}
-
 // parseRecipient reads the hybrid post-quantum recipient of an instance.
 func parseRecipient(recipient string) (age.Recipient, error) {
 	return age.ParseHybridRecipient(recipient)
@@ -138,25 +134,31 @@ func newIdentity(now time.Time) (recipient string, keyFile []byte, err error) {
 	return recipient, []byte(content), nil
 }
 
-// The keys given for this run (--key-file, or asked for), by key id, and
-// further folders to look for key files in (a scanned work folder's).
+// The keys given for this run (--key-file, or asked for), by key id. The
+// keys kept are in the credentials file (core.CredentialsFilename), in the
+// entry of the instance folder whose snapshots they open; a credentials
+// file given for the run (AddCredentialsFile) brings its keys too.
 var (
-	keyringMu      sync.Mutex
-	givenKeys      = map[string]age.Identity{}
-	extraKeyFolder []string
+	keyringMu sync.Mutex
+	givenKeys = map[string]age.Identity{}
 )
 
 // parseKeyFile reads an age identity file: its identities by key id.
 func parseKeyFile(path string) (map[string]age.Identity, error) {
-	f, err := os.Open(path)
+	content, err := core.ReadGivenFile(path)
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
-	ids, err := age.ParseIdentities(f)
+	return parseKeyContent(content, path)
+}
+
+// parseKeyContent reads the content of an age identity file (what, in an
+// error): its identities by key id.
+func parseKeyContent(content []byte, what string) (map[string]age.Identity, error) {
+	ids, err := age.ParseIdentities(strings.NewReader(string(content)))
 	if err != nil {
 		// age's errors name no key material
-		return nil, core.ToError("%s is not an age key file: %w", path, err)
+		return nil, core.ToError("%s is not an age key file: %w", what, err)
 	}
 	byID := map[string]age.Identity{}
 	for _, id := range ids {
@@ -165,7 +167,7 @@ func parseKeyFile(path string) (map[string]age.Identity, error) {
 		}
 	}
 	if len(byID) == 0 {
-		return nil, core.ToError("%s holds no key of a known type", path)
+		return nil, core.ToError("%s holds no key of a known type", what)
 	}
 	return byID, nil
 }
@@ -184,77 +186,88 @@ func AddKeyFile(path string) ([]string, error) {
 		givenKeys[id] = k
 		ids = append(ids, id)
 	}
-	sort.Strings(ids)
+	slices.Sort(ids)
 	core.LogDecision("", "backup key").Str("choice", "given").Strs("key_ids", ids).Str("file", path).
 		Msgf("Using the backup key(s) %s from %s for this run.", strings.Join(ids, ", "), path)
 	return ids, nil
 }
 
-// AddKeyFolder makes the key files in dir (a scanned copy of a work
-// folder's keys folder) usable for this run.
-func AddKeyFolder(dir string) {
-	if !core.ExistingDir(dir) {
-		return
-	}
-	keyringMu.Lock()
-	defer keyringMu.Unlock()
-	for _, d := range extraKeyFolder {
-		if d == dir {
-			return
-		}
-	}
-	extraKeyFolder = append(extraKeyFolder, dir)
-}
-
-// ResetKeyringForTest forgets the keys and folders given for this run.
+// ResetKeyringForTest forgets the keys and credentials files given for
+// this run.
 func ResetKeyringForTest() {
 	keyringMu.Lock()
-	defer keyringMu.Unlock()
 	givenKeys = map[string]age.Identity{}
-	extraKeyFolder = nil
+	keyringMu.Unlock()
+	ResetGivenCredentialsForTest()
 }
 
-// storedKeyFiles are the key files in folder, by key id (read, not just
-// named: a renamed file still counts).
-func storedKeyFiles(folder string) map[string]string {
-	files := map[string]string{}
-	matches, _ := filepath.Glob(filepath.Join(folder, "*"+core.BackupKeyFileSuffix))
-	for _, m := range matches {
-		byID, err := parseKeyFile(m)
-		if err != nil {
-			core.LogDebugErr(err, "Skipping the key file %s", m)
-			continue
-		}
-		for id := range byID {
-			if _, seen := files[id]; !seen {
-				files[id] = m
+// keysIn are the backup keys of every entry of c, by key id (the content of
+// their key files).
+func keysIn(c core.Credentials) map[string]string {
+	keys := map[string]string{}
+	for _, folder := range slices.Sorted(maps.Keys(c.Instances)) {
+		for id, content := range c.Instances[folder].BackupKeys {
+			if _, seen := keys[id]; !seen {
+				keys[id] = content
 			}
 		}
 	}
-	return files
+	return keys
 }
 
-// StoredKeyPath is the key file of keyID in the work folder's keys folder,
-// "" when it is not there.
-func StoredKeyPath(keyID string) string {
-	return storedKeyFiles(BackupKeysDir())[keyID]
+// storedKeys are the keys in this work folder's credentials file.
+func storedKeys() map[string]string {
+	c, err := core.ReadCredentials()
+	if err != nil {
+		core.LogDebugErr(err, "No backup keys")
+		return map[string]string{}
+	}
+	return keysIn(c)
 }
 
-// findIdentity finds the key of keyID: given for this run, in the work
-// folder's keys folder or in a folder added for this run.
+// StoredKey is the content of the key file of keyID in this work folder's
+// credentials file; ok is false when it is not there.
+func StoredKey(keyID string) (content []byte, ok bool) {
+	key, ok := storedKeys()[keyID]
+	return []byte(key), ok
+}
+
+// keyContents are the keys known from the credentials files (this work
+// folder's first, then those given for the run), by key id.
+func keyContents() map[string]string {
+	keys := storedKeys()
+	for _, c := range givenCredentialsList() {
+		for id, content := range keysIn(c) {
+			if _, seen := keys[id]; !seen {
+				keys[id] = content
+			}
+		}
+	}
+	return keys
+}
+
+// identityOf reads the key of keyID from content, nil when it does not hold it.
+func identityOf(keyID, content string) age.Identity {
+	byID, err := parseKeyContent([]byte(content), "the backup key "+keyID)
+	if err != nil {
+		core.LogDebugErr(err, "Skipping the backup key %s", keyID)
+		return nil
+	}
+	return byID[keyID]
+}
+
+// findIdentity finds the key of keyID: given for this run, or in a
+// credentials file.
 func findIdentity(keyID string) (age.Identity, bool) {
 	keyringMu.Lock()
 	k, ok := givenKeys[keyID]
-	folders := append([]string{BackupKeysDir()}, extraKeyFolder...)
 	keyringMu.Unlock()
 	if ok {
 		return k, true
 	}
-	for _, folder := range folders {
-		if path := storedKeyFiles(folder)[keyID]; path != "" {
-			if byID, err := parseKeyFile(path); err == nil {
-				return byID[keyID], true
-			}
+	if content, ok := keyContents()[keyID]; ok {
+		if id := identityOf(keyID, content); id != nil {
+			return id, true
 		}
 	}
 	return nil, false
@@ -268,15 +281,10 @@ func allIdentities() []age.Identity {
 	for _, k := range givenKeys {
 		ids = append(ids, k)
 	}
-	folders := append([]string{BackupKeysDir()}, extraKeyFolder...)
 	keyringMu.Unlock()
-	for _, folder := range folders {
-		for _, path := range storedKeyFiles(folder) {
-			if byID, err := parseKeyFile(path); err == nil {
-				for _, k := range byID {
-					ids = append(ids, k)
-				}
-			}
+	for id, content := range keyContents() {
+		if k := identityOf(id, content); k != nil {
+			ids = append(ids, k)
 		}
 	}
 	return ids
@@ -288,96 +296,58 @@ func HaveKey(keyID string) bool {
 	return ok
 }
 
-// storeKey writes keyFile as the key of keyID for the instance internal
-// into the work folder's keys folder (private), unless a file there holds
-// it already; it returns the path.
-func storeKey(internal, keyID string, keyFile []byte) (string, error) {
-	dir := BackupKeysDir()
-	if existing := storedKeyFiles(dir)[keyID]; existing != "" {
-		return existing, nil
-	}
-	if err := os.MkdirAll(dir, core.BackupKeysFolderMode); err != nil {
-		return "", err
-	}
-	if err := os.Chmod(dir, core.BackupKeysFolderMode); err != nil {
-		return "", err
-	}
-	writeKeysReadme(dir)
-	path := filepath.Join(dir, internal+"."+keyID+core.BackupKeyFileSuffix)
-	if err := writeNewPrivateFile(path, keyFile); err != nil {
-		return "", err
-	}
-	// read-only: removing it needs `rm -f` (`del /F` on Windows)
-	if err := os.Chmod(path, core.BackupKeyFileMode); err != nil {
-		_ = os.Remove(path)
-		return "", err
-	}
-	return path, nil
+// storeKey keeps keyFile as the key of keyID in the entry of the instance
+// folder internal of the credentials file.
+func storeKey(internal, keyID string, keyFile []byte) error {
+	return core.UpdateInstanceCredentials(internal, "backup key "+keyID, func(c *core.InstanceCredentials) error {
+		if c.BackupKeys == nil {
+			c.BackupKeys = map[string]string{}
+		}
+		c.BackupKeys[keyID] = string(keyFile)
+		return nil
+	})
 }
 
-// removeKeyFile removes a key file chemOrc wrote: writable first, as it is
-// read-only (on Windows the read-only attribute refuses the removal).
-func removeKeyFile(path string) error {
-	if err := os.Chmod(path, core.PrivateFileMode); err != nil && !os.IsNotExist(err) {
-		return err
-	}
-	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-		return err
-	}
-	return nil
+// removeKey removes the key of keyID from the entry of the instance folder
+// internal of the credentials file.
+func removeKey(internal, keyID string) error {
+	return core.UpdateInstanceCredentials(internal, "no backup key "+keyID, func(c *core.InstanceCredentials) error {
+		delete(c.BackupKeys, keyID)
+		return nil
+	})
 }
 
-// KeysReadme is the note in the keys folder.
-func KeysReadme() string {
-	return core.ToSprintf("These are the keys of %s's encrypted backups (age identity files, one per key; the key id is in the name).\n\n"+
-		"%s\n\n"+
-		"The files are deliberately read-only, so that they are not deleted by mistake: removing one needs `rm -f` (`del /F` on Windows).\n"+
-		"Without %s, a set can be decrypted with `age -d -i <key file> <file>.age > <file>` (age %s or newer).\n",
-		core.NameCLI, core.BackupKeyLossWarning, core.NameCLI, core.BackupAgeMinVersion)
+// ShareKey gives the instance folder internal a copy of the key of keyID in
+// its own entry of the credentials file, from this work folder's file or
+// one given for this run: each instance that encrypts to a key, or whose
+// backups need it, holds the key itself, so that removing another instance
+// with its backups leaves it. known is false when the key is nowhere here.
+func ShareKey(internal, keyID string) (known bool, err error) {
+	c, err := core.ReadCredentials()
+	if err != nil {
+		return false, err
+	}
+	if _, ok := c.Of(internal).BackupKeys[keyID]; ok {
+		return true, nil
+	}
+	content, ok := keyContents()[keyID]
+	if !ok {
+		return false, nil
+	}
+	if err := storeKey(internal, keyID, []byte(content)); err != nil {
+		return true, err
+	}
+	core.LogDecision("", "backup key").Str("choice", "copied").Str("key_id", keyID).Str("instance", internal).
+		Msgf("Kept a copy of the backup key %s for %s in %s.", keyID, internal, core.CredentialsPath())
+	return true, nil
 }
 
-// writeKeysReadme writes the note into the keys folder dir when it has
-// none; a failure is only logged.
-func writeKeysReadme(dir string) {
-	path := filepath.Join(dir, core.BackupKeysReadmeFilename)
-	if core.ExistingFile(path) {
-		return
-	}
-	if err := os.WriteFile(path, []byte(KeysReadme()), 0o644); err != nil {
-		core.LogWarn(err, "Could not write the note %s", path)
-	}
-}
-
-// KeepScannedKey copies the key of keyID from a folder added for this run
-// (a scanned work folder's keys folder) into this work folder's keys
-// folder, for the instance internal whose backups were copied in. A key
-// given by hand (AddKeyFile) is not stored; nothing when the key is here
-// already or was not in a scanned folder.
+// KeepScannedKey keeps the key of keyID for the instance internal whose
+// backups were copied in (ShareKey). A key given by hand (AddKeyFile) is not
+// stored; nothing when the key is not known.
 func KeepScannedKey(internal, keyID string) error {
-	if StoredKeyPath(keyID) != "" {
-		return nil
-	}
-	keyringMu.Lock()
-	folders := append([]string{}, extraKeyFolder...)
-	keyringMu.Unlock()
-	for _, folder := range folders {
-		path := storedKeyFiles(folder)[keyID]
-		if path == "" {
-			continue
-		}
-		content, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		stored, err := storeKey(internal, keyID, content)
-		if err != nil {
-			return err
-		}
-		core.LogDecision("", "backup key").Str("choice", "copied").Str("key_id", keyID).Str("file", stored).
-			Msgf("Kept the backup key %s of the copied backups in %s.", keyID, stored)
-		return nil
-	}
-	return nil
+	_, err := ShareKey(internal, keyID)
+	return err
 }
 
 // --- the names of a set's files
@@ -398,8 +368,8 @@ func PlainName(path string) string {
 func SetFilePrefix(file string) (prefix string, ok bool) {
 	plain := PlainName(file)
 	for _, suffix := range setSuffixes {
-		if strings.HasSuffix(plain, suffix) {
-			return strings.TrimSuffix(plain, suffix), true
+		if before, ok0 := strings.CutSuffix(plain, suffix); ok0 {
+			return before, true
 		}
 	}
 	return "", false
@@ -674,7 +644,7 @@ func MissingKeyIDs(files ...string) []string {
 		seen[id] = true
 		missing = append(missing, id)
 	}
-	sort.Strings(missing)
+	slices.Sort(missing)
 	return missing
 }
 
@@ -767,7 +737,7 @@ func encryptSet(givenName string, set *SnapshotSet, prefix, version string, enc 
 		Str("algorithm", manifest.Algorithm).Str("key_id", manifest.KeyID).
 		Msgf("Encrypted snapshot %s of %s with %s (%s, key %s).", set.Stamp, givenName, core.BackupEncryptionFormat, manifest.Algorithm, manifest.KeyID)
 	if !HaveKey(manifest.KeyID) {
-		core.LogWarn(nil, "The key %s of the backups of %s is not in %s: snapshot %s can only be restored with a copy of it.", manifest.KeyID, givenName, BackupKeysDir(), set.Stamp)
+		core.LogWarn(nil, "The key %s of the backups of %s is not in %s: snapshot %s can only be restored with a copy of it.", manifest.KeyID, givenName, core.CredentialsPath(), set.Stamp)
 	}
 	return nil
 }
@@ -807,10 +777,9 @@ func encryptStoredSet(givenName, stamp string, enc EncryptionSettings) error {
 // `instance backup encryption status` and the dashboard show it.
 type EncryptionStatus struct {
 	EncryptionSettings
-	// KeyStored: the key of KeyID is in the work folder's keys folder
-	// (KeyPath).
+	// KeyStored: the key of KeyID is in the credentials file (KeyFile).
 	KeyStored bool   `json:"keyStored"`
-	KeyPath   string `json:"keyPath"`
+	KeyFile   string `json:"keyFile"`
 	Format    string `json:"format"`
 	Warning   string `json:"warning"`
 }
@@ -819,8 +788,9 @@ type EncryptionStatus struct {
 func GetEncryptionStatus(givenName string) EncryptionStatus {
 	s := EncryptionStatus{EncryptionSettings: EncryptionOf(givenName), Format: core.BackupEncryptionFormat, Warning: core.BackupKeyLossWarning}
 	if s.KeyID != "" {
-		s.KeyPath = StoredKeyPath(s.KeyID)
-		s.KeyStored = s.KeyPath != ""
+		if _, s.KeyStored = StoredKey(s.KeyID); s.KeyStored {
+			s.KeyFile = core.CredentialsPath()
+		}
 	}
 	return s
 }
@@ -857,9 +827,9 @@ func EncryptionOn(givenName string, newKey bool) (status EncryptionStatus, made 
 			return status, false, core.ToError("could not make a backup key: %w", errGen)
 		}
 		next.Recipient, next.Algorithm, next.KeyID = recipient, core.BackupEncryptionAlg, KeyIDFor(recipient)
-		path, errStore := storeKey(internal, next.KeyID, keyFile)
-		if errStore != nil {
-			return status, false, core.ToError("could not store the new backup key in %s: %w", BackupKeysDir(), errStore)
+		path := core.CredentialsPath()
+		if errStore := storeKey(internal, next.KeyID, keyFile); errStore != nil {
+			return status, false, core.ToError("could not store the new backup key: %w", errStore)
 		}
 		made = true
 		reason := "the instance had no key"
@@ -873,7 +843,7 @@ func EncryptionOn(givenName string, newKey bool) (status EncryptionStatus, made 
 	if err := setEncryption(givenName, next); err != nil {
 		if made {
 			// the new key opens nothing yet: it goes again
-			if errRemove := removeKeyFile(StoredKeyPath(next.KeyID)); errRemove != nil {
+			if errRemove := removeKey(internal, next.KeyID); errRemove != nil {
 				core.LogWarn(errRemove, "Could not remove the unused new backup key %s", next.KeyID)
 			}
 		}
@@ -881,7 +851,7 @@ func EncryptionOn(givenName string, newKey bool) (status EncryptionStatus, made 
 	}
 	status = GetEncryptionStatus(givenName)
 	if !status.KeyStored {
-		core.LogWarn(nil, "The key %s of the backups of %s is not in %s: put a copy there, or give it with --key-file to every restore.", status.KeyID, givenName, BackupKeysDir())
+		core.LogWarn(nil, "The key %s of the backups of %s is not in %s: put your copy of that file back, or give the key with --key-file to every restore.", status.KeyID, givenName, core.CredentialsPath())
 	}
 	return status, made, nil
 }
@@ -914,7 +884,7 @@ func EncryptionOff(givenName string) (err error) {
 }
 
 // ExportKey is the content of the key file of keyID (default: the
-// instance's current key), from the work folder's keys folder.
+// instance's current key), from the credentials file.
 func ExportKey(givenName, keyID string) (content []byte, id string, err error) {
 	if keyID == "" {
 		keyID = EncryptionOf(givenName).KeyID
@@ -922,13 +892,9 @@ func ExportKey(givenName, keyID string) (content []byte, id string, err error) {
 	if keyID == "" {
 		return nil, "", core.ToError("%s has no backup key: switch encryption on first", givenName)
 	}
-	path := StoredKeyPath(keyID)
-	if path == "" {
-		return nil, keyID, core.ToError("the backup key %s is not in %s", keyID, BackupKeysDir())
-	}
-	content, err = os.ReadFile(path)
-	if err != nil {
-		return nil, keyID, err
+	content, ok := StoredKey(keyID)
+	if !ok {
+		return nil, keyID, core.ToError("the backup key %s is not in %s", keyID, core.CredentialsPath())
 	}
 	core.LogDecision(givenName, "backup key").Str("choice", "export").Str("key_id", keyID).
 		Msgf("The backup key %s was exported (its content is not logged).", keyID)

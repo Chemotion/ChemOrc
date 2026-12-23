@@ -1,5 +1,5 @@
 // A 409 with {"status": "busy"} means another operation is running. The fetch
-// wrapper in App.svelte is the one place that shows that message (it names the
+// wrapper (page-fetch.js) is the one place that shows that message (it names the
 // operation), so every handler of a non-OK response goes through here and
 // stays silent on it. Other 409s (unsupported, no index, several matches) are
 // real answers and are shown; a retired instance or a change that needs the
@@ -13,6 +13,33 @@ export function isBusyAnswer(data) {
 // isQuiet409: a 409 the page shows itself, or the caller handles.
 export function isQuiet409(res, data) {
   return res.status === 409 && (isBusyAnswer(data) || !!(data && (data.retired || data.confirm)));
+}
+
+// readJSON: the parsed body of an answer. A body that is not JSON (a proxy's
+// error page, an empty answer) is an Error with words a user can read, not a
+// parse exception.
+export async function readJSON(res) {
+  try {
+    return await res.json();
+  } catch (e) {
+    if (e instanceof SyntaxError) {
+      throw new Error(`The server's answer could not be read (HTTP ${res.status}). Try again; if it stays, look at logs/chem_orc.log.`);
+    }
+    throw e;
+  }
+}
+
+// readAnswer: the parsed body of an answer a handler shows the result of. An
+// error answer may have no JSON body (the status and the fallback text are
+// then what is shown): null. A successful answer without one is not a result
+// to carry on with: the error says so, and the handler's own catch shows it.
+export async function readAnswer(res) {
+  try {
+    return await readJSON(res);
+  } catch (e) {
+    if (res.ok) throw e;
+    return null;
+  }
 }
 
 // errorText: the server's error from a parsed JSON body, or the fallback, with

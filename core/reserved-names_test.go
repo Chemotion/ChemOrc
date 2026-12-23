@@ -13,7 +13,7 @@ func TestReservedNames(t *testing.T) {
 	coreTestFixture(t)
 	withCompanion(t, &Companion{Name: "testcompanion", Folder: "testcompanion", ComposeFile: ComposeFilename, Component: "testcompanion"})
 	want := []string{
-		"instances", "proxy", "dozzle", "backup", "archive", "backup-keys", "logs", "payload", "orc", "chemorc", "system", "all", "default", "latest", "none", "retired-",
+		"instances", "from-backup", "proxy", "dozzle", "backup", "archive", "logs", "payload", "orc", "chemorc", "system", "all", "default", "latest", "none", "selected", "retired-",
 		"traefik", "nginx", "apache", "certbot", "goaccess", "pgadmin", "webdav", "sftp", "callhome", "telemetry",
 		"shuttle", "shuttlebuilder", "drop", "inbox",
 		"services", "workbench", "browse", "spectra", "agent", "lab", "python", "pynb", "ipynb", "notebook", "mcp", "api", "auth", "desktop", "mobile", "local-ai", "openstats", "tlcrf",

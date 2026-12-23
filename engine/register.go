@@ -17,7 +17,7 @@ import (
 // ELN mailing list and then delete it. The request is not linked to the
 // installation or to telemetry: no install id, no signature, no chemOrc
 // version, no other field; it works with telemetry off. chemOrc stores the
-// address nowhere and never writes it to the log (docs/privacy-telemetry.md).
+// address nowhere and never writes it to the log (docs/reference/privacy-telemetry.md).
 
 // registration is the whole body of POST RegisterPath.
 type registration struct {

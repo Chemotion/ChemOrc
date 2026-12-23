@@ -2,7 +2,7 @@ package patchfeed
 
 import (
 	"fmt"
-	"sort"
+	"slices"
 	"strings"
 )
 
@@ -61,7 +61,7 @@ func (idx *Index) findCycle(start string, next edges) []string {
 		state[id] = onPath
 		path = append(path, id)
 		targets := append([]string{}, next(e)...)
-		sort.Strings(targets)
+		slices.Sort(targets)
 		for _, t := range targets {
 			if c := visit(t); c != nil {
 				return c
@@ -124,7 +124,7 @@ func (idx *Index) Closure(id string) ([]*Entry, error) {
 		}
 	}
 	for len(ready) > 0 {
-		sort.Strings(ready)
+		slices.Sort(ready)
 		next := ready[0]
 		ready = ready[1:]
 		order = append(order, next)

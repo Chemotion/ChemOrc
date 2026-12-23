@@ -85,6 +85,33 @@ describe("a download that can be cancelled", () => {
 
 describe("OperationProgress", () => {
   const progress = { ...removing, elapsed: 75 };
+  it("links to the log of the ELN once a start waited long", () => {
+    render(OperationProgress, { progress: { ...progress, logsHint: { instance: "my main", service: "eln", dozzle: "/dozzle/container/c0ffee", minutes: 25 } } });
+    const hint = screen.getByTestId("logs-hint");
+    expect(hint).toHaveTextContent("The ELN has been starting for 25 minutes. Have a look at its log");
+    expect(screen.getByRole("link", { name: "its Logs page" })).toHaveAttribute("href", "#logs/my%20main/eln");
+    expect(screen.getByRole("link", { name: "Dozzle" })).toHaveAttribute("href", "/dozzle/container/c0ffee");
+  });
+  it("names no Dozzle link without Dozzle", () => {
+    render(OperationProgress, { progress: { ...progress, logsHint: { instance: "main", service: "eln", dozzle: "", minutes: 25 } } });
+    expect(screen.queryByRole("link", { name: "Dozzle" })).toBeNull();
+    expect(screen.getByRole("link", { name: "its Logs page" })).toBeInTheDocument();
+  });
+  it("shows the time against the limit while a place is checked, and not beyond it", () => {
+    render(OperationProgress, { progress, limit: 20 });
+    expect(screen.getByText("20 s of up to 20 s")).toBeInTheDocument();
+  });
+  it("counts the seconds up to the limit, and shows plain time without one", () => {
+    const { unmount } = render(OperationProgress, { progress: { ...progress, elapsed: 7 }, limit: 20 });
+    expect(screen.getByText("7 s of up to 20 s")).toBeInTheDocument();
+    unmount();
+    render(OperationProgress, { progress: { ...progress, elapsed: 7 } });
+    expect(screen.getByText("0:07")).toBeInTheDocument();
+  });
+  it("says nothing before", () => {
+    render(OperationProgress, { progress });
+    expect(screen.queryByTestId("logs-hint")).toBeNull();
+  });
   it("shows the step, the count, the time and the output", () => {
     const { container } = render(OperationProgress, { progress });
     expect(screen.getByText("Removing image a:1")).toBeInTheDocument();
@@ -118,4 +145,32 @@ describe("OperationProgress", () => {
 
 it("writes the time like a clock", () => {
   expect([0, 9, 75, 3675].map(elapsedText)).toEqual(["0:00", "0:09", "1:15", "1:01:15"]);
+});
+
+describe("a start that waits long for the ELN", () => {
+  const realFetch = globalThis.fetch;
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => {
+    vi.useRealTimers();
+    globalThis.fetch = realFetch;
+  });
+
+  it("carries where its log is", async () => {
+    const hint = { instance: "main", service: "eln", dozzle: "/dozzle/container/c0ffee" };
+    globalThis.fetch = vi.fn(async () => answer({ ...removing, logsHint: hint }));
+    const p = createOperationProgress({ backendUrl: "" });
+    p.start();
+    await vi.advanceTimersByTimeAsync(450);
+    expect(p.now.logsHint).toEqual(hint);
+    p.stop();
+  });
+
+  it("has no hint before the server gives one", async () => {
+    globalThis.fetch = vi.fn(async () => answer(removing));
+    const p = createOperationProgress({ backendUrl: "" });
+    p.start();
+    await vi.advanceTimersByTimeAsync(450);
+    expect(p.now.logsHint).toBeNull();
+    p.stop();
+  });
 });

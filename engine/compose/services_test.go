@@ -10,23 +10,18 @@ import (
 
 	"github.com/Chemotion/chemOrc/core"
 	"github.com/Chemotion/chemOrc/core/coretest"
-	"github.com/chigopher/pathlib"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 func TestSplitAndOverrideYaml(t *testing.T) {
 	// Setup test directories
 	tempDir := t.TempDir()
-	origPwd, _ := os.Getwd()
-	_ = os.Chdir(tempDir)
-	defer func() {
-		_ = os.Chdir(origPwd)
-	}()
+	t.Chdir(tempDir)
 
 	// Mock global state
 	origWorkDir := core.WorkDir
 	origConf := core.Conf
-	core.WorkDir = *pathlib.NewPath(".")
+	core.WorkDir = "."
 	core.Conf = core.NewSafeViper()
 	defer func() {
 		core.WorkDir = origWorkDir
@@ -37,8 +32,8 @@ func TestSplitAndOverrideYaml(t *testing.T) {
 	core.Conf.Set(core.JoinKey(core.InstancesWord, instName, "name"), "testyaml-123")
 	core.Conf.Set(core.JoinKey(core.InstancesWord, instName, "accessAddress"), "http://localhost:4000")
 
-	instDir := core.WorkDir.Join(core.InstancesWord, "testyaml-123")
-	if err := instDir.MkdirAll(); err != nil {
+	instDir := core.WorkPath(core.InstancesWord, "testyaml-123")
+	if err := core.MkdirAllDefault(instDir); err != nil {
 		t.Fatalf("failed to create temp instDir: %v", err)
 	}
 
@@ -57,7 +52,7 @@ volumes:
   db_data:
   eln_data:
 `)
-	if err := instDir.Join(core.ComposeFilename).WriteFile(mockCompose); err != nil {
+	if err := core.WriteFileDefault(core.JoinPath(instDir, core.ComposeFilename), mockCompose); err != nil {
 		t.Fatalf("failed to write compose.yml: %v", err)
 	}
 
@@ -70,13 +65,13 @@ volumes:
 		t.Fatalf("WriteOverrideCompose failed: %v", err)
 	}
 
-	overridePath := instDir.Join(core.OrcComposeFilename)
-	if exists, _ := overridePath.Exists(); !exists {
+	overridePath := core.JoinPath(instDir, core.OrcComposeFilename)
+	if exists, _ := core.PathExists(overridePath); !exists {
 		t.Fatalf("Expected %s to exist", core.OrcComposeFilename)
 	}
 
 	// Read override content and check structure
-	doc, err := core.ReadYamlNode(overridePath.String())
+	doc, err := core.ReadYamlNode(overridePath)
 	if err != nil {
 		t.Fatalf("failed to read override: %v", err)
 	}
@@ -96,7 +91,7 @@ include:
 services:
   eln: !override null
 `)
-	if err := overridePath.WriteFile(editedOverride); err != nil {
+	if err := core.WriteFileDefault(overridePath, editedOverride); err != nil {
 		t.Fatalf("failed to write edited override: %v", err)
 	}
 
@@ -106,7 +101,7 @@ services:
 	}
 
 	// Read again and confirm edits are preserved and include block is removed
-	doc, err = core.ReadYamlNode(overridePath.String())
+	doc, err = core.ReadYamlNode(overridePath)
 	if err != nil {
 		t.Fatalf("failed to read override after write: %v", err)
 	}
@@ -134,15 +129,11 @@ services:
 
 func TestConfigureAndListServices(t *testing.T) {
 	tempDir := t.TempDir()
-	origPwd, _ := os.Getwd()
-	_ = os.Chdir(tempDir)
-	defer func() {
-		_ = os.Chdir(origPwd)
-	}()
+	t.Chdir(tempDir)
 
 	origWorkDir := core.WorkDir
 	origConf := core.Conf
-	core.WorkDir = *pathlib.NewPath(".")
+	core.WorkDir = "."
 	core.Conf = core.NewSafeViper()
 	defer func() {
 		core.WorkDir = origWorkDir
@@ -152,7 +143,7 @@ func TestConfigureAndListServices(t *testing.T) {
 	instName := "testsvcs"
 	origCurrentInstance := core.CurrentInstance
 	core.CurrentInstance = instName
-	core.Conf.SetConfigFile(core.WorkDir.Join(core.DefaultConfigFilepath).String())
+	core.Conf.SetConfigFile(core.WorkPath(core.DefaultConfigFilepath))
 	if err := core.WriteConfig(true); err != nil {
 		t.Fatalf("failed to write initial config: %v", err)
 	}
@@ -165,8 +156,8 @@ func TestConfigureAndListServices(t *testing.T) {
 		core.CurrentInstance = origCurrentInstance
 	}()
 
-	instDir := core.WorkDir.Join(core.InstancesWord, "testsvcs-123")
-	if err := instDir.MkdirAll(); err != nil {
+	instDir := core.WorkPath(core.InstancesWord, "testsvcs-123")
+	if err := core.MkdirAllDefault(instDir); err != nil {
 		t.Fatalf("failed to create temp instDir: %v", err)
 	}
 
@@ -183,7 +174,7 @@ services:
   msconvert:
     image: complat/chemotion:msconvert-4.0.2
 `)
-	if err := instDir.Join(core.ComposeFilename).WriteFile(mockCompose); err != nil {
+	if err := core.WriteFileDefault(core.JoinPath(instDir, core.ComposeFilename), mockCompose); err != nil {
 		t.Fatalf("failed to write compose.yml: %v", err)
 	}
 
@@ -307,14 +298,12 @@ services:
 // eln and worker depend on spectra; spectra itself depends on msconvert.
 func TestConfigureService_DependsOnOverride(t *testing.T) {
 	tempDir := t.TempDir()
-	origPwd, _ := os.Getwd()
-	_ = os.Chdir(tempDir)
-	defer func() { _ = os.Chdir(origPwd) }()
+	t.Chdir(tempDir)
 
 	origWorkDir := core.WorkDir
 	origConf := core.Conf
 	origCurrentInstance := core.CurrentInstance
-	core.WorkDir = *pathlib.NewPath(".")
+	core.WorkDir = "."
 	core.Conf = core.NewSafeViper()
 	defer func() {
 		core.WorkDir = origWorkDir
@@ -324,7 +313,7 @@ func TestConfigureService_DependsOnOverride(t *testing.T) {
 
 	instName := "depinst"
 	core.CurrentInstance = instName
-	core.Conf.SetConfigFile(core.WorkDir.Join(core.DefaultConfigFilepath).String())
+	core.Conf.SetConfigFile(core.WorkPath(core.DefaultConfigFilepath))
 	if err := core.WriteConfig(true); err != nil {
 		t.Fatalf("failed to write initial config: %v", err)
 	}
@@ -334,8 +323,8 @@ func TestConfigureService_DependsOnOverride(t *testing.T) {
 		t.Fatalf("failed to write updated config: %v", err)
 	}
 
-	instDir := core.WorkDir.Join(core.InstancesWord, "depinst-123")
-	if err := instDir.MkdirAll(); err != nil {
+	instDir := core.WorkPath(core.InstancesWord, "depinst-123")
+	if err := core.MkdirAllDefault(instDir); err != nil {
 		t.Fatalf("failed to create temp instDir: %v", err)
 	}
 
@@ -362,7 +351,7 @@ services:
   msconvert:
     image: complat/chemotion:msconvert-4.0.2
 `)
-	if err := instDir.Join(core.ComposeFilename).WriteFile(mockCompose); err != nil {
+	if err := core.WriteFileDefault(core.JoinPath(instDir, core.ComposeFilename), mockCompose); err != nil {
 		t.Fatalf("failed to write compose.yml: %v", err)
 	}
 
@@ -373,15 +362,15 @@ services:
 	if err := ConfigureService(instName, "spectra", false); err != nil {
 		t.Fatalf("ConfigureService spectra disable failed: %v", err)
 	}
-	overridePath := instDir.Join(core.OrcComposeFilename)
-	content, err := overridePath.ReadFile()
+	overridePath := core.JoinPath(instDir, core.OrcComposeFilename)
+	content, err := os.ReadFile(overridePath)
 	if err != nil {
 		t.Fatalf("failed to read compose.orc.yml: %v", err)
 	}
 	out := string(content)
 
 	assertOverriddenDeps := func(svc string, mustNotContain string) {
-		doc, err := core.ReadYamlNode(overridePath.String())
+		doc, err := core.ReadYamlNode(overridePath)
 		if err != nil {
 			t.Fatalf("failed to parse override yaml: %v", err)
 		}
@@ -428,15 +417,15 @@ func TestOrcCarriesProxyRouting(t *testing.T) {
 	core.ExecCommand = func(io.Reader, string, ...string) ([]byte, error) { return nil, nil }
 	core.Conf.Set(core.JoinKey(core.InstancesWord, "web", "name"), "web-123")
 	core.Conf.Set(core.JoinKey(core.InstancesWord, "web", "accessAddress"), "https://eln.example.org")
-	dir := core.WorkDir.Join(core.InstancesWord, "web-123")
-	if err := dir.MkdirAll(); err != nil {
+	dir := core.WorkPath(core.InstancesWord, "web-123")
+	if err := core.MkdirAllDefault(dir); err != nil {
 		t.Fatal(err)
 	}
-	if err := dir.Join(core.ComposeFilename).WriteFile([]byte("services:\n  eln:\n    image: complat/chemotion:eln-4.0.2\n    networks:\n      - chemotion\n  db:\n    image: postgres\nnetworks:\n  chemotion:\n")); err != nil {
+	if err := core.WriteFileDefault(core.JoinPath(dir, core.ComposeFilename), []byte("services:\n  eln:\n    image: complat/chemotion:eln-4.0.2\n    networks:\n      - chemotion\n  db:\n    image: postgres\nnetworks:\n  chemotion:\n")); err != nil {
 		t.Fatal(err)
 	}
 	admin := "services:\n  eln:\n    labels:\n      - mine=1\n"
-	if err := os.WriteFile(dir.Join(core.AdminComposeFilename).String(), []byte(admin), 0o600); err != nil {
+	if err := os.WriteFile(core.JoinPath(dir, core.AdminComposeFilename), []byte(admin), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	route := &core.ProxyRoute{Labels: []string{"traefik.enable=true", "traefik.http.routers.web.rule=Host(`eln.example.org`)"}, NetworkName: "chemorc-proxy-1-web-123", Alias: "web-123-eln"}
@@ -451,7 +440,7 @@ func TestOrcCarriesProxyRouting(t *testing.T) {
 	details := map[string]string{"name": "web-123", "accessAddress": "https://eln.example.org"}
 	orc := func() *yaml.Node {
 		t.Helper()
-		doc, err := core.ReadYamlNode(dir.Join(core.OrcComposeFilename).String())
+		doc, err := core.ReadYamlNode(core.JoinPath(dir, core.OrcComposeFilename))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -504,7 +493,7 @@ func TestOrcCarriesProxyRouting(t *testing.T) {
 	if at(root, "services", "eln", "networks") != nil || at(root, "networks", core.ProxyNetworkKey) != nil || at(root, "networks", "chemotion") == nil {
 		t.Error("the proxy network stayed")
 	}
-	if content, _ := os.ReadFile(dir.Join(core.AdminComposeFilename).String()); string(content) != admin {
+	if content, _ := os.ReadFile(core.JoinPath(dir, core.AdminComposeFilename)); string(content) != admin {
 		t.Errorf("the admin's file changed:\n%s", content)
 	}
 }
@@ -524,16 +513,16 @@ func TestOrcBindsProxiedPortToLoopback(t *testing.T) {
 	core.ExecCommand = func(io.Reader, string, ...string) ([]byte, error) { return nil, nil }
 	core.Conf.Set(core.JoinKey(core.InstancesWord, "web", "name"), "web-123")
 	core.Conf.Set(core.JoinKey(core.InstancesWord, "web", "accessAddress"), "https://eln.example.org")
-	dir := core.WorkDir.Join(core.InstancesWord, "web-123")
-	if err := dir.MkdirAll(); err != nil {
+	dir := core.WorkPath(core.InstancesWord, "web-123")
+	if err := core.MkdirAllDefault(dir); err != nil {
 		t.Fatal(err)
 	}
 	upstream := "services:\n  eln:\n    image: complat/chemotion:eln-4.0.2\n    ports:\n      - 4100:4000\n      - \"0.0.0.0:4101:4001/udp\"\n      - \"10.0.0.5:4102:4002\"\n  db:\n    image: postgres\n"
-	if err := dir.Join(core.ComposeFilename).WriteFile([]byte(upstream)); err != nil {
+	if err := core.WriteFileDefault(core.JoinPath(dir, core.ComposeFilename), []byte(upstream)); err != nil {
 		t.Fatal(err)
 	}
 	admin := "services:\n  eln:\n    ports:\n      - \"192.0.2.1:4100:4000\"\n"
-	if err := os.WriteFile(dir.Join(core.AdminComposeFilename).String(), []byte(admin), 0o600); err != nil {
+	if err := os.WriteFile(core.JoinPath(dir, core.AdminComposeFilename), []byte(admin), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	route := &core.ProxyRoute{NetworkName: "chemorc-proxy-1-web-123", Alias: "web-123-eln"}
@@ -543,7 +532,7 @@ func TestOrcBindsProxiedPortToLoopback(t *testing.T) {
 	details := map[string]string{"name": "web-123", "accessAddress": "https://eln.example.org"}
 	ports := func() *yaml.Node {
 		t.Helper()
-		doc, err := core.ReadYamlNode(dir.Join(core.OrcComposeFilename).String())
+		doc, err := core.ReadYamlNode(core.JoinPath(dir, core.OrcComposeFilename))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -569,10 +558,10 @@ func TestOrcBindsProxiedPortToLoopback(t *testing.T) {
 	if got := ports(); got != nil {
 		t.Errorf("an unrouted instance stays on loopback: %v", got)
 	}
-	if content, _ := os.ReadFile(dir.Join(core.AdminComposeFilename).String()); string(content) != admin {
+	if content, _ := os.ReadFile(core.JoinPath(dir, core.AdminComposeFilename)); string(content) != admin {
 		t.Errorf("the admin's file changed:\n%s", content)
 	}
-	if content, _ := os.ReadFile(dir.Join(core.ComposeFilename).String()); string(content) != upstream {
+	if content, _ := os.ReadFile(core.JoinPath(dir, core.ComposeFilename)); string(content) != upstream {
 		t.Errorf("compose.yml changed:\n%s", content)
 	}
 }
@@ -585,11 +574,11 @@ func TestOrcLeavesUnreadablePortsAlone(t *testing.T) {
 	t.Cleanup(func() { core.ExecCommand = origExec })
 	core.ExecCommand = func(io.Reader, string, ...string) ([]byte, error) { return nil, nil }
 	core.Conf.Set(core.JoinKey(core.InstancesWord, "web", "name"), "web-123")
-	dir := core.WorkDir.Join(core.InstancesWord, "web-123")
-	if err := dir.MkdirAll(); err != nil {
+	dir := core.WorkPath(core.InstancesWord, "web-123")
+	if err := core.MkdirAllDefault(dir); err != nil {
 		t.Fatal(err)
 	}
-	if err := dir.Join(core.ComposeFilename).WriteFile([]byte("services:\n  eln:\n    image: x\n    ports:\n      - target: 4000\n        published: 4100\n")); err != nil {
+	if err := core.WriteFileDefault(core.JoinPath(dir, core.ComposeFilename), []byte("services:\n  eln:\n    image: x\n    ports:\n      - target: 4000\n        published: 4100\n")); err != nil {
 		t.Fatal(err)
 	}
 	origRoute := core.ProxyRouteFor
@@ -601,7 +590,7 @@ func TestOrcLeavesUnreadablePortsAlone(t *testing.T) {
 	if err := WriteOverrideCompose("web", map[string]string{"name": "web-123", "accessAddress": "https://eln.example.org"}); err != nil {
 		t.Fatal(err)
 	}
-	doc, err := core.ReadYamlNode(dir.Join(core.OrcComposeFilename).String())
+	doc, err := core.ReadYamlNode(core.JoinPath(dir, core.OrcComposeFilename))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -646,19 +635,19 @@ func TestOrcCarriesInstallationLabel(t *testing.T) {
 		return nil, nil
 	}
 	core.Conf.Set(core.JoinKey(core.InstancesWord, "lab", "name"), "lab-1")
-	dir := core.WorkDir.Join(core.InstancesWord, "lab-1")
-	if err := dir.MkdirAll(); err != nil {
+	dir := core.WorkPath(core.InstancesWord, "lab-1")
+	if err := core.MkdirAllDefault(dir); err != nil {
 		t.Fatal(err)
 	}
 	compose := "services:\n  eln:\n    image: complat/chemotion:eln-4.0.2\n  db:\n    image: postgres\n" +
 		"volumes:\n  chemotion_data:\n    name: chemotion_data\n  chemotion_app:\n    name: chemotion_app\n  chemotion_db:\n    name: chemotion_db\n  chemotion_files:\n    name: chemotion_files\n"
-	if err := dir.Join(core.ComposeFilename).WriteFile([]byte(compose)); err != nil {
+	if err := core.WriteFileDefault(core.JoinPath(dir, core.ComposeFilename), []byte(compose)); err != nil {
 		t.Fatal(err)
 	}
 	if err := WriteOverrideCompose("lab", map[string]string{"name": "lab-1", "accessAddress": "http://localhost:4000"}); err != nil {
 		t.Fatal(err)
 	}
-	doc, err := core.ReadYamlNode(dir.Join(core.OrcComposeFilename).String())
+	doc, err := core.ReadYamlNode(core.JoinPath(dir, core.OrcComposeFilename))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -722,13 +711,13 @@ func TestNewInstanceVolumesWarnOnlyWhenTheEngineCannotBeAsked(t *testing.T) {
 			return nil, nil
 		}
 		core.Conf.Set(core.JoinKey(core.InstancesWord, "lab", "name"), "lab-1")
-		dir := core.WorkDir.Join(core.InstancesWord, "lab-1")
-		if err := dir.MkdirAll(); err != nil {
+		dir := core.WorkPath(core.InstancesWord, "lab-1")
+		if err := core.MkdirAllDefault(dir); err != nil {
 			t.Fatal(err)
 		}
 		compose := "services:\n  eln:\n    image: complat/chemotion:eln-4.0.2\n  db:\n    image: postgres\n" +
 			"volumes:\n  chemotion_data:\n    name: chemotion_data\n  chemotion_app:\n    name: chemotion_app\n  chemotion_db:\n    name: chemotion_db\n"
-		if err := dir.Join(core.ComposeFilename).WriteFile([]byte(compose)); err != nil {
+		if err := core.WriteFileDefault(core.JoinPath(dir, core.ComposeFilename), []byte(compose)); err != nil {
 			t.Fatal(err)
 		}
 		if err := WriteOverrideCompose("lab", map[string]string{"name": "lab-1", "accessAddress": "http://localhost:4000"}); err != nil {
@@ -764,18 +753,18 @@ func TestOrcLabelsTheDBUpgradeOneOff(t *testing.T) {
 		t.Fatal(err)
 	}
 	core.Conf.Set(core.JoinKey(core.InstancesWord, "web", "name"), "web-123")
-	dir := core.WorkDir.Join(core.InstancesWord, "web-123")
-	if err := dir.MkdirAll(); err != nil {
+	dir := core.WorkPath(core.InstancesWord, "web-123")
+	if err := core.MkdirAllDefault(dir); err != nil {
 		t.Fatal(err)
 	}
 	compose := "services:\n  dbupgrade:\n    image: c:dbupgrade-4.0.1\n  db:\n    image: c:db-4.0.1\n    depends_on:\n      dbupgrade:\n        condition: service_completed_successfully\n"
-	if err := dir.Join(core.ComposeFilename).WriteFile([]byte(compose)); err != nil {
+	if err := core.WriteFileDefault(core.JoinPath(dir, core.ComposeFilename), []byte(compose)); err != nil {
 		t.Fatal(err)
 	}
 	if err := WriteOverrideCompose("web", map[string]string{"name": "web-123", "accessAddress": "http://localhost:4000"}); err != nil {
 		t.Fatal(err)
 	}
-	doc, err := core.ReadYamlNode(dir.Join(core.OrcComposeFilename).String())
+	doc, err := core.ReadYamlNode(core.JoinPath(dir, core.OrcComposeFilename))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -814,18 +803,18 @@ func TestOverrideComposeLabelsOnlyTheELNWithDozzleURL(t *testing.T) {
 	core.ExecCommand = func(io.Reader, string, ...string) ([]byte, error) { return nil, nil }
 	core.Conf.Set(core.JoinKey(core.InstancesWord, "web", "name"), "web-123")
 	core.Conf.Set(core.JoinKey(core.InstancesWord, "web", "accessAddress"), "http://localhost:4100")
-	dir := core.WorkDir.Join(core.InstancesWord, "web-123")
-	if err := dir.MkdirAll(); err != nil {
+	dir := core.WorkPath(core.InstancesWord, "web-123")
+	if err := core.MkdirAllDefault(dir); err != nil {
 		t.Fatal(err)
 	}
-	if err := dir.Join(core.ComposeFilename).WriteFile([]byte("services:\n  eln:\n    image: complat/chemotion:eln-4.0.2\n  db:\n    image: postgres\n")); err != nil {
+	if err := core.WriteFileDefault(core.JoinPath(dir, core.ComposeFilename), []byte("services:\n  eln:\n    image: complat/chemotion:eln-4.0.2\n  db:\n    image: postgres\n")); err != nil {
 		t.Fatal(err)
 	}
 	origRoute := core.ProxyRouteFor
 	t.Cleanup(func() { core.ProxyRouteFor = origRoute })
 	core.ProxyRouteFor = func(string) (*core.ProxyRoute, error) { return nil, nil }
 	labelsOf := func(svc string) []string {
-		doc, err := core.ReadYamlNode(dir.Join(core.OrcComposeFilename).String())
+		doc, err := core.ReadYamlNode(core.JoinPath(dir, core.OrcComposeFilename))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -863,5 +852,111 @@ func TestOverrideComposeLabelsOnlyTheELNWithDozzleURL(t *testing.T) {
 	}
 	if l := labelsOf("eln"); !has(l, "dev.dozzle.url=https://eln.example.org") || has(l, "dev.dozzle.url=http://localhost:4100") {
 		t.Errorf("eln's labels = %q", l)
+	}
+}
+
+// dependsOnFixture sets up an instance "depinst" whose compose.yml is body
+// and returns the path of its override file.
+func dependsOnFixture(t *testing.T, body string) (instName string, overridePath string) {
+	t.Helper()
+	tempDir := t.TempDir()
+	t.Chdir(tempDir)
+	origWorkDir, origConf, origCurrent := core.WorkDir, core.Conf, core.CurrentInstance
+	t.Cleanup(func() {
+		core.WorkDir, core.Conf, core.CurrentInstance = origWorkDir, origConf, origCurrent
+	})
+	core.WorkDir = "."
+	core.Conf = core.NewSafeViper()
+	instName = "depinst"
+	core.CurrentInstance = instName
+	core.Conf.SetConfigFile(core.WorkPath(core.DefaultConfigFilepath))
+	if err := core.WriteConfig(true); err != nil {
+		t.Fatal(err)
+	}
+	core.Conf.Set(core.JoinKey(core.InstancesWord, instName, "name"), "depinst-123")
+	core.Conf.Set(core.JoinKey(core.InstancesWord, instName, "accessAddress"), "http://localhost:4000")
+	if err := core.WriteConfig(false); err != nil {
+		t.Fatal(err)
+	}
+	instDir := core.WorkPath(core.InstancesWord, "depinst-123")
+	if err := core.MkdirAllDefault(instDir); err != nil {
+		t.Fatal(err)
+	}
+	if err := core.WriteFileDefault(core.JoinPath(instDir, core.ComposeFilename), []byte(body)); err != nil {
+		t.Fatal(err)
+	}
+	stubComposeRm(t, nil)
+	return instName, core.JoinPath(instDir, core.OrcComposeFilename)
+}
+
+func overrideService(t *testing.T, overridePath string, svc string) *yaml.Node {
+	t.Helper()
+	doc, err := core.ReadYamlNode(overridePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return core.FindMapValue(core.FindMapValue(doc.Content[0], "services"), svc)
+}
+
+// Enabling a service again leaves no depends_on replacement behind that
+// would keep it out of the services depending on it.
+func TestConfigureServiceReEnableClearsDependsOnOverride(t *testing.T) {
+	inst, override := dependsOnFixture(t, `services:
+  db:
+    image: postgres:15
+  eln:
+    image: complat/chemotion:eln-4.0.2
+    depends_on:
+      - db
+      - spectra
+  spectra:
+    image: complat/chemotion:spectra-4.0.2
+`)
+	if err := ConfigureService(inst, "spectra", false); err != nil {
+		t.Fatal(err)
+	}
+	if core.FindMapValue(overrideService(t, override, "eln"), "depends_on") == nil {
+		t.Fatal("disabling spectra did not override eln's depends_on")
+	}
+	if err := ConfigureService(inst, "spectra", true); err != nil {
+		t.Fatal(err)
+	}
+	if deps := core.FindMapValue(overrideService(t, override, "eln"), "depends_on"); deps != nil {
+		t.Errorf("a stale depends_on (tag %q) is left in the override after spectra was enabled again", deps.Tag)
+	}
+}
+
+// depends_on written as a map (service: {condition: ...}) is filtered too,
+// with the conditions of the others kept.
+func TestConfigureServiceDependsOnMapForm(t *testing.T) {
+	inst, override := dependsOnFixture(t, `services:
+  db:
+    image: postgres:15
+  eln:
+    image: complat/chemotion:eln-4.0.2
+    depends_on:
+      db:
+        condition: service_healthy
+      spectra:
+        condition: service_started
+  spectra:
+    image: complat/chemotion:spectra-4.0.2
+`)
+	if err := ConfigureService(inst, "spectra", false); err != nil {
+		t.Fatal(err)
+	}
+	deps := core.FindMapValue(overrideService(t, override, "eln"), "depends_on")
+	if deps == nil {
+		t.Fatal("eln's depends_on is not overridden")
+	}
+	if deps.Tag != "!override" || deps.Kind != yaml.MappingNode {
+		t.Errorf("depends_on: tag %q kind %v, want an !override mapping", deps.Tag, deps.Kind)
+	}
+	if core.FindMapValue(deps, "spectra") != nil {
+		t.Error("the disabled spectra is still in depends_on")
+	}
+	db := core.FindMapValue(deps, "db")
+	if db == nil || core.FindMapValue(db, "condition") == nil || core.FindMapValue(db, "condition").Value != "service_healthy" {
+		t.Error("the condition of db was not kept")
 	}
 }

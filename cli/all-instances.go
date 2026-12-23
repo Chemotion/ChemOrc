@@ -1,7 +1,7 @@
 package cli
 
 import (
-	"sort"
+	"slices"
 	"strings"
 
 	"github.com/Chemotion/chemOrc/core"
@@ -23,7 +23,7 @@ var backupTargets = func() []string {
 		}
 		targets = append(targets, givenName)
 	}
-	sort.Strings(targets)
+	slices.Sort(targets)
 	return targets
 }
 
@@ -68,6 +68,13 @@ func warnReservedNames(what string) {
 	core.LogDecision("", "reserved name").Str("choice", "kept").Str("job", what).Strs("instances", names).
 		Msgf("The %s of %s includes instances with reserved names: %s.", what, core.AllInstancesLabel, strings.Join(names, ", "))
 	core.ZBoth.Warn().Strs("reserved", names).Msg(core.ReservedNamesWarning(names, reasons))
+}
+
+// addAllInstancesUpkeepFlag is addAllInstancesFlag for a schedule or a prune
+// of every instance: not shown unless that is offered.
+func addAllInstancesUpkeepFlag(cmd *cobra.Command, what string) {
+	addAllInstancesFlag(cmd, what)
+	cmd.Flags().Lookup(core.AllInstancesFlag).Hidden = !core.AllInstancesUpkeep
 }
 
 // addAllInstancesFlag gives a backup command --all-instances.

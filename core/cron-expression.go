@@ -3,6 +3,7 @@ package core
 import (
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 // cronFields are the five fields of a cron expression, in order, with the
@@ -23,6 +24,11 @@ func ValidateCronExpression(cron string) error {
 // ParseCronExpression reads a five-field cron expression into the set of
 // values each field allows.
 func ParseCronExpression(cron string) (sets [5]map[int]bool, err error) {
+	// a line break or other control character would end the crontab line
+	// early and start another one
+	if strings.IndexFunc(cron, unicode.IsControl) >= 0 {
+		return sets, ToError("cron expression must not contain control characters (such as a line break)")
+	}
 	fields := strings.Fields(cron)
 	if len(fields) != len(cronFields) {
 		return sets, ToError("cron expression must have exactly 5 fields")
@@ -47,7 +53,7 @@ func ParseCronExpression(cron string) (sets [5]map[int]bool, err error) {
 // from lo to hi it allows.
 func cronField(field string, lo, hi int) (map[int]bool, bool) {
 	allowed := map[int]bool{}
-	for _, item := range strings.Split(field, ",") {
+	for item := range strings.SplitSeq(field, ",") {
 		rangePart, stepPart, hasStep := strings.Cut(item, "/")
 		step := 1
 		if hasStep {

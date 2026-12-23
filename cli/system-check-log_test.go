@@ -17,7 +17,8 @@ func runLogCommand(t *testing.T, args ...string) (string, error) {
 	log := `{"level":"info","time":"2026-12-05T10:00:00Z","message":"Started: on","run":"` + testLogRun + `","op":"aa11","instance":"main","action":"on"}` + "\n" +
 		`{"level":"error","time":"2026-12-05T10:00:01Z","message":"it failed","run":"` + testLogRun + `","op":"aa11","instance":"main","error":"boom"}` + "\n" +
 		`{"level":"info","time":"2026-12-05T10:00:02Z","message":"other run","run":"rtest02","instance":"second"}` + "\n"
-	if err := os.WriteFile(core.LogFilename, []byte(log), 0o600); err != nil {
+	_ = os.MkdirAll(core.WorkPath(core.LogFolder), core.LogFolderMode)
+	if err := os.WriteFile(core.LogPath(core.LogFilename), []byte(log), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	full := append([]string{"system", "check", "log"}, args...)

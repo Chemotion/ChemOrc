@@ -5,15 +5,13 @@ import (
 	"os"
 	"strings"
 	"testing"
-
-	"github.com/chigopher/pathlib"
 )
 
 func cronFailuresIn(t *testing.T) {
 	t.Helper()
 	orig := WorkDir
 	t.Cleanup(func() { WorkDir = orig })
-	WorkDir = *pathlib.NewPath(t.TempDir())
+	WorkDir = t.TempDir()
 }
 
 // A failed scheduled job is remembered in a private file, one entry per
@@ -51,7 +49,7 @@ func TestCronFailuresAreRememberedUntilShown(t *testing.T) {
 		t.Fatalf("after the archive succeeded: %+v", got)
 	}
 	msg := CronFailureMessage(got[0])
-	for _, want := range []string{"`instance backup snapshot`", "of main", "reference run2/op2", LogFilename} {
+	for _, want := range []string{"`instance backup snapshot`", "of main", "reference run2/op2", LogDisplayName} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("message %q lacks %q", msg, want)
 		}

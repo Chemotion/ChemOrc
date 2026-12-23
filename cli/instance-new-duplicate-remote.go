@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -45,9 +46,19 @@ var duplicateRemoteCmd = &cobra.Command{
 
 		// No logical default: unlike duplicate local's hardcoded localhost,
 		// a real remote host needs its own real public address/domain.
-		remoteAddress, err := resolveString(cmd, "remote-address", "Enter the public web address/domain for this instance on the remote host (e.g. https://chemotion.example.org):", addressValidate)
-		if err != nil {
-			return err
+		var remoteAddress string
+		switch {
+		case flagChanged(cmd, "remote-address"):
+			remoteAddress = flagVal(cmd, "remote-address")
+			if err := addressValidate(remoteAddress); err != nil {
+				return err
+			}
+		case quietMode():
+			return toError("required value not provided: --remote-address must be set in quiet mode")
+		default:
+			if remoteAddress, err = promptAddress("Enter the public web address/domain for this instance on the remote host (e.g. https://chemotion.example.org):"); err != nil {
+				return err
+			}
 		}
 
 		sshUser, err := resolveOptionalStringFlag(cmd, "ssh-user", "Enter the SSH user for the remote host (blank = default):", "")
@@ -77,7 +88,7 @@ var duplicateRemoteCmd = &cobra.Command{
 			return err
 		}
 
-		sourceCompose := core.WorkDir.Join(core.InstancesWord, core.GetInternalName(sourceName), core.ComposeFilename).String()
+		sourceCompose := core.WorkPath(core.InstancesWord, core.GetInternalName(sourceName), core.ComposeFilename)
 		if !core.ExistingFile(sourceCompose) {
 			return toError("cannot find the compose file of %s at %s", sourceName, sourceCompose)
 		}
@@ -191,10 +202,11 @@ var duplicateRemoteCmd = &cobra.Command{
 			}
 		}
 		if enc != "" {
-			keyPath, keyID, err := setKeyFile(set.Manifest)
+			keyPath, keyID, removeKey, err := setKeyFile(set.Manifest)
 			if err != nil {
 				return err
 			}
+			defer removeKey()
 			if err := scpToRemote(set.Manifest, host, sshUser, sshPort, stagingDir+"/backup"+core.BackupManifestSuffix); err != nil {
 				return toError("failed to copy the snapshot's manifest to remote host: %w", err)
 			}
@@ -222,17 +234,33 @@ var duplicateRemoteCmd = &cobra.Command{
 }
 
 // setKeyFile is the key file (here) of the encrypted set whose manifest is
-// manifest, and its id.
-func setKeyFile(manifest string) (path, keyID string, err error) {
+// setKeyFile writes the key of the encrypted set whose manifest is manifest
+// from the credentials file into a short-lived owner-only file, to be sent
+// to the remote host; remove takes it away again.
+func setKeyFile(manifest string) (path, keyID string, remove func(), err error) {
+	remove = func() {}
 	m, err := backup.ReadManifest(manifest)
 	if err != nil {
-		return "", "", toError("cannot read the snapshot's manifest: %w", err)
+		return "", "", remove, toError("cannot read the snapshot's manifest: %w", err)
 	}
-	path = backup.StoredKeyPath(m.KeyID)
-	if path == "" {
-		return "", m.KeyID, toError("the key %s of the snapshot is not in %s; a key given with --%s can't be shipped, put it there first", m.KeyID, backup.BackupKeysDir(), flagKeyFile)
+	content, ok := backup.StoredKey(m.KeyID)
+	if !ok {
+		return "", m.KeyID, remove, toError("the key %s of the snapshot is not in %s; a key given with --%s can't be shipped, put your copy of %s back first", m.KeyID, core.CredentialsPath(), flagKeyFile, core.CredentialsFilename)
 	}
-	return path, m.KeyID, nil
+	f, err := os.CreateTemp(core.WorkDir, core.BackupKeyScratchPrefix+"*") // created 0600
+	if err != nil {
+		return "", m.KeyID, remove, toError("cannot write the backup key for the copy: %w", err)
+	}
+	remove = func() { _ = os.Remove(f.Name()) }
+	_, err = f.Write(content)
+	if errClose := f.Close(); err == nil {
+		err = errClose
+	}
+	if err != nil {
+		remove()
+		return "", m.KeyID, func() {}, toError("cannot write the backup key for the copy: %w", err)
+	}
+	return f.Name(), m.KeyID, remove, nil
 }
 
 // remoteRestoreCommand is the command line `instance new duplicate remote` runs

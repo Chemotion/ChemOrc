@@ -139,7 +139,7 @@ SELECT json_build_object(
 // a Rails command.
 func readELNSignIns(givenName string) (elnSignIns, error) {
 	var found elnSignIns
-	dir := core.WorkDir.Join(core.InstancesWord, core.GetInternalName(givenName)).String()
+	dir := core.WorkPath(core.InstancesWord, core.GetInternalName(givenName))
 	out, err := core.ExecCommandDir(dir, nil, core.Virtualizer, "compose", "exec", "-T", core.ServiceDB,
 		"psql", "-X", "-U", "postgres", "-d", core.ElnDatabaseName, "-v", "ON_ERROR_STOP=1", "-tA", "-c", elnSignInsQuery)
 	if err != nil {
@@ -190,7 +190,7 @@ func registeredAs(entityID, answersTo, idp string) string {
 
 // shibbolethInstance is what is known of an instance without asking it.
 func shibbolethInstance(name string, inst core.Instance, f shibbolethFront) ShibbolethInstance {
-	public := core.ProxyPublicURL(inst.AccessAddress)
+	public := inst.PublicURL()
 	s := ShibbolethInstance{
 		Name: name, Address: public, EntityID: proxy.ShibbolethEntityID(inst.AccessAddress),
 		AnswersTo: public + "/Shibboleth.sso/SAML2/POST", MetadataURL: public + core.ShibbolethMetadataPath,
@@ -343,7 +343,7 @@ func shibApacheStep(f shibbolethFront, instances map[string]core.Instance, route
 		return step
 	}
 	for _, name := range routed {
-		if address := core.ProxyPublicURL(instances[name].AccessAddress); !strings.HasPrefix(address, "https://") {
+		if address := instances[name].PublicURL(); !strings.HasPrefix(address, "https://") {
 			step.State, step.Text = StepProblem, "The address of "+name+" is "+address+". Shibboleth needs https. Change the address in the instance's settings."
 			return step
 		}
@@ -503,11 +503,18 @@ func EnableShibboleth(source string, content []byte, contact *string, keyBits in
 		report, err = enableOwnShibboleth(f, source, content)
 		return "", report, err
 	}
+	if settings.SSL == core.SSLNone {
+		return settings.Type, report, shibbolethError("the proxy has no HTTPS: the sign-in's cookies and addresses work over HTTPS only. Give the proxy a certificate first")
+	}
+	// before anything is written: the proxy's type may not change to Apache
+	if err = proxy.CheckTypeSwitch(settings.Type, "apache"); err != nil {
+		return settings.Type, report, shibbolethSetupError{err}
+	}
 	if keyBits == 0 {
 		keyBits = settings.ShibbolethKeyBits
 	}
 	if len(content) > 0 {
-		source, report, err = proxy.StoreIdpMetadata(core.ProxyCompanion.Dir().String(), content)
+		source, report, err = proxy.StoreIdpMetadata(core.ProxyCompanion.Dir(), content)
 	} else {
 		report, err = proxy.CheckIdpMetadata(source)
 	}
@@ -644,7 +651,7 @@ func SetELNShibboleth(givenName string, s ELNShibboleth) (changed bool, err erro
 				}
 				addresses = report.SignInAddresses
 			}
-			if err := f.guarded(core.ProxyPublicURL(inst.AccessAddress), addresses); err != nil {
+			if err := f.guarded(inst.PublicURL(), addresses); err != nil {
 				return false, shibbolethError("your Apache doesn't guard the ELN's Shibboleth address yet: %w. Without that, anybody could sign in as any user, so the sign-in stays off", err)
 			}
 		}
@@ -666,6 +673,7 @@ func SetELNShibboleth(givenName string, s ELNShibboleth) (changed bool, err erro
 	}
 	if was == s {
 		core.LogDecision(givenName, "shibboleth sign-in").Str("choice", "nothing to change").Str("reason", "it is already set like this").Msg("The ELN's Shibboleth sign-in stays as it is.")
+		recordShibbolethEnabled(givenName, s.Enable)
 		return false, nil
 	}
 	keys := map[string]any{"enable": s.Enable, "label": s.Label}
@@ -687,7 +695,23 @@ func SetELNShibboleth(givenName string, s ELNShibboleth) (changed bool, err erro
 	}
 	core.LogDecision(givenName, "shibboleth sign-in").Bool("enable", s.Enable).Str("label", s.Label).Str("uid", s.UID).Strs("kept", found.Others).
 		Str("choice", "saved").Str("reason", "asked for").Msg("Changed the ELN's Shibboleth sign-in; it applies after a restart.")
+	recordShibbolethEnabled(givenName, s.Enable)
 	return true, nil
+}
+
+// recordShibbolethEnabled keeps in chem_orc.yml whether the ELN of an
+// instance has its Shibboleth sign-in on, so that an instance that is off
+// still counts as showing the button (see shownButtons). A failure to write
+// is a warning: the ELN's own setting is saved already.
+func recordShibbolethEnabled(givenName string, enabled bool) {
+	key := core.JoinKey(core.InstancesWord, givenName, core.ShibbolethEnabledKey)
+	if core.Conf.GetBool(key) == enabled {
+		return
+	}
+	core.Conf.Set(key, enabled)
+	if err := core.WriteConfig(false); err != nil {
+		core.LogWarn(err, "Could not record in %s that the Shibboleth sign-in of %s is %s", core.DefaultConfigFilepath, givenName, map[bool]string{true: "on", false: "off"}[enabled])
+	}
 }
 
 // ShibbolethCheck is the result of one check of the finished setup.
@@ -732,7 +756,7 @@ func CheckShibboleth(givenName string) (checks []ShibbolethCheck, err error) {
 		errButton = errors.New("the ELN shows none. Switch the sign-in on and restart the instance")
 	}
 	add("The button in the ELN", errButton, "The start page has \"Login with "+button+"\".")
-	public := core.ProxyPublicURL(inst.AccessAddress)
+	public := inst.PublicURL()
 	errWay := settings.guarded(public, report.SignInAddresses)
 	if errWay == nil && settings.Apache != core.ShibbolethApacheReady && len(report.SignInAddresses) == 0 {
 		errWay = errors.New("not tested, because the IdP's address isn't known")

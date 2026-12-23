@@ -32,7 +32,8 @@ var restoreActiveCmd = &cobra.Command{
 	Long: "Restore an instance by replacement: the old instance is turned off and kept as retired-<name>-<YYYYMMDD>, untouched; " +
 		"a new instance, with a new suffix, is made from the snapshot and takes over its address and port (and, if you agree, its name, " +
 		"backups and schedules). Without a stamp, the newest full snapshot is restored: this is also how a failed upgrade is rolled back. " +
-		"Any failure undoes everything. Database-only snapshots (--db-only) can't be restored.",
+		"Any failure undoes everything. Database-only snapshots (--db-only) can't be restored. " +
+		"With --" + core.RemoteFlag + " the snapshot or archive comes from the remote place of its kind (`instance backup list --" + core.RemoteFlag + "`).",
 	Args: cobra.MaximumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		instanceName, err := getTargetInstance(cmd)
@@ -46,11 +47,17 @@ var restoreActiveCmd = &cobra.Command{
 		if len(args) > 0 {
 			target = args[0]
 		}
-		stamp, archiveID, err := restoreSource(cmd, instanceName, target)
+		remote := core.ToBool(flagVal(cmd, core.RemoteFlag))
+		var stamp, archiveID string
+		if remote {
+			stamp, archiveID, err = remoteRestoreSource(cmd, instanceName, target)
+		} else {
+			stamp, archiveID, err = restoreSource(cmd, instanceName, target)
+		}
 		if err != nil {
 			return err
 		}
-		if archiveID == "" {
+		if archiveID == "" && !remote {
 			if err := ensureRestoreKeys(cmd, instanceName, stamp); err != nil {
 				return err
 			}
@@ -65,6 +72,9 @@ var restoreActiveCmd = &cobra.Command{
 		} else if archiveID != "" {
 			from = "archive " + archiveID
 		}
+		if remote {
+			from += " at its remote place"
+		}
 		ok, err := confirmAction(toSprintf("Restore %s from %s: turn it off, keep it as a retired instance and build a new one in its place?", instanceName, from), true, "")
 		if err != nil || !ok {
 			if err == nil {
@@ -72,7 +82,23 @@ var restoreActiveCmd = &cobra.Command{
 			}
 			return err
 		}
-		if archiveID != "" {
+		switch {
+		case remote && archiveID != "":
+			core.ZBoth.Info().Msgf("Making a snapshot of %s from archive %s at its remote place first...", instanceName, archiveID)
+			if stamp, err = remoteArchiveToSet(instanceName, archiveID); err != nil {
+				return toError("could not restore archive %s from the remote place: %w", archiveID, err)
+			}
+		case remote:
+			core.ZBoth.Info().Msgf("Fetching snapshot %s of %s from its remote place first...", stamp, instanceName)
+			if stamp, err = fetchRemoteSnapshot(instanceName, stamp); err != nil {
+				return toError("could not fetch snapshot %s from the remote place: %w", stamp, err)
+			}
+			if !core.DryRun() {
+				if err := ensureRestoreKeys(cmd, instanceName, stamp); err != nil {
+					return err
+				}
+			}
+		case archiveID != "":
 			core.ZBoth.Info().Msgf("Making a snapshot of %s from archive %s first...", instanceName, archiveID)
 			if stamp, err = backup.ArchiveToSnapshotSet(instanceName, archiveID); err != nil {
 				return toError("could not restore archive %s: %w", archiveID, err)
@@ -126,44 +152,27 @@ func restoreSource(cmd *cobra.Command, instanceName, target string) (stamp, arch
 		return "", "", toError("failed to list snapshots: %w", err)
 	}
 	if target != "" {
-		var started []backup.SnapshotInfo
-		for _, s := range snapshots {
-			if s.TimestampStr == target {
-				started = []backup.SnapshotInfo{s}
-				break
-			}
-			if strings.HasPrefix(s.TimestampStr, target) {
-				started = append(started, s)
+		// a whole stamp settles it; otherwise the archives matter too
+		var archives []backup.ResticSnapshotInfo
+		if !exactSnapshot(target, snapshots) {
+			if listed, errArchives := backup.ResticSnapshots(instanceName); errArchives == nil {
+				archives = listed
 			}
 		}
-		switch {
-		case len(started) == 1:
-			if !started[0].Full {
-				return "", "", toError("%s", backup.NotRestorableReason(started[0]))
-			}
-			return started[0].TimestampStr, "", nil
-		case len(started) > 1:
-			return "", "", toError("%q matches several snapshots; give the full stamp", target)
-		}
-		archives, errArchives := backup.ResticSnapshots(instanceName)
-		if errArchives == nil {
-			for _, a := range archives {
-				if strings.HasPrefix(a.ID, target) {
-					return "", target, nil
-				}
-			}
-		}
-		return "", "", toError("%q is neither a snapshot stamp nor an archive ID of %s (see `instance backup list`)", target, instanceName)
+		return pickRestoreTarget(target, snapshots, archives)
 	}
 
-	typeFlag := flagVal(cmd, "type")
+	typeFlag, err := backupTypeFlag(cmd)
+	if err != nil {
+		return "", "", err
+	}
 	if typeFlag == "" && !quietMode() {
-		if typeFlag, err = prompter.Select("Restore from:", []string{"snapshot", "archive"}); err != nil {
+		if typeFlag, err = prompter.Select("Restore from:", []string{core.BackupKindSnapshot, core.BackupKindArchive}); err != nil {
 			return "", "", err
 		}
 	}
 	switch typeFlag {
-	case "", "snapshot":
+	case "", core.BackupKindSnapshot:
 		full, err := backup.RestorableSnapshots(instanceName)
 		if err != nil {
 			return "", "", err
@@ -183,7 +192,7 @@ func restoreSource(cmd *cobra.Command, instanceName, target string) (stamp, arch
 			return "", "", err
 		}
 		return strings.Fields(picked)[0], "", nil
-	case "archive":
+	case core.BackupKindArchive:
 		archives, err := backup.ResticSnapshots(instanceName)
 		if err != nil {
 			return "", "", toError("failed to list restic archives: %w", err)
@@ -204,7 +213,62 @@ func restoreSource(cmd *cobra.Command, instanceName, target string) (stamp, arch
 		}
 		return "", strings.Fields(picked)[0], nil
 	}
-	return "", "", toError("invalid --type %q: must be 'snapshot' or 'archive'", typeFlag)
+	return "", "", invalidBackupType(typeFlag)
+}
+
+// exactSnapshot reports whether target is the whole stamp of a snapshot.
+func exactSnapshot(target string, snapshots []backup.SnapshotInfo) bool {
+	for _, s := range snapshots {
+		if s.TimestampStr == target {
+			return true
+		}
+	}
+	return false
+}
+
+// pickRestoreTarget says which snapshot or archive a target (a stamp, an
+// archive ID, or the start of either) names. A whole stamp is that snapshot;
+// otherwise a target that starts more than one snapshot stamp or archive ID
+// (counting both kinds) is refused, with the candidates listed.
+func pickRestoreTarget(target string, snapshots []backup.SnapshotInfo, archives []backup.ResticSnapshotInfo) (stamp, archiveID string, err error) {
+	var candidates []string
+	var picked backup.SnapshotInfo
+	for _, s := range snapshots {
+		if s.TimestampStr == target {
+			picked, candidates = s, []string{"snapshot " + s.TimestampStr}
+			break
+		}
+		if strings.HasPrefix(s.TimestampStr, target) {
+			picked = s
+			candidates = append(candidates, "snapshot "+s.TimestampStr)
+		}
+	}
+	snapshotCandidates := len(candidates)
+	var archiveFound string
+	if snapshotCandidates == 0 || !exactSnapshot(target, snapshots) {
+		for _, a := range archives {
+			if a.ID == target {
+				archiveFound, candidates = a.ID, append(candidates[:snapshotCandidates:snapshotCandidates], "archive "+a.ID)
+				break
+			}
+			if strings.HasPrefix(a.ID, target) {
+				archiveFound = a.ID
+				candidates = append(candidates, "archive "+a.ID)
+			}
+		}
+	}
+	switch {
+	case len(candidates) > 1:
+		return "", "", toError("%q matches more than one snapshot or archive; give more of it. It matches: %s", target, strings.Join(candidates, ", "))
+	case snapshotCandidates == 1:
+		if !picked.Full {
+			return "", "", toError("%s", backup.NotRestorableReason(picked))
+		}
+		return picked.TimestampStr, "", nil
+	case archiveFound != "":
+		return "", archiveFound, nil
+	}
+	return "", "", toError("%q is neither a snapshot stamp nor an archive ID (see `instance backup list`)", target)
 }
 
 // pairChoice answers a question by its pair of flags (yes, no); interactive
@@ -317,6 +381,8 @@ func snapshotChoiceLabel(s backup.SnapshotInfo, newest bool) string {
 	return label
 }
 
+const startNowQuestion = "Start the instance now?"
+
 // startInstance is engine.InstanceStart; tests replace it.
 var startInstance = engine.InstanceStart
 
@@ -324,18 +390,20 @@ var startInstance = engine.InstanceStart
 // instance when it isn't running: with --start, or when the user agrees
 // (default yes). Quiet mode without --start leaves it stopped.
 func offerStartAfterRestore(cmd *cobra.Command, givenName string) error {
-	return offerStart(cmd, givenName, "Start the instance now?")
+	return offerStart(cmd, givenName, startNowQuestion)
 }
 
 // offerStart is offerStartAfterRestore with its own question: `instance new
-// duplicate local` asks about the new instance.
+// duplicate local` asks about the new instance. The upgrades use it too.
+// Where nobody can answer, the instance is left stopped as in quiet mode.
 func offerStart(cmd *cobra.Command, givenName, question string) error {
 	if core.DryRun() || core.InstanceStatus(givenName) == core.StatusUp {
 		return nil
 	}
 	start, _ := cmd.Flags().GetBool("start")
 	if !cmd.Flags().Changed("start") {
-		if quietMode() {
+		if quietMode() || !stdinIsTerminal() {
+			// what was asked for is done: that nobody can answer is no failure
 			core.ZBoth.Info().Msgf("%s is stopped: start it with `%s on -i %s` (or pass --start next time).", givenName, core.CommandForCLI, givenName)
 			return nil
 		}
@@ -355,6 +423,7 @@ func offerStart(cmd *cobra.Command, givenName, question string) error {
 func init() {
 	restoreActiveCmd.Flags().StringP("name", "n", "", "Name of the instance to restore (default: the selected one)")
 	restoreActiveCmd.Flags().String("type", "", "Without a target: restore from a 'snapshot' (the newest full one in quiet mode) or an 'archive' (quiet mode: give the archive's ID as the argument)")
+	restoreActiveCmd.Flags().Bool(core.RemoteFlag, false, "Restore from the remote place of the snapshots or archives (instance settings backups): the snapshot is fetched first, or the archive made into one; see `instance backup list --"+core.RemoteFlag+"`")
 	restoreActiveCmd.Flags().Bool(flagTakeName, false, "The new instance takes the old one's name (quiet mode: this or --new-name)")
 	restoreActiveCmd.Flags().String(flagNewName, "", "The new instance's name, when it doesn't take the old one's")
 	restoreActiveCmd.Flags().Bool(flagMoveBackups, false, "Move the backups (snapshots, archive, password) to the new instance")

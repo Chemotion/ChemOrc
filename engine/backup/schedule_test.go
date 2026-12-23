@@ -36,7 +36,7 @@ func TestBackupSchedule(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetBackupSchedule failed: %v", err)
 	}
-	if sched.SnapshotEnabled || sched.PruneEnabled {
+	if sched.SnapshotEnabled || sched.Prunes.SnapshotLocal.Enabled {
 		t.Errorf("expected schedule to be disabled initially")
 	}
 
@@ -44,8 +44,7 @@ func TestBackupSchedule(t *testing.T) {
 	newSched := BackupSchedule{
 		SnapshotEnabled: true,
 		SnapshotCron:    "0 2 * * *",
-		PruneEnabled:    true,
-		PruneCron:       "0 4 * * *",
+		Prunes:          PruneSchedule{SnapshotLocal: JobTime{Enabled: true, Cron: "0 4 * * *"}},
 	}
 
 	err = SetBackupSchedule(instName, newSched)
@@ -72,14 +71,13 @@ func TestBackupSchedule(t *testing.T) {
 	if !sched.SnapshotEnabled || sched.SnapshotCron != "0 2 * * *" {
 		t.Errorf("expected snapshot to be enabled with 0 2 * * *, got enabled=%t cron=%q", sched.SnapshotEnabled, sched.SnapshotCron)
 	}
-	if !sched.PruneEnabled || sched.PruneCron != "0 4 * * *" {
-		t.Errorf("expected prune to be enabled with 0 4 * * *, got enabled=%t cron=%q", sched.PruneEnabled, sched.PruneCron)
+	if !sched.Prunes.SnapshotLocal.Enabled || sched.Prunes.SnapshotLocal.Cron != "0 4 * * *" {
+		t.Errorf("expected prune to be enabled with 0 4 * * *, got enabled=%t cron=%q", sched.Prunes.SnapshotLocal.Enabled, sched.Prunes.SnapshotLocal.Cron)
 	}
 
 	// 4. Disable schedules
 	disabledSched := BackupSchedule{
 		SnapshotEnabled: false,
-		PruneEnabled:    false,
 	}
 	err = SetBackupSchedule(instName, disabledSched)
 	if err != nil {
@@ -105,8 +103,7 @@ func TestBackupSchedule(t *testing.T) {
 	resticSched := BackupSchedule{
 		ArchiveEnabled: true,
 		ArchiveCron:    "0 3 * * *",
-		PruneEnabled:   true,
-		PruneCron:      "0 4 * * *",
+		Prunes:         PruneSchedule{SnapshotLocal: JobTime{Enabled: true, Cron: "0 4 * * *"}},
 	}
 	err = SetBackupSchedule(instName, resticSched)
 	if err != nil {

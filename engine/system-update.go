@@ -1,7 +1,10 @@
 package engine
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -15,9 +18,9 @@ import (
 	"github.com/spf13/viper"
 )
 
-// currentExecutable is the running binary's real path, symlinks resolved.
+// CurrentExecutable is the running binary's real path, symlinks resolved.
 // A variable so tests never swap out the test binary itself.
-var currentExecutable = func() (string, error) {
+var CurrentExecutable = func() (string, error) {
 	exe, err := os.Executable()
 	if err != nil {
 		return "", err
@@ -38,11 +41,13 @@ func ReleaseAssetName(goos, goarch string) (string, error) {
 // the asset named after itself, i.e. the wrong one or none), and the swap
 // happens in the executable's own directory, whatever the current directory
 // is: the download lands next to it as <name>.new, the old one becomes
-// <name>.old.
-func SelfUpdate(version string) {
+// <name>.old. The error says why the new version is not in place, for a
+// failure that is only warned about (the old one still runs); a failure it
+// stops on panics like every engine fatal.
+func SelfUpdate(version string) (swapErr error) {
 	done := core.ActionStart("self-update", "")
 	defer func() { done(nil, recover()) }()
-	exe, err := currentExecutable()
+	exe, err := CurrentExecutable()
 	if err != nil {
 		core.LogFatal(err, "Could not locate the running %s executable. Download version %s by hand from %s/releases.", core.NameCLI, version, core.RepositoryGH)
 	}
@@ -61,11 +66,23 @@ func SelfUpdate(version string) {
 	newPath, oldPath := filepath.Join(dir, name+".new"), filepath.Join(dir, name+".old")
 	url := core.ToSprintf("%s/releases/download/%s/%s", core.RepositoryGH, version, asset)
 	if core.DryRun() {
-		core.LogInfo("[DRY-RUN] would download version %s from %s to %s and put it in place of %s (the old one as %s)", version, url, newPath, exe, oldPath)
-		return
+		core.LogInfo("[DRY-RUN] would download version %s from %s to %s, check it against the SHA-256 GitHub publishes for it and put it in place of %s (the old one as %s)", version, url, newPath, exe, oldPath)
+		return nil
+	}
+	// what GitHub publishes for the asset, asked before the download so that
+	// a release without it costs nothing
+	digest, size, errDigest := ReleaseAssetDigest(version, asset)
+	if errDigest != nil {
+		core.LogWarn(errDigest, "Not updating %s: the running one is unchanged.", core.NameCLI)
+		return errDigest
 	}
 	if _, errDownload := core.DownloadFile(url, newPath); errDownload != nil {
 		core.LogFatal(errDownload, "Could not download the update from %s into %s. The running %s has not been changed.", url, dir, core.NameCLI)
+	}
+	if err := checkDownload(newPath, digest, size); err != nil {
+		_ = os.Remove(newPath)
+		core.LogWarn(err, "Not updating %s: the running one is unchanged.", core.NameCLI)
+		return err
 	}
 	if err := os.Chmod(newPath, mode|0100); err != nil {
 		core.LogWarn(err, "Could not make %s executable. Please do it yourself.", newPath)
@@ -77,7 +94,7 @@ func SelfUpdate(version string) {
 	// update it never actually applied.
 	if errOld := os.Rename(exe, oldPath); errOld != nil {
 		core.LogWarn(errOld, "Downloaded the new version to %s but could not move the old one aside. Replace %s with it by hand.", newPath, exe)
-		return
+		return errOld
 	}
 	if errNew := os.Rename(newPath, exe); errNew != nil {
 		if errBack := os.Rename(oldPath, exe); errBack != nil {
@@ -85,9 +102,12 @@ func SelfUpdate(version string) {
 		} else {
 			core.LogWarn(errNew, "Could not put the new version in place; kept the old one. The new version is %s.", newPath)
 		}
-		return
+		return errNew
 	}
-	core.LogInfo("Updated %s to version %s. The old version is %s and is safe to remove.", exe, version, oldPath)
+	if err := core.RemoveExecutePermission(oldPath); err != nil {
+		core.LogWarn(err, "Could not take the execute permission off the old version %s.", oldPath)
+	}
+	core.LogInfo("Updated %s to version %s. The old version is %s, which cannot be run; it is safe to remove.", exe, version, oldPath)
 	core.Conf.Set(core.JoinKey(core.StateWord, "version"), version)
 	if core.ExistingFile(core.Conf.ConfigFileUsed()) {
 		if latestEln, err := latestElnVersion(); err == nil {
@@ -99,6 +119,72 @@ func SelfUpdate(version string) {
 			core.LogWarn(err, "Failed to rewrite config file. You will also need to update the %s.version to %s in the %s file manually.", core.StateWord, version, core.Conf.ConfigFileUsed())
 		}
 	}
+	return nil
+}
+
+// checkDownload compares the downloaded file with the size and the SHA-256
+// ("sha256:<hex>") GitHub publishes for it.
+func checkDownload(path, digest string, size int64) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	h := sha256.New()
+	n, err := io.Copy(h, f)
+	if err != nil {
+		return err
+	}
+	if size > 0 && n != size {
+		return core.ToError("the download is %d bytes, GitHub publishes %d for it; nothing was changed", n, size)
+	}
+	if got := core.ReleaseDigestPrefix + hex.EncodeToString(h.Sum(nil)); got != digest {
+		return core.ToError("the download does not match the checksum GitHub publishes for it; nothing was changed")
+	}
+	return nil
+}
+
+// ReleaseAssetDigest asks GitHub for the digest ("sha256:<hex>") and the size
+// of one asset of a release: the downloaded program is checked against them.
+// An error says why the update must not go on, and where to get the program
+// by hand. A variable so that tests answer without the network.
+var ReleaseAssetDigest = func(version, asset string) (digest string, size int64, err error) {
+	byHand := core.ToSprintf("update by hand from %s/releases", core.RepositoryGH)
+	owner, repo := repositoryOwnerAndName()
+	apiURL := core.ToSprintf("%s/repos/%s/%s/releases/tags/%s", githubAPIBase, owner, repo, version)
+	body, status, err := core.NetGetBytes(apiURL, map[string]string{"Accept": "application/vnd.github+json"}, core.NetMaxJSONBytes)
+	if err != nil {
+		return "", 0, core.ToError("could not read the checksum GitHub publishes for %s: %w; %s", asset, err, byHand)
+	}
+	if status != http.StatusOK {
+		return "", 0, core.ToError("GitHub answered %d for %s, so there is no checksum to check the download against; %s", status, apiURL, byHand)
+	}
+	var release struct {
+		Assets []struct {
+			Name   string `json:"name"`
+			Digest string `json:"digest"`
+			Size   int64  `json:"size"`
+		} `json:"assets"`
+	}
+	if err := json.Unmarshal(body, &release); err != nil {
+		return "", 0, core.ToError("could not read the release from %s: %w; %s", apiURL, err, byHand)
+	}
+	for _, a := range release.Assets {
+		if a.Name != asset {
+			continue
+		}
+		if !strings.HasPrefix(a.Digest, core.ReleaseDigestPrefix) || len(a.Digest) == len(core.ReleaseDigestPrefix) {
+			return "", 0, core.ToError("GitHub gives no SHA-256 checksum for %s of release %s; %s", asset, version, byHand)
+		}
+		return a.Digest, a.Size, nil
+	}
+	return "", 0, core.ToError("release %s has no file %s on GitHub; %s", version, asset, byHand)
+}
+
+// repositoryOwnerAndName are the two last parts of core.RepositoryGH.
+func repositoryOwnerAndName() (owner, repo string) {
+	location := strings.Split(core.RepositoryGH, "/")
+	return location[len(location)-2], location[len(location)-1]
 }
 
 // githubAPIBase is where GetLatestVersion asks; tests point it at a server.
@@ -111,8 +197,7 @@ var CheckLatestVersion = func() (string, error) {
 	if core.Airgapped() {
 		return "", core.ToError("this installation is air-gapped")
 	}
-	location := strings.Split(core.RepositoryGH, "/")
-	owner, repo := location[len(location)-2], location[len(location)-1]
+	owner, repo := repositoryOwnerAndName()
 	apiURL := core.ToSprintf("%s/repos/%s/%s/releases/latest", githubAPIBase, owner, repo)
 	body, status, err := core.NetGetBytes(apiURL, map[string]string{"Accept": "application/vnd.github+json"}, core.NetMaxJSONBytes)
 	if err != nil {
@@ -157,6 +242,25 @@ func OlderThanThis(version string) bool {
 	this, errThis := vercompare.NewVersion(core.VersionCLI)
 	other, errOther := vercompare.NewVersion(version)
 	return errThis == nil && errOther == nil && other.LessThan(this)
+}
+
+// SameAsThis says whether version is this chemOrc's own release, however it
+// is written ("v3.0.0" or "3.0.0").
+func SameAsThis(version string) bool {
+	this, errThis := vercompare.NewVersion(core.VersionCLI)
+	other, errOther := vercompare.NewVersion(version)
+	if errThis != nil || errOther != nil {
+		return strings.TrimPrefix(version, "v") == strings.TrimPrefix(core.VersionCLI, "v")
+	}
+	return other.Equal(this)
+}
+
+// NewerThanThis says whether version is a newer release than this chemOrc.
+// A version that can't be read is not called newer.
+func NewerThanThis(version string) bool {
+	this, errThis := vercompare.NewVersion(core.VersionCLI)
+	other, errOther := vercompare.NewVersion(version)
+	return errThis == nil && errOther == nil && other.GreaterThan(this)
 }
 
 // updateCheckInterval is how often AutoCheckUpdate asks GitHub.
@@ -211,14 +315,14 @@ func AutoCheckUpdate() (required bool) {
 // file. Unlike ParseCompose it returns errors instead of aborting, because
 // AutoCheckUpdate runs before every command.
 func latestElnVersion() (string, error) {
-	dest := core.WorkDir.Join(core.ToSprintf("%s.latest.%s", core.GetNewUniqueID(), core.ComposeFilename)).String()
+	dest := core.WorkPath(core.ToSprintf("%s.latest.%s", core.GetNewUniqueID(), core.ComposeFilename))
 	file, err := core.DownloadFile(core.LatestReleaseComposeURL, dest)
 	if err != nil {
 		return "", err
 	}
-	defer func() { _ = file.Remove() }()
+	defer func() { _ = os.Remove(file) }()
 	compose := viper.New()
-	compose.SetConfigFile(file.String())
+	compose.SetConfigFile(file)
 	if err := compose.ReadInConfig(); err != nil {
 		return "", core.ToError("unreadable compose file from %s: %w", core.LatestReleaseComposeURL, err)
 	}

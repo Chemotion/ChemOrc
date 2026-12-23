@@ -7,10 +7,10 @@ import (
 
 // The dashboard's side of `system history`: the history of chemOrc's own
 // files in a local git repository. Records are made by every operation the
-// dashboard runs (operations gate, historyIfaceGUI); these routes read it
-// and turn it on, off, back or down. A diff can hold secrets (keys in
-// compose.orc.yml, passwords in chem_orc.yml): it is sent to the caller only,
-// and never written to the log.
+// dashboard runs (operations gate, historyIfaceGUI); these routes read it,
+// turn it on or off, prune it and put files back from it. A diff can hold
+// secrets (keys in compose.orc.yml, passwords in chem_orc.yml): it is sent to
+// the caller only, and never written to the log.
 
 // historyEntry is one record of the list.
 type historyEntry struct {

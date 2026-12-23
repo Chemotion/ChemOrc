@@ -13,8 +13,7 @@ import (
 
 	"github.com/Chemotion/chemOrc/core"
 	"github.com/Chemotion/chemOrc/core/coretest"
-	"github.com/chigopher/pathlib"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 var updateGolden = flag.Bool("update-golden", false, "write the golden compose.orc.yml files of testdata/ anew")
@@ -22,7 +21,7 @@ var updateGolden = flag.Bool("update-golden", false, "write the golden compose.o
 // networksInstance sets up the instance "net" (folder net-1) with
 // payload/compose.yml, its secrets fixed, Docker's volume look-up stubbed
 // and, when route is set, routed by chemOrc's proxy. It returns the folder.
-func networksInstance(t *testing.T, mode string, route *core.ProxyRoute) pathlib.Path {
+func networksInstance(t *testing.T, mode string, route *core.ProxyRoute) string {
 	t.Helper()
 	coretest.CoreTestFixture(t)
 	origExec := core.ExecCommand
@@ -43,29 +42,29 @@ func networksInstance(t *testing.T, mode string, route *core.ProxyRoute) pathlib
 	if mode != "" {
 		core.SetInstanceNetworks("net", mode)
 	}
-	dir := core.WorkDir.Join(core.InstancesWord, "net-1")
-	if err := dir.MkdirAll(); err != nil {
+	dir := core.WorkPath(core.InstancesWord, "net-1")
+	if err := core.MkdirAllDefault(dir); err != nil {
 		t.Fatal(err)
 	}
 	payload, err := os.ReadFile("../../payload/compose.yml")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := dir.Join(core.ComposeFilename).WriteFile(payload); err != nil {
+	if err := core.WriteFileDefault(core.JoinPath(dir, core.ComposeFilename), payload); err != nil {
 		t.Fatal(err)
 	}
-	return *dir
+	return dir
 }
 
 // writeNetworksOrc generates compose.orc.yml of "net" and returns it.
-func writeNetworksOrc(t *testing.T, dir pathlib.Path) []byte {
+func writeNetworksOrc(t *testing.T, dir string) []byte {
 	t.Helper()
 	details := map[string]string{"name": "net-1", "accessAddress": "http://localhost:4000",
 		"secret_key_base": "skb", "otp_secret_key": "otp", "converter_secret": "conv"}
 	if err := WriteOverrideCompose("net", details); err != nil {
 		t.Fatal(err)
 	}
-	out, err := os.ReadFile(dir.Join(core.OrcComposeFilename).String())
+	out, err := os.ReadFile(core.JoinPath(dir, core.OrcComposeFilename))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -293,7 +292,7 @@ func TestAdminNetworkEntries(t *testing.T) {
 func TestPerLinkWarnsAboutAdminNetworks(t *testing.T) {
 	dir := networksInstance(t, core.NetworksPerLink, nil)
 	writeNetworksOrc(t, dir)
-	if err := os.WriteFile(dir.Join(core.AdminComposeFilename).String(), []byte("services:\n  db:\n    networks: !override [chemotion]\n"), 0o600); err != nil {
+	if err := os.WriteFile(core.JoinPath(dir, core.AdminComposeFilename), []byte("services:\n  db:\n    networks: !override [chemotion]\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	buf, _ := coretest.CaptureLog(t)
@@ -306,7 +305,7 @@ func TestPerLinkWarnsAboutAdminNetworks(t *testing.T) {
 // networksConfigFile gives the test's Conf a file, so the switch can write it.
 func networksConfigFile(t *testing.T) {
 	t.Helper()
-	core.Conf.SetConfigFile(core.WorkDir.Join(core.DefaultConfigFilepath).String())
+	core.Conf.SetConfigFile(core.WorkPath(core.DefaultConfigFilepath))
 	if err := core.WriteConfig(true); err != nil {
 		t.Fatal(err)
 	}
@@ -328,7 +327,7 @@ func TestSetNetworks(t *testing.T) {
 	if got := core.InstanceNetworks("net"); got != core.NetworksPerLink {
 		t.Errorf("setting = %q", got)
 	}
-	_, declared, _ := serviceNetworks(t, mustRead(t, dir.Join(core.OrcComposeFilename).String()))
+	_, declared, _ := serviceNetworks(t, mustRead(t, core.JoinPath(dir, core.OrcComposeFilename)))
 	if _, ok := declared["link-eln-worker-db"]; !ok {
 		t.Error("compose.orc.yml was not written for per-link")
 	}
@@ -338,11 +337,11 @@ func TestSetNetworks(t *testing.T) {
 	if changed, err := SetNetworks("net", core.NetworksShared); err != nil || !changed {
 		t.Errorf("shared: %v %v", changed, err)
 	}
-	if strings.Contains(string(mustRead(t, dir.Join(core.OrcComposeFilename).String())), core.LinkNetworkPrefix) {
+	if strings.Contains(string(mustRead(t, core.JoinPath(dir, core.OrcComposeFilename))), core.LinkNetworkPrefix) {
 		t.Error("shared kept link networks")
 	}
 
-	if err := os.WriteFile(dir.Join(core.AdminComposeFilename).String(), []byte("services:\n  spectra:\n    networks: !override [chemotion]\n"), 0o600); err != nil {
+	if err := os.WriteFile(core.JoinPath(dir, core.AdminComposeFilename), []byte("services:\n  spectra:\n    networks: !override [chemotion]\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := SetNetworks("net", core.NetworksPerLink); err == nil || !strings.Contains(err.Error(), "services.spectra.networks") {
@@ -478,7 +477,7 @@ func TestRemoveProjectNetworks(t *testing.T) {
 // that no link names stays out (same image, same networks).
 func TestPerLinkELNImageServicesJoinElnsNetworks(t *testing.T) {
 	dir := networksInstance(t, core.NetworksPerLink, testRoute)
-	compose, err := dir.Join(core.ComposeFilename).ReadFile()
+	compose, err := os.ReadFile(core.JoinPath(dir, core.ComposeFilename))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -487,7 +486,7 @@ func TestPerLinkELNImageServicesJoinElnsNetworks(t *testing.T) {
 		t.Fatal("no image of eln in payload/compose.yml")
 	}
 	extra := "\n  jobs2:\n    image: " + string(image[1]) + "\n  helper:\n    image: busybox:1.37\n  eln:\n"
-	if err := dir.Join(core.ComposeFilename).WriteFile([]byte(strings.Replace(string(compose), "\n  eln:\n", extra, 1))); err != nil {
+	if err := core.WriteFileDefault(core.JoinPath(dir, core.ComposeFilename), []byte(strings.Replace(string(compose), "\n  eln:\n", extra, 1))); err != nil {
 		t.Fatal(err)
 	}
 	joins, _, _ := serviceNetworks(t, writeNetworksOrc(t, dir))
@@ -500,5 +499,43 @@ func TestPerLinkELNImageServicesJoinElnsNetworks(t *testing.T) {
 	}
 	if nets, ok := joins["helper"]; ok {
 		t.Errorf("helper joins %v", nets)
+	}
+}
+
+// When the setting can't be recorded, the instance stays as it was.
+func TestSetNetworksRollsBackWhenTheConfigCannotBeWritten(t *testing.T) {
+	dir := networksInstance(t, "", nil)
+	networksConfigFile(t)
+	orc := core.JoinPath(dir, core.OrcComposeFilename)
+	beforeRaw, errBefore := os.ReadFile(orc)
+	core.Conf.SetConfigFile(filepath.Join(core.WorkDir, "missing-folder", core.DefaultConfigFilepath))
+
+	if _, err := SetNetworks("net", core.NetworksPerLink); err == nil {
+		t.Fatal("expected the failed write to be an error")
+	}
+	if got := core.InstanceNetworks("net"); got == core.NetworksPerLink {
+		t.Errorf("the setting stayed %q in memory", got)
+	}
+	afterRaw, errAfter := os.ReadFile(orc)
+	if (errBefore == nil) != (errAfter == nil) || string(afterRaw) != string(beforeRaw) {
+		t.Errorf("compose.orc.yml was left changed:\n%s", afterRaw)
+	}
+}
+
+// A dry run changes no file and leaves the recorded setting as it was.
+func TestSetNetworksDryRunRecordsNothing(t *testing.T) {
+	dir := networksInstance(t, "", nil)
+	networksConfigFile(t)
+	was := core.InstanceNetworks("net")
+	core.Conf.Set(core.JoinKey(core.StateWord, "dry-run"), true)
+	defer core.Conf.Set(core.JoinKey(core.StateWord, "dry-run"), false)
+	if _, err := SetNetworks("net", core.NetworksPerLink); err != nil {
+		t.Fatal(err)
+	}
+	if got := core.InstanceNetworks("net"); got != was {
+		t.Errorf("a dry run recorded %q (was %q)", got, was)
+	}
+	if _, err := os.Stat(core.JoinPath(dir, core.OrcComposeFilename)); err == nil {
+		t.Error("a dry run wrote compose.orc.yml")
 	}
 }

@@ -49,6 +49,15 @@ test.describe("service logs", () => {
     expect(app.writes()).toEqual([]);
   });
 
+  test("a link to a service, followed on the open Logs page, reads that service", async ({ app }) => {
+    const { page, state } = app;
+    state.spectraEnabled = true;
+    await openLogs(app);
+    await page.evaluate(() => (window.location.hash = "#logs/testinst/spectra"));
+    await expect.poll(() => lastLogQuery(app).get("service")).toBe("spectra");
+    await expect(page.locator("#logs-service-select")).toHaveValue("spectra");
+  });
+
   test("Follow Live opens the stream for one service and Stop Following ends it", async ({ app }) => {
     const { page, state } = app;
     state.spectraEnabled = true;

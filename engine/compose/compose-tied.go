@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	"github.com/Chemotion/chemOrc/core"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 // Entries of a compose file that tie it to one instance: copied into another

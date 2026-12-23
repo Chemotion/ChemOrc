@@ -43,9 +43,9 @@ func patchCLIStub(t *testing.T, running string, outputs map[string]string, errs 
 		if strings.Contains(joined, "ps --status running --services") {
 			return []byte(running), nil
 		}
-		if i := strings.Index(joined, "chemotion patch "); i >= 0 {
+		if _, after, ok := strings.Cut(joined, "chemotion patch "); ok {
 			recorded = append(recorded, joined)
-			sub := strings.Fields(joined[i+len("chemotion patch "):])[0]
+			sub := strings.Fields(after)[0]
 			return []byte(outputs[sub]), errs[sub]
 		}
 		return prevExec(dir, stdin, name, args...)

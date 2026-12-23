@@ -1,7 +1,7 @@
 #!/bin/zsh
 # determine.sh - check (and find) the minimum Linux capabilities of every service of a Chemotion
 # ELN stack, with plain `docker compose -p privtest` and nothing else. The procedure is in
-# docs/developer-guide.md, "Determining privileges"; run it whenever an image pin in
+# docs/development/eln-releases.md, "Determining privileges"; run it whenever an image pin in
 # payload/compose.yml changes: chemOrc's sets (core.PrivilegeSets in core/constants.go)
 # are only valid for the images they were determined for.
 #
@@ -20,7 +20,7 @@
 #
 # Environment: PAYLOAD (compose file to test, default: the repository's payload/compose.yml),
 #              KIT (a chemorc-verify-kit checkout with .venv-eln4; needed by run and baseline),
-#              WORK (scratch folder, default ${TMPDIR:-/tmp}/chemorc-privtest; never the
+#              WORK (scratch folder, default ${TMPDIR:-/tmp}/chemorc-privtest-<uid>, private to you; never the
 #              repository), PORT (host port for eln, default 4790), KEEP=1 (no teardown).
 # Only the compose project "privtest" is touched; never other containers, volumes or networks.
 # Nothing is built; images are pulled only if missing. The eln web port is overridden to $PORT.
@@ -34,14 +34,16 @@ case ${1:-run} in
   run|baseline|ablate|up|down|digests) ;;
   *) sed -n 2,26p "${0:A}"; exit 2;;
 esac
-mkdir -p "$WORK" && cd "$WORK" || exit 2
+# a folder in a shared /tmp: made private, and refused when it is a link or not ours
+[[ -d $WORK && ( -L $WORK || ! -O $WORK ) ]] && { print -r -- "$WORK is a link or not yours: remove it or set WORK"; exit 2; }
+mkdir -p -m 700 "$WORK" && cd "$WORK" || exit 2
 
 PAYLOAD=${PAYLOAD:-$REPO/payload/compose.yml}
 KIT=${KIT:-}
 PORT=${PORT:-4790}
 PROJECT=privtest
 RES=$WORK/results; mkdir -p "$RES"
-export CHEMORC_VERIFY_VARIANT=eln4 CHEMOTION_URL=http://localhost:$PORT CHEMOTION_USER=VK
+export CHEMORC_VERIFY_VARIANT=eln4 CHEMOTION_URL=http://127.0.0.1:$PORT CHEMOTION_USER=VK
 export CHEMOTION_PASSWORD='Verify-Kit-2026!'
 
 # --- chemOrc's table: service, image, digest, cap_add, where (orc|payload) -------------------
@@ -78,7 +80,7 @@ prepare() {
   # chemOrc creates them.
   sed -E 's/^(    name: )chemotion_(app|data|db|spectra)$/\1privtest_\2/' "$PAYLOAD" > compose.yml
   grep -q 'name: privtest_db' compose.yml || { say "volume rename failed: payload layout changed"; exit 2; }
-  printf 'services:\n  eln:\n    ports: !override\n      - %s:4000\n    volumes: ["./instrument:/instrument"]\n  worker:\n    volumes: ["./instrument:/instrument"]\n' "$PORT" > ports.override.yml
+  printf 'services:\n  eln:\n    ports: !override\n      - 127.0.0.1:%s:4000\n    volumes: ["./instrument:/instrument"]\n  worker:\n    volumes: ["./instrument:/instrument"]\n' "$PORT" > ports.override.yml
   mkdir -p services/converter/profiles services/converter/datasets shared/pullin shared/backup
   # a fresh instance starts without backups and converter profiles (leftovers are user-owned after reclaim)
   rm -f shared/backup/* services/converter/profiles/*/*.json; rmdir services/converter/profiles/* 2>/dev/null

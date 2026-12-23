@@ -17,7 +17,7 @@ func TestReservedNamesRefusedByTheAPI(t *testing.T) {
 	server := NewServer()
 	for _, c := range []struct{ path, body string }{
 		{"/api/instances", `{"name":"dozzle"}`},
-		{"/api/instances/testinst/restore", `{"givenName":"proxy","dbFile":"x.sql.gz","dataFile":"x.tar.gz"}`},
+		{"/api/instances/from-backup", `{"givenName":"proxy","dbFile":"x.sql.gz","dataFile":"x.tar.gz"}`},
 		{"/api/instances/testinst/duplicate", `{"duplicateName":"nmrium"}`},
 		{"/api/instances/testinst/replace", `{"newName":"retired-testinst-2026-12-07"}`},
 	} {

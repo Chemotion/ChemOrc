@@ -2,7 +2,7 @@ import { render, screen } from '@testing-library/svelte';
 import { describe, it, expect, beforeEach } from 'vitest';
 import { describePatchFeed } from './patch-feed.js';
 import InstanceView from '../views/InstanceView.svelte';
-import { selectedInstance, selectedInstancePatchFeed } from '../state/app-state.js';
+import { selectedInstance, selectedInstancePatchFeed, selectedInstanceElnVersion } from '../state/app-state.js';
 
 // Parity with the "Patches:" line of `instance check status`: the offers with
 // their severity, red only for critical, and the local patch warning.
@@ -51,13 +51,14 @@ describe('patch feed', () => {
 
     it('shows no warning without local patches, nothing when never checked', async () => {
       selectedInstancePatchFeed.set({ checked: '2026-12-08T10:00:00Z', localPatches: 0, offers: [] });
+      selectedInstanceElnVersion.set('4.0.2');
       const { unmount } = render(InstanceView, {});
-      expect(await screen.findByText(/None offered by the feed/)).toBeTruthy();
+      expect(await screen.findByText('No patches available for ELN 4.0.2.')).toBeTruthy();
       expect(screen.queryByText(/local patch/)).toBeNull();
       unmount();
       selectedInstancePatchFeed.set(null);
       render(InstanceView, {});
-      expect(screen.queryByText(/None offered/)).toBeNull();
+      expect(screen.queryByText(/No patches available/)).toBeNull();
     });
   });
 });

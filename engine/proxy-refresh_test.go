@@ -9,17 +9,15 @@ import (
 	"github.com/Chemotion/chemOrc/core"
 	"github.com/Chemotion/chemOrc/engine/compose"
 	"github.com/Chemotion/chemOrc/engine/proxy"
-	"github.com/chigopher/pathlib"
 )
 
 // setupProxyRefreshTest: an empty work folder with a fresh Conf, Docker
 // stubbed (the proxy reported running) and compose calls recorded.
 func setupProxyRefreshTest(t *testing.T) *[]string {
 	t.Helper()
-	origPwd, _ := os.Getwd()
-	_ = os.Chdir(t.TempDir())
+	t.Chdir(t.TempDir())
 	origWorkDir, origConf := core.WorkDir, core.Conf
-	core.WorkDir = *pathlib.NewPath(".")
+	core.WorkDir = "."
 	core.Conf = core.NewSafeViper()
 	origExec, origVirt := core.ExecCommand, core.CallVirtualizerDir
 	core.ExecCommand = func(stdin io.Reader, name string, args ...string) ([]byte, error) {
@@ -34,7 +32,6 @@ func setupProxyRefreshTest(t *testing.T) *[]string {
 		return nil
 	}
 	t.Cleanup(func() {
-		_ = os.Chdir(origPwd)
 		core.WorkDir, core.Conf = origWorkDir, origConf
 		core.ExecCommand, core.CallVirtualizerDir = origExec, origVirt
 	})
@@ -48,11 +45,11 @@ func addProxyTestInstance(t *testing.T, name string, port int, address string) {
 	core.Conf.Set(core.JoinKey(core.InstancesWord, name, "name"), name+"-1234")
 	core.Conf.Set(core.JoinKey(core.InstancesWord, name, "port"), port)
 	core.Conf.Set(core.JoinKey(core.InstancesWord, name, "accessAddress"), address)
-	dir := core.WorkDir.Join(core.InstancesWord, name+"-1234")
-	if err := dir.MkdirAll(); err != nil {
+	dir := core.JoinPath(core.WorkDir, core.InstancesWord, name+"-1234")
+	if err := core.MkdirAllDefault(dir); err != nil {
 		t.Fatal(err)
 	}
-	if err := dir.Join(core.ComposeFilename).WriteFile([]byte("services:\n  eln:\n    image: complat/chemotion:eln-4.0.2\n")); err != nil {
+	if err := core.WriteFileDefault(core.JoinPath(dir, core.ComposeFilename), []byte("services:\n  eln:\n    image: complat/chemotion:eln-4.0.2\n")); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -67,7 +64,7 @@ func routedByTraefik(t *testing.T, folder string) bool {
 
 func readProxyTestFile(t *testing.T, parts ...string) string {
 	t.Helper()
-	data, err := os.ReadFile(core.WorkDir.Join(parts...).String())
+	data, err := os.ReadFile(core.WorkPath(parts...))
 	if err != nil {
 		return ""
 	}
@@ -144,7 +141,7 @@ func TestRefreshProxyWithoutProxyDoesNothing(t *testing.T) {
 	calls := setupProxyRefreshTest(t)
 	addProxyTestInstance(t, "alpha", 4000, "http://alpha.example.org:4000")
 	proxy.RefreshProxy()
-	if _, err := os.Stat(core.WorkDir.Join("proxy").String()); !os.IsNotExist(err) {
+	if _, err := os.Stat(core.WorkPath("proxy")); !os.IsNotExist(err) {
 		t.Errorf("RefreshProxy made the proxy folder without a configured proxy (%v)", err)
 	}
 	if len(*calls) != 0 {

@@ -3,6 +3,7 @@ package cli
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -88,15 +89,11 @@ func TestBackupEncryptionRestoreNeedsKey(t *testing.T) {
 	}
 
 	away := filepath.Join(t.TempDir(), "elsewhere.age-key")
-	keyPath := backup.StoredKeyPath(keyID)
-	content, _ := os.ReadFile(keyPath)
+	content, _ := backup.StoredKey(keyID)
 	if err := os.WriteFile(away, content, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	_ = os.Chmod(keyPath, 0o600)
-	if err := os.Remove(keyPath); err != nil {
-		t.Fatal(err)
-	}
+	forgetKeys(t)
 	sets, _ := backup.RestorableSnapshots("testinst")
 	stamp := sets[0].TimestampStr
 
@@ -143,13 +140,38 @@ func TestBackupEncryptionRemoteKeyFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	path, keyID, err := setKeyFile(set.Manifest)
-	if err != nil || path != backup.StoredKeyPath(keyID) || keyID != backup.GetEncryptionStatus("testinst").KeyID {
+	path, keyID, remove, err := setKeyFile(set.Manifest)
+	if err != nil || keyID != backup.GetEncryptionStatus("testinst").KeyID {
 		t.Fatalf("setKeyFile: %s %s %v", path, keyID, err)
 	}
-	_ = os.Chmod(path, 0o600)
-	_ = os.Remove(path)
-	if _, _, err := setKeyFile(set.Manifest); err == nil || !strings.Contains(err.Error(), keyID) {
+	stored, _ := backup.StoredKey(keyID)
+	if content, _ := os.ReadFile(path); string(content) != string(stored) {
+		t.Error("the shipped file does not hold the key")
+	}
+	if info, err := os.Stat(path); err != nil || runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
+		t.Errorf("the shipped file: %v %v", info, err)
+	}
+	remove()
+	if core.ExistingFile(path) {
+		t.Error("the shipped file stayed")
+	}
+	forgetKeys(t)
+	if _, _, _, err := setKeyFile(set.Manifest); err == nil || !strings.Contains(err.Error(), keyID) {
 		t.Errorf("a missing key: %v", err)
+	}
+}
+
+// forgetKeys removes every backup key from the credentials file, as if they
+// were lost here.
+func forgetKeys(t *testing.T) {
+	t.Helper()
+	if err := core.UpdateCredentials("test", func(c *core.Credentials) error {
+		for folder, entry := range c.Instances {
+			entry.BackupKeys = nil
+			c.Instances[folder] = entry
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }

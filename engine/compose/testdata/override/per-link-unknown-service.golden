@@ -1,0 +1,69 @@
+=== error
+=== files
+compose.orc.yml: -rw-------
+compose.override.yml: -rw-------
+.env: -rw-------
+shared/log: dtrwxrwxrwx
+=== commands
+docker volume inspect g-1_chemotion_named --format {{index .Labels "net.chemotion.cli.project"}}|{{index .Labels "net.chemotion.orc.installation"}}|{{index .Labels "net.chemotion.orc.managed"}}
+docker volume inspect g-1_ --format {{index .Labels "net.chemotion.cli.project"}}|{{index .Labels "net.chemotion.orc.installation"}}|{{index .Labels "net.chemotion.orc.managed"}}
+docker volume inspect g-1_ --format {{index .Labels "net.chemotion.cli.project"}}|{{index .Labels "net.chemotion.orc.installation"}}|{{index .Labels "net.chemotion.orc.managed"}}
+docker volume inspect g-1_chemotion_spectra --format {{index .Labels "net.chemotion.cli.project"}}|{{index .Labels "net.chemotion.orc.installation"}}|{{index .Labels "net.chemotion.orc.managed"}}
+docker volume inspect g-1_ --format {{index .Labels "net.chemotion.cli.project"}}|{{index .Labels "net.chemotion.orc.installation"}}|{{index .Labels "net.chemotion.orc.managed"}}
+docker volume inspect g-1_prefixed --format {{index .Labels "net.chemotion.cli.project"}}|{{index .Labels "net.chemotion.orc.installation"}}|{{index .Labels "net.chemotion.orc.managed"}}
+=== log
+{"choice":"default","decision":"service image","eln_version":"","instance":"g","level":"info","matrix":"none","message":"The services of g run the images of compose.yml","services":["db","other"]}
+{"choice":"standard","decision":"privileges","file":"compose.orc.yml","instance":"g","level":"debug","message":"g: standard privileges (the images' own): no privilege keys in compose.orc.yml"}
+{"choice":"compose.yml","decision":"networks","instance":"g","level":"warn","message":"db of g is in no link chemOrc knows: it keeps the networks compose.yml gives it, and reaches no other service in per-link mode","reason":"not in chemOrc's link table","service":"db"}
+{"choice":"compose.yml","decision":"networks","instance":"g","level":"warn","message":"other of g is in no link chemOrc knows: it keeps the networks compose.yml gives it, and reaches no other service in per-link mode","reason":"not in chemOrc's link table","service":"other"}
+=== shown
+debug|g: standard privileges (the images' own): no privilege keys in compose.orc.yml
+warn|db of g is in no link chemOrc knows: it keeps the networks compose.yml gives it, and reaches no other service in per-link mode
+warn|other of g is in no link chemOrc knows: it keeps the networks compose.yml gives it, and reaches no other service in per-link mode
+=== compose.orc.yml
+name: g-1
+services:
+  db:
+    labels:
+      - net.chemotion.orc.project=g-1
+      - net.chemotion.orc.managed=true
+  other:
+    labels:
+      - net.chemotion.orc.project=g-1
+      - net.chemotion.orc.managed=true
+networks:
+  chemotion:
+    labels:
+      - net.chemotion.orc.project=g-1
+      - net.chemotion.orc.managed=true
+volumes:
+  named:
+    name: g-1_chemotion_named
+    labels:
+      - net.chemotion.orc.project=g-1
+      - net.chemotion.orc.managed=true
+  unnamed:
+    name: g-1_
+    labels:
+      - net.chemotion.orc.project=g-1
+      - net.chemotion.orc.managed=true
+  empty:
+    name: g-1_
+    labels:
+      - net.chemotion.orc.project=g-1
+      - net.chemotion.orc.managed=true
+  spectra:
+    name: g-1_chemotion_spectra
+    labels:
+      - net.chemotion.orc.project=g-1
+      - net.chemotion.orc.managed=true
+  scalar:
+    name: g-1_
+    labels:
+      - net.chemotion.orc.project=g-1
+      - net.chemotion.orc.managed=true
+  prefixed:
+    name: g-1_prefixed
+    labels:
+      - net.chemotion.orc.project=g-1
+      - net.chemotion.orc.managed=true

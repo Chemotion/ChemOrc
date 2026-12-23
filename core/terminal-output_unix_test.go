@@ -72,8 +72,7 @@ printf '\033[1A\033[2K\033[34mworker Pulling\033[0m\n'; printf '\033[1A\033[2Kwo
 		return script.Run()
 	}
 	err = CallVirtualizerDir(t.TempDir(), []string{"compose", "pull"})
-	var opErr *OpError
-	if !errors.As(err, &opErr) || opErr.ExitCode != 18 || opErr.Output != "worker Pulling\nmanifest unknown" {
+	if opErr, ok := errors.AsType[*OpError](err); !ok || opErr.ExitCode != 18 || opErr.Output != "worker Pulling\nmanifest unknown" {
 		t.Fatalf("%+v", err)
 	}
 	if _, err := screen.Seek(0, io.SeekStart); err != nil {

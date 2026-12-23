@@ -1,6 +1,7 @@
 <script>
+  import Lede from "./Lede.svelte";
   import { createEventDispatcher } from "svelte";
-  import { errorText } from "../util/http-error.js";
+  import { errorText, isBusyAnswer, readJSON } from "../util/http-error.js";
   import { workspaceFilesError, workspaceFilesLoaded } from "../state/app-state.js";
   import DataState from "./DataState.svelte";
 
@@ -58,13 +59,13 @@
         method: "POST",
         body: formData
       });
-      const data = await res.json();
+      const data = await readJSON(res);
       if (res.ok) {
         dispatch("uploadSuccess", { message: data.message || "File uploaded successfully." });
       } else {
         // on a 409 the fetch wrapper shows the busy message: no text here, but the
         // event still ends the upload
-        dispatch("uploadError", { error: res.status === 409 ? "" : errorText(data, "Failed to upload file.") });
+        dispatch("uploadError", { error: res.status === 409 && isBusyAnswer(data) ? "" : errorText(data, "Failed to upload file.") });
       }
     } catch (e) {
       dispatch("uploadError", { error: "Upload failed: " + e.message });
@@ -85,10 +86,7 @@
 
 <div class="page-layout" style="display: flex; flex-direction: column; gap: 16px;">
   <h2 style="margin: 0; font-size: 24px; font-weight: 600;">Workspace File Explorer</h2>
-  <p style="margin: 0; font-size: 14px; color: var(--text-muted);">
-    chemOrc's working folder: its configuration, its log and each instance's folder. Open a file to view or edit it;
-    upload into or download from an instance's folder with the arrows.
-  </p>
+  <Lede short="chemOrc's working folder." full="chemOrc's working folder: its configuration, its log and each instance's folder. Open a file to view or edit it; upload into or download from an instance's folder with the arrows." label="The working folder" style="margin: 0; font-size: 14px; color: var(--text-muted);" />
   <input
     type="file"
     bind:this={fileInput}
@@ -113,22 +111,12 @@
             {@const parts = file.path.split("/")}
             {@const depth = parts.length - 1}
             {@const name = parts[parts.length - 1]}
-            <div
+            <div class="explorer-row" style="padding-left: {12 + depth * 16}px; display: flex; align-items: center; gap: 8px; width: 100%; padding-top: 4px; padding-bottom: 4px; border-radius: 4px;">
+            <button
+              type="button"
               class="explorer-item"
-              role="button"
-              tabindex="0"
-              style="padding-left: {12 + depth * 16}px; display: flex; align-items: center; gap: 8px; width: 100%; color: inherit; text-align: left; cursor: pointer; padding-top: 4px; padding-bottom: 4px; border-radius: 4px;"
+              style="display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; background: none; border: none; padding: 0; font: inherit; color: inherit; text-align: left; cursor: pointer;"
               on:click={() => file.isDir ? toggleFolder(file.path) : openFile(file.path)}
-              on:keydown={(e) => {
-                if (e.key === "Enter" || e.key === " ") {
-                  e.preventDefault();
-                  if (file.isDir) {
-                    toggleFolder(file.path);
-                  } else {
-                    openFile(file.path);
-                  }
-                }
-              }}
             >
               {#if file.isDir}
                 <span style="font-size: 14px; line-height: 1; user-select: none;">
@@ -145,6 +133,7 @@
                   {(file.size / 1024).toFixed(1)} KB
                 </span>
               {/if}
+            </button>
               {#if file.instance}
                 <div style="{file.isDir ? 'margin-left: auto;' : ''} display: flex; align-items: center; gap: 6px;" class="explorer-actions">
                   {#if file.isDir}

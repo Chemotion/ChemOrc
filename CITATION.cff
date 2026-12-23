@@ -3,9 +3,7 @@ title: chemOrc
 version: 3.0.0
 message: >-
   If you use this software, please cite it using the
-  metadata from this file. Update `version` here (and add
-  `date-released`) at each actual release - see core.VersionCLI in
-  core/constants.go for the current source of truth.
+  metadata from this file.
 type: software
 authors:
   - given-names: Shashank Shekhar

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"net/mail"
+	"slices"
 	"strings"
 
 	"github.com/Chemotion/chemOrc/core"
@@ -119,7 +120,7 @@ func SendTestMail(givenName, to string, values map[string]string) (err error) {
 	if err != nil {
 		return err
 	}
-	url := core.ProxyPublicURL(inst.AccessAddress) // the PUBLIC_URL of its containers
+	url := inst.PublicURL() // the PUBLIC_URL of its containers
 	_, host, _ := core.SplitAddress(url)
 	input, err := json.Marshal(map[string]any{
 		"env": wanted, "to": address.Address, "host": host,
@@ -129,7 +130,7 @@ func SendTestMail(givenName, to string, values map[string]string) (err error) {
 	if err != nil {
 		return err
 	}
-	dir := core.WorkDir.Join(core.InstancesWord, core.GetInternalName(givenName)).String()
+	dir := core.WorkPath(core.InstancesWord, core.GetInternalName(givenName))
 	out, err := core.ExecCommandDir(dir, bytes.NewReader(input), core.Virtualizer,
 		"compose", "exec", "-T", "--workdir", "/chemotion/app", core.PrimaryService, "bundle", "exec", "ruby", "-e", testMailScript)
 	if err != nil {
@@ -161,10 +162,8 @@ func SendTestMail(givenName, to string, values map[string]string) (err error) {
 // server said.
 func testMailReason(kind []string, said string) string {
 	for _, r := range testMailReasons {
-		for _, k := range kind {
-			if k == r.class {
-				return fmt.Sprintf("%s (%s)", r.text, said)
-			}
+		if slices.Contains(kind, r.class) {
+			return fmt.Sprintf("%s (%s)", r.text, said)
 		}
 	}
 	return said

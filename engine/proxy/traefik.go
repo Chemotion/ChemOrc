@@ -118,7 +118,7 @@ func GenerateTraefikDynamicConf(sslType string) string {
 		return ""
 	}
 	var sb strings.Builder
-	sb.WriteString("# Managed by chemOrc - Traefik dynamic configuration: TLS (see docs/security.md)\n")
+	sb.WriteString("# Managed by chemOrc - Traefik dynamic configuration: TLS (see docs/reference/security.md)\n")
 	sb.WriteString("tls:\n")
 	sb.WriteString("  options:\n")
 	sb.WriteString("    default:\n")
@@ -167,6 +167,11 @@ func traefikLabels(instanceName, host, sslType, network string) []string {
 		fmt.Sprintf("traefik.http.routers.%s.rule=Host(`%s`)", instanceName, host),
 	}
 	labels = append(labels, traefikRouterEntry(instanceName, host, sslType)...)
+	// the policy nginx and Apache send, from a headers middleware
+	csp := instanceName + "-csp"
+	labels = append(labels,
+		fmt.Sprintf("traefik.http.routers.%s.middlewares=%s", instanceName, csp),
+		fmt.Sprintf("traefik.http.middlewares.%s.headers.customresponseheaders.Content-Security-Policy=%s", csp, core.ProxyContentSecurityPolicy))
 	// The ELN signs in whoever the headers name at its Shibboleth address
 	// (core.ElnShibbolethCallbackPath): a router of its own, which wins by
 	// its longer rule, lets nobody in there. No client has that address.

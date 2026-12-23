@@ -1,8 +1,9 @@
 package engine
 
 import (
+	"cmp"
 	"encoding/json"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 
@@ -23,6 +24,9 @@ type UserStat struct {
 	// when both are 0 or empty, "n/a" when the ELN has no such column.
 	UsedSpace      string `json:"used_space"`
 	AllocatedSpace string `json:"allocated_space"`
+	// DefaultAdmin: the admin account every new ELN comes with, unchanged
+	// (core.ELNDefaultAdminEmail with core.ELNDefaultAdminAbbreviation).
+	DefaultAdmin bool `json:"defaultAdmin"`
 }
 
 // rawUser is what the rails script prints per user. The sign-in columns are
@@ -69,6 +73,7 @@ func ParseUserStats(output string, now time.Time) ([]UserStat, error) {
 		if r.Abbreviation != nil {
 			st.Abbreviation = *r.Abbreviation
 		}
+		st.DefaultAdmin = strings.EqualFold(r.Email, core.ELNDefaultAdminEmail) && st.Abbreviation == core.ELNDefaultAdminAbbreviation
 		var latest time.Time
 		for _, ts := range []*string{r.CurrentSignIn, r.LastSignIn} {
 			if ts == nil {
@@ -141,12 +146,17 @@ func ListUsers(givenName string, inactiveDays int) ([]UserStat, error) {
 	if err != nil {
 		return nil, &core.OpError{Op: "rails user list", OpID: core.CurrentOpID(), Instance: givenName, Output: core.RedactSecrets(core.OutputExcerpt([]byte(output))), Err: err}
 	}
-	sort.SliceStable(stats, func(i, j int) bool {
-		a, b := stats[i].DaysSinceLogin, stats[j].DaysSinceLogin
-		if a == nil || b == nil {
-			return a != nil && b == nil
+	slices.SortStableFunc(stats, func(x, y UserStat) int {
+		a, b := x.DaysSinceLogin, y.DaysSinceLogin
+		switch {
+		case a == nil && b == nil:
+			return 0
+		case a == nil:
+			return 1
+		case b == nil:
+			return -1
 		}
-		return *a < *b
+		return cmp.Compare(*a, *b)
 	})
 	total := len(stats)
 	stats = InactiveUsers(stats, inactiveDays)

@@ -9,8 +9,7 @@ import (
 	"github.com/Chemotion/chemOrc/core"
 	"github.com/Chemotion/chemOrc/core/coretest"
 	"github.com/Chemotion/chemOrc/engine/config"
-	"github.com/chigopher/pathlib"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 // useRepoPayload makes the repository's payload/ the embedded files.
@@ -29,15 +28,15 @@ func stubMatrixDownload(t *testing.T, content []byte) *[]string {
 	orig := matrixDownload
 	t.Cleanup(func() { matrixDownload = orig; resetMatrixCache() })
 	var urls []string
-	matrixDownload = func(url, dest string) (pathlib.Path, error) {
+	matrixDownload = func(url, dest string) (string, error) {
 		urls = append(urls, url)
 		if content == nil {
-			return pathlib.Path{}, errors.New("no network")
+			return "", errors.New("no network")
 		}
 		if err := os.WriteFile(dest, content, 0o600); err != nil {
-			return pathlib.Path{}, err
+			return "", err
 		}
-		return *pathlib.NewPath(dest), nil
+		return dest, nil
 	}
 	return &urls
 }
@@ -172,7 +171,7 @@ func TestFetchMatrix(t *testing.T) {
 	if !strings.HasSuffix((*urls)[0], "/releases/download/3.0.1/matrix.yml") {
 		t.Errorf("url %v", *urls)
 	}
-	if entries, _ := os.ReadDir(core.WorkDir.String()); len(entries) != 0 {
+	if entries, _ := os.ReadDir(core.WorkDir); len(entries) != 0 {
 		t.Errorf("left files behind: %v", entries)
 	}
 

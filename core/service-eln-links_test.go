@@ -22,8 +22,11 @@ func TestServiceElnLinksCoverThePayload(t *testing.T) {
 		if l.Stops == "" {
 			t.Errorf("%s has no text for what stops working without it", l.Service)
 		}
-		if l.WritesOff && (l.File == "" || l.Key == "") {
-			t.Errorf("%s writes a value when it is off, so it needs a file and a key", l.Service)
+		if (l.File == "") != (l.Key == "") {
+			t.Errorf("%s needs both a file and a key for its address, or neither", l.Service)
+		}
+		if l.Key != "" && l.Probe == (ServiceProbe{}) {
+			t.Errorf("%s has an address, but no way to check a server there", l.Service)
 		}
 	}
 	core := []string{PrimaryService, ServiceWorker, ServiceDB, ServiceDBUpgrade}
@@ -34,11 +37,15 @@ func TestServiceElnLinksCoverThePayload(t *testing.T) {
 	}
 }
 
-// Only pdftext has an ELN fallback that a file switches on.
-func TestOnlyPdftextWritesAnOffValue(t *testing.T) {
+// Only pdftext has an ELN fallback; its off value is an empty text, that of
+// the others no value at all, as the converter takes any text for an address.
+func TestTheOffValues(t *testing.T) {
 	for _, l := range ServiceElnLinks {
-		if l.WritesOff != (l.Service == "pdftext") {
-			t.Errorf("%s: WritesOff is %v", l.Service, l.WritesOff)
+		if l.Fallback != (l.Service == "pdftext") {
+			t.Errorf("%s: Fallback is %v", l.Service, l.Fallback)
+		}
+		if l.Key != "" && !l.Fallback && l.OffValue != ConfigNoValue {
+			t.Errorf("%s: off value %q", l.Service, l.OffValue)
 		}
 	}
 	l, ok := ServiceElnLinkFor("pdftext")
@@ -59,5 +66,14 @@ func TestServiceOffMessage(t *testing.T) {
 	}
 	if ServiceOffMessage("eln") != "" {
 		t.Error("a service without a row has no message")
+	}
+}
+
+// Every service of the payload says what it is for.
+func TestEveryServiceHasAPurpose(t *testing.T) {
+	for name := range payloadServices(t) {
+		if ServicePurpose(name) == "" {
+			t.Errorf("payload/compose.yml has %s without a purpose: add it to ServiceElnLinks or ServicePurposes", name)
+		}
 	}
 }

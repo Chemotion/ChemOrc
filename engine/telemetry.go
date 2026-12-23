@@ -13,7 +13,7 @@ import (
 	"os"
 	"regexp"
 	"runtime"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -30,7 +30,7 @@ import (
 // instances it manages, their ELN versions and how many users were active in
 // each running instance, and each instance's address. The wire format and
 // the receiver's checks are telemetry contract v1, in the receiver's
-// CONTRACT.md; what users are told is docs/privacy-telemetry.md. Air-gap
+// CONTRACT.md; what users are told is docs/reference/privacy-telemetry.md. Air-gap
 // wins over consent, always.
 //
 // State lives in cli_state.telemetry of chem_orc.yml (schema-declared), set
@@ -51,13 +51,15 @@ var telemetryVersionPattern = regexp.MustCompile(`^[0-9A-Za-z.+-]{1,32}$`)
 
 // TelemetryInstance is one instance in a report: its ELN version and, only
 // for a running instance, the number of users who signed in within
-// TelemetryActiveMonths months (null otherwise), and its address as the
+// TelemetryActiveMonths months and the number of its users all told (both
+// null otherwise), and its address as the
 // administrator configured it: scheme, host and port, no path, query or
 // credentials ("" when it can't be read). Whether the address is reachable
 // from the internet is for the receiver's operators to find out.
 type TelemetryInstance struct {
 	ElnVersion  string `json:"eln_version"`
 	ActiveUsers *int   `json:"active_users"`
+	TotalUsers  *int   `json:"total_users"`
 	Address     string `json:"address"`
 }
 
@@ -151,17 +153,30 @@ func SetTelemetryReceiverAnswersForTest(up bool) (restore func()) {
 
 var (
 	receiverProbeMu sync.Mutex
-	receiverProbed  = map[string]bool{}
+	receiverProbed  = map[string]receiverAnswer{}
 )
 
+// receiverAnswer is what the receiver answered, and when.
+type receiverAnswer struct {
+	up bool
+	at time.Time
+}
+
+// probeTelemetryReceiver asks the receiver at endpoint whether it answers,
+// at most once per TelemetryProbeTTL (a dashboard runs for days and must
+// notice a receiver that comes online). The lock is not held while asking.
 func probeTelemetryReceiver(endpoint string) bool {
+	now := telemetryNow()
 	receiverProbeMu.Lock()
-	defer receiverProbeMu.Unlock()
-	if up, ok := receiverProbed[endpoint]; ok {
-		return up
+	cached, ok := receiverProbed[endpoint]
+	receiverProbeMu.Unlock()
+	if ok && now.Sub(cached.at) < core.TelemetryProbeTTL {
+		return cached.up
 	}
 	up, why := checkTelemetryReceiver(endpoint)
-	receiverProbed[endpoint] = up
+	receiverProbeMu.Lock()
+	receiverProbed[endpoint] = receiverAnswer{up: up, at: now}
+	receiverProbeMu.Unlock()
 	choice := "available"
 	if !up {
 		choice = "unavailable"
@@ -257,24 +272,39 @@ func TelemetryInstallID() string { return core.InstallationID() }
 
 // --- the report -------------------------------------------------------
 
-// telemetryActiveUsers counts the users of a running instance who signed in
-// within TelemetryActiveMonths months, nil when it can't be told. A seam for
-// tests.
-var telemetryActiveUsers = func(name string) *int {
+// telemetryUsersScript prints the two counts of telemetryUserCounts, both
+// over the same people and admins (not groups or devices, which are users
+// of the ELN's model too).
+func telemetryUsersScript() string {
+	return core.ToSprintf("u = User.where(deleted_at: nil, type: %%w[Person Admin]); "+
+		"puts \"#{u.where('current_sign_in_at > :t OR last_sign_in_at > :t', t: %d.months.ago).count} #{u.count}\"",
+		core.TelemetryActiveMonths)
+}
+
+// telemetryUserCounts counts, in a running instance, the users who signed
+// in within TelemetryActiveMonths months and the people and admins it has
+// all told (deleted users not counted); both nil when it can't be told. A
+// seam for tests.
+var telemetryUserCounts = func(name string) (active, total *int) {
 	running, err := patch.ELNRunning(name) // never starts a container
 	if err != nil || !running {
-		return nil
+		return nil, nil
 	}
-	script := core.ToSprintf("puts User.where(deleted_at: nil).where('current_sign_in_at > :t OR last_sign_in_at > :t', t: %d.months.ago).count", core.TelemetryActiveMonths)
-	out, err := compose.RunRailsCommand(name, core.PrimaryService, script, nil)
+	out, err := compose.RunRailsCommand(name, core.PrimaryService, telemetryUsersScript(), nil)
 	if err != nil {
-		return nil
+		return nil, nil
 	}
-	n, err := strconv.Atoi(strings.TrimSpace(out))
-	if err != nil || n < 0 {
-		return nil
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	fields := strings.Fields(lines[len(lines)-1])
+	if len(fields) != 2 {
+		return nil, nil
 	}
-	return &n
+	a, errA := strconv.Atoi(fields[0])
+	n, errN := strconv.Atoi(fields[1])
+	if errA != nil || errN != nil || a < 0 || n < 0 {
+		return nil, nil
+	}
+	return &a, &n
 }
 
 // telemetryAddress reduces an instance's configured address to scheme, host
@@ -290,14 +320,15 @@ func telemetryAddress(configured string) string {
 
 func telemetryInstances() []TelemetryInstance {
 	names := core.AllInstances()
-	sort.Strings(names)
+	slices.Sort(names)
 	out := make([]TelemetryInstance, 0, len(names))
 	for _, name := range names {
 		version := core.ElnVersionFromImage(core.Conf.GetString(core.JoinKey(core.InstancesWord, name, "image")))
 		if !telemetryVersionPattern.MatchString(version) {
 			version = core.TelemetryUnknownVersion
 		}
-		out = append(out, TelemetryInstance{ElnVersion: version, ActiveUsers: telemetryActiveUsers(name),
+		active, total := telemetryUserCounts(name)
+		out = append(out, TelemetryInstance{ElnVersion: version, ActiveUsers: active, TotalUsers: total,
 			Address: telemetryAddress(core.Conf.GetString(core.JoinKey(core.InstancesWord, name, "accessAddress")))})
 	}
 	return out
@@ -441,6 +472,12 @@ func TelemetryDue() bool {
 // error. A failed write of the new state is only logged: the
 // next run retries.
 func SendTelemetry(force bool) (TelemetrySendResult, error) {
+	return sendTelemetry(force, telemetryRecord)
+}
+
+// sendTelemetry is SendTelemetry with record run for each change of the
+// telemetry state it ends with (telemetryRecord applies it at once).
+func sendTelemetry(force bool, record func(change func() error)) (TelemetrySendResult, error) {
 	if !TelemetryEnabled() {
 		core.LogDebug("Telemetry is off; nothing to send.")
 		return TelemetrySkipped, nil
@@ -476,7 +513,7 @@ func SendTelemetry(force bool) (TelemetrySendResult, error) {
 		core.LogDecision("", "telemetry").Str("choice", "defer").Int("status", status).Msg("The telemetry receiver asked to try later; the report is sent again at the next daily run.")
 		return TelemetryDeferred, nil
 	case err == nil && status == http.StatusOK:
-		telemetryRecord(func() error {
+		record(func() error {
 			if err := telemetrySetter("failures", 0); err != nil {
 				return err
 			}
@@ -488,7 +525,7 @@ func SendTelemetry(force bool) (TelemetrySendResult, error) {
 		err = core.ToError("the receiver answered %d %s", status, answer)
 	}
 	core.LogWarn(err, "Telemetry report not delivered; it is tried again at the next run.")
-	telemetryRecord(func() error {
+	record(func() error {
 		return telemetrySetter("failures", core.Conf.GetInt(telemetryKey("failures"))+1)
 	})
 	return TelemetrySkipped, err
@@ -594,7 +631,7 @@ func sendTelemetryWithdrawal() bool {
 // TelemetryExplained says what the monthly report holds, before anything is
 // asked.
 var TelemetryExplained = core.ToSprintf("%s can report, once a month, how many instances you run, their ELN versions, each instance's address "+
-	"and how many users were active in the last %d months. No instance names, computer names, user names or e-mail addresses are sent.", core.NameCLI, core.TelemetryActiveMonths)
+	"how many users each has and how many were active in the last %d months. No instance names, computer names, user names or e-mail addresses are sent.", core.NameCLI, core.TelemetryActiveMonths)
 
 // TelemetryConsentDue reports whether the user should be asked: telemetry is
 // off, the installation isn't air-gapped, and they were never asked or
@@ -700,22 +737,43 @@ func GetTelemetryState() TelemetryState {
 var (
 	telemetryGOOS = runtime.GOOS
 	telemetryBG   sync.WaitGroup
+	// telemetryBGChanges are the state changes a background send ended
+	// with: it must not write chem_orc.yml beside the command that runs
+	// meanwhile, so WaitTelemetryBackground applies them once it ended.
+	telemetryBGMu      sync.Mutex
+	telemetryBGChanges []func() error
 )
+
+func deferTelemetryChange(change func() error) {
+	telemetryBGMu.Lock()
+	defer telemetryBGMu.Unlock()
+	telemetryBGChanges = append(telemetryBGChanges, change)
+}
+
+// applyDeferredTelemetryChanges records what a background send ended with.
+func applyDeferredTelemetryChanges() {
+	telemetryBGMu.Lock()
+	changes := telemetryBGChanges
+	telemetryBGChanges = nil
+	telemetryBGMu.Unlock()
+	for _, change := range changes {
+		telemetryRecord(change)
+	}
+}
 
 // StartTelemetryBackgroundSend, on a platform without cron (Windows), sends
 // the monthly report in the background when telemetry is on and this month's
 // is due. It returns at once and never fails the command; WaitTelemetryBackground
-// gives it a short while at exit.
+// gives it a short while at exit, and then saves what the send
+// changed in the telemetry state.
 func StartTelemetryBackgroundSend() {
 	if telemetryGOOS != "windows" || !TelemetryEnabled() || !TelemetryDue() || telemetrySkipReason() != "" {
 		return
 	}
-	telemetryBG.Add(1)
-	go func() {
-		defer telemetryBG.Done()
+	telemetryBG.Go(func() {
 		defer func() { _ = recover() }() // a failed send must never fail the command
-		_, _ = SendTelemetry(false)
-	}()
+		_, _ = sendTelemetry(false, deferTelemetryChange)
+	})
 }
 
 // WaitTelemetryBackground waits up to d for a background send to end.
@@ -724,6 +782,7 @@ func WaitTelemetryBackground(d time.Duration) {
 	go func() { telemetryBG.Wait(); close(done) }()
 	select {
 	case <-done:
+		applyDeferredTelemetryChanges()
 	case <-time.After(d):
 		core.LogDebug("The background telemetry send was still running at exit; it is tried again next time.")
 	}

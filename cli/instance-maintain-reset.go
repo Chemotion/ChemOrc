@@ -1,7 +1,7 @@
 package cli
 
 import (
-	"flag"
+	"testing"
 
 	"github.com/Chemotion/chemOrc/core"
 	"github.com/Chemotion/chemOrc/engine"
@@ -24,7 +24,7 @@ it would do.`,
 		if _, shutDown := engine.InstanceShutDownStatus(core.CurrentInstance); !shutDown {
 			return toError("cannot reset an instance that is not Exited or Created")
 		}
-		if !quietMode() && !core.DryRun() && flag.Lookup("test.v") == nil {
+		if !quietMode() && !core.DryRun() && !testing.Testing() {
 			typedName, err := prompter.String(toSprintf("Type %q to confirm reset", core.CurrentInstance), nil)
 			if err != nil {
 				return err

@@ -1,7 +1,7 @@
 package takeover
 
 // This file is part of the chemCLI 0.2 takeover, which is deprecated: remove
-// it once chemOrc is the standard (docs/developer-guide.md, "Removing the
+// it once chemOrc is the standard (docs/development/removing-the-takeover.md, "Removing the
 // chemCLI takeover").
 
 import (
@@ -15,7 +15,7 @@ import (
 	"reflect"
 	"regexp"
 	"runtime"
-	"sort"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -327,7 +327,7 @@ func TestChemCLIArchive(t *testing.T) {
 	for entry := range entries {
 		names = append(names, entry)
 	}
-	sort.Strings(names)
+	slices.Sort(names)
 	main, legacy, proxied := "instances/"+fixtureMain+"/", "instances/"+fixtureLegacy+"/", "instances/"+fixtureProxied+"/"
 	want := []string{
 		"backup.sh",
@@ -389,6 +389,49 @@ func TestChemCLIArchiveFails(t *testing.T) {
 	}
 	if _, err := os.Lstat(partial); !os.IsNotExist(err) {
 		t.Errorf("a failed archive was left behind: %v", err)
+	}
+}
+
+// A symlinked folder inside the work folder never takes a restored file out
+// of it: the entry is an error and nothing is written outside.
+func TestRestoreChemCLIArchiveStaysInWorkDir(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks need privileges on Windows")
+	}
+	coretest.CoreTestFixture(t)
+	work, outside := core.WorkDir, t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(work, "sub")); err != nil {
+		t.Fatal(err)
+	}
+	archive := filepath.Join(t.TempDir(), "archive.tar.gz")
+	out, err := os.Create(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw := gzip.NewWriter(out)
+	tw := tar.NewWriter(zw)
+	for name, body := range map[string]string{"sub/file": "escaped", "plain": "kept"} {
+		if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0o600, Size: int64(len(body)), Typeflag: tar.TypeReg}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write([]byte(body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []io.Closer{tw, zw, out} {
+		if err := c.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	err = restoreChemCLIArchive(archive)
+	if err == nil || !strings.Contains(err.Error(), "sub/file") {
+		t.Errorf("err = %v, want one naming sub/file", err)
+	}
+	if entries, _ := os.ReadDir(outside); len(entries) > 0 {
+		t.Errorf("a file was written outside the work folder: %v", entries)
+	}
+	if content, _ := os.ReadFile(filepath.Join(work, "plain")); string(content) != "kept" {
+		t.Errorf("plain = %q", content)
 	}
 }
 
@@ -464,7 +507,7 @@ func TestTakeOverChemCLIGolden(t *testing.T) {
 	if !reflect.DeepEqual(done, want) {
 		t.Errorf("result = %+v; want %+v", done, want)
 	}
-	if want := "docker run --rm -v " + filepath.Join(dir, core.InstancesWord, fixtureLegacy, "shared") + ":/claim " + core.ImageBusybox + " sh -c chown -R"; len(*calls) != 1 || !strings.HasPrefix((*calls)[0], want) {
+	if want := "docker run --rm -v " + filepath.Join(dir, core.InstancesWord, fixtureLegacy, "shared", "backup") + ":/claim " + core.ImageBusybox + " sh -c chown -R"; len(*calls) != 1 || !strings.HasPrefix((*calls)[0], want) {
 		t.Errorf("claims = %q; want one starting with %q", *calls, want)
 	}
 
@@ -563,6 +606,50 @@ func TestTakeOverChemCLIFailureAtEachStep(t *testing.T) {
 			sameTree(t, before, coretest.SnapshotTree(t, dir))
 		})
 	}
+}
+
+// A chemCLI 0.2 folder whose shared/backup is on another disk (a mount point,
+// or a link to a NAS) is taken over as well: its backups are copied into the
+// backup folder; and a failure after the move puts everything back.
+func TestTakeOverChemCLIAcrossDisks(t *testing.T) {
+	t.Run("done", func(t *testing.T) {
+		dir := takeoverFolder(t)
+		stubChemCLIDocker(t)
+		archiveName := fixedTakeoverClock(t)
+		foreignBackup(t, dir, nil)
+		before := coretest.SnapshotTree(t, dir)
+		coretest.OnAnotherDisk(t)
+		if _, err := takeOverFixture(t); err != nil {
+			t.Fatal(err)
+		}
+		after := coretest.SnapshotTree(t, dir)
+		from := "instances/" + fixtureMain + "/shared/backup/backup.sql.gz"
+		to := "instances/" + fixtureMain + "/backup/" + fixtureMain + "-4.0.2-20251130-090807.sql.gz"
+		if _, still := after[from]; still || after[to].Hash != before[from].Hash || after[to].Mode.Perm() != core.SnapshotFileMode {
+			t.Errorf("%s was not moved to %s, private", from, to)
+		}
+		compareTakeoverGolden(t, dir, takeoverGolden, archiveName)
+	})
+	t.Run("undone", func(t *testing.T) {
+		dir := takeoverFolder(t)
+		stubChemCLIDocker(t)
+		fixedTakeoverClock(t)
+		foreignBackup(t, dir, nil)
+		before := coretest.SnapshotTree(t, dir)
+		coretest.OnAnotherDisk(t)
+		orig := takeoverFault
+		t.Cleanup(func() { takeoverFault = orig })
+		takeoverFault = func(at string) error {
+			if at == takeoverStepRetire {
+				return coretest.ErrStubFailed
+			}
+			return nil
+		}
+		if _, err := takeOverFixture(t); err == nil {
+			t.Fatal("the takeover did not fail")
+		}
+		sameTree(t, before, coretest.SnapshotTree(t, dir))
+	})
 }
 
 // A real failure half-way through the writing (a file in main's folder
@@ -708,7 +795,7 @@ func compareTakeoverGolden(t *testing.T, dir, goldenDir, archiveName string) {
 // merged config is chemCLI's but for that label.
 func TestTakeOverChemCLINestedLabelsGolden(t *testing.T) {
 	coretest.CoreTestFixture(t)
-	dir := core.WorkDir.String()
+	dir := core.WorkDir
 	coretest.CopyChemCLIFixture(t, "testdata/chemcli-0.2.9", dir)
 	coretest.StubChemCLIUpstream(t, takeoverUpstream)
 	stubChemCLIDocker(t)
@@ -948,5 +1035,48 @@ func TestTakeOverChemCLIKeepsAReservedName(t *testing.T) {
 	}
 	if !strings.Contains(logged.String(), `"decision":"reserved name"`) {
 		t.Error("no decision line for the reserved name")
+	}
+}
+
+// A file of the archive replaces what is there: a link that stays inside the
+// work folder is replaced, not written through, and a read-only file doesn't
+// stop the restore.
+func TestRestoreChemCLIFileReplacesLinksAndReadOnlyFiles(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks need privileges on Windows")
+	}
+	coretest.CoreTestFixture(t)
+	work := core.WorkDir
+	if err := os.WriteFile(filepath.Join(work, "target"), []byte("TARGET"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("target", filepath.Join(work, "linked")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(work, "readonly"), []byte("old"), 0o400); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	if err := restoreChemCLIFile(root, "linked", []byte("from archive"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if err := restoreChemCLIFile(root, "readonly", []byte("from archive"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(work, "target")); string(got) != "TARGET" {
+		t.Errorf("the link's target was written: %q", got)
+	}
+	for _, name := range []string{"linked", "readonly"} {
+		info, err := os.Lstat(filepath.Join(work, name))
+		if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0o640 {
+			t.Errorf("%s: %v %v", name, info, err)
+		}
+		if got, _ := os.ReadFile(filepath.Join(work, name)); string(got) != "from archive" {
+			t.Errorf("%s holds %q", name, got)
+		}
 	}
 }

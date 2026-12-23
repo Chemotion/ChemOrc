@@ -85,24 +85,32 @@ func TestUserExists(t *testing.T) {
 
 	t.Run("user found", func(t *testing.T) {
 		core.ExecCommandDir = userRemainingTestStubOutput("jane@example.org")
-		if !UserExists("inst1", "jane@example.org") {
+		if found, err := UserExists("inst1", "jane@example.org"); err != nil || !found {
 			t.Errorf("expected UserExists to return true")
 		}
 	})
 
 	t.Run("user not found", func(t *testing.T) {
 		core.ExecCommandDir = userRemainingTestStubOutput("nil")
-		if UserExists("inst1", "jane@example.org") {
-			t.Errorf("expected UserExists to return false")
+		if found, err := UserExists("inst1", "jane@example.org"); err != nil || found {
+			t.Errorf("expected UserExists to return false without error")
 		}
 	})
 
 	t.Run("exec error", func(t *testing.T) {
 		core.ExecCommandDir = userRemainingTestStubError("boom")
-		if UserExists("inst1", "jane@example.org") {
-			t.Errorf("expected UserExists to return false on exec error")
+		if found, err := UserExists("inst1", "jane@example.org"); err == nil || found {
+			t.Errorf("expected UserExists to return the error on exec failure")
 		}
 	})
+}
+
+func TestUserExistsReportsOutputNotUnderstood(t *testing.T) {
+	userRemainingTestSetup(t)
+	core.ExecCommandDir = userRemainingTestStubOutput("garbage")
+	if found, err := UserExists("inst1", "jane@example.org"); err == nil || found {
+		t.Errorf("expected an error for an output that is neither nil nor the address, got %v %v", found, err)
+	}
 }
 
 func TestCreateUser(t *testing.T) {
@@ -240,8 +248,7 @@ func TestFindUserAnswers(t *testing.T) {
 
 	stub.install(`{"found":[` + janeJSON + `,` + janeTwoJS + `]}`)
 	_, err = FindUser("inst1", "jd")
-	var amb *AmbiguousUserError
-	if !errors.As(err, &amb) || len(amb.Matches) != 2 {
+	if amb, ok := errors.AsType[*AmbiguousUserError](err); !ok || len(amb.Matches) != 2 {
 		t.Fatalf("several: %v", err)
 	}
 	for _, want := range []string{"jane@example.org", "jd@example.com", "Jane Doe", "John Doe", "(JD)", "(jd)"} {
@@ -296,6 +303,16 @@ func TestUpdateUser(t *testing.T) {
 	}
 	if !strings.Contains(stub.stdin, `"first_name":"Janet"`) {
 		t.Errorf("the update is not in stdin: %s", stub.stdin)
+	}
+
+	// a new e-mail address takes effect at once, through the ELN's own
+	// model (its checks still run), instead of waiting as unconfirmed
+	stub.install(`{"found":[` + janeJSON + `],"result":"true"}`)
+	if _, err := UpdateUser("inst1", "JD", map[string]any{"email": "janet@example.org"}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(stub.script, "skip_reconfirmation!") || !strings.Contains(stub.script, "respond_to?(:skip_reconfirmation!)") || !strings.Contains(stub.script, "user.update(") || !strings.Contains(stub.stdin, `"email":"janet@example.org"`) {
+		t.Errorf("an e-mail change: script %s, stdin %s", stub.script, stub.stdin)
 	}
 
 	stub.install(`{"found":[` + janeJSON + `],"result":"ERROR: Name abbreviation is already in use."}`)
@@ -463,5 +480,33 @@ func TestResetTwoFactorScript(t *testing.T) {
 	}
 	if strings.Contains(stub.script, "otp_backup_codes.") || strings.Contains(stub.script, "user.otp_backup_codes") {
 		t.Errorf("the script reads the backup codes: %s", stub.script)
+	}
+}
+
+// Changing a user never writes an e-mail address to the log, at any level:
+// not the user's, not the new one, not in a refusal or a failed lookup.
+func TestUpdateUserKeepsEmailAddressesOutOfTheLog(t *testing.T) {
+	userRemainingTestSetup(t)
+	buf, _ := coretest.CaptureLog(t)
+	var stub userStub
+	updates := map[string]any{"email": "janet@example.org", "first_name": "Janet"}
+
+	stub.install(`{"found":[` + janeJSON + `],"result":"true"}`)
+	if _, err := UpdateUser("inst1", "jane@example.org", updates); err != nil {
+		t.Fatal(err)
+	}
+	stub.install(`{"found":[` + janeJSON + `],"result":"ERROR: Email has already been taken"}`)
+	if _, err := UpdateUser("inst1", "jane@example.org", updates); err == nil {
+		t.Fatal("a refusal was taken for success")
+	}
+	stub.install(`{"found":[],"result":"true"}`)
+	if _, err := UpdateUser("inst1", "jane@example.org", updates); err == nil {
+		t.Fatal("a missing user was taken for success")
+	}
+	stub.install(`{"found":[` + janeJSON + `,` + janeJSON + `],"result":"true"}`)
+	_, _ = UpdateUser("inst1", "jane@example.org", updates)
+
+	if log := buf.String(); strings.Contains(log, "@example.org") {
+		t.Errorf("an e-mail address is in the log:\n%s", log)
 	}
 }

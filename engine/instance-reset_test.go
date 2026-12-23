@@ -7,6 +7,7 @@ import (
 
 	"github.com/Chemotion/chemOrc/core"
 	"github.com/Chemotion/chemOrc/core/coretest"
+	"github.com/Chemotion/chemOrc/engine/patch"
 	"github.com/rs/zerolog"
 )
 
@@ -22,7 +23,7 @@ func resetTestSetup(t *testing.T, volumeRm, composeUp bool) *[]string {
 	})
 	core.ZBoth = zerolog.New(io.Discard)
 	core.Conf.Set(core.JoinKey(core.InstancesWord, "rst", "name"), "rst-1a2b3c")
-	if err := core.WorkDir.Join(core.InstancesWord, "rst-1a2b3c").MkdirAll(); err != nil {
+	if err := core.MkdirAllDefault(core.JoinPath(core.WorkDir, core.InstancesWord, "rst-1a2b3c")); err != nil {
 		t.Fatal(err)
 	}
 	calls := &[]string{}
@@ -100,5 +101,23 @@ func TestResetInstanceSucceeds(t *testing.T) {
 	got := *calls
 	if len(got) < len(want) || strings.Join(got[len(got)-len(want):], "|") != strings.Join(want, "|") {
 		t.Errorf("calls = %q, want them to end with %q", got, want)
+	}
+}
+
+// The app volume is gone once its removal succeeded, so the record of local
+// patches in it goes too, even when re-creating the containers fails.
+func TestResetInstanceClearsLocalPatchesWhenComposeUpFails(t *testing.T) {
+	resetTestSetup(t, true, false)
+	core.Conf.SetConfigFile(core.WorkPath(core.DefaultConfigFilepath))
+	if err := core.WriteConfig(true); err != nil {
+		t.Fatal(err)
+	}
+	key := core.JoinKey(core.InstancesWord, "rst", core.LocalPatchesKey)
+	core.Conf.Set(key, []any{map[string]any{"sha": "abc", "subject": "s", "source": "x", "added": "now"}})
+	if err := ResetInstance("rst"); err == nil {
+		t.Fatal("ResetInstance succeeded although the containers were not re-created")
+	}
+	if left := patch.LocalPatches("rst"); len(left) != 0 {
+		t.Errorf("local patches %v survived the removal of the app volume", left)
 	}
 }

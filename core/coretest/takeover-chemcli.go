@@ -1,7 +1,7 @@
 package coretest
 
 // This file is part of the chemCLI 0.2 takeover, which is deprecated: remove
-// it once chemOrc is the standard (docs/developer-guide.md, "Removing the
+// it once chemOrc is the standard (docs/development/removing-the-takeover.md, "Removing the
 // chemCLI takeover").
 
 import (
@@ -15,13 +15,12 @@ import (
 	"time"
 
 	"github.com/Chemotion/chemOrc/core"
-	"github.com/chigopher/pathlib"
 )
 
 // The chemCLI 0.2.33 fixture of the takeover tests (engine/takeover/testdata/chemcli-0.2.33,
 // described in engine/takeover/chemcli_test.go): its two instances' internal names.
 //
-// ChemCLI takeover only: remove once chemOrc is the standard (see docs/developer-guide.md, "Removing the chemCLI takeover").
+// ChemCLI takeover only: remove once chemOrc is the standard (see docs/development/removing-the-takeover.md, "Removing the chemCLI takeover").
 const (
 	ChemCLIFixtureMain   = "main-6ea3802f"   // ELN 4.0.2, upgraded from 3.1.4
 	ChemCLIFixtureLegacy = "legacy-2b7c9e1f" // ELN 3.1.4
@@ -32,17 +31,17 @@ const (
 
 // ChemCLIFixtureTime is the time of every file CopyChemCLIFixture copies.
 //
-// ChemCLI takeover only: remove once chemOrc is the standard (see docs/developer-guide.md, "Removing the chemCLI takeover").
+// ChemCLI takeover only: remove once chemOrc is the standard (see docs/development/removing-the-takeover.md, "Removing the chemCLI takeover").
 var ChemCLIFixtureTime = time.Date(2025, 11, 30, 9, 8, 7, 0, time.Local)
 
 // ChemCLIFolder makes WorkDir (CoreTestFixture) a copy of the chemCLI
 // fixture at src (relative to the calling test's package).
 //
-// ChemCLI takeover only: remove once chemOrc is the standard (see docs/developer-guide.md, "Removing the chemCLI takeover").
+// ChemCLI takeover only: remove once chemOrc is the standard (see docs/development/removing-the-takeover.md, "Removing the chemCLI takeover").
 func ChemCLIFolder(t *testing.T, src string) string {
 	t.Helper()
 	CoreTestFixture(t)
-	dir := core.WorkDir.String()
+	dir := core.WorkDir
 	CopyChemCLIFixture(t, src, dir)
 	return dir
 }
@@ -50,7 +49,7 @@ func ChemCLIFolder(t *testing.T, src string) string {
 // CopyChemCLIFixture copies the chemCLI fixture at src into dir, with the
 // modes chemCLI's files have on a site: git keeps only the x bit.
 //
-// ChemCLI takeover only: remove once chemOrc is the standard (see docs/developer-guide.md, "Removing the chemCLI takeover").
+// ChemCLI takeover only: remove once chemOrc is the standard (see docs/development/removing-the-takeover.md, "Removing the chemCLI takeover").
 func CopyChemCLIFixture(t *testing.T, src, dir string) {
 	t.Helper()
 	err := filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
@@ -103,36 +102,36 @@ func CopyChemCLIFixture(t *testing.T, src, dir string) {
 // The download of an ELN version in the returned set fails, as without
 // network.
 //
-// ChemCLI takeover only: remove once chemOrc is the standard (see docs/developer-guide.md, "Removing the chemCLI takeover").
+// ChemCLI takeover only: remove once chemOrc is the standard (see docs/development/removing-the-takeover.md, "Removing the chemCLI takeover").
 func StubChemCLIUpstream(t *testing.T, dir string) map[string]bool {
 	t.Helper()
 	down := map[string]bool{}
 	origDownload := core.DownloadFile
 	t.Cleanup(func() { core.DownloadFile = origDownload })
-	core.DownloadFile = func(fileURL, location string) (pathlib.Path, error) {
+	core.DownloadFile = func(fileURL, location string) (string, error) {
 		file := strings.TrimSuffix(strings.TrimPrefix(fileURL, core.ChemCLIComposeURLPrefix), core.ChemCLIComposeURLSuffix) + ".yml"
 		for version, c := range core.ChemCLIComposeCommits {
 			if c+".yml" == file && down[version] {
-				return pathlib.Path{}, errors.New("stubbed download failed: no network")
+				return "", errors.New("stubbed download failed: no network")
 			}
 		}
 		if tag, ok := strings.CutPrefix(fileURL, core.ChemCLIReleaseComposeURLPrefix); ok {
 			tag = strings.TrimSuffix(tag, core.ChemCLIReleaseComposeURLSuffix)
 			for version, c := range core.ChemCLIReleaseComposeTags {
 				if c == tag && down[version] {
-					return pathlib.Path{}, errors.New("stubbed download failed: no network")
+					return "", errors.New("stubbed download failed: no network")
 				}
 			}
 			file = "release-" + tag + ".yml"
 		}
 		content, err := os.ReadFile(filepath.Join(dir, file))
 		if err != nil {
-			return pathlib.Path{}, err
+			return "", err
 		}
 		if err := os.WriteFile(location, content, 0o644); err != nil {
-			return pathlib.Path{}, err
+			return "", err
 		}
-		return *pathlib.NewPath(location), nil
+		return location, nil
 	}
 	return down
 }

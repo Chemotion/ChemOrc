@@ -1,0 +1,128 @@
+=== error
+=== files
+compose.orc.yml: -rw-------
+compose.override.yml: -rw-------
+.env: -rw-------
+shared/log: dtrwxrwxrwx
+=== commands
+docker volume inspect g-1_chemotion_app --format {{index .Labels "net.chemotion.cli.project"}}|{{index .Labels "net.chemotion.orc.installation"}}|{{index .Labels "net.chemotion.orc.managed"}}
+docker volume inspect g-1_chemotion_data --format {{index .Labels "net.chemotion.cli.project"}}|{{index .Labels "net.chemotion.orc.installation"}}|{{index .Labels "net.chemotion.orc.managed"}}
+docker volume inspect g-1_chemotion_db --format {{index .Labels "net.chemotion.cli.project"}}|{{index .Labels "net.chemotion.orc.installation"}}|{{index .Labels "net.chemotion.orc.managed"}}
+docker volume inspect g-1_chemotion_spectra --format {{index .Labels "net.chemotion.cli.project"}}|{{index .Labels "net.chemotion.orc.installation"}}|{{index .Labels "net.chemotion.orc.managed"}}
+=== log
+{"choice":"loopback","decision":"port binding","instance":"g","level":"info","message":"Publishing the port of g on 127.0.0.1 only: the proxy routes the instance","ports":["127.0.0.1:4000:4000"],"reason":"the proxy routes the instance"}
+{"choice":"default","decision":"service image","eln_version":"4.0.2","instance":"g","level":"info","matrix":"embedded","message":"The services of g run the images of compose.yml","services":["dbupgrade","db","msconvert","spectra","worker","eln","ketchersvc","converter","pdftext","indigo_service"]}
+{"choice":"standard","decision":"privileges","file":"compose.orc.yml","instance":"g","level":"info","message":"g: standard privileges (the images' own): no privilege keys in compose.orc.yml"}
+{"choice":"shared","decision":"networks","instance":"g","level":"info","message":"The services of g share the network of compose.yml","reason":"the default; per-link is opt-in"}
+=== shown
+info|g: standard privileges (the images' own): no privilege keys in compose.orc.yml
+=== compose.orc.yml
+# written by hand
+name: g-1
+x-mine: kept
+services:
+  eln:
+    environment:
+      - PUBLIC_URL=http://localhost:4000
+      - SECRET_KEY_BASE=kept-secret=with-equals
+      - OTP_SECRET_KEY=kept-otp
+    labels:
+      - net.chemotion.orc.project=g-1
+      - net.chemotion.orc.managed=true
+      - traefik.enable=true
+      - traefik.http.routers.g.rule=Host(`eln.example.org`)
+      - dev.dozzle.url=http://localhost:4000
+    networks:
+      chemorc-proxy:
+        aliases:
+          - g-1-eln
+    mem_limit: 2g
+    healthcheck:
+      start_period: 1h
+    ports: !override
+      - "127.0.0.1:4000:4000"
+    volumes:
+      - ./shared/log:/chemotion/app/log
+      - ./backup:/backup
+  worker:
+    labels:
+      - net.chemotion.orc.project=g-1
+      - net.chemotion.orc.managed=true
+    healthcheck:
+      start_period: 1h
+    environment:
+      - PUBLIC_URL=http://localhost:4000
+      - SECRET_KEY_BASE=kept-secret=with-equals
+      - OTP_SECRET_KEY=kept-otp
+    volumes:
+      - ./shared/log:/chemotion/app/log
+  converter:
+    environment:
+      - SECRET_KEY=kept-converter
+    labels:
+      - net.chemotion.orc.project=g-1
+      - net.chemotion.orc.managed=true
+    extra_hosts:
+      - www.w3.org:127.0.0.1
+  db:
+    environment:
+      - MINE=1
+    labels:
+      - net.chemotion.orc.project=g-1
+      - net.chemotion.orc.managed=true
+  dbupgrade:
+    labels:
+      - net.chemotion.orc.project=g-1
+      - net.chemotion.orc.managed=true
+  pdftext: !reset null
+  indigo_service: !override null
+  ketchersvc:
+    network_mode: none
+    depends_on:
+      - eln
+    labels:
+      - net.chemotion.orc.project=g-1
+      - net.chemotion.orc.managed=true
+  msconvert:
+    labels:
+      - net.chemotion.orc.project=g-1
+      - net.chemotion.orc.managed=true
+  spectra:
+    labels:
+      - net.chemotion.orc.project=g-1
+      - net.chemotion.orc.managed=true
+networks:
+  chemorc-proxy:
+    name: chemorc-proxy-g-1
+    external: true
+  mine: {}
+  chemotion:
+    labels:
+      - net.chemotion.orc.project=g-1
+      - net.chemotion.orc.managed=true
+volumes:
+  chemotion_app:
+    name: stale
+    driver: local
+  gone:
+    name: g-1_gone
+  chemotion:
+    name: g-1_chemotion_app
+    labels:
+      - net.chemotion.orc.project=g-1
+      - net.chemotion.orc.managed=true
+  chemotion_data:
+    name: g-1_chemotion_data
+    labels:
+      - net.chemotion.orc.project=g-1
+      - net.chemotion.orc.managed=true
+  chemotion_db:
+    name: g-1_chemotion_db
+    labels:
+      - net.chemotion.orc.project=g-1
+      - net.chemotion.orc.managed=true
+  spectra:
+    name: g-1_chemotion_spectra
+    labels:
+      - net.chemotion.orc.project=g-1
+      - net.chemotion.orc.managed=true

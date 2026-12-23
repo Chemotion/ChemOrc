@@ -14,7 +14,10 @@ import (
 var parcelAdvancedRootCmd = &cobra.Command{
 	Use:   "parcel",
 	Args:  cobra.NoArgs,
-	Short: "Build and use air-gap transfer parcels (Docker images for one instance)",
+	Short: "Build and use air-gap transfer parcels (Docker images for one instance); Beta",
+	Long: `Build and use air-gap transfer parcels: the Docker images of one instance, carried to a host
+without internet access. The air-gap features are Beta: expect rough edges, and test a parcel
+on a spare instance before you rely on it.`,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		items := labeledSubItems(cmd,
 			[2]string{"request", "request - write what this air-gapped host needs for an instance"},
@@ -70,14 +73,18 @@ with ` + "`parcel load`" + `). The file holds no secrets.`,
 			if err != nil {
 				return err
 			}
-			target = targets[slices.Index(labels, choice)]
+			i := slices.Index(labels, choice)
+			if i < 0 {
+				return toError("%q is no choice", choice)
+			}
+			target = targets[i]
 		}
 
 		out := flagVal(cmd, "out")
 		if !flagChanged(cmd, "out") {
 			out = givenName + core.ParcelRequestSuffix
 			if !quietMode() {
-				if out, err = prompter.String("Enter the path of the request file:", textValidate, out); err != nil {
+				if out, err = prompter.String("Enter the path of the request file:", newPathValidate, out); err != nil {
 					return err
 				}
 			}
@@ -114,7 +121,7 @@ carries the helper images chemOrc runs itself (snapshots, archives, file copies)
 			if err := fileValidate(request); err != nil {
 				return toError("cannot use the parcel request %q: %w", request, err)
 			}
-			out, err := resolveString(cmd, "out", "Enter the output parcel file path:", textValidate)
+			out, err := resolveString(cmd, "out", "Enter the output parcel file path:", newPathValidate)
 			if err != nil {
 				return err
 			}
@@ -137,7 +144,7 @@ carries the helper images chemOrc runs itself (snapshots, archives, file copies)
 			use = u
 		}
 
-		out, err := resolveString(cmd, "out", "Enter the output parcel file path:", textValidate)
+		out, err := resolveString(cmd, "out", "Enter the output parcel file path:", newPathValidate)
 		if err != nil {
 			return err
 		}
@@ -195,7 +202,7 @@ var parcelImportCmd = &cobra.Command{
 				return err
 			}
 			if wantAddr {
-				addr, err := prompter.String("Please enter the web-address (e.g. https://eln.example.org or http://eln.example.org:4100)", addressValidate)
+				addr, err := promptAddress("Please enter the web-address (e.g. https://eln.example.org or http://eln.example.org:4100)")
 				if err != nil {
 					return err
 				}
@@ -250,16 +257,7 @@ started again with --start (interactively, chemOrc asks).`,
 		if err := engine.UpgradeFromParcel(parcelPath, givenName); err != nil {
 			return toError("failed to upgrade from parcel: %w", err)
 		}
-		start := core.ToBool(flagVal(cmd, "start"))
-		if !start && !quietMode() {
-			if start, err = prompter.Confirm("Do you want to start the instance now?", true); err != nil {
-				return err
-			}
-		}
-		if start {
-			engine.InstanceStart(givenName)
-		}
-		return nil
+		return offerStart(cmd, givenName, startNowQuestion)
 	},
 }
 
@@ -276,7 +274,7 @@ can then use it. Both hosts must run the same chemOrc version.`,
 		if err != nil {
 			return err
 		}
-		out, err := resolveString(cmd, "out", "Enter the output parcel file path:", textValidate)
+		out, err := resolveString(cmd, "out", "Enter the output parcel file path:", newPathValidate)
 		if err != nil {
 			return err
 		}

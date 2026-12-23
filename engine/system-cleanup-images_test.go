@@ -12,7 +12,6 @@ import (
 	"github.com/Chemotion/chemOrc/core"
 	"github.com/Chemotion/chemOrc/core/coretest"
 	"github.com/Chemotion/chemOrc/engine/config"
-	"github.com/chigopher/pathlib"
 )
 
 // fakeImage is one image of imageDocker.
@@ -97,7 +96,7 @@ func (f *imageDocker) exec(_ io.Reader, name string, args ...string) ([]byte, er
 func imageCleanupFixture(t *testing.T, images ...*fakeImage) *imageDocker {
 	t.Helper()
 	coretest.CoreTestFixture(t)
-	cfg := core.WorkDir.Join("chem_orc.yml").String()
+	cfg := core.WorkPath("chem_orc.yml")
 	if err := os.WriteFile(cfg, []byte("version: 3\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -109,8 +108,8 @@ func imageCleanupFixture(t *testing.T, images ...*fakeImage) *imageDocker {
 	})
 	config.DefaultConfigsFS = os.DirFS("..")
 	resetImageHistory()
-	imageHistoryDownload = func(url, dest string) (pathlib.Path, error) {
-		return pathlib.Path{}, core.ToError("offline")
+	imageHistoryDownload = func(url, dest string) (string, error) {
+		return "", core.ToError("offline")
 	}
 	docker := &imageDocker{t: t, images: images}
 	core.ExecCommand = docker.exec
@@ -123,7 +122,7 @@ func addInstance(t *testing.T, givenName, internal, elnImage string, services ma
 	t.Helper()
 	core.Conf.Set(core.JoinKey(core.InstancesWord, givenName, "name"), internal)
 	core.Conf.Set(core.JoinKey(core.InstancesWord, givenName, "image"), elnImage)
-	dir := core.WorkDir.Join(core.InstancesWord, internal).String()
+	dir := core.WorkPath(core.InstancesWord, internal)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -466,7 +465,7 @@ func TestRecordedImagesAfterUninstall(t *testing.T) {
 	}
 	// The uninstall: instances and the record go.
 	core.Conf.Set(core.InstancesWord, map[string]any{})
-	if err := os.RemoveAll(core.WorkDir.Join(core.InstancesWord).String()); err != nil {
+	if err := os.RemoveAll(core.WorkPath(core.InstancesWord)); err != nil {
 		t.Fatal(err)
 	}
 	_ = os.Remove(core.ImageRecordPath())
@@ -529,10 +528,10 @@ func TestGeneralImagesOnlyWhenTracked(t *testing.T) {
 func TestCompanionImagesFromTheRegistry(t *testing.T) {
 	imageCleanupFixture(t)
 	fake := coretest.FakeCompanion(t)
-	if err := fake.Dir().MkdirAll(); err != nil {
+	if err := core.MkdirAllDefault(fake.Dir()); err != nil {
 		t.Fatal(err)
 	}
-	if err := core.WorkDir.Join(fake.Folder, fake.ComposeFile).WriteFile([]byte("services:\n  tc:\n    image: example.org/testcompanion:0.9\n")); err != nil {
+	if err := core.WriteFileDefault(core.JoinPath(core.WorkDir, fake.Folder, fake.ComposeFile), []byte("services:\n  tc:\n    image: example.org/testcompanion:0.9\n")); err != nil {
 		t.Fatal(err)
 	}
 	refs := CurrentImageRefs()

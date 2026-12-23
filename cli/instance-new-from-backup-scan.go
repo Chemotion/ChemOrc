@@ -14,6 +14,7 @@ import (
 // of each pair that applies.
 const (
 	flagScan              = "scan"
+	flagCredentialsFile   = "credentials-file"
 	flagInstances         = "instances"
 	flagRecreateSchedules = "recreate-schedules"
 	flagSkipSchedules     = "skip-schedules"
@@ -31,9 +32,11 @@ var singleRestoreFlags = []string{"db", "data", "folder", "settings", "secrets",
 var (
 	scanForRecovery   = engine.ScanForRecovery
 	recoverySourcesAt = engine.RecoverySourcesAt
-	prepareRecovery   = engine.PrepareRecovery
-	recoverInstance   = engine.RecoverInstance
-	recoverSite       = engine.RecoverSite
+	// recoverySourcesAtSnapshots finds the instances at a snapshot place
+	recoverySourcesAtSnapshots = engine.RecoverySourcesAtSnapshots
+	prepareRecovery            = engine.PrepareRecovery
+	recoverInstance            = engine.RecoverInstance
+	recoverSite                = engine.RecoverSite
 )
 
 // recoverFromScan is `instance new from-backup --scan <folder>`: it lists the
@@ -52,7 +55,7 @@ func recoverFromScan(cmd *cobra.Command, folder string) error {
 		return toError("could not scan %s: %w", folder, err)
 	}
 	if len(sources) == 0 {
-		return toError("found no backups in %s: it should hold instances/<name>/backup (full snapshot sets), instances/<name>/archive (with %s) or chemCLI 0.2's backup.sql.gz and backup.data.tar.gz", folder, core.ResticPasswordFilename)
+		return toError("found no backups in %s: it should hold instances/<name>/backup (full snapshot sets), instances/<name>/archive (opened with the %s of the installation that made it) or chemCLI 0.2's backup.sql.gz and backup.data.tar.gz", folder, core.CredentialsFilename)
 	}
 	core.ZBoth.Info().Msgf("Found the backups of %d instance(s) in %s:", len(sources), folder)
 	return recoverSources(cmd, sources)
@@ -70,36 +73,52 @@ func rejectSingleRestoreFlags(cmd *cobra.Command, flag string) error {
 }
 
 // recoverFromLocation is `instance new from-backup --archive-location
-// <location>`: the instances whose archives are in a bucket or on a server
-// (engine.RecoverySourcesAt), rebuilt as --scan rebuilds them.
-func recoverFromLocation(cmd *cobra.Command) error {
-	if err := rejectSingleRestoreFlags(cmd, flagArchiveLocation); err != nil {
+// <location>` (or --snapshot-location, flag): the instances whose archives
+// or snapshots are in a bucket or on a server (engine.RecoverySourcesAt,
+// engine.RecoverySourcesAtSnapshots), rebuilt as --scan rebuilds them.
+func recoverFromLocation(cmd *cobra.Command, flag string) error {
+	kinds, find := "archives", recoverySourcesAt
+	if flag == flagSnapshotLocation {
+		kinds, find = "snapshots", recoverySourcesAtSnapshots
+	}
+	if err := rejectSingleRestoreFlags(cmd, flag); err != nil {
 		return err
 	}
-	l, err := gatherLocation(cmd, backup.ArchivePlace{}, flagArchiveLocation)
-	if err != nil {
-		return err
+	kind := core.BackupKindArchive
+	if flag == flagSnapshotLocation {
+		kind = core.BackupKindSnapshot
 	}
 	password, err := archivePasswordFromFlag(cmd)
 	if err != nil {
 		return err
 	}
+	// a copy of the credentials file has the logins; the login flags win
+	l := backup.RemotePlace{Location: strings.TrimSpace(flagVal(cmd, flag))}
+	if flagChanged(cmd, flagStorageLoginsFile) || flagChanged(cmd, flagStorageKeyFile) || !backup.FillFromGiven(kind, &l, &password) {
+		if l, err = gatherLocation(cmd, backup.PlaceInfo{}, flag); err != nil {
+			return err
+		}
+		if password == "" {
+			backup.FillFromGiven(kind, &l, &password)
+		}
+	}
 	if password == "" {
 		if quietMode() {
-			return toError("quiet mode needs --%s: the password of the archives at %s", flagArchivePasswordFile, locationOf(l.Location))
+			return toError("quiet mode needs --%s: the password of the %s at %s", flagArchivePasswordFile, kinds, locationOf(l.Location))
 		}
-		if password, err = hiddenInput("Password of the archives at " + locationOf(l.Location) + ":"); err != nil {
+		if password, err = hiddenInput("Password of the " + kinds + " at " + locationOf(l.Location) + ":"); err != nil {
 			return err
 		}
 	}
-	sources, err := recoverySourcesAt(l, password)
+	sayChecking()
+	sources, err := find(l, password)
 	if err != nil {
 		return err // names the location and the reason
 	}
 	if len(sources) == 0 {
-		return toError("found no archives of instances at %s", locationOf(l.Location))
+		return toError("found no %s of instances at %s", kinds, locationOf(l.Location))
 	}
-	core.ZBoth.Info().Msgf("Found the archives of %d instance(s) at %s:", len(sources), locationOf(l.Location))
+	core.ZBoth.Info().Msgf("Found the %s of %d instance(s) at %s:", kinds, len(sources), locationOf(l.Location))
 	return recoverSources(cmd, sources)
 }
 
@@ -121,16 +140,16 @@ func recoverSources(cmd *cobra.Command, sources []engine.RecoverySource) error {
 		}
 		return err
 	}
+	stamps, err := chooseRecoveryStamps(chosen)
+	if err != nil {
+		return err
+	}
 	// the keys of encrypted sets that the scan did not find
 	var missingKeys []string
 	for _, s := range chosen {
-		missingKeys = append(missingKeys, s.MissingKeys...)
+		missingKeys = append(missingKeys, s.NeededKeys(stamps[s.GivenName])...)
 	}
 	if err := ensureBackupKeys(cmd, missingKeys); err != nil {
-		return err
-	}
-	stamps, err := chooseRecoveryStamps(chosen)
-	if err != nil {
 		return err
 	}
 	opts, err := recoveryChoices(cmd, chosen)
@@ -141,7 +160,11 @@ func recoverSources(cmd *cobra.Command, sources []engine.RecoverySource) error {
 	atLocation := map[string]string{}
 	for i, s := range chosen {
 		names[i] = s.GivenName
-		atLocation[s.GivenName] = s.ArchiveLocation
+		if s.ArchiveLocation != "" {
+			atLocation[s.GivenName] = "its archives stay at " + locationOf(s.ArchiveLocation)
+		} else if s.SnapshotLocation != "" {
+			atLocation[s.GivenName] = "its snapshots stay at " + locationOf(s.SnapshotLocation)
+		}
 	}
 	if !quietMode() {
 		ok, err := prompter.Confirm(toSprintf("Rebuild %s here, each under its own name and address, and start it?", strings.Join(names, ", ")), true)
@@ -189,7 +212,7 @@ func recoverSources(cmd *cobra.Command, sources []engine.RecoverySource) error {
 		line := toSprintf("  %s: rebuilt from %s, runs at %s", o.name, o.res.From, o.res.Address)
 		if o.res.BackupsCopied {
 			if at := atLocation[o.name]; at != "" {
-				line += "; its archives stay at " + locationOf(at) + " and it goes on using them"
+				line += "; " + at + " and it goes on using them"
 			} else {
 				line += "; its backups copied in"
 			}
@@ -203,7 +226,7 @@ func recoverSources(cmd *cobra.Command, sources []engine.RecoverySource) error {
 		}
 	}
 	if failed > 0 {
-		return toError("%d of %d instance(s) could not be recovered (see the summary above and %s)", failed, len(outcomes), core.LogFilename)
+		return toError("%d of %d instance(s) could not be recovered (see the summary above and %s)", failed, len(outcomes), core.LogDisplayName)
 	}
 	return nil
 }
@@ -232,7 +255,7 @@ func chooseRecoverySources(cmd *cobra.Command, sources []engine.RecoverySource) 
 	reason := "named by --" + flagInstances
 	switch {
 	case flagChanged(cmd, flagInstances):
-		for _, name := range strings.Split(flagVal(cmd, flagInstances), ",") {
+		for name := range strings.SplitSeq(flagVal(cmd, flagInstances), ",") {
 			name = strings.TrimSpace(name)
 			if name == "" {
 				continue
@@ -282,25 +305,41 @@ func sourceNames(sources []engine.RecoverySource) []string {
 	return names
 }
 
+const newestArchiveChoice = "The newest archive (the snapshots are of an older instance of this name)"
+
 // chooseRecoveryStamps asks, for each source with more than one full set,
-// which set it is rebuilt from (the newest first, as the default);
-// quiet mode takes the newest: no entry.
+// which set it is rebuilt from (the newest first, as the default). Sets of
+// an older instance of the name come after the newest archive, which is no
+// entry; neither is the choice of quiet mode, the newest.
 func chooseRecoveryStamps(chosen []engine.RecoverySource) (map[string]string, error) {
 	stamps := map[string]string{}
 	if quietMode() {
 		return stamps, nil
 	}
 	for _, s := range chosen {
-		if len(s.Sets) < 2 {
-			continue
+		var options []string
+		if s.ArchiveFirst() {
+			options = append(options, newestArchiveChoice)
 		}
-		options := make([]string, len(s.Sets))
 		for i, set := range s.Sets {
-			options[i] = snapshotChoiceLabel(set, i == 0)
+			options = append(options, snapshotChoiceLabel(set, i == 0 && !s.ArchiveFirst()))
+		}
+		if len(s.Sets) == 0 {
+			for _, set := range s.RemoteSets {
+				if set.Full {
+					options = append(options, toSprintf("%s (%s, at %s)", set.Stamp, set.Time.Local().Format("2006-01-02 15:04"), locationOf(s.SnapshotLocation)))
+				}
+			}
+		}
+		if len(options) < 2 {
+			continue
 		}
 		picked, err := prompter.Select(toSprintf("Which snapshot of %s?", s.GivenName), options)
 		if err != nil {
 			return nil, err
+		}
+		if picked == newestArchiveChoice {
+			continue
 		}
 		stamps[s.GivenName] = strings.Fields(picked)[0]
 	}
@@ -343,7 +382,7 @@ func recoveryChoices(cmd *cobra.Command, chosen []engine.RecoverySource) (engine
 	if len(atLocation) > 0 && len(withBackups) == 0 {
 		// the archives at a location stay there: the instance goes on using
 		// them, as one continuous history
-		question := toSprintf("Keep using the archives at their location for the new instances (%s)? They stay where they are; the new instance adds to them and prunes them. Do this only if the old machine no longer archives or prunes there", strings.Join(atLocation, ", "))
+		question := toSprintf("Keep using the backups at their remote place for the new instances (%s)? They stay where they are; the new instance adds to them and prunes them. Do this only if the old machine no longer sends or prunes there", strings.Join(atLocation, ", "))
 		keep, err := pairChoice(cmd, flagCopyBackups, flagLeaveBackups, question, true, &missing)
 		if err != nil {
 			return opts, err
@@ -360,7 +399,9 @@ func recoveryChoices(cmd *cobra.Command, chosen []engine.RecoverySource) (engine
 
 func init() {
 	restoreInstanceRootCmd.Flags().String(flagScan, "", "Rebuild the instances whose backups were copied into this folder (instances/<name>/backup and archive, or chemCLI 0.2's backup files), each under its own name and address")
-	restoreInstanceRootCmd.Flags().String(flagArchiveLocation, "", "Rebuild the instances whose archives are at this location (a bucket or server, restic's way: s3:https://host/bucket/folder); with --"+flagCredentialsFile+", --"+flagStorageKeyFile+" and --"+flagArchivePasswordFile+", else asked")
+	restoreInstanceRootCmd.Flags().String(flagArchiveLocation, "", "Rebuild the instances whose archives are at this location (a bucket or server, restic's way: s3:https://host/bucket/folder); with --"+flagStorageLoginsFile+", --"+flagStorageKeyFile+" and --"+flagArchivePasswordFile+", else asked")
+	restoreInstanceRootCmd.Flags().String(flagCredentialsFile, "", "A copy of the "+core.CredentialsFilename+" of the installation that made the backups: the logins of their remote places, the archive passwords and the backup keys; read for this run only")
+	restoreInstanceRootCmd.Flags().String(flagSnapshotLocation, "", "Rebuild the instances whose snapshots are at this remote place (instance settings backups snapshots), each from its newest full snapshot there (or the one chosen); with the same login flags as --"+flagArchiveLocation)
 	addLocationInputFlags(restoreInstanceRootCmd)
 	restoreInstanceRootCmd.Flags().String(flagInstances, "", "With --scan: the instances to rebuild, comma-separated (quiet mode needs it)")
 	restoreInstanceRootCmd.Flags().Bool(flagRecreateSchedules, false, "With --scan: set up the backup schedules the backups record again")

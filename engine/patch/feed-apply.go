@@ -1,6 +1,7 @@
 package patch
 
 import (
+	"slices"
 	"strings"
 	"time"
 
@@ -191,8 +192,8 @@ func PlanFeedPatch(givenName, id, from string) (_ *FeedPlan, err error) {
 	// the patches to apply: the target and each requirement not met,
 	// following the requirements of those only
 	needed := map[string]bool{id: true}
-	for i := len(closure) - 1; i >= 0; i-- { // dependants before their requirements
-		c := closure[i]
+	for _, c := range slices.Backward(closure) { // dependants before their requirements
+
 		if !needed[c.ID] {
 			continue
 		}

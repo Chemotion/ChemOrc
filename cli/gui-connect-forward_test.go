@@ -5,6 +5,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // runGuiConnectForwards runs `gui connect` against a fake ssh whose remote
@@ -19,6 +20,8 @@ func runGuiConnectForwards(t *testing.T, state string, extraArgs ...string) (for
 	var mu sync.Mutex
 	orig := sshTunnelCommand
 	t.Cleanup(func() { sshTunnelCommand = orig })
+	arm, stop := interruptAfter(1500 * time.Millisecond)
+	defer stop()
 	sshTunnelCommand = func(name string, arg ...string) *exec.Cmd {
 		for i, a := range arg {
 			if a == "-L" && i+1 < len(arg) {
@@ -30,7 +33,8 @@ func runGuiConnectForwards(t *testing.T, state string, extraArgs ...string) (for
 			}
 		}
 		if len(forwards) > 0 {
-			return exec.Command("sleep", "1.5") // the tunnel ends after a while
+			arm()
+			return exec.Command("sleep", "30") // the client leaves after a while
 		}
 		return exec.Command("echo", state)
 	}

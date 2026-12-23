@@ -71,6 +71,21 @@ func TestConfigureRefusesUnsupportedSwitch(t *testing.T) {
 	}
 }
 
+// A dry run refuses the switch a real run refuses.
+func TestConfigureDryRunRefusesUnsupportedSwitch(t *testing.T) {
+	coretest.CoreTestFixture(t)
+	setProxyTestInstances(t, map[string]string{"alpha": "https://a.example.org"})
+	stubNetworkDocker(t, nil)
+	if err := ConfigureProxy("traefik", 80, 443, "none", "", false, "", 0); err != nil {
+		t.Fatal(err)
+	}
+	var err error
+	core.RunDry(func() { err = ConfigureProxy("apache", 80, 443, "none", "", false, "", 0) })
+	if err == nil {
+		t.Error("traefik -> apache was accepted in a dry run")
+	}
+}
+
 // Traefik joins the shared network, declared external (chemOrc makes it,
 // so the proxy's down never removes it under other containers); nginx and
 // Apache have none.
@@ -165,7 +180,7 @@ func TestRemoveProxy(t *testing.T) {
 	if err := ConfigureProxy("traefik", 80, 443, "none", "", false, "", 0); err != nil {
 		t.Fatal(err)
 	}
-	alpha := core.WorkDir.Join(core.InstancesWord, "alpha-123")
+	alpha := core.WorkPath(core.InstancesWord, "alpha-123")
 	if !strings.Contains(readProxyTestOrc(t, alpha), "traefik.enable=true") {
 		t.Fatal("alpha isn't routed to begin with")
 	}
@@ -183,7 +198,7 @@ func TestRemoveProxy(t *testing.T) {
 	if ProxyConfigured() {
 		t.Error("the proxy is still configured")
 	}
-	aside, _ := filepath.Glob(core.WorkDir.String() + "/proxy" + core.RemovedFolderInfix + "*")
+	aside, _ := filepath.Glob(core.WorkDir + "/proxy" + core.RemovedFolderInfix + "*")
 	if len(aside) != 1 {
 		t.Errorf("the proxy's folder wasn't moved aside: %q", aside)
 	}
@@ -202,7 +217,7 @@ func TestRemoveProxy(t *testing.T) {
 func TestRemoveProxyRefusesWithShibboleth(t *testing.T) {
 	coretest.CoreTestFixture(t)
 	stubNetworkDocker(t, nil)
-	if err := os.MkdirAll(core.ProxyCompanion.Dir().String(), 0o755); err != nil {
+	if err := os.MkdirAll(core.ProxyCompanion.Dir(), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	content := "name: x\n" + proxySettingsKey + ":\n  type: apache\n  ssl: none\n  shibboleth: true\nservices: {}\n"
@@ -214,5 +229,29 @@ func TestRemoveProxyRefusesWithShibboleth(t *testing.T) {
 	}
 	if !ProxyConfigured() {
 		t.Error("the proxy went anyway")
+	}
+}
+
+// A proxy removed twice in the same second leaves two folders, not an error.
+func TestRemoveProxyTwiceInOneSecondKeepsBothFolders(t *testing.T) {
+	coretest.CoreTestFixture(t)
+	setProxyTestInstances(t, map[string]string{"alpha": "https://a.example.org"})
+	stubNetworkDocker(t, nil)
+	stubInstanceStatus(t, map[string]string{})
+	origDir := core.CallVirtualizerDir
+	t.Cleanup(func() { core.CallVirtualizerDir = origDir })
+	core.CallVirtualizerDir = func(string, []string) error { return nil }
+	for i := range 2 {
+		if err := ConfigureProxy("traefik", 80, 443, "none", "", false, "", 0); err != nil {
+			t.Fatal(err)
+		}
+		// the same name for the first as for the second, whatever the clock says
+		if _, err := RemoveProxy(); err != nil {
+			t.Fatalf("removal %d: %v", i+1, err)
+		}
+	}
+	aside, _ := filepath.Glob(core.WorkDir + "/proxy" + core.RemovedFolderInfix + "*")
+	if len(aside) != 2 {
+		t.Errorf("want both folders kept, got %q", aside)
 	}
 }

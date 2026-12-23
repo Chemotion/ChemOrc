@@ -63,7 +63,7 @@ func registerAsking(t *testing.T, yes bool, email string) (asked *int, receiver 
 // registerLeftNoTrace fails if the address is in chem_orc.yml or the log.
 func registerLeftNoTrace(t *testing.T) {
 	t.Helper()
-	for _, f := range []string{core.Conf.ConfigFileUsed(), core.LogFilename} {
+	for _, f := range []string{core.Conf.ConfigFileUsed(), core.LogPath(core.LogFilename)} {
 		content, _ := os.ReadFile(f)
 		if strings.Contains(string(content), registerCLIEmail) {
 			t.Errorf("the address is in %s", f)

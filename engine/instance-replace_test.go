@@ -22,8 +22,8 @@ func replaceFixture(t *testing.T) (stamp string, crontab *string, started *[]str
 	t.Helper()
 	coretest.DuplicateTestSetup(t, "main")
 	core.Conf.Set(core.JoinKey(core.StateWord, core.SelectorWord), "main")
-	core.Conf.Set(core.JoinKey(core.InstancesWord, "main", core.ResticPasswordKey), "s3cr3t")
 	_ = core.WriteConfig(false)
+	coretest.SetArchivePassword(t, "main-123", "s3cr3t")
 	archive := core.InstanceArchiveDir("main-123")
 	if err := os.MkdirAll(archive, 0700); err != nil {
 		t.Fatal(err)
@@ -80,7 +80,7 @@ func TestInstanceReplace_TakesOver(t *testing.T) {
 	if core.GetInternalName(retired) != "main-123" || core.InstanceRetired(retired) == nil || core.InstanceRetired(retired).ReplacedBy != "main" {
 		t.Errorf("the retired instance: %s %+v", core.GetInternalName(retired), core.InstanceRetired(retired))
 	}
-	if !core.ExistingDir(core.WorkDir.Join(core.InstancesWord, "main-123", "shared").String()) {
+	if !core.ExistingDir(core.WorkPath(core.InstancesWord, "main-123", "shared")) {
 		t.Error("the retired instance's folder was touched")
 	}
 	moved, _ := filepath.Glob(filepath.Join(core.InstanceBackupDir(newInternal), newInternal+"-*-"+stamp+"*"))
@@ -93,14 +93,10 @@ func TestInstanceReplace_TakesOver(t *testing.T) {
 	if list, _ := backup.RestorableSnapshots("main"); len(list) != 1 || list[0].TimestampStr != stamp {
 		t.Errorf("the new instance lists %+v", list)
 	}
-	if !core.ExistingFile(filepath.Join(core.InstanceArchiveDir(newInternal), core.ResticPasswordFilename)) {
-		t.Error("the archive moved without its password")
-	}
-	if core.Conf.GetString(core.JoinKey(core.InstancesWord, "main", core.ResticPasswordKey)) != "s3cr3t" ||
-		core.Conf.GetString(core.JoinKey(core.InstancesWord, retired, core.ResticPasswordKey)) != "" {
+	if coretest.ArchivePasswordOf(t, newInternal) != "s3cr3t" || coretest.ArchivePasswordOf(t, "main-123") != "" {
 		t.Error("the archive password did not move with the archive")
 	}
-	if strings.Contains(*crontab, "FOR main-123") || !strings.Contains(*crontab, "FOR "+newInternal) {
+	if strings.Contains(*crontab, "FOR main-123\n") || !strings.Contains(*crontab, "FOR "+newInternal) {
 		t.Errorf("schedules:\n%s", *crontab)
 	}
 	if !backup.RecordedSchedule("main").SnapshotEnabled || backup.RecordedSchedule(retired).Any() {
@@ -154,7 +150,7 @@ func TestInstanceReplace_UndoesEverythingOnFailure(t *testing.T) {
 	if cfgAfter, _ := os.ReadFile(core.Conf.ConfigFileUsed()); string(cfgAfter) != string(cfgBefore) {
 		t.Errorf("chem_orc.yml:\n%s\nwas\n%s", cfgAfter, cfgBefore)
 	}
-	entries, _ := os.ReadDir(core.WorkDir.Join(core.InstancesWord).String())
+	entries, _ := os.ReadDir(core.WorkPath(core.InstancesWord))
 	if len(entries) != 1 {
 		t.Errorf("instances/ holds %v", entries)
 	}
@@ -252,7 +248,7 @@ func TestInstanceReplace_UndoKeepsBackupsItCannotMoveBack(t *testing.T) {
 		t.Fatal("expected an error")
 	}
 	var kept []string
-	_ = filepath.Walk(core.WorkDir.Join(core.InstancesWord).String(), func(p string, i os.FileInfo, e error) error {
+	_ = filepath.Walk(core.WorkPath(core.InstancesWord), func(p string, i os.FileInfo, e error) error {
 		if e == nil && !i.IsDir() && filepath.Base(p) == "config" && strings.Contains(p, core.InstanceArchiveFolder) {
 			if b, _ := os.ReadFile(p); string(b) == "repo" {
 				kept = append(kept, p)
@@ -300,7 +296,7 @@ func TestInstanceReplace_KeepsThePublishedPort(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			replaceFixture(t)
-			oldCompose := core.WorkDir.Join(core.InstancesWord, "main-123", core.ComposeFilename).String()
+			oldCompose := core.WorkPath(core.InstancesWord, "main-123", core.ComposeFilename)
 			if err := os.WriteFile(oldCompose, []byte("services:\n  eln:\n    image: eln-test:4.0\n    ports:\n      - \""+tc.mapping+"\"\n"), 0644); err != nil {
 				t.Fatal(err)
 			}
@@ -317,7 +313,7 @@ func TestInstanceReplace_KeepsThePublishedPort(t *testing.T) {
 			if _, err := InstanceReplace("main", opts); err != nil {
 				t.Fatal(err)
 			}
-			bind, port, set, err := core.PublishedExposure(core.WorkDir.Join(core.InstancesWord, core.GetInternalName(newGiven), core.ComposeFilename).String())
+			bind, port, set, err := core.PublishedExposure(core.WorkPath(core.InstancesWord, core.GetInternalName(newGiven), core.ComposeFilename))
 			if err != nil || !set || port != tc.wantPort || bind != tc.wantBind {
 				t.Errorf("the new instance publishes %q %q (set %v, %v), want %q %q", bind, port, set, err, tc.wantBind, tc.wantPort)
 			}
@@ -334,7 +330,7 @@ func TestInstanceReplace_KeepsThePublishedPort(t *testing.T) {
 // When the old port can't be read, the new instance gets a fresh one.
 func TestInstanceReplace_FreshPortWhenTheOldOneIsUnreadable(t *testing.T) {
 	replaceFixture(t)
-	oldCompose := core.WorkDir.Join(core.InstancesWord, "main-123", core.ComposeFilename).String()
+	oldCompose := core.WorkPath(core.InstancesWord, "main-123", core.ComposeFilename)
 	if err := os.WriteFile(oldCompose, []byte("services:\n  eln:\n    image: eln-test:4.0\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -344,5 +340,65 @@ func TestInstanceReplace_FreshPortWhenTheOldOneIsUnreadable(t *testing.T) {
 	}
 	if got := core.Conf.GetString(core.JoinKey(core.InstancesWord, "main", "port")); got == "" {
 		t.Error("the new instance has no port")
+	}
+}
+
+// With the backups kept with the retired instance, its remote places stay
+// with it: the schedules that move do not carry the prunes of those places,
+// which could only fail; the rest moves.
+func TestInstanceReplaceMovesNoRemotePruneWithoutItsPlace(t *testing.T) {
+	_, crontab, _ := replaceFixture(t)
+	if err := core.UpdateCredentials("test", func(c *core.Credentials) error {
+		entry := c.Instances["main-123"]
+		entry.Places = map[string]core.CredentialsPlace{core.BackupKindSnapshot: {Location: "s3:https://s3.example.org/bucket/main-snapshots"}}
+		c.Instances["main-123"] = entry
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	sched := backup.BackupSchedule{SnapshotEnabled: true, SnapshotCron: "0 2 * * *",
+		Prunes: backup.PruneSchedule{SnapshotLocal: backup.JobTime{Enabled: true, Cron: "0 4 * * *"}, SnapshotRemote: backup.JobTime{Enabled: true, Cron: "0 5 * * *"}}}
+	if err := backup.SetBackupSchedule("main", sched); err != nil {
+		t.Fatal(err)
+	}
+	buf, _ := coretest.CaptureLog(t)
+	if _, err := InstanceReplace("main", ReplaceOptions{TakeName: true, MoveSchedules: true}); err != nil {
+		t.Fatal(err)
+	}
+	newInternal := core.GetInternalName("main")
+	got := backup.RecordedSchedule("main")
+	if !got.SnapshotEnabled || !got.Prunes.SnapshotLocal.Enabled || got.Prunes.SnapshotRemote.Enabled {
+		t.Errorf("recorded schedule of the new instance: %+v", got)
+	}
+	if !strings.Contains(*crontab, "FOR "+newInternal) || strings.Contains(*crontab, "--"+core.RemoteFlag) {
+		t.Errorf("crontab:\n%s", *crontab)
+	}
+	if !strings.Contains(buf.String(), "snapshot-remote") {
+		t.Errorf("no decision line for the dropped prune:\n%s", buf.String())
+	}
+}
+
+// The new instance keeps the retention the old one has now (not the one of
+// the snapshot), so the backups that move are pruned as before.
+func TestInstanceReplace_KeepsTheRetention(t *testing.T) {
+	stamp, _, _ := replaceFixture(t)
+	remote := core.PlaceName(core.BackupKindArchive, core.BackupPlaceRemote)
+	if err := backup.SetRetention("main", backup.Retention{KeepDays: 40, KeepWeekly: 5, KeepMonthly: 30}); err != nil {
+		t.Fatal(err)
+	}
+	if err := backup.SetPlaceRetention("main", remote, backup.Retention{KeepDays: 90}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := InstanceReplace("main", ReplaceOptions{TakeName: true, MoveBackups: true, MoveSchedules: true, Stamp: stamp}); err != nil {
+		t.Fatal(err)
+	}
+	if r := backup.RetentionOf("main"); r.KeepDays != 40 || r.KeepWeekly != 5 || r.KeepMonthly != 30 {
+		t.Errorf("the retention was not kept: %+v", r)
+	}
+	if r := backup.PlaceRetention("main", remote); r.KeepDays != 90 {
+		t.Errorf("the retention of the remote place was not kept: %+v", r)
+	}
+	if err := core.ValidateConfig(core.Conf.ConfigFileUsed()); err != nil {
+		t.Errorf("chem_orc.yml no longer validates: %v", err)
 	}
 }

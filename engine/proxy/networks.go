@@ -10,7 +10,7 @@ import (
 	"github.com/Chemotion/chemOrc/core"
 	"github.com/Chemotion/chemOrc/engine/compose"
 	"github.com/rs/zerolog"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 // Every instance the proxy routes has a network of its own, shared only
@@ -55,7 +55,7 @@ func proxyRouteFor(givenName string) (*core.ProxyRoute, error) {
 	if err != nil {
 		return nil, nil
 	}
-	if err := adminNetworksTagged(core.WorkDir.Join(core.InstancesWord, inst.Name).String()); err != nil {
+	if err := adminNetworksTagged(core.WorkPath(core.InstancesWord, inst.Name)); err != nil {
 		return nil, err
 	}
 	route := &core.ProxyRoute{NetworkName: proxyNetworkName(inst.Name), Alias: elnProxyAlias(inst.Name)}
@@ -136,7 +136,7 @@ func connectRunningInstances() {
 			continue
 		}
 		on, _ := core.ExecCommand(nil, core.Virtualizer, append(append([]string{"ps", "-q"}, filters...), "--filter", "network="+names[i])...)
-		for _, id := range strings.Fields(string(out)) {
+		for id := range strings.FieldsSeq(string(out)) {
 			if slices.Contains(strings.Fields(string(on)), id) {
 				continue
 			}
@@ -161,11 +161,15 @@ func pruneProxyNetworks() {
 	if err != nil {
 		return
 	}
-	_, keep := routedNetworks()
-	if settings, ok := ReadProxySettings(); ok && settings.Type == "traefik" {
-		keep = append(keep, SharedNetworkName())
+	// Without a proxy nothing is routed. The network other containers use
+	// Traefik on always stays: containers stopped now still name it, and
+	// Docker counts only running ones as attached (uninstall removes it).
+	keep := []string{SharedNetworkName()}
+	if ProxyConfigured() {
+		_, routed := routedNetworks()
+		keep = append(keep, routed...)
 	}
-	for _, name := range strings.Fields(string(out)) {
+	for name := range strings.FieldsSeq(string(out)) {
 		ours := strings.HasPrefix(name, ProxyProjectName()+"-")
 		if !ours || slices.Contains(keep, name) {
 			continue
@@ -185,6 +189,16 @@ func pruneProxyNetworks() {
 	}
 }
 
+// networkKey is the key of an instance's network in the proxy's compose
+// file: its folder, unless that is a key the file has already (the default
+// network's, the shared one's), which would make a duplicate key.
+func networkKey(folder string) string {
+	if folder == "default" || folder == sharedNetworkKey {
+		return "instance-" + folder
+	}
+	return folder
+}
+
 // proxyServiceNetworks is the `networks:` of the proxy's own service: its
 // default network and every routed instance's; "" without routed
 // instances (the service then stays on the default network). shared adds
@@ -200,7 +214,7 @@ func proxyServiceNetworks(shared bool) string {
 		sb.WriteString("      - " + sharedNetworkKey + "\n")
 	}
 	for _, folder := range folders {
-		sb.WriteString("      - " + folder + "\n")
+		sb.WriteString("      - " + networkKey(folder) + "\n")
 	}
 	return sb.String()
 }
@@ -227,7 +241,7 @@ func proxyNetworksBlock(shared bool) string {
 		sb.WriteString(fmt.Sprintf("  %s:\n    name: %s\n    external: true\n", sharedNetworkKey, SharedNetworkName()))
 	}
 	for i, folder := range folders {
-		sb.WriteString(fmt.Sprintf("  %s:\n    name: %s\n    external: true\n", folder, names[i]))
+		sb.WriteString(fmt.Sprintf("  %s:\n    name: %s\n    external: true\n", networkKey(folder), names[i]))
 	}
 	return sb.String()
 }
@@ -241,12 +255,12 @@ func syncProxyRouting() {
 		return // no instances yet
 	}
 	for _, inst := range sortedInstances(instances) {
-		dir := core.WorkDir.Join(core.InstancesWord, inst.Instance.Name)
-		if exists, _ := dir.Join(core.ComposeFilename).Exists(); !exists {
+		dir := core.WorkPath(core.InstancesWord, inst.Instance.Name)
+		if exists, _ := core.PathExists(core.JoinPath(dir, core.ComposeFilename)); !exists {
 			continue
 		}
 		want, _ := proxyRouteFor(inst.Name)
-		if routedAs(dir.Join(core.OrcComposeFilename).String(), want) {
+		if routedAs(core.JoinPath(dir, core.OrcComposeFilename), want) {
 			continue
 		}
 		details := map[string]string{"name": inst.Instance.Name, "accessAddress": inst.AccessAddress}
@@ -297,7 +311,7 @@ func checkAdminNetworks() error {
 	}
 	var errs []error
 	for _, inst := range proxiedInstances(instances) {
-		errs = append(errs, adminNetworksTagged(core.WorkDir.Join(core.InstancesWord, inst.Instance.Name).String()))
+		errs = append(errs, adminNetworksTagged(core.WorkPath(core.InstancesWord, inst.Instance.Name)))
 	}
 	return errors.Join(errs...)
 }

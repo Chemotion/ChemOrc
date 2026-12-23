@@ -7,12 +7,24 @@
   // pending: {action: "stop"|"remove", names}, or null
   let { pending, onConfirm, onCancel } = $props();
   let typed = $state("");
+  // every opening asks afresh: a word typed for Stop must not confirm Remove
+  $effect(() => {
+    pending;
+    typed = "";
+  });
   const verb = $derived(pending?.action === "remove" ? "is removed" : "stops");
   const ready = $derived(typed === WORD);
 
+  function cancel() {
+    typed = "";
+    onCancel();
+  }
+
   function submit(event) {
     event.preventDefault();
-    if (ready) onConfirm();
+    if (!ready) return;
+    typed = "";
+    onConfirm();
   }
 </script>
 
@@ -22,7 +34,7 @@
       <form class="modal-card modal-danger" use:modal data-testid="proxy-other-containers" onsubmit={submit}>
         <div class="modal-header">
           <h2>{pending.action === "remove" ? "Remove the Proxy" : "Stop the Proxy"}</h2>
-          <button type="button" class="modal-close" aria-label="Close dialog" onclick={onCancel}>&times;</button>
+          <button type="button" class="modal-close" aria-label="Close dialog" onclick={cancel}>&times;</button>
         </div>
         <div class="modal-body">
           <p>Other containers use the reverse proxy (Traefik): <strong>{pending.names.join(", ")}</strong>.</p>
@@ -33,7 +45,7 @@
           </div>
         </div>
         <div class="modal-footer">
-          <button type="button" class="btn btn-neutral" onclick={onCancel}>Cancel</button>
+          <button type="button" class="btn btn-neutral" onclick={cancel}>Cancel</button>
           <button type="submit" class="btn btn-delete" disabled={!ready}>{pending.action === "remove" ? "Remove Proxy" : "Stop Proxy"}</button>
         </div>
       </form>

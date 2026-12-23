@@ -74,7 +74,7 @@ func GetColumn(givenName, column, service string) (values []string) {
 	if column == "Status" {
 		args = append(args, "--format", `{{.Label "`+LabelComposeService+`"}}`+"\t{{.Status}} {{.Names}}")
 		if res, err := ExecCommand(nil, Virtualizer, args...); err == nil {
-			for _, line := range strings.Split(string(res), "\n") {
+			for line := range strings.SplitSeq(string(res), "\n") {
 				if svc, rest, found := strings.Cut(line, "\t"); found {
 					if svc == ServiceDBUpgrade {
 						continue
@@ -112,7 +112,7 @@ func ServiceContainers(givenName string, runningOnly bool) ([]ServiceContainer, 
 		return nil, err
 	}
 	var out []ServiceContainer
-	for _, line := range strings.Split(string(res), "\n") {
+	for line := range strings.SplitSeq(string(res), "\n") {
 		if svc, id, found := strings.Cut(strings.TrimSpace(line), "\t"); found && svc != "" && id != "" {
 			out = append(out, ServiceContainer{svc, id})
 		}

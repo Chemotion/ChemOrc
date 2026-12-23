@@ -9,7 +9,10 @@ import (
 var snapshotInstanceRootCmd = &cobra.Command{
 	Use:   "snapshot",
 	Short: "Take a full snapshot of an instance of " + core.NameProject + " (database, data, its folder and settings), or with --db-only just its database",
-	Args:  cobra.NoArgs,
+	Long: "Takes a snapshot of the instance into its backup folder. When the snapshots have a remote place (instance settings backups snapshots), " +
+		"a full snapshot goes there too: the set taken here is sent, together with every full set here that an earlier run could not send. " +
+		"Kept only at the remote place, a set is removed here once it is sent. A database-only snapshot stays here. Nothing is pruned: each place has a prune of its own.",
+	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		// Full by default: what a restore needs. --db-only is a quick dump
 		// for manual use, not restorable on its own.
@@ -55,10 +58,13 @@ var snapshotInstanceRootCmd = &cobra.Command{
 var archiveInstanceRootCmd = &cobra.Command{
 	Use:   "archive",
 	Short: "Create an incremental restic archive of an instance of " + core.NameProject + ": what a full snapshot holds, deduplicated",
-	Args:  cobra.NoArgs,
+	Long: "Makes an archive of the instance. Kept on this computer and at a remote place (instance settings backups archives), it is made here, " +
+		"and the archives here that are not at the remote place yet are copied there (restic copy, no second database dump). " +
+		"Kept only at the remote place, it is made there directly. Nothing is pruned: each place has a prune of its own.",
+	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		archive := func(givenName string) error {
-			if err := backup.ResticBackup(givenName); err != nil {
+			if err := backup.InstanceArchive(givenName); err != nil {
 				return err
 			}
 			core.ShowDone("Incremental restic archive created successfully for instance %s.", "create an incremental restic archive of instance %s", givenName)
@@ -86,6 +92,6 @@ func init() {
 	snapshotInstanceRootCmd.Flags().Bool("verify", false, "read the new snapshot through at once (as `instance check backups` does); a damaged set makes the command fail")
 	addAllInstancesFlag(snapshotInstanceRootCmd, "snapshot")
 	addAllInstancesFlag(archiveInstanceRootCmd, "archive")
-	addAllInstancesFlag(backupsPruneCmd, "prune")
-	addAllInstancesFlag(backupsScheduleCmd, "set the one schedule that backs up")
+	addAllInstancesUpkeepFlag(backupsPruneCmd, "prune")
+	addAllInstancesUpkeepFlag(backupsScheduleCmd, "set the one schedule that backs up")
 }

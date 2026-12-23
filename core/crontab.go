@@ -135,7 +135,7 @@ func UpdateCrontabContent(crontabContent, instanceName, jobType string, newBlock
 	// Skip header marker lines when rebuilding to avoid duplicate headers
 	skipLines := 0
 
-	for i := 0; i < len(lines); i++ {
+	for i := range lines {
 		if skipLines > 0 {
 			skipLines--
 			continue
@@ -232,7 +232,11 @@ func CronCommand(execPath string, args []string) string {
 
 // InstanceCronJobs are the managed crontab blocks kept per instance (the
 // backup schedule: engine/backup/schedule.go).
-var InstanceCronJobs = []string{"SNAPSHOT", "PRUNE", "ARCHIVE"}
+var InstanceCronJobs = []string{
+	ScheduleJobName(ScheduleJobSnapshot), ScheduleJobName(ScheduleJobArchive),
+	ScheduleJobName(ScheduleJobPrune), ScheduleJobName(ScheduleJobPruneSnapshotRemote),
+	ScheduleJobName(ScheduleJobPruneArchiveLocal), ScheduleJobName(ScheduleJobPruneArchiveRemote),
+}
 
 // RemoveInstanceCronJobs removes the scheduled jobs of the instance whose
 // internal name is name: a removed instance must leave no scheduled job

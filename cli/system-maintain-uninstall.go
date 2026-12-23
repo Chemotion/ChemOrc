@@ -1,8 +1,9 @@
 package cli
 
 import (
-	"flag"
+	"slices"
 	"strings"
+	"testing"
 
 	"github.com/Chemotion/chemOrc/core"
 	"github.com/Chemotion/chemOrc/engine"
@@ -38,7 +39,8 @@ var uninstallAdvancedRootCmd = &cobra.Command{
 				return toError("not confirmed; nothing was changed")
 			}
 		}
-		if flag.Lookup("test.v") == nil {
+		// Type-to-confirm guard (skipped in a dry run, which removes nothing, and under `go test`).
+		if !core.DryRun() && !testing.Testing() {
 			typedConfirm, err := prompter.String(toSprintf("Type %q to confirm uninstallation", core.NameCLI), nil)
 			if err != nil {
 				return err
@@ -51,7 +53,12 @@ var uninstallAdvancedRootCmd = &cobra.Command{
 			zerolog.SetGlobalLevel(zerolog.DebugLevel)
 		}
 		core.ZBoth.Debug().Msgf("Uninstall operates in debug mode!")
-		sure, err := prompter.Confirm(toSprintf("Are you sure you want to uninstall %s completely; this also removes all instances of %s", core.NameCLI, core.NameProject), false)
+		kept := chosenFoldersOfAll()
+		question := toSprintf("Are you sure you want to uninstall %s completely; this also removes all instances of %s", core.NameCLI, core.NameProject)
+		if len(kept) > 0 {
+			question += toSprintf(" (their backups are kept; the folders chosen for them are never touched: %s)", strings.Join(kept, "; "))
+		}
+		sure, err := prompter.Confirm(question, false)
 		if err != nil {
 			return err
 		}
@@ -76,9 +83,15 @@ var uninstallAdvancedRootCmd = &cobra.Command{
 		case core.ColoredExit:
 			return errUserExit
 		case "yes":
-			engine.AdvancedUninstall(false)
+			err = engine.AdvancedUninstall(false)
 		case "no":
-			engine.AdvancedUninstall(true)
+			err = engine.AdvancedUninstall(true)
+		}
+		if err != nil {
+			return err
+		}
+		if len(kept) > 0 && !core.DryRun() {
+			core.ZBoth.Info().Msgf("The folders chosen for backups stay where they are: %s. Delete them yourself when they are no longer needed.", strings.Join(kept, "; "))
 		}
 		if err := offerUninstallImages(record); err != nil {
 			return err
@@ -91,7 +104,7 @@ var uninstallAdvancedRootCmd = &cobra.Command{
 // on: it belongs to the user, whose other installations may use it.
 func offerCompletionOff() error {
 	shells := engine.CompletionEnabled()
-	if len(shells) == 0 {
+	if len(shells) == 0 || core.DryRun() {
 		return nil
 	}
 	off, err := prompter.Confirm(toSprintf("Also switch off completion with Tab (%s)? Keep it if you use %s in another folder", strings.Join(shells, ", "), core.NameCLI), true)
@@ -107,4 +120,17 @@ func offerCompletionOff() error {
 }
 
 func init() {
+}
+
+// chosenFoldersOfAll names, for each instance with folders chosen for its
+// backups, those folders ("main: snapshots in X and archives in Y").
+func chosenFoldersOfAll() []string {
+	var kept []string
+	for _, given := range core.AllInstances() {
+		if text := chosenFoldersText(core.GetInternalName(given)); text != "" {
+			kept = append(kept, given+": "+text)
+		}
+	}
+	slices.Sort(kept)
+	return kept
 }

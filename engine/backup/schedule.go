@@ -1,10 +1,14 @@
 package backup
 
 import (
+	"slices"
+
 	"github.com/Chemotion/chemOrc/core"
 )
 
-// BackupSchedule represents backup and prune schedule settings.
+// BackupSchedule is when the backups of an instance (or of every instance)
+// are made and pruned: one snapshot run and one archive run, each writing
+// to every place its kind is kept, and one prune per place.
 type BackupSchedule struct {
 	Supported       bool   `json:"supported"`
 	SnapshotEnabled bool   `json:"snapshotEnabled"`
@@ -13,11 +17,50 @@ type BackupSchedule struct {
 	// (`instance backup snapshot --verify`). It is recorded in chem_orc.yml
 	// with the schedule; the crontab holds only the command line.
 	SnapshotVerify bool   `json:"snapshotVerify"`
-	PruneEnabled   bool   `json:"pruneEnabled"`
-	PruneCron      string `json:"pruneCron"`
 	ArchiveEnabled bool   `json:"archiveEnabled"`
 	ArchiveCron    string `json:"archiveCron"`
+	// Prunes is the prune of each place of the backups.
+	Prunes PruneSchedule `json:"prunes"`
 }
+
+// JobTime is whether a job runs, and when (a cron expression).
+type JobTime struct {
+	Enabled bool   `json:"enabled"`
+	Cron    string `json:"cron"`
+}
+
+// PruneSchedule is the prune job of each place of the backups
+// (core.BackupPlaces, core.SchedulePruneJobs); each prunes its place by the
+// place's own retention (PlaceRetention).
+type PruneSchedule struct {
+	SnapshotLocal  JobTime `json:"snapshot-local"`
+	SnapshotRemote JobTime `json:"snapshot-remote"`
+	ArchiveLocal   JobTime `json:"archive-local"`
+	ArchiveRemote  JobTime `json:"archive-remote"`
+}
+
+// Of is the prune job of place (one of core.BackupPlaces), nil for another.
+func (p *PruneSchedule) Of(place string) *JobTime {
+	switch place {
+	case core.PlaceName(core.BackupKindSnapshot, core.BackupPlaceLocal):
+		return &p.SnapshotLocal
+	case core.PlaceName(core.BackupKindSnapshot, core.BackupPlaceRemote):
+		return &p.SnapshotRemote
+	case core.PlaceName(core.BackupKindArchive, core.BackupPlaceLocal):
+		return &p.ArchiveLocal
+	case core.PlaceName(core.BackupKindArchive, core.BackupPlaceRemote):
+		return &p.ArchiveRemote
+	}
+	return nil
+}
+
+// pruneJob is the name of the prune job of place in the scheduler.
+func pruneJob(place string) string {
+	return core.ScheduleJobName(core.SchedulePruneJobs[place])
+}
+
+// pruneArgsKey is the key of the prune of place in ScheduledBackupArgs.
+func pruneArgsKey(place string) string { return "prune-" + place }
 
 // GetBackupSchedule reads and parses the crontab for the given instance.
 func GetBackupSchedule(givenName string) (schedule BackupSchedule, err error) {
@@ -37,8 +80,10 @@ func fillFromRecord(sched, recorded BackupSchedule) BackupSchedule {
 		sched.SnapshotCron = recorded.SnapshotCron
 	}
 	sched.SnapshotVerify = sched.SnapshotEnabled && recorded.SnapshotVerify
-	if sched.PruneEnabled && sched.PruneCron == "" {
-		sched.PruneCron = recorded.PruneCron
+	for _, place := range core.BackupPlaces {
+		if j := sched.Prunes.Of(place); j.Enabled && j.Cron == "" {
+			j.Cron = recorded.Prunes.Of(place).Cron
+		}
 	}
 	if sched.ArchiveEnabled && sched.ArchiveCron == "" {
 		sched.ArchiveCron = recorded.ArchiveCron
@@ -70,16 +115,19 @@ func getSchedule(name string) (schedule BackupSchedule, err error) {
 		return
 	}
 	schedule.SnapshotCron, schedule.SnapshotEnabled = read(jobSnapshot)
-	schedule.PruneCron, schedule.PruneEnabled = read(jobPrune)
 	schedule.ArchiveCron, schedule.ArchiveEnabled = read(jobArchive)
+	for _, place := range core.BackupPlaces {
+		j := schedule.Prunes.Of(place)
+		j.Cron, j.Enabled = read(pruneJob(place))
+	}
 	return
 }
 
-// The job types of the backup schedule, as the scheduler names them.
-const (
-	jobSnapshot = "SNAPSHOT"
-	jobPrune    = "PRUNE"
-	jobArchive  = "ARCHIVE"
+// The backup runs, as the scheduler names them; the prunes are named by
+// pruneJob.
+var (
+	jobSnapshot = core.ScheduleJobName(core.ScheduleJobSnapshot)
+	jobArchive  = core.ScheduleJobName(core.ScheduleJobArchive)
 )
 
 // SetBackupSchedule writes the backup and prune schedule to the crontab.
@@ -90,18 +138,81 @@ func SetBackupSchedule(givenName string, sched BackupSchedule) (err error) {
 	if name == "" {
 		return core.ToError("invalid instance name")
 	}
+	if err := needRemotePlaces(givenName, sched); err != nil {
+		return err
+	}
 	if err := setSchedule(name, ScheduledBackupArgs(givenName, sched.SnapshotVerify), sched); err != nil {
 		return err
 	}
 	return recordSchedule(givenName, InstanceScheduleKey(givenName), sched)
 }
 
+// needRemotePlaces refuses the prune of a remote place that givenName does
+// not have.
+func needRemotePlaces(givenName string, sched BackupSchedule) error {
+	for _, kind := range []string{core.BackupKindSnapshot, core.BackupKindArchive} {
+		place := core.PlaceName(kind, core.BackupPlaceRemote)
+		if !sched.Prunes.Of(place).Enabled {
+			continue
+		}
+		l, err := placeIn(core.GetInternalName(givenName), kind)
+		if err != nil {
+			return err
+		}
+		if l == nil {
+			return NoRemotePlaceError(givenName, kind)
+		}
+	}
+	return nil
+}
+
+// WithoutUnplacedRemotePrunes is sched without the prune of each remote
+// place the instance whose internal name is internal has not (which could
+// only fail), and the places whose prune it took off.
+func WithoutUnplacedRemotePrunes(internal string, sched BackupSchedule) (BackupSchedule, []string) {
+	var dropped []string
+	for _, kind := range []string{core.BackupKindSnapshot, core.BackupKindArchive} {
+		place := core.PlaceName(kind, core.BackupPlaceRemote)
+		if job := sched.Prunes.Of(place); job.Enabled {
+			if _, elsewhere := readPlace(internal, kind); !elsewhere {
+				job.Enabled = false
+				dropped = append(dropped, place)
+			}
+		}
+	}
+	return sched, dropped
+}
+
+// onlyTurnsOff reports whether after has no job that before has not, or has
+// at another time.
+func onlyTurnsOff(before, after BackupSchedule) bool {
+	kept := func(was, is JobTime) bool { return !is.Enabled || was == is }
+	for _, place := range core.BackupPlaces {
+		if !kept(*before.Prunes.Of(place), *after.Prunes.Of(place)) {
+			return false
+		}
+	}
+	return kept(JobTime{before.SnapshotEnabled, before.SnapshotCron}, JobTime{after.SnapshotEnabled, after.SnapshotCron}) &&
+		kept(JobTime{before.ArchiveEnabled, before.ArchiveCron}, JobTime{after.ArchiveEnabled, after.ArchiveCron}) &&
+		(!after.SnapshotVerify || before.SnapshotVerify)
+}
+
 // SetAllInstancesSchedule writes the one schedule that backs up, prunes and
 // archives every instance (`--all-instances`): one job each, one summary,
-// one entry in the memory of failed scheduled jobs.
+// one entry in the memory of failed scheduled jobs. Unless that is offered
+// (core.AllInstancesUpkeep), it only turns jobs off.
 func SetAllInstancesSchedule(sched BackupSchedule) (err error) {
 	done := core.ActionStart("backup schedule", core.AllInstancesLabel)
 	defer func() { done(err, recover()) }()
+	if !core.AllInstancesUpkeep {
+		before, err := GetAllInstancesSchedule()
+		if err != nil {
+			return err
+		}
+		if !onlyTurnsOff(before, sched) {
+			return AllInstancesUpkeepRefusal("a backup schedule")
+		}
+	}
 	if err := setSchedule(core.AllInstancesCronName(), ScheduledAllInstancesArgs(sched.SnapshotVerify), sched); err != nil {
 		return err
 	}
@@ -114,38 +225,19 @@ func setSchedule(name string, jobs map[string][]string, sched BackupSchedule) er
 	if !core.Sched.Supported() {
 		return core.ToError("backup scheduling is not supported on this system")
 	}
-	dir := core.WorkDir.String()
-	for _, j := range []struct {
-		label, cron string
-		on          bool
-	}{
-		{"snapshot", sched.SnapshotCron, sched.SnapshotEnabled},
-		{"prune", sched.PruneCron, sched.PruneEnabled},
-		{"archive", sched.ArchiveCron, sched.ArchiveEnabled},
-	} {
+	dir := core.WorkDir
+	all := sched.jobs(jobs)
+	for _, j := range all {
 		if j.on {
 			if err := core.Sched.Validate(j.cron); err != nil {
 				return core.ToError("invalid %s cron: %w", j.label, err)
 			}
 		}
 	}
-	// the archive prune follows the snapshot prune when archives are scheduled
-	prune := [][]string{jobs["prune-snapshot"]}
-	if sched.ArchiveEnabled {
-		prune = append(prune, jobs["prune-archive"])
-	}
-	for _, j := range []struct {
-		job, cron string
-		on        bool
-		commands  [][]string
-	}{
-		{jobSnapshot, sched.SnapshotCron, sched.SnapshotEnabled, [][]string{jobs["snapshot"]}},
-		{jobPrune, sched.PruneCron, sched.PruneEnabled, prune},
-		{jobArchive, sched.ArchiveCron, sched.ArchiveEnabled, [][]string{jobs["archive"]}},
-	} {
+	for _, j := range all {
 		var spec *core.ScheduledJob
 		if j.on {
-			spec = &core.ScheduledJob{Cron: j.cron, Dir: dir, Commands: j.commands}
+			spec = &core.ScheduledJob{Cron: j.cron, Dir: dir, Commands: [][]string{j.args}}
 		}
 		if err := core.Sched.Set(name, j.job, spec); err != nil {
 			return err
@@ -154,18 +246,53 @@ func setSchedule(name string, jobs map[string][]string, sched BackupSchedule) er
 	return nil
 }
 
+// scheduleJob is one job of a schedule: its name in the scheduler, its
+// record key (core.ScheduleJob*), a label for messages, when it runs and
+// the chemOrc arguments it runs (from ScheduledBackupArgs).
+type scheduleJob struct {
+	job, key, label, cron string
+	on                    bool
+	args                  []string
+}
+
+// jobs are the jobs of s, each with its arguments from args.
+func (s BackupSchedule) jobs(args map[string][]string) []scheduleJob {
+	out := []scheduleJob{
+		{jobSnapshot, core.ScheduleJobSnapshot, "snapshot", s.SnapshotCron, s.SnapshotEnabled, args["snapshot"]},
+		{jobArchive, core.ScheduleJobArchive, "archive", s.ArchiveCron, s.ArchiveEnabled, args["archive"]},
+	}
+	for _, place := range core.BackupPlaces {
+		j := s.Prunes.Of(place)
+		out = append(out, scheduleJob{pruneJob(place), core.SchedulePruneJobs[place], "prune of " + place, j.Cron, j.Enabled, args[pruneArgsKey(place)]})
+	}
+	return out
+}
+
 // ScheduledBackupArgs returns the chemOrc arguments each scheduled job runs,
-// keyed "snapshot", "prune-snapshot", "prune-archive" and "archive". They
+// keyed "snapshot", "archive" and "prune-<place>" (pruneArgsKey). They
 // were once written as `instance snapshot|backups|archive`, commands that
 // don't exist, so every scheduled job failed silently; the CLI tests resolve
 // these against the real command tree. cronCommand runs them with
 // InvokedByEnv=IfaceCron, so their log lines carry iface "cron".
 func ScheduledBackupArgs(givenName string, verify bool) map[string][]string {
-	return map[string][]string{
-		"snapshot":       withVerify([]string{"instance", "backup", "snapshot", "-q", "-i", givenName}, verify),
-		"prune-snapshot": {"instance", "backup", "prune", "-q", "--name", givenName, "--type", "snapshot", "--force"},
-		"prune-archive":  {"instance", "backup", "prune", "-q", "--name", givenName, "--type", "archive", "--force"},
-		"archive":        {"instance", "backup", "archive", "-q", "-i", givenName},
+	args := map[string][]string{
+		"snapshot": withVerify([]string{"instance", "backup", "snapshot", "-q", "-i", givenName}, verify),
+		"archive":  {"instance", "backup", "archive", "-q", "-i", givenName},
+	}
+	addPruneArgs(args, []string{"--name", givenName})
+	return args
+}
+
+// addPruneArgs adds the arguments of the prune of each place to args; who
+// names the instances it prunes (--name or --all-instances).
+func addPruneArgs(args map[string][]string, who []string) {
+	for _, place := range core.BackupPlaces {
+		kind, where := core.PlaceParts(place)
+		a := append(append([]string{"instance", "backup", "prune", "-q"}, who...), "--type", kind)
+		if where == core.BackupPlaceRemote {
+			a = append(a, "--"+core.RemoteFlag)
+		}
+		args[pruneArgsKey(place)] = append(a, "--force")
 	}
 }
 
@@ -182,12 +309,12 @@ func withVerify(args []string, verify bool) []string {
 // ScheduledAllInstancesArgs are ScheduledBackupArgs for every instance.
 func ScheduledAllInstancesArgs(verify bool) map[string][]string {
 	all := "--" + core.AllInstancesFlag
-	return map[string][]string{
-		"snapshot":       withVerify([]string{"instance", "backup", "snapshot", "-q", all}, verify),
-		"prune-snapshot": {"instance", "backup", "prune", "-q", all, "--type", "snapshot", "--force"},
-		"prune-archive":  {"instance", "backup", "prune", "-q", all, "--type", "archive", "--force"},
-		"archive":        {"instance", "backup", "archive", "-q", all},
+	args := map[string][]string{
+		"snapshot": withVerify([]string{"instance", "backup", "snapshot", "-q", all}, verify),
+		"archive":  {"instance", "backup", "archive", "-q", all},
 	}
+	addPruneArgs(args, []string{all})
+	return args
 }
 
 // ScheduleOfInternal reads the schedule of the instance whose internal name
@@ -200,8 +327,14 @@ func ScheduleOfInternal(internal string, recorded BackupSchedule) (BackupSchedul
 }
 
 // SetScheduleOfInternal writes the schedule of the instance whose internal
-// name is internal, its jobs naming it by givenName.
+// name is internal, its jobs naming it by givenName, without the prune of a
+// remote place it has not (WithoutUnplacedRemotePrunes).
 func SetScheduleOfInternal(internal, givenName string, sched BackupSchedule) error {
+	sched, dropped := WithoutUnplacedRemotePrunes(internal, sched)
+	for _, place := range dropped {
+		core.LogDecision(givenName, "backup schedule").Str("place", place).Str("choice", "prune dropped").Str("reason", "no remote place").
+			Msgf("%s has no remote place for the prune of %s: that prune is not set up.", givenName, place)
+	}
 	if err := RestoreScheduleOfInternal(internal, givenName, sched); err != nil {
 		return err
 	}
@@ -255,14 +388,7 @@ func recordSchedule(label, key string, sched BackupSchedule) error {
 // for each job that is on.
 func ScheduleRecord(sched BackupSchedule) map[string]any {
 	record := map[string]any{}
-	for _, job := range []struct {
-		key, cron string
-		on        bool
-	}{
-		{core.ScheduleJobSnapshot, sched.SnapshotCron, sched.SnapshotEnabled},
-		{core.ScheduleJobPrune, sched.PruneCron, sched.PruneEnabled},
-		{core.ScheduleJobArchive, sched.ArchiveCron, sched.ArchiveEnabled},
-	} {
+	for _, job := range sched.jobs(nil) {
 		if job.on && job.cron != "" {
 			record[job.key] = job.cron
 		}
@@ -290,10 +416,13 @@ func ScheduleFromRecord(record any) BackupSchedule {
 		return cron, true
 	}
 	sched.SnapshotCron, sched.SnapshotEnabled = get(core.ScheduleJobSnapshot)
+	sched.ArchiveCron, sched.ArchiveEnabled = get(core.ScheduleJobArchive)
+	for _, place := range core.BackupPlaces {
+		j := sched.Prunes.Of(place)
+		j.Cron, j.Enabled = get(core.SchedulePruneJobs[place])
+	}
 	verify, _ := m[core.ScheduleSnapshotVerify].(bool)
 	sched.SnapshotVerify = sched.SnapshotEnabled && verify
-	sched.PruneCron, sched.PruneEnabled = get(core.ScheduleJobPrune)
-	sched.ArchiveCron, sched.ArchiveEnabled = get(core.ScheduleJobArchive)
 	return sched
 }
 
@@ -311,5 +440,52 @@ func RecordedAllInstancesSchedule() BackupSchedule {
 
 // Any reports whether a job of the schedule is on.
 func (s BackupSchedule) Any() bool {
-	return s.SnapshotEnabled || s.PruneEnabled || s.ArchiveEnabled
+	return slices.ContainsFunc(s.jobs(nil), func(j scheduleJob) bool { return j.on })
+}
+
+// dropRemotePrune takes the prune of the remote place of kind off the
+// schedule of givenName: the place is gone. A failure is logged: the place
+// is removed all the same, and the schedule can be set again.
+func dropRemotePrune(givenName, kind string) {
+	if !core.Sched.Supported() || core.DryRun() {
+		return
+	}
+	sched, err := GetBackupSchedule(givenName)
+	if err != nil {
+		core.LogWarn(err, "Could not read the backup schedule of %s to take off the prune of the remote place of its %ss", givenName, kind)
+		return
+	}
+	place := core.PlaceName(kind, core.BackupPlaceRemote)
+	if !sched.Prunes.Of(place).Enabled {
+		return
+	}
+	sched.Prunes.Of(place).Enabled = false
+	if err := SetBackupSchedule(givenName, sched); err != nil {
+		core.LogWarn(err, "Could not take the prune of %s off the backup schedule of %s; set the schedule again", place, givenName)
+		return
+	}
+	core.LogDecision(givenName, "backup schedule").Str("place", place).Str("choice", "prune off").Str("reason", "the remote place is gone").
+		Msgf("The %ss of %s have no remote place any more: its prune is off the schedule.", kind, givenName)
+}
+
+// KindPlaces is where the backups of a kind of an instance are kept: here
+// (Local) and at the remote place Remote (its Location "" without one).
+// The run of the kind writes to each.
+type KindPlaces struct {
+	Kind   string    `json:"kind"`
+	Local  bool      `json:"local"`
+	Remote PlaceInfo `json:"remote"`
+}
+
+// PlacesOf says, for each kind, where the backups of givenName are kept.
+func PlacesOf(givenName string) (map[string]KindPlaces, error) {
+	places := map[string]KindPlaces{}
+	for _, kind := range []string{core.BackupKindSnapshot, core.BackupKindArchive} {
+		p, err := PlaceOf(givenName, kind)
+		if err != nil {
+			return nil, err
+		}
+		places[kind] = KindPlaces{Kind: kind, Local: p.Local, Remote: p}
+	}
+	return places, nil
 }

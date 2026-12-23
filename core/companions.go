@@ -3,13 +3,11 @@ package core
 import (
 	"os"
 	"slices"
-
-	"github.com/chigopher/pathlib"
 )
 
 // Companions are chemOrc's own services next to the
-// instances: the reverse proxy and the web tools today, ShuttleBuilder and the
-// ELN's v5 services later. Each lives in its own folder of the work folder,
+// instances: the reverse proxy and the web tools today, the ELN's v5
+// services later. Each lives in its own folder of the work folder,
 // with one compose file, and labels its containers with ComponentLabel.
 // Everything that has to know them (the log names of their operations, the
 // dashboard's stream target, uninstall, cleanup, the image record, the
@@ -19,7 +17,7 @@ import (
 //
 // The registry knows no more than that. Proxy routes for a companion, a
 // companion joining an instance's network and backing up a companion's
-// database come with ShuttleBuilder (3.1).
+// database come with the first companion that needs them.
 
 // ComponentLabel marks the containers (and networks) of chemOrc's own
 // companions; its value is the companion's Component, or one of its
@@ -116,10 +114,10 @@ var GlancesCompanion = &Companion{
 var Companions = []*Companion{ProxyCompanion, DozzleCompanion, GoAccessCompanion, GlancesCompanion}
 
 // Dir is the companion's folder in the work folder.
-func (c *Companion) Dir() *pathlib.Path { return WorkDir.Join(c.Folder) }
+func (c *Companion) Dir() string { return WorkPath(c.Folder) }
 
 // ComposePath is the path of its compose file.
-func (c *Companion) ComposePath() string { return WorkDir.Join(c.Folder, c.ComposeFile).String() }
+func (c *Companion) ComposePath() string { return WorkPath(c.Folder, c.ComposeFile) }
 
 // IsConfigured reports whether it is set up (Configured, else whether its
 // compose file exists).

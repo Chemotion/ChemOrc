@@ -14,11 +14,11 @@ import (
 // pin from compose.orc.yml when there is one; the result is remembered.
 func TestReadElnImageFile(t *testing.T) {
 	coretest.SpectraConfigTestFixture(t, "alpha", "alpha-123", "")
-	dir := core.WorkDir.Join(core.InstancesWord, "alpha-123")
-	if err := dir.Join(core.ComposeFilename).WriteFile([]byte("services:\n  eln:\n    image: complat/chemotion:eln-4.0.2\n")); err != nil {
+	dir := core.JoinPath(core.WorkDir, core.InstancesWord, "alpha-123")
+	if err := core.WriteFileDefault(core.JoinPath(dir, core.ComposeFilename), []byte("services:\n  eln:\n    image: complat/chemotion:eln-4.0.2\n")); err != nil {
 		t.Fatal(err)
 	}
-	if err := dir.Join(core.OrcComposeFilename).WriteFile([]byte("services:\n  eln:\n    image: complat/chemotion:eln-4.0.3\n")); err != nil {
+	if err := core.WriteFileDefault(core.JoinPath(dir, core.OrcComposeFilename), []byte("services:\n  eln:\n    image: complat/chemotion:eln-4.0.3\n")); err != nil {
 		t.Fatal(err)
 	}
 	var calls []string

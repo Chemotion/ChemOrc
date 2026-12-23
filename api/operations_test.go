@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/Chemotion/chemOrc/core"
+	"github.com/Chemotion/chemOrc/core/coretest"
 	"github.com/Chemotion/chemOrc/engine/history"
 	"github.com/gomarten/marten"
 )
@@ -104,6 +106,7 @@ func TestHistoryRecordsDashboardOperations(t *testing.T) {
 	}
 	teardown := apiTestSetup(t)
 	defer teardown()
+	coretest.AllPortsFree(t)         // the proxy's ports are named; the machine may use them
 	t.Setenv("GIT_DIR", t.TempDir()) // must not redirect chemOrc's git calls
 
 	if err := history.HistoryEnable("cli"); err != nil {
@@ -119,7 +122,7 @@ func TestHistoryRecordsDashboardOperations(t *testing.T) {
 		t.Fatalf("configure failed: %d %s", rr.Code, rr.Body.String())
 	}
 
-	work := core.WorkDir.String()
+	work := core.WorkDir
 	cmd := exec.Command("git", "--git-dir="+work+"/"+core.HistoryDirName+"/"+core.HistoryGitDirName, "--work-tree="+work, "log", "--format=%s|%b")
 	cmd.Env = []string{"GIT_CONFIG_GLOBAL=" + os.DevNull, "GIT_CONFIG_NOSYSTEM=1", "HOME=" + work}
 	out, err := cmd.Output()
@@ -147,5 +150,45 @@ func TestAPanickingOperationReleasesTheGate(t *testing.T) {
 	server.ServeHTTP(rec, httptest.NewRequest("POST", "/api/instances/testinst/stop", nil))
 	if rec.Code == http.StatusConflict {
 		t.Errorf("the next operation was refused as busy: %s", rec.Body.String())
+	}
+}
+
+// A panic while the history records the hand edits before an operation
+// still lets the gate go.
+func TestAPanicBeforeTheOperationReleasesTheGate(t *testing.T) {
+	defer apiTestSetup(t)()
+	orig := historyBeforeAction
+	t.Cleanup(func() { historyBeforeAction = orig })
+	historyBeforeAction = func(string) { panic("the history blew up") }
+	server := NewServer()
+	server.POST("/api/test-noop", func(c *marten.Ctx) error { return c.OK(marten.M{}) })
+	func() {
+		defer func() { _ = recover() }()
+		server.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("POST", "/api/test-noop", nil))
+	}()
+	historyBeforeAction = orig
+	rec := httptest.NewRecorder()
+	server.ServeHTTP(rec, httptest.NewRequest("POST", "/api/test-noop", nil))
+	if rec.Code == http.StatusConflict {
+		t.Errorf("the next operation was refused as busy: %s", rec.Body.String())
+	}
+}
+
+// A streamed operation answers 200 and says in its last line whether it
+// worked; the history records a failed one as failed.
+func TestAFailedStreamIsRecordedAsFailed(t *testing.T) {
+	defer apiTestSetup(t)()
+	orig := historyRecord
+	t.Cleanup(func() { historyRecord = orig })
+	var failed []bool
+	historyRecord = func(_, _ string, f bool) { failed = append(failed, f) }
+	server := NewServer()
+	server.POST("/api/test-stream", func(c *marten.Ctx) error {
+		return streamVirtualizerAction(c, "testinst", func() error { return errors.New("it broke") })
+	})
+	rec := httptest.NewRecorder()
+	server.ServeHTTP(rec, httptest.NewRequest("POST", "/api/test-stream", nil))
+	if rec.Code != http.StatusOK || len(failed) != 1 || !failed[0] {
+		t.Errorf("status %d, recorded failed=%v", rec.Code, failed)
 	}
 }

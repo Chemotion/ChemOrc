@@ -5,9 +5,11 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
 	"strconv"
+	"sync/atomic"
 	"time"
 
 	"github.com/Chemotion/chemOrc/core"
@@ -36,9 +38,7 @@ func handleWebToolStatus(t *webtool.Tool, details func() marten.M) marten.Handle
 		}
 		answer := marten.M{"status": status, "defaultPort": t.DefaultPort, "port": t.Port(), "path": t.BasePath + "/"}
 		if details != nil {
-			for k, v := range details() {
-				answer[k] = v
-			}
+			maps.Copy(answer, details())
 		}
 		return c.OK(answer)
 	}
@@ -46,7 +46,7 @@ func handleWebToolStatus(t *webtool.Tool, details func() marten.M) marten.Handle
 
 // handleWebToolAction runs one action (start, stop) of a tool, one at a
 // time.
-func handleWebToolAction(t *webtool.Tool, action func() error) marten.Handler {
+func handleWebToolAction(action func() error) marten.Handler {
 	return func(c *marten.Ctx) error {
 		if err := action(); err != nil {
 			return c.ServerError(err.Error())
@@ -106,6 +106,9 @@ func handleConfigureGoAccess(c *marten.Ctx) error {
 	if err := c.Bind(&req); err != nil {
 		return c.BadRequest(err.Error())
 	}
+	if !goaccess.Tool.Configured() && !core.ProxyCompanion.IsConfigured() {
+		return c.BadRequest(goaccess.ErrNeedsProxy.Error())
+	}
 	anonymize := goaccess.Anonymizes()
 	if req.Anonymize != nil {
 		anonymize = *req.Anonymize
@@ -143,7 +146,7 @@ func serveNetworkDashboard(c *marten.Ctx) error {
 	if !goaccess.HasVisits() {
 		return toolWaiting(c, title, "Waiting for a reverse proxy: its visits appear here once one runs and somebody visits.")
 	}
-	page, err := goaccess.Report(goaccessSocketKey)
+	page, err := goaccess.Report(goaccessSocketKey())
 	if err != nil {
 		core.ZLog.Debug().Err(err).Msg("The " + title + " has no page yet")
 		return toolWaiting(c, title, "The "+title+" is starting.")
@@ -153,16 +156,30 @@ func serveNetworkDashboard(c *marten.Ctx) error {
 	// The page is built from the access log, which anyone on the internet
 	// writes to. It runs sandboxed, in an origin of its own: should a line
 	// ever get script into it, that script can't use the dashboard's session.
-	c.Writer.Header().Set("Content-Security-Policy", "sandbox allow-scripts; frame-ancestors 'none'; object-src 'none'; base-uri 'self'")
+	c.Writer.Header().Set("Content-Security-Policy", "sandbox allow-scripts allow-downloads; frame-ancestors 'none'; object-src 'none'; base-uri 'self'")
 	c.Status(http.StatusOK)
 	_, err = c.Writer.Write(page)
 	return err
 }
 
 // goaccessSocketKey opens the Network Dashboard's live figures to its
-// sandboxed page, which has no session: a random key of this run, written
-// into the page, good for that one socket only.
-var goaccessSocketKey = newSocketKey()
+// sandboxed page, which has no session: a random key, written into the page,
+// good for that one socket only, and only while the dashboard's token is
+// valid. A new token makes a new key (setToken).
+func goaccessSocketKey() string {
+	if k, _ := goaccessKey.Load().(string); k != "" {
+		return k
+	}
+	k := newSocketKey()
+	goaccessKey.CompareAndSwap(nil, k)
+	k, _ = goaccessKey.Load().(string)
+	return k
+}
+
+var goaccessKey atomic.Value // string
+
+// renewGoAccessKey replaces the key (a new token was set).
+func renewGoAccessKey() { goaccessKey.Store(newSocketKey()) }
 
 func newSocketKey() string {
 	b := make([]byte, 16)
@@ -178,7 +195,7 @@ func isGoAccessSocket(r *http.Request) bool {
 		return false
 	}
 	key := r.URL.Query().Get("key")
-	return key != "" && subtle.ConstantTimeCompare([]byte(key), []byte(goaccessSocketKey)) == 1
+	return key != "" && subtle.ConstantTimeCompare([]byte(key), []byte(goaccessSocketKey())) == 1
 }
 
 // toolWaiting is a page that says what a tool waits for, and loads itself

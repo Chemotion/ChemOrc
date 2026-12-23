@@ -22,7 +22,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
@@ -30,7 +29,7 @@ import (
 	"github.com/Chemotion/chemOrc/engine/compose"
 	"github.com/Chemotion/chemOrc/engine/config"
 	"github.com/rs/zerolog"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 // ErrShibbolethAirgapped: the Apache+Shibboleth proxy image is built on
@@ -59,6 +58,12 @@ func ConfigureProxyAt(dashboardPort int, proxyType string, httpPort, httpsPort i
 	if shibboleth && proxyType == "apache" && core.Airgapped() {
 		return ErrShibbolethAirgapped
 	}
+	// only reads the settings, so a dry run refuses what a real run refuses
+	if before, ok := ReadProxySettings(); ok {
+		if err := CheckTypeSwitch(before.Type, proxyType); err != nil {
+			return err
+		}
+	}
 	if core.DryRun() {
 		core.LogInfo("[DRY-RUN] Would configure the %s reverse proxy (http=%d https=%d ssl=%s shibboleth=%t) - no files written, nothing started.", proxyType, httpPort, httpsPort, sslType, shibboleth)
 		return nil
@@ -72,11 +77,6 @@ func ConfigureProxyAt(dashboardPort int, proxyType string, httpPort, httpsPort i
 	}
 	if proxyType != "nginx" && proxyType != "traefik" && proxyType != "apache" {
 		return fmt.Errorf("unsupported proxy type: %s", proxyType)
-	}
-	if before, ok := ReadProxySettings(); ok {
-		if err := CheckTypeSwitch(before.Type, proxyType); err != nil {
-			return err
-		}
 	}
 	if certificate != nil {
 		if sslType != core.SSLCustom {
@@ -118,8 +118,16 @@ func ConfigureProxyAt(dashboardPort int, proxyType string, httpPort, httpsPort i
 	if err := checkAdminNetworks(); err != nil {
 		return err
 	}
+	// a failure from here on leaves the proxy's folder as it was
+	folder := snapshotProxyFolder(core.ProxyCompanion.Dir())
+	written := false
+	defer func() {
+		if err != nil && !written {
+			folder.restore()
+		}
+	}()
 	if certificate != nil {
-		if err := installCustomCertificate(core.ProxyCompanion.Dir().String(), *certificate); err != nil {
+		if err := installCustomCertificate(core.ProxyCompanion.Dir(), *certificate); err != nil {
 			return err
 		}
 	}
@@ -138,12 +146,13 @@ func ConfigureProxyAt(dashboardPort int, proxyType string, httpPort, httpsPort i
 		// on every later `up`, so without this the image would keep the
 		// Debian packages of its first build forever. --pull fetches
 		// the current base image, --no-cache reruns apt-get.
-		proxyDir := core.ProxyCompanion.Dir().String()
+		proxyDir := core.ProxyCompanion.Dir()
 		core.LogInfo("Building the Apache+Shibboleth proxy image (fetches the current %s and Debian's updates)...", core.ImageShibbolethBase)
 		if err := core.CallVirtualizerDir(proxyDir, []string{"compose", "build", "--pull", "--no-cache", "apache"}); err != nil {
 			return fmt.Errorf("failed to build the Apache+Shibboleth proxy image in %s: %w", proxyDir, err)
 		}
 	}
+	written = true // the files stand; only the instances' addresses may fail now
 	errRefresh := refreshPublicURLs()
 	warnEnvPublicURLConflicts()
 	pruneProxyNetworks()
@@ -162,7 +171,7 @@ func writeProxyFiles(settings ProxySettings) error {
 	httpPort, httpsPort := settings.HTTPPort, settings.HTTPSPort
 	sslEmail := settings.SSLEmail
 	shibboleth, idpMetadata := settings.Shibboleth, settings.IdpMetadata
-	proxyDir := core.ProxyCompanion.Dir().String()
+	proxyDir := core.ProxyCompanion.Dir()
 	if err := os.MkdirAll(proxyDir, 0755); err != nil {
 		return err
 	}
@@ -328,7 +337,7 @@ func (settings ProxySettings) spKeyBits() int {
 // replacement means registering the SP with the IdP again.
 func logProxyCryptoDecisions(settings ProxySettings) {
 	if settings.Shibboleth {
-		spCertPath := core.ProxyCompanion.Dir().Join("sp-cert.pem").String()
+		spCertPath := core.JoinPath(core.ProxyCompanion.Dir(), "sp-cert.pem")
 		have, wanted := core.CertKeyDescription(spCertPath), core.ToSprintf("%s %d", core.ShibbolethSPKeyAlgorithm, settings.spKeyBits())
 		if have == wanted {
 			core.LogDecision("", "shibboleth sp key").Str("certificate", spCertPath).Str("key", have).Int("bits", settings.spKeyBits()).
@@ -363,7 +372,7 @@ func logProxyCryptoDecisions(settings ProxySettings) {
 			Msgf("%s requests Let's Encrypt certificates with %s keys; existing ones keep theirs until renewed.", requester, wanted)
 		return
 	}
-	certPath := core.ProxyCompanion.Dir().Join("ssl", "cert.pem").String()
+	certPath := core.JoinPath(core.ProxyCompanion.Dir(), "ssl", "cert.pem")
 	have := core.CertKeyDescription(certPath)
 	event := core.LogDecision("", "certificate key").Str("proxy", settings.Type).Str("certificate", certPath).Str("key", have)
 	switch {
@@ -548,15 +557,7 @@ var openIdpMetadata = func(source string) (io.ReadCloser, error) {
 	if strings.HasPrefix(source, "http://") || strings.HasPrefix(source, "https://") {
 		client := core.NetClient()
 		client.Timeout = core.IdpMetadataFetchTimeout
-		client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
-			if len(via) >= 10 {
-				return errors.New("too many redirects")
-			}
-			if via[0].URL.Scheme == "https" && req.URL.Scheme != "https" {
-				return errors.New("the metadata address redirects from https to plain http")
-			}
-			return nil
-		}
+		client.CheckRedirect = idpRedirectPolicy
 		resp, err := client.Get(source)
 		if err != nil {
 			return nil, err
@@ -565,9 +566,77 @@ var openIdpMetadata = func(source string) (io.ReadCloser, error) {
 			resp.Body.Close()
 			return nil, fmt.Errorf("%s answered %s", source, resp.Status)
 		}
-		return dated(resp), nil
+		return limitedIdp(dated(resp)), nil
 	}
-	return os.Open(source)
+	f, err := os.Open(source)
+	if err != nil {
+		return nil, err
+	}
+	return limitedIdp(f), nil
+}
+
+// idpRedirectPolicy limits where an IdP metadata address may lead: not from
+// https to plain http, and not to an address of this machine or its local
+// network, which a public address could use to make chemOrc fetch what only
+// it can reach. A source on this machine itself (the one plain http allows)
+// may lead anywhere on it.
+func idpRedirectPolicy(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return errors.New("too many redirects")
+	}
+	if via[0].URL.Scheme == "https" && req.URL.Scheme != "https" {
+		return errors.New("the metadata address redirects from https to plain http")
+	}
+	if !isLoopbackName(via[0].URL.Hostname()) && isLocalNetworkHost(req.URL.Hostname()) {
+		return fmt.Errorf("the metadata address redirects to %s, an address on this machine or its local network", req.URL.Hostname())
+	}
+	return nil
+}
+
+// isLocalNetworkHost: a host name or address that is this machine or on a
+// private or link-local network.
+func isLocalNetworkHost(host string) bool {
+	if isLoopbackName(host) || strings.HasSuffix(strings.ToLower(host), ".localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && (ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified())
+}
+
+// limitedIdp reads r up to core.IdpMetadataMaxBytes: more is ErrIdpTooLarge,
+// never read further. Whatever else r offers (a clock difference) stays.
+func limitedIdp(r io.ReadCloser) io.ReadCloser {
+	return &idpLimit{ReadCloser: r, left: core.IdpMetadataMaxBytes}
+}
+
+type idpLimit struct {
+	io.ReadCloser
+	left int64
+}
+
+func (l *idpLimit) Read(p []byte) (int, error) {
+	if l.left <= 0 {
+		// one byte more than allowed: the metadata is too large
+		var one [1]byte
+		if n, _ := l.ReadCloser.Read(one[:]); n > 0 {
+			return 0, ErrIdpTooLarge
+		}
+		return 0, io.EOF
+	}
+	if int64(len(p)) > l.left {
+		p = p[:l.left]
+	}
+	n, err := l.ReadCloser.Read(p)
+	l.left -= int64(n)
+	return n, err
+}
+
+// clockDifference passes on the answer's clock difference (see dated).
+func (l *idpLimit) clockDifference() time.Duration {
+	if d, ok := l.ReadCloser.(interface{ clockDifference() time.Duration }); ok {
+		return d.clockDifference()
+	}
+	return 0
 }
 
 // shibbolethIdpEntityID returns the entity ID of the one IdP the metadata
@@ -678,7 +747,7 @@ func RefreshProxy() {
 	if status, _ := ProxyStatus(); status != "Running" {
 		return
 	}
-	proxyDir := core.ProxyCompanion.Dir().String()
+	proxyDir := core.ProxyCompanion.Dir()
 	if err := core.CallVirtualizerDir(proxyDir, []string{"compose", "up", "-d", "--remove-orphans"}); err != nil {
 		core.LogWarn(err, "Could not apply the reverse proxy's new configuration; run `%s system plugins proxy start`", core.NameCLI)
 		return
@@ -703,9 +772,9 @@ var proxyWebServerFiles = map[string]bool{"nginx.conf": true, "httpd.conf": true
 func proxyFilesSnapshot() map[string]string {
 	paths := []string{core.ProxyCompanion.ComposePath()}
 	for file := range proxyWebServerFiles {
-		paths = append(paths, core.ProxyCompanion.Dir().Join(file).String())
+		paths = append(paths, core.JoinPath(core.ProxyCompanion.Dir(), file))
 	}
-	paths = append(paths, filepath.Join(core.ProxyCompanion.Dir().String(), "ssl", "cert.pem"))
+	paths = append(paths, filepath.Join(core.ProxyCompanion.Dir(), "ssl", "cert.pem"))
 	snapshot := map[string]string{}
 	for _, path := range paths {
 		if data, err := os.ReadFile(path); err == nil {
@@ -726,7 +795,7 @@ func refreshPublicURLs() error {
 	}
 	var errs []error
 	for _, inst := range sortedInstances(instances) {
-		if exists, _ := core.WorkDir.Join(core.InstancesWord, inst.Instance.Name, core.ComposeFilename).Exists(); !exists {
+		if exists, _ := core.PathExists(core.WorkPath(core.InstancesWord, inst.Instance.Name, core.ComposeFilename)); !exists {
 			continue
 		}
 		details := map[string]string{"name": inst.Instance.Name, "accessAddress": inst.AccessAddress}
@@ -747,7 +816,7 @@ func ProxiedInstances() []string {
 	}
 	var names []string
 	for _, inst := range sortedInstances(instances) {
-		if core.ProxyPublicURL(inst.AccessAddress) != inst.AccessAddress {
+		if inst.PublicURL() != inst.AccessAddress {
 			names = append(names, inst.Name)
 		}
 	}
@@ -805,7 +874,7 @@ func SetInstanceShibbolethAppID(name, appID string) error {
 func StartProxy() (err error) {
 	done := core.ActionStart("proxy start", "")
 	defer func() { done(err, recover()) }()
-	proxyDir := core.ProxyCompanion.Dir().String()
+	proxyDir := core.ProxyCompanion.Dir()
 	composeFile := filepath.Join(proxyDir, core.ComposeFilename)
 	if _, err := os.Stat(composeFile); os.IsNotExist(err) {
 		return fmt.Errorf("proxy is not configured. Please run configure first")
@@ -865,7 +934,7 @@ func webFilesDigest() string {
 }
 
 func loadedWebFiles() string {
-	data, _ := os.ReadFile(filepath.Join(core.ProxyCompanion.Dir().String(), core.ProxyLoadedFile))
+	data, _ := os.ReadFile(filepath.Join(core.ProxyCompanion.Dir(), core.ProxyLoadedFile))
 	return strings.TrimSpace(string(data))
 }
 
@@ -873,7 +942,7 @@ func noteWebFilesLoaded() {
 	if core.DryRun() {
 		return
 	}
-	path := filepath.Join(core.ProxyCompanion.Dir().String(), core.ProxyLoadedFile)
+	path := filepath.Join(core.ProxyCompanion.Dir(), core.ProxyLoadedFile)
 	if err := os.WriteFile(path, []byte(webFilesDigest()+"\n"), 0o644); err != nil {
 		core.LogWarn(err, "Could not write down which configuration the reverse proxy runs with")
 	}
@@ -883,7 +952,7 @@ func noteWebFilesLoaded() {
 func StopProxy() (err error) {
 	done := core.ActionStart("proxy stop", "")
 	defer func() { done(err, recover()) }()
-	proxyDir := core.ProxyCompanion.Dir().String()
+	proxyDir := core.ProxyCompanion.Dir()
 	composeFile := filepath.Join(proxyDir, core.ComposeFilename)
 	if _, err := os.Stat(composeFile); os.IsNotExist(err) {
 		return nil
@@ -898,12 +967,12 @@ func StopProxy() (err error) {
 
 // ProxyStatus gets the status of the proxy service.
 func ProxyStatus() (string, error) {
-	proxyDir := core.ProxyCompanion.Dir().String()
+	proxyDir := core.ProxyCompanion.Dir()
 	composeFile := filepath.Join(proxyDir, core.ComposeFilename)
 	if _, err := os.Stat(composeFile); os.IsNotExist(err) {
 		return "Not Configured", nil
 	}
-	res, err := core.ExecCommand(nil, "docker", "compose", "-f", composeFile, "ps", "--format", "{{.Status}}")
+	res, err := core.ExecCommand(nil, core.Virtualizer, "compose", "-f", composeFile, "ps", "--format", "{{.Status}}")
 	if err != nil {
 		return "Unknown", err
 	}
@@ -1022,29 +1091,16 @@ func GenerateSelfSignedCert(certPath, keyPath string) error {
 		return err
 	}
 
-	certOut, err := os.Create(certPath)
-	if err != nil {
-		return err
-	}
-	defer certOut.Close()
-	if err := pem.Encode(certOut, &pem.Block{Type: "CERTIFICATE", Bytes: derBytes}); err != nil {
-		return err
-	}
-
-	keyOut, err := os.OpenFile(keyPath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600)
-	if err != nil {
-		return err
-	}
-	defer keyOut.Close()
 	privBytes, err := x509.MarshalECPrivateKey(priv)
 	if err != nil {
 		return err
 	}
-	if err := pem.Encode(keyOut, &pem.Block{Type: "EC PRIVATE KEY", Bytes: privBytes}); err != nil {
+	// Each file appears whole or not at all, the key first: a certificate
+	// is never left without its key, nor a half-written one in place.
+	if err := core.WriteFileAtomic(keyPath, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: privBytes}), 0600); err != nil {
 		return err
 	}
-
-	return nil
+	return core.WriteFileAtomic(certPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: derBytes}), 0644)
 }
 
 // generateShibbolethSPCert writes the Shibboleth SP's signing/encryption key
@@ -1115,12 +1171,12 @@ func sortedInstances(instances map[string]core.Instance) []namedInstance {
 		}
 		list = append(list, namedInstance{Name: name, Instance: inst})
 	}
-	sort.Slice(list, func(i, j int) bool { return list[i].Name < list[j].Name })
+	slices.SortFunc(list, func(a, b namedInstance) int { return strings.Compare(a.Name, b.Name) })
 	return list
 }
 
 // proxiedInstances lists, by name, the instances the proxy routes: those
-// with a public host name. The proxy tells instances apart by host name
+// with a public host name, unless kept out (core.NoProxyKey). The proxy tells instances apart by host name
 // only, so a localhost one (reached at its own port, see ProxyPublicURL)
 // gets no entry; two of them gave nginx two `server_name localhost` blocks.
 //
@@ -1131,6 +1187,9 @@ func proxiedInstances(instances map[string]core.Instance) []namedInstance {
 	taken := map[string]bool{}
 	for _, inst := range sortedInstances(instances) {
 		host := strings.ToLower(core.GetHost(inst.AccessAddress))
+		if inst.NoProxy {
+			continue // kept out on purpose: reached at its own port
+		}
 		if core.IsPublicHost(host) && !taken[host] {
 			taken[host] = true
 			list = append(list, inst)
@@ -1181,12 +1240,12 @@ func warnEnvPublicURLConflicts() {
 		return
 	}
 	for _, inst := range sortedInstances(instances) {
-		raw, err := os.ReadFile(core.WorkDir.Join(core.InstancesWord, inst.Instance.Name, config.AllowedConfigs[".env"]).String())
+		raw, err := os.ReadFile(core.WorkPath(core.InstancesWord, inst.Instance.Name, config.AllowedConfigs[".env"]))
 		if err != nil {
 			continue
 		}
 		userURL := envFilePublicURL(string(raw))
-		ours := core.ProxyPublicURL(inst.AccessAddress)
+		ours := inst.PublicURL()
 		if userURL == "" || strings.TrimRight(userURL, "/") == strings.TrimRight(ours, "/") {
 			continue
 		}
@@ -1200,7 +1259,7 @@ func warnEnvPublicURLConflicts() {
 // dropped.
 func envFilePublicURL(raw string) string {
 	url := ""
-	for _, line := range strings.Split(raw, "\n") {
+	for line := range strings.SplitSeq(raw, "\n") {
 		line = strings.TrimPrefix(strings.TrimSpace(line), "export ")
 		if value, ok := strings.CutPrefix(line, "PUBLIC_URL="); ok {
 			url = strings.Trim(strings.TrimSpace(value), `'"`)

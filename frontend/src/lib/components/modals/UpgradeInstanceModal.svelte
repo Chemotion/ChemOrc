@@ -32,10 +32,10 @@
               bind:value={upgradeAction}
               style="width: 100%;"
             >
-              <option value="all">All actions: pull image, backup and upgrade</option>
-              <option value="prepare">Preparation: pull image and backup</option>
-              <option value="upgrade-only">Upgrade only (if already prepared)</option>
-              <option value="pull-only">Pull image only</option>
+              <option value="all">Download and upgrade now</option>
+              <option value="prepare">Prepare: download and take a snapshot, upgrade later</option>
+              <option value="upgrade-only">Upgrade now (prepared earlier)</option>
+              <option value="pull-only">Download only</option>
             </select>
             <small style="color: var(--text-muted); display: block; margin-top: 4px;">
               Staged upgrades let you prepare in advance and upgrade during a maintenance window.

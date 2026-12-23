@@ -8,7 +8,7 @@ import (
 
 	"github.com/Chemotion/chemOrc/core"
 	"github.com/Chemotion/chemOrc/core/coretest"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 // What a compose.orc.yml stands for in the model: off services and pins.
@@ -59,15 +59,15 @@ func TestInitialServiceModels(t *testing.T) {
 func TestWriteOverrideFollowsTheModel(t *testing.T) {
 	coretest.CoreTestFixture(t)
 	core.Conf.Set(core.JoinKey(core.InstancesWord, "m", "name"), "m-1")
-	dir := core.WorkDir.Join(core.InstancesWord, "m-1")
-	if err := dir.MkdirAll(); err != nil {
+	dir := core.WorkPath(core.InstancesWord, "m-1")
+	if err := core.MkdirAllDefault(dir); err != nil {
 		t.Fatal(err)
 	}
 	compose := "services:\n  db:\n    image: d\n  eln:\n    image: complat/chemotion:eln-4.0.2\n    depends_on: [db, spectra]\n  spectra:\n    image: s\n  converter:\n    image: c\n  ketchersvc:\n    image: k\n"
-	if err := os.WriteFile(dir.Join(core.ComposeFilename).String(), []byte(compose), 0o600); err != nil {
+	if err := os.WriteFile(core.JoinPath(dir, core.ComposeFilename), []byte(compose), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(dir.Join(core.OrcComposeFilename).String(), []byte("services:\n  ketchersvc: !reset null\n  converter: !reset null\n"), 0o600); err != nil {
+	if err := os.WriteFile(core.JoinPath(dir, core.OrcComposeFilename), []byte("services:\n  ketchersvc: !reset null\n  converter: !reset null\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	core.SetServiceModel("m", "spectra", core.ServiceModel{Enabled: false})
@@ -76,7 +76,7 @@ func TestWriteOverrideFollowsTheModel(t *testing.T) {
 	if err := WriteOverrideCompose("m", map[string]string{"name": "m-1"}); err != nil {
 		t.Fatal(err)
 	}
-	doc, err := core.ReadYamlNode(dir.Join(core.OrcComposeFilename).String())
+	doc, err := core.ReadYamlNode(core.JoinPath(dir, core.OrcComposeFilename))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,5 +89,29 @@ func TestWriteOverrideFollowsTheModel(t *testing.T) {
 	deps := core.FindMapValue(core.FindMapValue(services, "eln"), "depends_on")
 	if deps == nil || deps.Tag != "!override" || len(deps.Content) != 1 || deps.Content[0].Value != "db" {
 		t.Errorf("eln depends_on not filtered: %+v", deps)
+	}
+}
+
+// The instance's shared/log is writable by every container user, with the
+// sticky bit so one of them can't delete another's files.
+func TestWriteOverrideLogFolderIsSticky(t *testing.T) {
+	coretest.CoreTestFixture(t)
+	core.Conf.Set(core.JoinKey(core.InstancesWord, "s", "name"), "s-1")
+	dir := core.WorkPath(core.InstancesWord, "s-1")
+	if err := core.MkdirAllDefault(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(core.JoinPath(dir, core.ComposeFilename), []byte("services:\n  eln:\n    image: complat/chemotion:eln-4.0.2\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteOverrideCompose("s", map[string]string{"name": "s-1"}); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(core.JoinPath(dir, "shared", "log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode()&os.ModeSticky == 0 || info.Mode().Perm() != 0o777 {
+		t.Errorf("shared/log mode = %v, want drwxrwxrwt", info.Mode())
 	}
 }

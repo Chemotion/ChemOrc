@@ -2,11 +2,11 @@ package core
 
 import (
 	"bytes"
+	"os"
 	"strconv"
 	"strings"
 
-	"github.com/chigopher/pathlib"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 // SplitPortMapping splits a short-syntax compose port mapping such as
@@ -17,13 +17,12 @@ import (
 func SplitPortMapping(mapping string) (prefix, hostPort, suffix string, err error) {
 	mapping = strings.TrimSpace(mapping)
 	base, protocol, hasProtocol := strings.Cut(mapping, "/")
-	lastColon := strings.LastIndex(base, ":")
-	if lastColon == -1 {
+	hostSide, containerPort, found := strings.CutLast(base, ":")
+	if !found {
 		return "", "", "", ToError("port mapping %q does not publish a fixed host port (expected e.g. `4100:4000`)", mapping)
 	}
-	hostSide, containerPort := base[:lastColon], base[lastColon+1:]
-	if ip := strings.LastIndex(hostSide, ":"); ip != -1 {
-		prefix, hostPort = hostSide[:ip+1], hostSide[ip+1:]
+	if ip, port, found := strings.CutLast(hostSide, ":"); found {
+		prefix, hostPort = ip+":", port
 	} else {
 		hostPort = hostSide
 	}
@@ -80,7 +79,7 @@ func readYAMLNode(filename string) (*yaml.Node, error) {
 	if !ExistingFile(filename) {
 		return nil, ToError("file %s not found", filename)
 	}
-	content, err := pathlib.NewPath(filename).ReadFile()
+	content, err := os.ReadFile(filename)
 	if err != nil {
 		return nil, err
 	}
@@ -126,5 +125,5 @@ func rewriteFirstPortMapping(filename string, hostSide func(prefix string) (newP
 	if err := enc.Close(); err != nil {
 		return err
 	}
-	return pathlib.NewPath(filename).WriteFile(buf.Bytes())
+	return WriteFileDefault(filename, buf.Bytes())
 }

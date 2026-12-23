@@ -22,13 +22,18 @@ var FakeContainerClock atomic.Int64
 // FakeSnapshotContainers stands in for the containers a snapshot runs and
 // fails (errStubFailed) unless args was one of them: the executor's
 // `chemotion backup` (run in dir, an instance folder) writes backup-<its own stamp>.sql.gz
-// and/or .data.tar.gz to the instance's shared/backup, as the image's script
-// does, and the busybox external tar writes its archive to the /out mount.
+// and/or .data.tar.gz to the folder compose.orc.yml mounts at /backup (the
+// instance's backup folder, or the snapshot folder chosen for it), as the
+// image's script does, and the busybox external tar writes its archive to
+// the /out mount.
 func FakeSnapshotContainers(dir string, args []string) error {
 	joined := strings.Join(args, " ")
 	switch {
 	case strings.Contains(joined, "eln chemotion backup"):
-		backupDir := filepath.Join(dir, "backup")
+		backupDir := core.BackupMountSourceOf(filepath.Base(dir))
+		if !filepath.IsAbs(backupDir) {
+			backupDir = filepath.Join(dir, backupDir)
+		}
 		_ = os.MkdirAll(backupDir, 0755)
 		stamp := core.ToSprintf("010101-%06d", FakeContainerClock.Add(1))
 		if !strings.Contains(joined, "BACKUP_WHAT=data") {
@@ -45,7 +50,7 @@ func FakeSnapshotContainers(dir string, args []string) error {
 				outDir = strings.TrimSuffix(a, ":/out")
 			}
 		}
-		file := strings.SplitN(strings.SplitN(joined, "-czf /out/", 2)[1], " ", 2)[0]
+		file, _, _ := strings.Cut(strings.SplitN(joined, "-czf /out/", 2)[1], " ")
 		_ = os.WriteFile(filepath.Join(outDir, strings.Trim(file, "'")), FakeTarGz("shared/pullin/x.yml"), 0644)
 		return nil
 	}
@@ -103,7 +108,7 @@ func DuplicateTestSetup(t *testing.T, srcGiven string) string {
 	})
 	core.ZBoth = zerolog.New(os.Stderr).With().Timestamp().Logger()
 
-	core.Conf.SetConfigFile(core.WorkDir.Join(core.DefaultConfigFilepath).String())
+	core.Conf.SetConfigFile(core.WorkPath(core.DefaultConfigFilepath))
 	if err := core.WriteConfig(true); err != nil {
 		t.Fatalf("failed to write initial config: %v", err)
 	}
@@ -113,14 +118,14 @@ func DuplicateTestSetup(t *testing.T, srcGiven string) string {
 	core.Conf.Set(core.JoinKey(core.InstancesWord, srcGiven, "image"), "eln-test:4.0")
 	_ = core.WriteConfig(false)
 
-	srcDir := core.WorkDir.Join(core.InstancesWord, internal)
-	if err := srcDir.Join("backup").MkdirAll(); err != nil {
+	srcDir := core.WorkPath(core.InstancesWord, internal)
+	if err := core.MkdirAllDefault(core.JoinPath(srcDir, "backup")); err != nil {
 		t.Fatalf("failed to create source dir: %v", err)
 	}
-	if err := srcDir.Join(core.ComposeFilename).WriteFile([]byte("services:\n  eln:\n    image: eln-test:4.0\n    ports:\n      - \"4000:4000\"\n")); err != nil {
+	if err := core.WriteFileDefault(core.JoinPath(srcDir, core.ComposeFilename), []byte("services:\n  eln:\n    image: eln-test:4.0\n    ports:\n      - \"4000:4000\"\n")); err != nil {
 		t.Fatalf("failed to write source compose file: %v", err)
 	}
-	if err := srcDir.Join(core.OrcComposeFilename).WriteFile([]byte("services:\n  eln:\n    environment:\n      - PUBLIC_URL=http://localhost:4000\n")); err != nil {
+	if err := core.WriteFileDefault(core.JoinPath(srcDir, core.OrcComposeFilename), []byte("services:\n  eln:\n    environment:\n      - PUBLIC_URL=http://localhost:4000\n")); err != nil {
 		t.Fatalf("failed to write source cli compose: %v", err)
 	}
 

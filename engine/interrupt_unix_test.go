@@ -34,8 +34,7 @@ func interruptThisProcess(t *testing.T) {
 // SIGTERM.
 func wantInterrupted(t *testing.T, err error) {
 	t.Helper()
-	var interrupted *core.InterruptedError
-	if !errors.As(err, &interrupted) || interrupted.ExitCode() != core.ExitCodeSignalBase+int(syscall.SIGTERM) {
+	if interrupted, ok := errors.AsType[*core.InterruptedError](err); !ok || interrupted.ExitCode() != core.ExitCodeSignalBase+int(syscall.SIGTERM) {
 		t.Fatalf("err = %v, want the interrupt", err)
 	}
 }
@@ -82,7 +81,7 @@ func TestInstanceReplace_InterruptedIsUndone(t *testing.T) {
 			if cfg, _ := os.ReadFile(core.Conf.ConfigFileUsed()); string(cfg) != string(cfgBefore) {
 				t.Errorf("chem_orc.yml:\n%s\nwas\n%s", cfg, cfgBefore)
 			}
-			if entries, _ := os.ReadDir(core.WorkDir.Join(core.InstancesWord).String()); len(entries) != 1 {
+			if entries, _ := os.ReadDir(core.WorkPath(core.InstancesWord)); len(entries) != 1 {
 				t.Errorf("instances/ holds %v", entries)
 			}
 			if strings.Join(*started, ",") != "main" {
@@ -107,11 +106,11 @@ func TestInstanceUpgrade_InterruptedKeepsTheAppVolume(t *testing.T) {
 		}
 		return inner(dir, args)
 	}
-	wantInterrupted(t, InstanceUpgrade(fx.givenName, fx.newComposeSource.String(), false))
+	wantInterrupted(t, InstanceUpgrade(fx.givenName, fx.newComposeSource, false))
 	if strings.Contains(strings.Join(calls, "|"), "volume rm") {
 		t.Errorf("the app volume was removed: %v", calls)
 	}
-	if body, _ := fx.instanceDir.Join(core.ComposeFilename).ReadFile(); string(body) != fx.oldComposeBody {
+	if body, _ := os.ReadFile(core.JoinPath(fx.instanceDir, core.ComposeFilename)); string(body) != fx.oldComposeBody {
 		t.Errorf("the old compose file is not back:\n%s", body)
 	}
 }

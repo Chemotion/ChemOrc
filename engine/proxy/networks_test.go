@@ -3,6 +3,7 @@ package proxy
 import (
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -25,9 +26,7 @@ type fakeNetworkDocker struct {
 func stubNetworkDocker(t *testing.T, existing map[string]int) *fakeNetworkDocker {
 	t.Helper()
 	fake := &fakeNetworkDocker{networks: map[string]int{}, running: map[string]string{}, joined: map[string]bool{}}
-	for name, n := range existing {
-		fake.networks[name] = n
-	}
+	maps.Copy(fake.networks, existing)
 	orig := core.ExecCommand
 	t.Cleanup(func() { core.ExecCommand = orig })
 	core.ExecCommand = func(stdin io.Reader, name string, args ...string) ([]byte, error) {
@@ -96,7 +95,7 @@ func (f *fakeNetworkDocker) ran(prefix string) []string {
 // readProxyFile is a file of the proxy's folder, "" when missing.
 func readProxyFile(t *testing.T, name string) string {
 	t.Helper()
-	data, _ := os.ReadFile(core.WorkDir.Join("proxy", name).String())
+	data, _ := os.ReadFile(core.WorkPath("proxy", name))
 	return string(data)
 }
 
@@ -107,7 +106,7 @@ func setProxyTestInstances(t *testing.T, instances map[string]string) {
 	for name, addr := range instances {
 		core.Conf.Set(core.JoinKey(core.InstancesWord, name, "name"), name+"-123")
 		core.Conf.Set(core.JoinKey(core.InstancesWord, name, "accessAddress"), addr)
-		writeProxyTestCompose(t, core.WorkDir.Join(core.InstancesWord, name+"-123"))
+		writeProxyTestCompose(t, core.WorkPath(core.InstancesWord, name+"-123"))
 	}
 }
 
@@ -161,7 +160,7 @@ func TestProxyNetworkPerInstance(t *testing.T) {
 				t.Errorf("the proxy's compose file:\n%s", compose)
 			}
 			for _, inst := range []string{"alpha-123", "beta-123"} {
-				orc := readProxyTestOrc(t, core.WorkDir.Join(core.InstancesWord, inst))
+				orc := readProxyTestOrc(t, core.WorkPath(core.InstancesWord, inst))
 				for _, want := range []string{
 					"      " + core.ProxyNetworkKey + ":\n        aliases:\n          - " + inst + "-eln\n",
 					"  " + core.ProxyNetworkKey + ":\n    name: " + ProxyProjectName() + "-" + inst + "\n    external: true\n",
@@ -174,7 +173,7 @@ func TestProxyNetworkPerInstance(t *testing.T) {
 					t.Errorf("%s: Traefik labels = %t for %s", inst, got, proxyType)
 				}
 			}
-			if orc := readProxyTestOrc(t, core.WorkDir.Join(core.InstancesWord, "local-123")); strings.Contains(orc, core.ProxyNetworkKey) {
+			if orc := readProxyTestOrc(t, core.WorkPath(core.InstancesWord, "local-123")); strings.Contains(orc, core.ProxyNetworkKey) {
 				t.Errorf("the localhost instance joined a proxy network:\n%s", orc)
 			}
 			switch proxyType {
@@ -202,7 +201,7 @@ func TestProxyNetworkPerInstance(t *testing.T) {
 				if strings.Contains(compose, "--providers.docker.network") {
 					t.Errorf("one network for all instances is still named:\n%s", compose)
 				}
-				orc := readProxyTestOrc(t, core.WorkDir.Join(core.InstancesWord, "alpha-123"))
+				orc := readProxyTestOrc(t, core.WorkPath(core.InstancesWord, "alpha-123"))
 				if !strings.Contains(orc, "traefik.docker.network="+alphaNet) {
 					t.Errorf("Traefik isn't told which network reaches alpha:\n%s", orc)
 				}
@@ -283,10 +282,10 @@ func TestRouteCreatesTheInstanceNetwork(t *testing.T) {
 	coretest.CoreTestFixture(t)
 	setProxyTestInstances(t, map[string]string{"alpha": "https://a.example.org"})
 	fake := stubNetworkDocker(t, nil)
-	if err := os.MkdirAll(core.WorkDir.Join("proxy").String(), 0o755); err != nil {
+	if err := os.MkdirAll(core.WorkPath("proxy"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(core.WorkDir.Join("proxy", core.ComposeFilename).String(), []byte(proxySettingsKey+":\n  type: nginx\n  ssl: none\n"), 0o644); err != nil {
+	if err := os.WriteFile(core.WorkPath("proxy", core.ComposeFilename), []byte(proxySettingsKey+":\n  type: nginx\n  ssl: none\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	route, err := proxyRouteFor("alpha")
@@ -317,8 +316,8 @@ func TestConfigureProxyRefusesTaggedAdminNetworks(t *testing.T) {
 	coretest.CoreTestFixture(t)
 	stubNetworkDocker(t, nil)
 	setProxyTestInstances(t, map[string]string{"web": "https://eln.example.org"})
-	dir := core.WorkDir.Join(core.InstancesWord, "web-123")
-	admin := dir.Join(core.AdminComposeFilename).String()
+	dir := core.WorkPath(core.InstancesWord, "web-123")
+	admin := core.JoinPath(dir, core.AdminComposeFilename)
 	for tagged, line := range map[string]string{
 		"# mine\nservices: {}\nnetworks: !override\n  chemotion:\n":                       "line 3",
 		"services:\n  eln:\n    networks: !reset []\nnetworks:\n  chemotion:\n":           "line 3",
@@ -334,7 +333,7 @@ func TestConfigureProxyRefusesTaggedAdminNetworks(t *testing.T) {
 				t.Errorf("%s with\n%s: err = %v", proxyType, tagged, err)
 			}
 		}
-		if _, errStat := os.Stat(core.WorkDir.Join("proxy", core.ComposeFilename).String()); !os.IsNotExist(errStat) {
+		if _, errStat := os.Stat(core.WorkPath("proxy", core.ComposeFilename)); !os.IsNotExist(errStat) {
 			t.Fatal("the proxy was configured anyway")
 		}
 	}
@@ -342,10 +341,10 @@ func TestConfigureProxyRefusesTaggedAdminNetworks(t *testing.T) {
 	if err := os.WriteFile(admin, []byte("services:\n  db: {}\n  eln:\n    image: x\n    networks: !override\n      - a\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(core.WorkDir.Join("proxy").String(), 0o755); err != nil {
+	if err := os.MkdirAll(core.WorkPath("proxy"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(core.WorkDir.Join("proxy", core.ComposeFilename).String(), []byte(proxySettingsKey+":\n  type: nginx\n  ssl: none\n"), 0o644); err != nil {
+	if err := os.WriteFile(core.WorkPath("proxy", core.ComposeFilename), []byte(proxySettingsKey+":\n  type: nginx\n  ssl: none\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if route, err := proxyRouteFor("web"); route != nil || err == nil || !strings.Contains(err.Error(), "line 5") {
@@ -409,5 +408,40 @@ func TestPruneProxyNetworksNeedsTheInstallation(t *testing.T) {
 	pruneProxyNetworks()
 	if _, ok := fake.networks[foreign]; !ok {
 		t.Error("another work folder's network was removed")
+	}
+}
+
+// Without a proxy no instance is routed, so its proxy network goes once
+// nothing is attached; the network other containers use Traefik on stays,
+// since containers that are stopped now still name it.
+func TestPruneWithoutAProxy(t *testing.T) {
+	coretest.CoreTestFixture(t)
+	seed, _, _ := core.NewInstallationKey()
+	if err := core.SetInstallation(seed, nil); err != nil {
+		t.Fatal(err)
+	}
+	setProxyTestInstances(t, map[string]string{"alpha": "https://a.example.org"})
+	alphaNet, shared := ProxyProjectName()+"-alpha-123", SharedNetworkName()
+	fake := stubNetworkDocker(t, map[string]int{alphaNet: 0, shared: 0})
+	if ProxyConfigured() {
+		t.Fatal("the fixture has a proxy")
+	}
+	pruneProxyNetworks()
+	if _, ok := fake.networks[alphaNet]; ok {
+		t.Errorf("the network of an instance no proxy routes stayed; calls %q", fake.calls)
+	}
+	if _, ok := fake.networks[shared]; !ok {
+		t.Errorf("the shared network was removed; calls %q", fake.calls)
+	}
+}
+
+func TestNetworkKeyNeverRepeatsAFixedKey(t *testing.T) {
+	for _, folder := range []string{"default", sharedNetworkKey} {
+		if networkKey(folder) == folder {
+			t.Errorf("an instance called %q would repeat a network key of the proxy's compose file", folder)
+		}
+	}
+	if networkKey("lab1") != "lab1" {
+		t.Errorf("an ordinary folder must keep its own key")
 	}
 }

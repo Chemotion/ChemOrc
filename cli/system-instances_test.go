@@ -41,7 +41,7 @@ func TestSystemInstancesQuietWritesToTheLog(t *testing.T) {
 	if strings.Contains(out, "testinst") {
 		t.Errorf("quiet mode printed the list:\n%s", out)
 	}
-	log, _ := os.ReadFile(core.LogFilename)
+	log, _ := os.ReadFile(core.LogPath(core.LogFilename))
 	if !strings.Contains(string(log), "The following instances of") || !strings.Contains(string(log), "testinst") {
 		t.Errorf("the list is not in the log:\n%s", log)
 	}

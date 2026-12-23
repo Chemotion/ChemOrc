@@ -21,6 +21,10 @@ var (
 	onboardingStartTool     = engine.OnboardingStartTool
 	onboardingShare         = engine.OnboardingShare
 	onboardingShareNothing  = engine.OnboardingShareNothing
+	// the first instance: made with its download left for later, then set up
+	// (images downloaded, started if asked) once the questions are answered
+	onboardingCreateInstance = createFirstInstance
+	onboardingSetUpInstance  = setUpFirstInstance
 	// onboardingConfigureProxy is configureProxyFromOnboarding (set in
 	// init: it reaches rootCmd, whose run reaches it).
 	onboardingConfigureProxy func(proxyType string) error
@@ -33,6 +37,59 @@ func configureProxyFromOnboarding(proxyType string) error {
 }
 
 func init() { onboardingConfigureProxy = configureProxyFromOnboarding }
+
+// firstInstance is the instance the onboarding made: its name, its address
+// and whether it is turned on once its images are downloaded; name is empty
+// when none was made.
+type firstInstance struct {
+	name, address string
+	start         bool
+	// admin replaces the default admin account once the instance has
+	// started (nil: the default one stays); kept in this process only
+	admin *engine.AdminAccount
+}
+
+// createFirstInstance asks what `instance new fresh` asks (the name, the
+// address, the ELN version, the extra options, the admin account) and makes the instance
+// without downloading its images: that is done once the other questions are
+// answered (setUpFirstInstance). Declining the first question makes none.
+func createFirstInstance() (firstInstance, error) {
+	details := map[string]string{}
+	create, err := processInstanceCreateCmd(newInstanceRootCmd, details)
+	if err != nil || !create {
+		return firstInstance{}, err
+	}
+	start, err := freshExtras(newInstanceRootCmd, details)
+	if err != nil {
+		return firstInstance{}, err
+	}
+	admin, err := freshAdmin(newInstanceRootCmd, start)
+	if err != nil {
+		return firstInstance{}, err
+	}
+	details[engine.DetailDeferSetup] = "true"
+	if err := engine.InstanceCreate(details); err != nil {
+		return firstInstance{}, toError("failed to create instance: %w", err)
+	}
+	return firstInstance{name: details["givenName"], address: details["accessAddress"], start: start, admin: admin}, nil
+}
+
+// setUpFirstInstance downloads the images of the instance (Docker shows its
+// own progress) and turns it on when that was asked.
+func setUpFirstInstance(f firstInstance) error {
+	consoleln("Downloading the images of " + f.name + "...")
+	if err := engine.InstanceSetup(f.name); err != nil {
+		return err
+	}
+	if f.start {
+		startNewInstance(f.name)
+		core.ShowDone("Your instance is created and started. It can be found at: %s", "", f.address)
+		setUpGivenAdmin(f.name, f.admin)
+		return nil
+	}
+	core.ShowDone("Your instance is created. Once switched on, it can be found at: %s", "", f.address)
+	return nil
+}
 
 // onboardingLater is the proxy step's "not now" answer, its default.
 const onboardingLater = "later - set it up another time"
@@ -72,21 +129,23 @@ func offerOnboarding() error {
 		return nil
 	}
 	consoleln("\n" + o.Welcome)
-	for _, listed := range o.Steps {
-		// as it stands now: an earlier step may have changed it
-		step := onboardingStatus().Step(listed.Name)
+	consoleln("\nFirst, your first instance. " + o.FirstInstance + " It is created now and downloaded after the questions below.")
+	first, err := onboardingCreateInstance()
+	if err != nil {
+		return err
+	}
+	var tools []string // the plugins to start at the end
+	for _, name := range engine.OnboardingSteps {
+		// as it stands now: an earlier step may have changed it (the
+		// Network Dashboard's step appears once a proxy is set up)
+		step := onboardingStatus().Step(name)
 		if step == nil {
 			continue
 		}
-		var err error
 		switch step.State {
 		case core.OnboardingUnavailable:
 			core.LogDecision("", "onboarding "+step.Name).Str("choice", "not offered").Str("reason", step.Reason).Msgf("Onboarding: %s is not available here", step.Name)
 			core.ZBoth.Info().Msgf("%s: not available here. %s", step.Title, step.Reason)
-			continue
-		case core.OnboardingBlocked:
-			core.LogDecision("", "onboarding "+step.Name).Str("choice", "not offered").Str("reason", step.Reason).Msgf("Onboarding: %s waits for another step", step.Name)
-			core.ZBoth.Info().Msgf("%s: it needs a reverse proxy. Once there is one, set it up with `%s system plugins %s`.", step.Title, core.CommandForCLI, step.Name)
 			continue
 		case core.OnboardingPending:
 		default:
@@ -100,13 +159,30 @@ func offerOnboarding() error {
 		case core.OnboardingTelemetry:
 			err = onboardTelemetry(*step)
 		default:
-			err = onboardTool(*step)
+			var yes bool
+			if yes, err = onboardTool(*step); yes {
+				tools = append(tools, step.Name)
+			}
 		}
 		if err != nil {
 			return err
 		}
 	}
-	consoleln("\nNext: create your first instance. " + o.FirstInstance + " Pick install in the menu below.")
+	if first.name != "" {
+		if err := onboardingSetUpInstance(first); err != nil {
+			if errors.Is(err, core.ErrPullCancelled) {
+				return err
+			}
+			core.LogDecision(first.name, "onboarding instance").Str("choice", "failed").Err(err).Msg("Onboarding: the setup of the first instance failed")
+			core.ZBoth.Warn().Err(err).Msgf("The instance %s is created, but its setup did not work. `%s on` tries again.", first.name, core.CommandForCLI)
+		}
+	}
+	if err := startOnboardingTools(tools); err != nil {
+		return err
+	}
+	if first.name == "" {
+		consoleln("\nNext: create your first instance. " + o.FirstInstance + " Pick install in the menu below.")
+	}
 	return nil
 }
 
@@ -136,23 +212,36 @@ func onboardHistory(step engine.OnboardingStep) error {
 	return nil
 }
 
-// onboardTool is the step of a web tool.
-func onboardTool(step engine.OnboardingStep) error {
-	yes, err := confirmDescribed(step.Action+" now?", onboardingHeading(step)+"\n"+onboardingExplanation(step), step.Recommended)
+// onboardTool is the step of a web tool: yes says it is to be started, at the
+// end, together with the instance's download (startOnboardingTools); no is
+// stored as the answer.
+func onboardTool(step engine.OnboardingStep) (yes bool, err error) {
+	yes, err = confirmDescribed(step.Action+" now?", onboardingHeading(step)+"\n"+onboardingExplanation(step), step.Recommended)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if !yes {
-		return onboardingRecord(step.Name, core.OnboardingSkipped, "declined")
+		return false, onboardingRecord(step.Name, core.OnboardingSkipped, "declined")
 	}
-	tool := engine.OnboardingTool(step.Name)
-	// No spinner: Docker shows its own progress, which a spinner would draw over.
-	consoleln("Starting " + tool.Title + " (the first time, it is downloaded)...")
-	if _, err = onboardingStartTool(step.Name); err != nil {
-		return onboardFailed(step.Name, err)
+	return true, nil
+}
+
+// startOnboardingTools starts the web tools that were answered yes. A tool
+// that fails is said and offered again next time.
+func startOnboardingTools(names []string) error {
+	for _, name := range names {
+		tool := engine.OnboardingTool(name)
+		// No spinner: Docker shows its own progress, which a spinner would draw over.
+		consoleln("Starting " + tool.Title + " (the first time, it is downloaded)...")
+		if _, err := onboardingStartTool(name); err != nil {
+			if err := onboardFailed(name, err); err != nil {
+				return err
+			}
+			continue
+		}
+		core.ShowDone(tool.Title+" is running.", "")
+		announceWebTool(tool)
 	}
-	core.ShowDone(tool.Title+" is running.", "")
-	announceWebTool(tool)
 	return nil
 }
 

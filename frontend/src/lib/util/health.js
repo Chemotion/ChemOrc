@@ -8,7 +8,7 @@ import { createAreaFetcher, getJSON } from "../state/load-state.svelte.js";
 export function describeHealth(health) {
   if (!health) return null;
   const facts = [];
-  if (health.up) facts.push(`${health.running} of ${health.services} services run`);
+  if (health.up) facts.push(`${health.running} of ${health.services} containers running`);
   const jobs = health.jobs;
   if (jobs) {
     const lost = (jobs.lost || []).length;

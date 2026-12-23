@@ -63,6 +63,31 @@ func ProxyPublicURL(accessAddress string) string {
 	return fmt.Sprintf("%s://%s:%d", scheme.Value, host, port)
 }
 
+// PublicURL is the address the instance is reached at (its PUBLIC_URL):
+// its own access address when it is kept out of the proxy (NoProxy), else
+// ProxyPublicURL.
+func (i Instance) PublicURL() string {
+	if i.NoProxy {
+		return i.AccessAddress
+	}
+	return ProxyPublicURL(i.AccessAddress)
+}
+
+// InstanceNoProxy says whether the instance givenName is kept out of the
+// proxy (NoProxyKey).
+func InstanceNoProxy(givenName string) bool {
+	return Conf.GetBool(JoinKey(InstancesWord, givenName, NoProxyKey))
+}
+
+// InstancePublicURL is the PUBLIC_URL of the instance givenName reached at
+// accessAddress (see Instance.PublicURL).
+func InstancePublicURL(givenName, accessAddress string) string {
+	if InstanceNoProxy(givenName) {
+		return accessAddress
+	}
+	return ProxyPublicURL(accessAddress)
+}
+
 // GetHost is the host name of an access address: without scheme, port or
 // path, "localhost" if nothing is left.
 func GetHost(address string) string {

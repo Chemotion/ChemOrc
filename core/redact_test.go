@@ -75,9 +75,10 @@ func TestRedactTextRemovesAgeSecretKeys(t *testing.T) {
 
 func TestIsSecretFile(t *testing.T) {
 	for _, path := range []string{
-		"instances/a/archive-location.json", "instances/a/archive/restic-password.txt",
-		"instances/a/backup/x.restic-password.txt", "instances/a/backup/x.secrets.env",
-		"backup-keys/a.key", "instances/a/backup-keys/k.txt", "instances/a/shared/backup/k.age-key",
+
+		"instances/a/backup/x.secrets.env",
+		"instances/a/shared/backup/k.age-key",
+		CredentialsFilename,
 	} {
 		if !IsSecretFile(path) {
 			t.Errorf("%s is a secret file", path)
@@ -95,5 +96,53 @@ func TestRedactSecretsPrivateKeyAndCredential(t *testing.T) {
 	out := RedactSecrets("run --private_key=abc CREDENTIAL: hunter2")
 	if strings.Contains(out, "abc") || strings.Contains(out, "hunter2") {
 		t.Errorf("leaked: %s", out)
+	}
+}
+
+func TestRedactSecretsKeyNamesAndAuthorization(t *testing.T) {
+	for _, in := range []string{
+		"B2_ACCOUNT_KEY=KEYfake01",
+		"export AWS_SECRET_ACCESS_KEY=KEYfake01",
+		"AWS_ACCESS_KEY: KEYfake01",
+		"--ssh-key=KEYfake01",
+		`{"B2_ACCOUNT_KEY":"KEYfake01"}`,
+		`{"api_key": "KEYfake01"}`,
+		"Authorization: Bearer KEYfake01",
+		"authorization=Basic KEYfake01",
+		`{"Authorization":"Bearer KEYfake01"}`,
+		"curl -H 'Authorization: Bearer KEYfake01' https://example.org",
+		"request failed for Bearer KEYfake01 at example.org",
+	} {
+		if out := RedactSecrets(in); strings.Contains(out, "KEYfake01") {
+			t.Errorf("%q leaked: %s", in, out)
+		}
+	}
+	if out := RedactSecrets("monkey=banana and keyboard=us"); out != "monkey=banana and keyboard=us" {
+		t.Errorf("a name that only contains key changed: %s", out)
+	}
+}
+
+// A shared access signature (Azure) is a credential: by its variable name,
+// as a JSON field and as the sig parameter of a URL; a name that only
+// contains the letters is left alone.
+func TestRedactSecretsSharedAccessSignatures(t *testing.T) {
+	for _, in := range []string{
+		"AZURE_ACCOUNT_SAS=sv=2024&sig=SASfake01",
+		"AZURE_STORAGE_SAS_TOKEN=SASfake01",
+		"SAS=SASfake01",
+		`{"azure_account_sas":"SASfake01"}`,
+		"GET https://acct.blob.example.org/c?sv=2024&sig=SASfake01 failed",
+	} {
+		if out := RedactSecrets(in); strings.Contains(out, "SASfake01") {
+			t.Errorf("%q leaked: %s", in, out)
+		}
+	}
+	if out := RedactSecrets("Kansas=wheat and signal=ok"); out != "Kansas=wheat and signal=ok" {
+		t.Errorf("a name that only contains the letters changed: %s", out)
+	}
+	for name, want := range map[string]bool{"AZURE_ACCOUNT_SAS": true, "sas": true, "Kansas": false, "signal": false} {
+		if got := IsSecretName(name); got != want {
+			t.Errorf("IsSecretName(%q) = %v, want %v", name, got, want)
+		}
 	}
 }

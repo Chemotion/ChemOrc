@@ -15,11 +15,11 @@ func TestDuplicateLocalExcludesExternalWhenDeclined(t *testing.T) {
 	teardown := testSetup(t)
 	defer teardown()
 
-	srcDir := core.WorkDir.Join(core.InstancesWord, "testinst-12345")
-	if err := srcDir.MkdirAll(); err != nil {
+	srcDir := core.JoinPath(core.WorkDir, core.InstancesWord, "testinst-12345")
+	if err := core.MkdirAllDefault(srcDir); err != nil {
 		t.Fatalf("failed to create source instance dir: %v", err)
 	}
-	if err := srcDir.Join(core.ComposeFilename).WriteFile([]byte("services:\n  eln:\n    image: eln-test:4.0\n    ports:\n      - \"4000:4000\"\n")); err != nil {
+	if err := core.WriteFileDefault(core.JoinPath(srcDir, core.ComposeFilename), []byte("services:\n  eln:\n    image: eln-test:4.0\n    ports:\n      - \"4000:4000\"\n")); err != nil {
 		t.Fatalf("failed to write source compose file: %v", err)
 	}
 
@@ -32,10 +32,10 @@ func TestDuplicateLocalExcludesExternalWhenDeclined(t *testing.T) {
 	}
 
 	dupName := core.Conf.GetString(core.JoinKey(core.InstancesWord, "dupnoext", "name"))
-	dupDir := core.WorkDir.Join(core.InstancesWord, dupName)
+	dupDir := core.JoinPath(core.WorkDir, core.InstancesWord, dupName)
 	// includeExternal=false must force-skip external regardless of whether
 	// InstanceSnapshot's mocked "both" portion produced one as a side effect.
-	if exists, _ := dupDir.Join("external.tar.gz").Exists(); exists {
+	if exists, _ := core.PathExists(core.JoinPath(dupDir, "external.tar.gz")); exists {
 		t.Error("expected no external.tar.gz to be copied into the duplicate when --external=false")
 	}
 }
@@ -70,11 +70,11 @@ func TestDuplicateRemoteHappyPath(t *testing.T) {
 
 	// No snapshot files are prepared: the command takes its own snapshot
 	// (the fake containers write it) and must ship exactly that set.
-	srcDir := core.WorkDir.Join(core.InstancesWord, "testinst-12345")
-	if err := srcDir.MkdirAll(); err != nil {
+	srcDir := core.JoinPath(core.WorkDir, core.InstancesWord, "testinst-12345")
+	if err := core.MkdirAllDefault(srcDir); err != nil {
 		t.Fatalf("failed to create source instance dir: %v", err)
 	}
-	if err := srcDir.Join(core.ComposeFilename).WriteFile([]byte("services:\n  eln:\n    image: eln-test:4.0\n")); err != nil {
+	if err := core.WriteFileDefault(core.JoinPath(srcDir, core.ComposeFilename), []byte("services:\n  eln:\n    image: eln-test:4.0\n")); err != nil {
 		t.Fatalf("failed to write source compose file: %v", err)
 	}
 
@@ -206,16 +206,17 @@ func TestDuplicateLocalOffersStart(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			teardown := testSetup(t)
 			defer teardown()
-			srcDir := core.WorkDir.Join(core.InstancesWord, "testinst-12345")
-			if err := srcDir.MkdirAll(); err != nil {
+			srcDir := core.JoinPath(core.WorkDir, core.InstancesWord, "testinst-12345")
+			if err := core.MkdirAllDefault(srcDir); err != nil {
 				t.Fatal(err)
 			}
-			if err := srcDir.Join(core.ComposeFilename).WriteFile([]byte("services:\n  eln:\n    image: eln-test:4.0\n    ports:\n      - \"4000:4000\"\n")); err != nil {
+			if err := core.WriteFileDefault(core.JoinPath(srcDir, core.ComposeFilename), []byte("services:\n  eln:\n    image: eln-test:4.0\n    ports:\n      - \"4000:4000\"\n")); err != nil {
 				t.Fatal(err)
 			}
 			started := stubStartInstance(t)
 			asked := false
 			prompter = startNewPrompter{start: tc.answer, asked: &asked}
+			answersTyped(t)
 			var err error
 			captureOutput(func() {
 				rootCmd.SetArgs(append([]string{"instance", "new", "duplicate", "local", "--name", "dupstart", "--external=false"}, tc.args...))
@@ -257,4 +258,20 @@ func TestDuplicateKeepsSourceInstanceChecks(t *testing.T) {
 			t.Error("a fresh instance must not be ELN-guarded")
 		}
 	})
+}
+
+// An IPv6 address is given to scp in brackets, whoever the user is.
+func TestSCPArgsBracketsAnIPv6Host(t *testing.T) {
+	for _, tc := range []struct{ host, user, want string }{
+		{"2001:db8::1", "", "[2001:db8::1]:/f"},
+		{"me@2001:db8::1", "", "me@[2001:db8::1]:/f"},
+		{"me@2001:db8::1", "you", "you@[2001:db8::1]:/f"},
+		{"[2001:db8::1]", "you", "you@[2001:db8::1]:/f"},
+		{"host", "you", "you@host:/f"},
+	} {
+		got := scpArgs("f", tc.host, tc.user, "", "/f")
+		if last := got[len(got)-1]; last != tc.want {
+			t.Errorf("scpArgs(%q, %q) target %q, want %q", tc.host, tc.user, last, tc.want)
+		}
+	}
 }

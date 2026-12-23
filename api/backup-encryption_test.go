@@ -70,7 +70,7 @@ func TestReplaceNeedsBackupKey(t *testing.T) {
 	}
 	recipient := id.Recipient().String()
 	keyID := backup.KeyIDFor(recipient)
-	dir := core.WorkDir.Join(core.InstancesWord, "testinst-12345", core.InstanceBackupFolder).String()
+	dir := core.WorkPath(core.InstancesWord, "testinst-12345", core.InstanceBackupFolder)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}

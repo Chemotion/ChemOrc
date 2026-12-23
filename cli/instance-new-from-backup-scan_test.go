@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/Chemotion/chemOrc/core"
+	"github.com/Chemotion/chemOrc/core/coretest"
 	"github.com/Chemotion/chemOrc/engine"
 	"github.com/Chemotion/chemOrc/engine/backup"
 )
@@ -128,4 +129,28 @@ func TestRecoverFromScan(t *testing.T) {
 		}
 	})
 	core.Conf.Set(core.JoinKey(core.StateWord, "quiet"), false)
+}
+
+// The archive of a newer instance of the name is offered before the
+// snapshots of the older one, and picking it chooses no snapshot.
+func TestChooseRecoveryStampsOffersTheNewerArchiveFirst(t *testing.T) {
+	defer testSetup(t)()
+	t.Cleanup(backup.ResetKeyringForTest)
+	sources, err := engine.ScanForRecovery(coretest.ReplacedInstanceFolder(t))
+	if err != nil || len(sources) != 1 {
+		t.Fatalf("%v, %+v", err, sources)
+	}
+	core.Conf.Set(core.JoinKey(core.StateWord, "quiet"), false)
+	for pick, want := range map[int]string{0: "", 1: "20261202-120000", 2: "20261201-120000"} {
+		prompter = stubPrompter{selectFn: func(options []string) string {
+			if len(options) != 3 || options[0] != newestArchiveChoice || strings.Contains(strings.Join(options, " "), "(newest)") {
+				t.Fatalf("offered %v", options)
+			}
+			return options[pick]
+		}}
+		stamps, err := chooseRecoveryStamps(sources)
+		if err != nil || stamps["main"] != want {
+			t.Errorf("choice %d: %v, %v", pick, stamps, err)
+		}
+	}
 }

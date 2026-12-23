@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -104,11 +104,8 @@ func downloadFeedFile(url string, limit int64) ([]byte, error) {
 	}
 	defer os.RemoveAll(dir)
 	dest := filepath.Join(dir, "download.patch")
-	if _, err := core.DownloadFile(url, dest); err != nil {
+	if _, err := core.DownloadFileLimit(url, dest, limit); err != nil {
 		return nil, err
-	}
-	if info, err := os.Stat(dest); err == nil && info.Size() > limit {
-		return nil, core.ToError("%s is larger than %d bytes", url, limit)
 	}
 	return os.ReadFile(dest)
 }
@@ -118,7 +115,7 @@ func localURL(url string) bool {
 	return strings.HasPrefix(url, "http://127.0.0.1:") || strings.HasPrefix(url, "http://localhost:")
 }
 
-func feedCachePath() string { return core.WorkDir.Join(core.PatchFeedCacheFilename).String() }
+func feedCachePath() string { return core.WorkPath(core.PatchFeedCacheFilename) }
 
 // offlineWarned keeps the warning about a failed download to one per run.
 var (
@@ -349,7 +346,7 @@ type FeedState struct {
 	NotPublished time.Time `json:"notPublished,omitzero"`
 }
 
-func feedStatePath() string { return core.WorkDir.Join(core.PatchFeedStateFilename).String() }
+func feedStatePath() string { return core.WorkPath(core.PatchFeedStateFilename) }
 
 // ReadFeedState reads what the checks found; an empty state when there is
 // none.
@@ -437,7 +434,7 @@ func FeedPatchesLost(givenName string) []string {
 	for id, v := range st.Applied {
 		out = append(out, core.ToSprintf("%s v%d", id, v))
 	}
-	sort.Strings(out)
+	slices.Sort(out)
 	return out
 }
 
@@ -496,7 +493,7 @@ func CriticalPatches() []CriticalLine {
 	for name := range state.Instances {
 		names = append(names, name)
 	}
-	sort.Strings(names)
+	slices.Sort(names)
 	var out []CriticalLine
 	for _, name := range names {
 		if !core.Conf.IsSet(core.JoinKey(core.InstancesWord, name)) || core.IsRetired(name) {

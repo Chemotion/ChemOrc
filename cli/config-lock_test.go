@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/Chemotion/chemOrc/core"
+	"github.com/Chemotion/chemOrc/core/coretest"
 	"github.com/spf13/cobra"
 )
 
@@ -54,7 +55,11 @@ func TestReadOnlyCommandRunsWhileDashboardRuns(t *testing.T) {
 	defer teardown()
 	holdLockLikeTheDashboard(t)
 
-	for _, path := range []string{"system maintain files list", "instance check status", "system instances"} {
+	for _, path := range []string{"system maintain files list", "instance check status", "system instances",
+		"system check", "instance check backups", "instance backup encryption", "instance backup encryption status",
+		"instance backup encryption key", "instance backup encryption key export",
+		"instance settings config view", "instance settings config test-mail",
+		"instance settings networks", "instance settings privileges"} {
 		if err := lockConfigFor(findCommand(t, path)); err != nil {
 			t.Errorf("%s refused while the dashboard runs: %v", path, err)
 		}
@@ -90,7 +95,7 @@ func TestNestedWriterDoesNotLockItselfOut(t *testing.T) {
 func findCommand(t *testing.T, path string) *cobra.Command {
 	t.Helper()
 	cmd := rootCmd
-	for _, name := range strings.Fields(path) {
+	for name := range strings.FieldsSeq(path) {
 		var next *cobra.Command
 		for _, child := range cmd.Commands() {
 			if child.Name() == name {
@@ -127,5 +132,36 @@ func TestBackupCommandsRunWhileDashboardRuns(t *testing.T) {
 	}
 	if err := lockConfigFor(findCommand(t, "instance backup restore")); err == nil {
 		t.Error("manage restore ran while the dashboard runs")
+	}
+}
+
+// Commands that change an instance take the configuration lock (and the
+// operation lock) like the other actions, whatever they leave in chem_orc.yml.
+func TestMutatingCommandsAreNotReadOnly(t *testing.T) {
+	for _, path := range []string{"off", "on", "restart", "instance maintain files in", "instance users create", "instance users delete", "instance users unlock", "instance users update"} {
+		if cmd := findCommand(t, path); cmd == nil || commandPath(cmd) != path {
+			t.Errorf("command %q not found in the command tree", path)
+		}
+		if readOnlyCommands[path] {
+			t.Errorf("%q changes an instance but is listed as read-only", path)
+		}
+	}
+}
+
+// A command that only reads takes the only instance for the selected one
+// without writing the configuration, which it doesn't hold the lock for.
+func TestSelectOnlyInstanceInMemoryForReadOnlyCommands(t *testing.T) {
+	coretest.CoreTestFixture(t)
+	orig := core.CurrentInstance
+	defer func() { core.SetCurrentInstance(orig) }()
+	key := core.JoinKey(core.StateWord, core.SelectorWord)
+	core.Conf.Set(key, "before")
+	core.SetCurrentInstance("before")
+	selectOnlyInstance(findCommand(t, "instance check status"), "only")
+	if core.CurrentInstance != "only" {
+		t.Errorf("selected = %q", core.CurrentInstance)
+	}
+	if got := core.Conf.GetString(key); got != "before" {
+		t.Errorf("the stored selection was changed to %q", got)
 	}
 }

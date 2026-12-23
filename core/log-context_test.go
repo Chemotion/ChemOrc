@@ -8,7 +8,6 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/chigopher/pathlib"
 	"github.com/rs/zerolog"
 )
 
@@ -25,9 +24,9 @@ func initLogIn(t *testing.T, args ...string) string {
 		quietArgs, logFile, logIface = origQuiet, origFile, origIface
 	})
 	os.Args = append([]string{"chemOrc", "-q"}, args...) // -q: nothing on the test's terminal
-	WorkDir = *pathlib.NewPath(dir)
+	WorkDir = dir
 	InitLog()
-	return filepath.Join(dir, LogFilename)
+	return filepath.Join(dir, LogFolder, LogFilename)
 }
 
 func writtenLines(t *testing.T, path string) []string {
@@ -68,7 +67,7 @@ func TestDebugWritesDebugAndTraceLines(t *testing.T) {
 
 func TestEveryLineCarriesRunPidAndIface(t *testing.T) {
 	t.Setenv(InvokedByEnv, IfaceCron)
-	path := initLogIn(t, "manage", "snapshot", "--password", "hunter2", "--server-token=abcdefghijklmnopq")
+	path := initLogIn(t, "manage", "snapshot", "--password", "hunter2", "--token=abcdefghijklmnopq")
 	runHeaderOnce = sync.Once{}
 	t.Cleanup(func() { runHeaderOnce = sync.Once{} })
 	LogRunHeader()
@@ -92,7 +91,7 @@ func TestEveryLineCarriesRunPidAndIface(t *testing.T) {
 	if all := strings.Join(lines, "\n"); strings.Contains(all, "hunter2") || strings.Contains(all, "abcdefghijklmnopq") {
 		t.Errorf("a secret flag reached the log:\n%s", all)
 	}
-	if !strings.Contains(lines[0], "--password <redacted>") || !strings.Contains(lines[0], "--server-token=<redacted>") || !strings.Contains(lines[0], `"command":`) {
+	if !strings.Contains(lines[0], "--password <redacted>") || !strings.Contains(lines[0], "--token=<redacted>") || !strings.Contains(lines[0], `"command":`) {
 		t.Errorf("the command line is not logged redacted: %s", lines[0])
 	}
 }
@@ -155,9 +154,10 @@ func TestLogSecurityIsAWarning(t *testing.T) {
 // command line; a user's --email elsewhere is logged as before.
 func TestRedactedCommandLineCommandFlags(t *testing.T) {
 	for args, want := range map[string]string{
-		"chemOrc system telemetry register --email a@example.org": "chemOrc system telemetry register --email <redacted>",
-		"chemOrc system telemetry register --email=a@example.org": "chemOrc system telemetry register --email=<redacted>",
-		"chemOrc instance users describe --email a@example.org":   "chemOrc instance users describe --email a@example.org",
+		"chemOrc system telemetry register --email a@example.org":                                                                              "chemOrc system telemetry register --email <redacted>",
+		"chemOrc system telemetry register --email=a@example.org":                                                                              "chemOrc system telemetry register --email=<redacted>",
+		"chemOrc instance users describe --email a@example.org":                                                                                "chemOrc instance users describe --email a@example.org",
+		"chemOrc instance new fresh -n lab --admin-email a@example.org --admin-first-name=Ada --admin-last-name Test --admin-password-file pw": "chemOrc instance new fresh -n lab --admin-email <redacted> --admin-first-name=<redacted> --admin-last-name <redacted> --admin-password-file pw",
 	} {
 		if got := redactedCommandLine(strings.Fields(args)); got != want {
 			t.Errorf("%s\n got %s\nwant %s", args, got, want)
@@ -178,6 +178,21 @@ func TestWithoutSecretArgs(t *testing.T) {
 	for _, args := range [][]string{nil, {"hunter22"}, {"--name", "hunter22"}, {"--password=x", "hunter22"}, {"--password"}} {
 		if err := WithoutSecretArgs(complaint, args); err != complaint {
 			t.Errorf("%v: the error was replaced: %v", args, err)
+		}
+	}
+	// the other spellings: after an equals sign, and a value the parser
+	// repeats without quotes
+	for _, tc := range []struct {
+		complaint string
+		args      []string
+	}{
+		{`invalid argument "hunter22" for "--password" flag`, []string{"instance", "users", "create", "--password=hunter22"}},
+		{`unknown flag: --token=hunter22`, []string{"--token=hunter22"}},
+		{`unexpected argument hunter22 after --value`, []string{"--value", "hunter22"}},
+	} {
+		err := WithoutSecretArgs(errors.New(tc.complaint), tc.args)
+		if strings.Contains(err.Error(), "hunter22") {
+			t.Errorf("%v: the value is still in %q", tc.args, err)
 		}
 	}
 	if WithoutSecretArgs(nil, []string{"--password", "x"}) != nil {

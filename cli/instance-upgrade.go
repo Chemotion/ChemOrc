@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"errors"
+
 	"github.com/Chemotion/chemOrc/core"
 	"github.com/Chemotion/chemOrc/engine"
 	"github.com/Chemotion/chemOrc/engine/backup"
@@ -51,19 +53,19 @@ var upgradeInstanceRootCmd = &cobra.Command{
 				use = u
 			}
 			warnBeforeUpgrade(currentVersion, use)
-			choice, err := prompter.Select("What do you want to do", []string{"all actions: pull image, backup and upgrade", "preparation: pull image and backup", "upgrade only (if already prepared)", "pull image only", core.ColoredExit})
+			choice, err := prompter.Select("What do you want to do", []string{"download and upgrade now (a snapshot is taken first)", "prepare: download and take a snapshot, upgrade later", "upgrade now (prepared earlier)", "download only", core.ColoredExit})
 			if err != nil {
 				return err
 			}
 			switch choice {
-			case "all actions: pull image, backup and upgrade":
+			case "download and upgrade now (a snapshot is taken first)":
 				pull, backup, stop, upgrade = true, true, true, true
-			case "preparation: pull image and backup":
+			case "prepare: download and take a snapshot, upgrade later":
 				pull, backup, stop, upgrade = true, true, false, false
-			case "upgrade only (if already prepared)":
+			case "upgrade now (prepared earlier)":
 				pull, backup, stop, upgrade = false, false, false, true
 				upgradeOnly = true
-			case "pull image only":
+			case "download only":
 				pull, backup, stop, upgrade = true, false, false, false
 			case core.ColoredExit:
 				return errUserExit
@@ -87,7 +89,7 @@ var upgradeInstanceRootCmd = &cobra.Command{
 			if status, shutDown := engine.InstanceShutDownStatus(core.CurrentInstance); !shutDown {
 				return toError("cannot upgrade an instance that is not properly shut down (it is %s); turn it off first", status)
 			}
-			// Quiet mode takes the snapshot the interactive "all actions" takes,
+			// Quiet mode takes the snapshot the interactive "download and upgrade now" takes,
 			// once the instance is known to be off (there is no rollback to ELN 3 with chemOrc, so a scripted 3 → 4
 			// upgrade must not run without one); --no-backup skips it.
 			if quietMode() && !core.ToBool(flagVal(cmd, "no-backup")) && !onlyUpgrade {
@@ -96,25 +98,27 @@ var upgradeInstanceRootCmd = &cobra.Command{
 				}
 			}
 			// Pull during the upgrade only if nothing pulled yet: quiet mode
-			// goes straight here, while "all actions" pulled above and
-			// "upgrade only" means the images are already there.
+			// goes straight here, while "download and upgrade now" pulled above and
+			// "upgrade now (prepared earlier)" means the images are already there.
 			if err := engine.InstanceUpgrade(core.CurrentInstance, use, !pull && !upgradeOnly); err != nil {
-				return toError("upgrade failed: %w", err)
+				return upgradeError(err)
 			}
-			start := core.ToBool(flagVal(cmd, "start"))
-			if !start && !quietMode() {
-				var err error
-				if start, err = prompter.Confirm("Do you want to start the instance now?", true); err != nil {
-					return err
-				}
-			}
-			if start {
-				engine.InstanceStart(core.CurrentInstance)
+			if err := offerStart(cmd, core.CurrentInstance, startNowQuestion); err != nil {
+				return err
 			}
 			noteStaleImages()
 		}
 		return nil
 	},
+}
+
+// upgradeError is what the command returns for an error of the upgrade: one
+// that worked and could not be written down is not called failed.
+func upgradeError(err error) error {
+	if errors.Is(err, engine.ErrUpgradeNotRecorded) {
+		return err
+	}
+	return toError("upgrade failed: %w", err)
 }
 
 // countTrue is how many of the flags are set.

@@ -3,7 +3,6 @@ package parcel
 import (
 	"os"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
@@ -11,7 +10,7 @@ import (
 	"github.com/Chemotion/chemOrc/engine/compose"
 	"github.com/Chemotion/chemOrc/engine/config"
 	vercompare "github.com/hashicorp/go-version"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 // A parcel request is what an air-gapped host tells the connected one it
@@ -44,7 +43,7 @@ func (r ParcelRequest) Images() []string {
 			images = append(images, image)
 		}
 	}
-	sort.Strings(images)
+	slices.Sort(images)
 	return images
 }
 
@@ -83,7 +82,7 @@ func requestCompose(givenName, target string) (content []byte, upgrade bool, err
 	if err != nil {
 		return nil, false, err
 	}
-	path := core.WorkDir.Join(core.InstancesWord, internal, core.ComposeFilename).String()
+	path := core.WorkPath(core.InstancesWord, internal, core.ComposeFilename)
 	content, err = os.ReadFile(path)
 	if err != nil {
 		return nil, false, core.ToError("failed to read the compose file of %s: %w", givenName, err)
@@ -133,7 +132,7 @@ func BuildParcelRequest(givenName, target, format string) (ParcelRequest, error)
 	for service := range services {
 		names = append(names, service)
 	}
-	sort.Strings(names)
+	slices.Sort(names)
 	core.LogDecision(givenName, "parcel request services").Strs("services", names).Bool("upgrade", upgrade).
 		Str("reason", "the services of "+givenName+" that run (its service model), with their images at ELN "+target).
 		Msgf("The parcel request of %s names %d service(s)", givenName, len(names))
@@ -188,7 +187,7 @@ func WriteParcelRequest(givenName, target, format, outPath string) (req ParcelRe
 		core.LogInfo("[DRY-RUN] Would write the parcel request of %s (ELN %s, %s, %d image(s)) to %s.", givenName, req.TargetElnVersion, req.Platform, len(req.Images()), outPath)
 		return req, nil
 	}
-	if err := os.WriteFile(outPath, content, 0644); err != nil {
+	if err := writeNewFile(outPath, content, 0644); err != nil {
 		return ParcelRequest{}, core.ToError("failed to write the parcel request %s: %w", outPath, err)
 	}
 	core.LogInfo("Parcel request of %s (ELN %s, %s, %d image(s)) written to %s.", givenName, req.TargetElnVersion, req.Platform, len(req.Images()), outPath)
@@ -196,40 +195,51 @@ func WriteParcelRequest(givenName, target, format, outPath string) (req ParcelRe
 }
 
 // ReadParcelRequest reads a parcel request file and refuses one this
-// chemOrc can't serve: made by another chemOrc version (the importing side's
-// built-in compose file names the images), for a platform parcels aren't
-// made for, or without services or with an image that is no image
-// reference.
+// chemOrc can't serve (ParseParcelRequest).
 func ReadParcelRequest(path string) (ParcelRequest, error) {
-	content, err := os.ReadFile(path)
+	content, err := core.ReadGivenFile(path)
 	if err != nil {
 		return ParcelRequest{}, core.ToError("failed to read the parcel request %s: %w", path, err)
 	}
+	return ParseParcelRequest(content, path)
+}
+
+// ParseParcelRequest reads the content of a parcel request and refuses one
+// this chemOrc can't serve: made by another chemOrc version (the importing
+// side's built-in compose file names the images), for a platform parcels
+// aren't made for, or without services or with an image that is no image
+// reference. path names the file in the messages, "" for content that is no
+// file on this machine.
+func ParseParcelRequest(content []byte, path string) (ParcelRequest, error) {
+	subject, what := path, "the parcel request "+path
+	if path == "" {
+		subject, what = "the file", "the parcel request file"
+	}
 	var req ParcelRequest
 	if err := yaml.Unmarshal(content, &req); err != nil {
-		return ParcelRequest{}, core.ToError("%s is not a parcel request: %w", path, err)
+		return ParcelRequest{}, core.ToError("%s is not a parcel request: %w", subject, err)
 	}
 	if req.ChemOrcVersion != core.VersionCLI {
-		return ParcelRequest{}, core.ToError("the parcel request %s was made by %s %q, this is %s %s: both machines must run the same version (the parcel carries images only, the importing side's own compose file names them); export with %s %s", path, core.NameCLI, req.ChemOrcVersion, core.NameCLI, core.VersionCLI, core.NameCLI, req.ChemOrcVersion)
+		return ParcelRequest{}, core.ToError("%s was made by %s %q, this is %s %s: both machines must run the same version (the parcel carries images only, the importing side's own compose file names them); export with %s %s", what, core.NameCLI, req.ChemOrcVersion, core.NameCLI, core.VersionCLI, core.NameCLI, req.ChemOrcVersion)
 	}
 	if err := core.PlatformValidate(req.Platform); err != nil {
-		return ParcelRequest{}, core.ToError("the parcel request %s: %w", path, err)
+		return ParcelRequest{}, core.ToError("%s: %w", what, err)
 	}
 	if err := FormatValidate(req.Format); err != nil {
-		return ParcelRequest{}, core.ToError("the parcel request %s: %w", path, err)
+		return ParcelRequest{}, core.ToError("%s: %w", what, err)
 	}
 	// both end up in the suggested file name: nothing that leaves the folder
-	for what, value := range map[string]string{"instance": req.Instance, "ELN version": req.TargetElnVersion} {
+	for field, value := range map[string]string{"instance": req.Instance, "ELN version": req.TargetElnVersion} {
 		if value == "" || value == "." || strings.ContainsAny(value, "/\\\r\n\x00") || strings.Contains(value, "..") {
-			return ParcelRequest{}, core.ToError("the parcel request %s has an invalid %s: %q", path, what, value)
+			return ParcelRequest{}, core.ToError("%s has an invalid %s: %q", what, field, value)
 		}
 	}
 	if len(req.Services) == 0 {
-		return ParcelRequest{}, core.ToError("the parcel request %s names no services", path)
+		return ParcelRequest{}, core.ToError("%s names no services", what)
 	}
 	for service, image := range req.Services {
 		if err := imageRefValidate(image); err != nil {
-			return ParcelRequest{}, core.ToError("the parcel request %s, service %s: %w", path, service, err)
+			return ParcelRequest{}, core.ToError("%s, service %s: %w", what, service, err)
 		}
 	}
 	return req, nil

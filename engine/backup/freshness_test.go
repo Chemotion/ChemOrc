@@ -50,7 +50,7 @@ func TestCronInterval(t *testing.T) {
 func freshnessFixture(t *testing.T, now time.Time) {
 	t.Helper()
 	coretest.SpectraConfigTestFixture(t, "main", "main-123", "")
-	compose := core.WorkDir.Join(core.InstancesWord, "main-123", core.ComposeFilename).String()
+	compose := core.WorkPath(core.InstancesWord, "main-123", core.ComposeFilename)
 	if err := os.WriteFile(compose, []byte("services: {}\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -72,6 +72,7 @@ func fullSetAt(t *testing.T, at time.Time) {
 }
 
 func TestBackupFreshness(t *testing.T) {
+	coretest.OfferAllInstancesUpkeep(t)
 	now := time.Now()
 	freshnessFixture(t, now)
 
@@ -98,6 +99,9 @@ func TestBackupFreshness(t *testing.T) {
 	if !f.Stale || !f.Scheduled || !strings.Contains(f.Warning, "full snapshot 3 days old, scheduled every 1 day") || f.Limit != "full snapshot 2 days" {
 		t.Errorf("daily schedule: %+v", f)
 	}
+	if !f.SnapshotOverdue || f.ArchiveOverdue {
+		t.Errorf("only the scheduled snapshot is overdue: %+v", f)
+	}
 	// the "all instances" schedule archives weekly; the archive was never made
 	if err := SetAllInstancesSchedule(BackupSchedule{ArchiveEnabled: true, ArchiveCron: "0 3 * * 0"}); err != nil {
 		t.Fatal(err)
@@ -105,6 +109,9 @@ func TestBackupFreshness(t *testing.T) {
 	f = BackupFreshness("main", now)
 	if !strings.Contains(f.Warning, "newest archive none yet, scheduled every 7 days") {
 		t.Errorf("weekly archive: %+v", f)
+	}
+	if !f.SnapshotOverdue || !f.ArchiveOverdue {
+		t.Errorf("an instance older than twice the week, never archived, is overdue: %+v", f)
 	}
 
 	// a fresh snapshot and archive: nothing overdue, one warning line for none
@@ -131,7 +138,7 @@ func TestBackupFreshness(t *testing.T) {
 
 	// a retired instance is never overdue
 	core.SetRetired("main", &core.Retired{Since: "2026-12-01", ReplacedBy: "other"})
-	if f := BackupFreshness("main", later); f.Stale || !f.Retired {
+	if f := BackupFreshness("main", later); f.Stale || f.SnapshotOverdue || f.ArchiveOverdue || !f.Retired {
 		t.Errorf("retired: %+v", f)
 	}
 }
@@ -140,7 +147,7 @@ func TestBackupFreshness(t *testing.T) {
 func TestBackupFreshness_NewInstance(t *testing.T) {
 	now := time.Now()
 	freshnessFixture(t, now)
-	compose := core.WorkDir.Join(core.InstancesWord, "main-123", core.ComposeFilename).String()
+	compose := core.WorkPath(core.InstancesWord, "main-123", core.ComposeFilename)
 	_ = os.Chtimes(compose, now, now)
 	if f := BackupFreshness("main", now.Add(24*time.Hour)); f.Stale {
 		t.Errorf("a day-old instance: %+v", f)

@@ -1,7 +1,9 @@
 package coretest
 
 import (
+	"os"
 	"slices"
+	"syscall"
 
 	"github.com/Chemotion/chemOrc/core"
 )
@@ -22,4 +24,18 @@ func AnswerPlatform(args []string, platform string, images map[string]string) (o
 		return []byte(platform + "\n"), true
 	}
 	return nil, false
+}
+
+// OnAnotherDisk makes every core.MovePath rename fail as one onto another
+// disk does, so it copies, for the test.
+func OnAnotherDisk(t interface {
+	Helper()
+	Cleanup(func())
+}) {
+	t.Helper()
+	orig := core.RenamePath
+	core.RenamePath = func(from, to string) error {
+		return &os.LinkError{Op: "rename", Old: from, New: to, Err: syscall.EXDEV}
+	}
+	t.Cleanup(func() { core.RenamePath = orig })
 }

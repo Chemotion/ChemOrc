@@ -2,6 +2,7 @@ package api
 
 import (
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
 	"os/exec"
@@ -98,9 +99,7 @@ func trackConsole(ws *websocket.Conn, what string) (untrack func()) {
 func closeConsoles(wait time.Duration) int {
 	liveConsolesMu.Lock()
 	conns := make(map[*websocket.Conn]string, len(liveConsoles))
-	for ws, what := range liveConsoles {
-		conns[ws] = what
-	}
+	maps.Copy(conns, liveConsoles)
 	liveConsolesMu.Unlock()
 	deadline := time.Now().Add(time.Second)
 	for ws, what := range conns {
@@ -157,7 +156,7 @@ func handleConsoleWebSocket(c *marten.Ctx) error {
 
 	// Get instance dir and build compose command args
 	internalName := core.GetInternalName(name)
-	instanceDir := core.WorkDir.Join(core.InstancesWord, internalName).String()
+	instanceDir := core.WorkPath(core.InstancesWord, internalName)
 
 	cmdArgs, err := core.InstanceComposeArgs(instanceDir, []string{"compose", "exec", core.PrimaryService, "chemotion", consoleType})
 	if err != nil {
@@ -219,9 +218,9 @@ func handleConsoleWebSocket(c *marten.Ctx) error {
 		recordActivity()
 		if mt == websocket.TextMessage {
 			msgStr := string(message)
-			if strings.HasPrefix(msgStr, "resize:") {
+			if after, ok := strings.CutPrefix(msgStr, "resize:"); ok {
 				// Format: resize:cols,rows
-				parts := strings.Split(strings.TrimPrefix(msgStr, "resize:"), ",")
+				parts := strings.Split(after, ",")
 				if len(parts) == 2 {
 					var cols, rows uint16
 					_, err1 := fmt.Sscanf(parts[0], "%d", &cols)

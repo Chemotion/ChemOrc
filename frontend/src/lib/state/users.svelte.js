@@ -1,11 +1,8 @@
-// Users domain (per-instance Rails user management), extracted out of
-// App.svelte. `showNewUserModal`/`showDeleteUserConfirmModal` deliberately
-// stay OUT of this module and remain local state in App.svelte: App's own
-// markup passes them as `show` props to NewUserModal and renders the
-// delete-confirm modal inline. `selectedInstance` is passed into every call as
+// Users domain (per-instance Rails user management). Which of its dialogs are
+// open is in dialogs.svelte.js. `selectedInstance` is passed into every call as
 // an argument rather than captured: this module has no business owning or
 // reactively depending on instance-selection state.
-import { reportError } from "../util/http-error.js";
+import { reportError, readJSON } from "../util/http-error.js";
 import { createLoad, getJSON } from "./load-state.svelte.js";
 
 // Mirror of core.InactiveUsers: users who did not sign in for at least `days`
@@ -25,6 +22,9 @@ export function filterByQuery(rows, query) {
   return rows.filter((r) => [r.name, r.email, r.abbreviation].some((v) => String(v ?? "").toLowerCase().includes(q)));
 }
 
+// The account a new ELN starts with: its e-mail address and abbreviation.
+// While both are still there, the admin account has not been secured.
+
 export function formatDaysSinceLogin(days) {
   return days == null ? "never" : String(days);
 }
@@ -43,7 +43,8 @@ export function normalizeUsers(data) {
       name: u.name ?? "",
       days_since_login: u.days_since_login ?? null,
       used_space: u.used_space ?? "n/a",
-      allocated_space: u.allocated_space ?? "n/a"
+      allocated_space: u.allocated_space ?? "n/a",
+      defaultAdmin: u.defaultAdmin === true
     }));
 }
 
@@ -56,6 +57,8 @@ export function createUsersState({ backendUrl, notify }) {
   let found = $derived(filterByQuery(userRows, query));
   let selectedUserEmail = $state("");
   let selectedUserDetails = $state(null);
+  // the ELN's default admin account while it is unchanged (the server marks it)
+  let defaultAdmin = $derived(userRows.find((r) => r.defaultAdmin) || null);
 
   // The list and the open user's details are fetched separately; each has its
   // own loading/failed state for DataState. `listLoaded` tells "not asked yet"
@@ -75,7 +78,7 @@ export function createUsersState({ backendUrl, notify }) {
     );
   }
 
-  // Called wherever the instance-lifecycle domain (still in App.svelte)
+  // Called wherever the instance-lifecycle domain (selected-instance.svelte.js)
   // switches/stops an instance and the previously-loaded user list/selection
   // is no longer valid for it. Answers still on their way are dropped.
   function resetForInstanceSwitch() {
@@ -124,7 +127,7 @@ export function createUsersState({ backendUrl, notify }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(details)
       });
-      const data = await res.json();
+      const data = await readJSON(res);
       if (res.ok) {
         notify.setSuccess(`User "${details.email}" created successfully.`);
         await fetchUsers(instanceName);
@@ -148,7 +151,7 @@ export function createUsersState({ backendUrl, notify }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ firstname, lastname, abbreviation, password: password || undefined })
       });
-      const data = await res.json();
+      const data = await readJSON(res);
       if (res.ok) {
         notify.setSuccess("User details updated successfully.");
         await selectUser(instanceName, selectedUserEmail, { keepMessages: true });
@@ -162,6 +165,40 @@ export function createUsersState({ backendUrl, notify }) {
     }
   }
 
+  // secureAdmin changes e-mail address, name and password of the
+  // default admin account in one update (the same request as any user's
+  // change); the list is read again, which no longer marks it. Resolves true
+  // on success.
+  async function secureAdmin(instanceName, { newEmail, firstname, lastname, password }) {
+    // the admin account is the one the list marks; none is marked once secured
+    const oldEmail = defaultAdmin?.email;
+    if (!oldEmail) return false;
+    notify.setLoading(true);
+    notify.setError("");
+    notify.setSuccess("");
+    try {
+      const res = await fetch(`${backendUrl}/api/instances/${instanceName}/users/${encodeURIComponent(oldEmail)}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ newEmail, firstname, lastname, password })
+      });
+      const data = await readJSON(res);
+      if (res.ok) {
+        notify.setSuccess("The admin account is secured: its e-mail address, name and password are changed.");
+        await fetchUsers(instanceName);
+        // the account that was looked at has a new address: follow it
+        if (selectedUserEmail === oldEmail) await selectUser(instanceName, newEmail || oldEmail, { keepMessages: true });
+        return true;
+      }
+      reportError(res, data, notify.setError, "Failed to change the admin account");
+    } catch (e) {
+      notify.setError("Update failed: " + e.message);
+    } finally {
+      notify.setLoading(false);
+    }
+    return false;
+  }
+
   async function unlockUser(instanceName) {
     notify.setLoading(true);
     notify.setError("");
@@ -170,7 +207,7 @@ export function createUsersState({ backendUrl, notify }) {
       const res = await fetch(`${backendUrl}/api/instances/${instanceName}/users/${encodeURIComponent(selectedUserEmail)}/unlock`, {
         method: "POST"
       });
-      const data = await res.json();
+      const data = await readJSON(res);
       if (res.ok) {
         notify.setSuccess("User account unlocked successfully.");
         await selectUser(instanceName, selectedUserEmail, { keepMessages: true });
@@ -192,7 +229,7 @@ export function createUsersState({ backendUrl, notify }) {
       const res = await fetch(`${backendUrl}/api/instances/${instanceName}/users/${encodeURIComponent(selectedUserEmail)}/reset-2fa`, {
         method: "POST"
       });
-      const data = await res.json();
+      const data = await readJSON(res);
       if (res.ok) {
         notify.setSuccess(data.message || "Two-factor sign-in is off.");
         await selectUser(instanceName, selectedUserEmail, { keepMessages: true });
@@ -214,7 +251,7 @@ export function createUsersState({ backendUrl, notify }) {
       const res = await fetch(`${backendUrl}/api/instances/${instanceName}/users/${encodeURIComponent(selectedUserEmail)}`, {
         method: "DELETE"
       });
-      const data = await res.json();
+      const data = await readJSON(res);
       if (res.ok) {
         notify.setSuccess(`User ${selectedUserEmail} deleted successfully.`);
         selectedUserEmail = "";
@@ -284,8 +321,12 @@ export function createUsersState({ backendUrl, notify }) {
     get detailError() {
       return detailLoad.error;
     },
+    get defaultAdmin() {
+      return defaultAdmin;
+    },
     fetchUsers,
     resetForInstanceSwitch,
+    secureAdmin,
     selectUser,
     createUser,
     updateUser,

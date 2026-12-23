@@ -2,7 +2,7 @@
 // port and settings, from /api/system/<name>/status, and its start, stop and
 // configure. The dashboard's server serves the tool's pages under `path`, so
 // the same link works locally and through `gui connect`.
-import { reportError } from "../util/http-error.js";
+import { reportError, readJSON } from "../util/http-error.js";
 import { createLoad, getJSON } from "./load-state.svelte.js";
 
 // name: the API's; title: in messages. settings: the tool's own settings
@@ -53,7 +53,7 @@ export function createWebTool({ backendUrl, notify, name, title, settings: initi
         notify.setSuccess(done);
         await fetchStatus(Boolean(body));
       } else {
-        reportError(res, await res.json(), notify.setError, failed);
+        reportError(res, await readJSON(res), notify.setError, failed);
       }
     } catch (e) {
       notify.setError(e.message);

@@ -3,8 +3,10 @@ package compose
 import (
 	"errors"
 	"io"
+	"os"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -295,5 +297,83 @@ func TestWaitWhileStarting(t *testing.T) {
 		if waited != c.want {
 			t.Errorf("health %q, err %v: waited %d times, want %d", c.health, c.err, waited, c.want)
 		}
+	}
+}
+
+// stubStates makes the services answer as given, one answer per look and the
+// last one from then on.
+func stubStates(t *testing.T, answers ...map[string]ServiceRuntime) {
+	t.Helper()
+	orig, origPoll, origRestarts := serviceStates, core.ELNPreparePoll, restartCount
+	t.Cleanup(func() { serviceStates, core.ELNPreparePoll, restartCount = orig, origPoll, origRestarts })
+	core.ELNPreparePoll = time.Millisecond
+	restartCount = func(string) (int, bool) { return 0, true }
+	serviceStates = func(string) (map[string]ServiceRuntime, error) {
+		a := answers[0]
+		if len(answers) > 1 {
+			answers = answers[1:]
+		}
+		return a, nil
+	}
+}
+
+// An ELN that is healthy at the first look is not what failed when another
+// service is unhealthy; when none is, the ELN got healthy between compose
+// giving up and the first look, and the start is tried again.
+func TestWaitWhileUnhealthyRunningFirstLook(t *testing.T) {
+	elnHealthy := map[string]ServiceRuntime{"eln": {State: "running", Health: "healthy"}, "spectra": {State: "running", Health: "unhealthy"}}
+	stubStates(t, elnHealthy)
+	if WaitWhileUnhealthyRunning("img") {
+		t.Error("another service's failure counted as the ELN's")
+	}
+	stubStates(t, map[string]ServiceRuntime{"eln": {State: "running", Health: "healthy"}, "spectra": {State: "running", Health: "healthy"}})
+	if !WaitWhileUnhealthyRunning("img") {
+		t.Error("an ELN that got healthy before the first look was not tried again")
+	}
+}
+
+// A signal during the held operation that waits ends the wait; the operation
+// undoes itself instead of waiting out the limit.
+func TestWaitWhileUnhealthyRunningStopsAtASignal(t *testing.T) {
+	stubStates(t, map[string]ServiceRuntime{"eln": {State: "running", Health: "starting"}})
+	orig := core.ELNUnhealthyLimit
+	core.ELNUnhealthyLimit = time.Minute
+	t.Cleanup(func() { core.ELNUnhealthyLimit = orig; core.ForgetInterrupt() })
+	var err error
+	defer core.HoldInterrupt("start of img")(&err)
+	self, ferr := os.FindProcess(os.Getpid())
+	if ferr != nil || self.Signal(syscall.SIGTERM) != nil {
+		t.Skip("this system cannot signal itself")
+	}
+	start := time.Now()
+	if WaitWhileUnhealthyRunning("img") {
+		t.Error("reported a healthy ELN")
+	}
+	if took := time.Since(start); took > 10*time.Second {
+		t.Errorf("waited %s after the signal", took)
+	}
+}
+
+// An ELN that Docker restarts while it is waited for crashes over and over:
+// the wait ends at once instead of holding on to the limit.
+func TestWaitWhileUnhealthyRunningStopsAtACrashLoop(t *testing.T) {
+	stubStates(t, map[string]ServiceRuntime{"eln": {State: "running", Health: "starting", container: "c0ffee"}})
+	orig := core.ELNUnhealthyLimit
+	core.ELNUnhealthyLimit = time.Minute
+	t.Cleanup(func() { core.ELNUnhealthyLimit = orig })
+	looks := 0
+	restartCount = func(container string) (int, bool) {
+		if container != "c0ffee" {
+			t.Errorf("asked about %q", container)
+		}
+		looks++
+		return 2 + looks/3, true // restarted after a few looks
+	}
+	start := time.Now()
+	if WaitWhileUnhealthyRunning("img") {
+		t.Error("reported a healthy ELN")
+	}
+	if took := time.Since(start); took > 10*time.Second || looks > 5 {
+		t.Errorf("waited %s, %d looks", took, looks)
 	}
 }

@@ -1,4 +1,5 @@
 <script>
+  import Lede from "../Lede.svelte";
   import { modal } from "../../util/modal.js";
   import { rollbackSnapshotLabel } from "../../state/instance-actions.js";
 
@@ -6,6 +7,7 @@
     instanceActions,
     loading,
     restoreArchiveId,
+    restoreRemote = null,
     restoreMoveBackups = $bindable(),
     restoreMoveSchedules = $bindable(),
     restoreNameWarned = $bindable(),
@@ -32,11 +34,16 @@
       </div>
       {#if restoreStep === 1}
         <div class="modal-body">
-          <p>
-            A restore never overwrites <span class="instance-name">{selectedInstance}</span>: it is turned off and retired, and a new instance made from the
-            snapshot takes over its address and port. Any failure puts everything back.
-          </p>
-          {#if restoreArchiveId}
+          <Lede
+            short="Make a new instance from a snapshot. Nothing is overwritten."
+            full="A restore never overwrites {selectedInstance}: it is turned off and retired, and a new instance made from the snapshot takes over its address and port. Any failure puts everything back."
+            label="Restoring"
+          />
+          {#if restoreRemote && restoreArchiveId}
+            <p id="restore-remote-source">Source: archive <code>{restoreArchiveId}</code> at <code>{restoreRemote.location}</code> (made into a full snapshot first).</p>
+          {:else if restoreRemote}
+            <p id="restore-remote-source">Source: snapshot <code>{restoreRemote.stamp}</code> at <code>{restoreRemote.location}</code> (fetched to this computer first).</p>
+          {:else if restoreArchiveId}
             <p>Source: archive <code>{restoreArchiveId}</code> (made into a full snapshot first).</p>
           {:else}
             <div class="form-group">
@@ -56,6 +63,9 @@
                 </small>
               {:else}
                 <select id="rollback-snapshot" bind:value={rollbackSnapshot}>
+                  {#if !rollbackSnapshot}
+                    <option value="" disabled>The snapshot you chose is no longer there: choose another</option>
+                  {/if}
                   {#each rollbackSnapshots as s, i}
                     <option value={s.timestampStr}>{rollbackSnapshotLabel(s, i === 0)}</option>
                   {/each}
@@ -69,7 +79,7 @@
           <button
             type="button"
             class="btn btn-neutral"
-            disabled={!restoreArchiveId && (!rollbackSnapshots || rollbackSnapshots.length === 0)}
+            disabled={!restoreArchiveId && !restoreRemote && (!rollbackSnapshots || rollbackSnapshots.length === 0 || !rollbackSnapshot)}
             on:click={() => (restoreStep = 2)}>Next</button
           >
         </div>

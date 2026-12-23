@@ -68,8 +68,9 @@ func handlePruneStaleResources(c *marten.Ctx) error {
 		return c.OK(marten.M{"status": "success", "message": message, "removed": 0, "left": left})
 	}
 
-	if err := engine.RemoveStaleResources(stale); err != nil {
-		return c.ServerError(err.Error())
+	removed, err := engine.RemoveStaleResources(stale)
+	if err != nil {
+		return c.ServerError(fmt.Sprintf("%d of %d stale resources were removed; not removed: %s", removed, len(stale), err))
 	}
 
 	message := "Stale resources successfully pruned"

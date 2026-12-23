@@ -23,6 +23,9 @@ type CreateUserRequest struct {
 
 // UpdateUserRequest body struct for user update
 type UpdateUserRequest struct {
+	// NewEmail changes the user's e-mail address (the path names the user
+	// by the address it has now).
+	NewEmail     string `json:"newEmail"`
 	Firstname    string `json:"firstname"`
 	Lastname     string `json:"lastname"`
 	Abbreviation string `json:"abbreviation"`
@@ -83,7 +86,11 @@ func handleCreateUser(c *marten.Ctx) error {
 		return c.BadRequest("type must be Person or Admin")
 	}
 
-	if engine.UserExists(name, req.Email) {
+	taken, errLookup := engine.UserExists(name, req.Email)
+	if errLookup != nil {
+		return c.ServerError(errLookup.Error())
+	}
+	if taken {
 		return c.BadRequest(fmt.Sprintf("A user with email %s already exists in instance %s.", req.Email, name))
 	}
 
@@ -161,8 +168,9 @@ func handleUpdateUser(c *marten.Ctx) error {
 	if err := c.Bind(&req); err != nil {
 		return c.BadRequest(err.Error())
 	}
-	if req.Firstname == "" && req.Lastname == "" && req.Abbreviation == "" && req.Password == "" {
-		return c.BadRequest("At least one detail to update must be specified (firstname, lastname, abbreviation, password)")
+	req.NewEmail = strings.TrimSpace(req.NewEmail)
+	if req.NewEmail == "" && req.Firstname == "" && req.Lastname == "" && req.Abbreviation == "" && req.Password == "" {
+		return c.BadRequest("At least one detail to update must be specified (newEmail, firstname, lastname, abbreviation, password)")
 	}
 
 	// every field is checked before any is changed, and the changes go in
@@ -172,6 +180,7 @@ func handleUpdateUser(c *marten.Ctx) error {
 		label, key, value string
 		validate          func(string) error
 	}{
+		{"newEmail", "email", req.NewEmail, emailValidate},
 		{"firstname", "first_name", req.Firstname, nameValidate},
 		{"lastname", "last_name", req.Lastname, nameValidate},
 		{"abbreviation", "name_abbreviation", req.Abbreviation, nameValidate},
@@ -186,6 +195,14 @@ func handleUpdateUser(c *marten.Ctx) error {
 		updates[f.key] = f.value
 	}
 	if _, err := engine.UpdateUser(name, ref.Email, updates); err != nil {
+		if errors.Is(err, engine.ErrUserRejected) {
+			// the ELN's own checks said no: the request is at fault, and a
+			// value that is already taken is a conflict
+			if strings.Contains(err.Error(), "already been taken") {
+				return c.JSON(http.StatusConflict, marten.M{"error": err.Error()})
+			}
+			return c.BadRequest(err.Error())
+		}
 		return c.ServerError(err.Error())
 	}
 

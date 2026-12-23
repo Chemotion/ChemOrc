@@ -25,7 +25,7 @@ func TestApplyKnownBadImages(t *testing.T) {
 
 	for _, name := range []string{"a", "b"} {
 		core.Conf.Set(core.JoinKey(core.InstancesWord, name, "name"), name+"-1")
-		dir := core.WorkDir.Join(core.InstancesWord, name+"-1").String()
+		dir := core.WorkPath(core.InstancesWord, name+"-1")
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -46,7 +46,7 @@ func TestApplyKnownBadImages(t *testing.T) {
 	if c.Service != "ketchersvc" || c.Current != "c:ketchersvc-4.0.2" || c.Image != "c:ketchersvc-4.0.1" || c.Why != compose.ImageKnownBad || c.Reason != "renders blank" {
 		t.Errorf("change %+v", c)
 	}
-	orc, _ := os.ReadFile(core.WorkDir.Join(core.InstancesWord, "a-1", core.OrcComposeFilename).String())
+	orc, _ := os.ReadFile(core.WorkPath(core.InstancesWord, "a-1", core.OrcComposeFilename))
 	if !strings.Contains(string(orc), "c:ketchersvc-4.0.1") {
 		t.Errorf("compose.orc.yml:\n%s", orc)
 	}

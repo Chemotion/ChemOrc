@@ -1,7 +1,7 @@
 // The user's own HTTPS certificate in the reverse proxy's form: the files
 // chosen, what the server says about them, and the one the proxy has. The key
 // is kept only until the form is saved or cleared.
-import { errorText } from "../util/http-error.js";
+import { errorText, readJSON } from "../util/http-error.js";
 
 export const CERTIFICATE_FILES = [
   { field: "certificate", label: "Certificate", hint: "" },
@@ -39,7 +39,7 @@ export function createProxyCertificate(backendUrl) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body())
       });
-      const data = await res.json();
+      const data = await readJSON(res);
       if (mine !== run) return;
       if (res.ok) report = data;
       else problem = errorText(data, "The certificate could not be checked.");

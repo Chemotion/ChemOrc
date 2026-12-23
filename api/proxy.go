@@ -101,11 +101,8 @@ type forceBody struct {
 
 // bindForce reads forceBody; an empty body is no force.
 func bindForce(c *marten.Ctx) (bool, error) {
-	if c.Request.ContentLength == 0 {
-		return false, nil
-	}
 	var req forceBody
-	if err := c.Bind(&req); err != nil {
+	if err := bindOptional(c, &req); err != nil {
 		return false, err
 	}
 	return req.Force, nil
@@ -115,8 +112,8 @@ func bindForce(c *marten.Ctx) (bool, error) {
 // ("otherContainers"), which the dashboard asks the user to confirm; false
 // when err is not about them.
 func otherContainersConflict(c *marten.Ctx, err error) (bool, error) {
-	var others *proxy.OtherContainersError
-	if !errors.As(err, &others) {
+	others, ok := errors.AsType[*proxy.OtherContainersError](err)
+	if !ok {
 		return false, nil
 	}
 	return true, c.JSON(http.StatusConflict, marten.M{"error": err.Error(), "confirm": "otherContainers", "otherContainers": others.Names})
@@ -156,7 +153,7 @@ func handleRemoveProxy(c *marten.Ctx) error {
 		return c.BadRequest(proxy.ErrProxyShibboleth.Error())
 	}
 	if shown := signin.ShownButtons(); len(shown) > 0 {
-		return c.BadRequest(fmt.Sprintf("The ELN of %s shows the Shibboleth button. Switch it off first (Plugins → Sign-in → Shibboleth).", strings.Join(shown, ", ")))
+		return c.BadRequest(fmt.Sprintf("The ELN of %s shows the Shibboleth button, or may show it when it starts again (a stopped instance set up for Shibboleth, or one that doesn't answer). Switch it off first (Plugins → Sign-in → Shibboleth).", strings.Join(shown, ", ")))
 	}
 	if err := proxy.CheckOtherContainers("is removed", force); err != nil {
 		if conflict, errAnswer := otherContainersConflict(c, err); conflict {

@@ -1,5 +1,6 @@
 <script>
   import { modal } from "../../util/modal.js";
+  import AddressField from "../AddressField.svelte";
 
   let {
     instanceActions,
@@ -12,6 +13,13 @@
     restorePort = $bindable(),
     showRestoreBackupModal = $bindable(),
   } = $props();
+  let addressOk = $state(false);
+
+  // Enter submits like the button: not while it is disabled
+  function submit() {
+    if (loading || !addressOk) return;
+    instanceActions.executeRestoreInstance();
+  }
 </script>
 
 <!-- Restore Backup Modal -->
@@ -22,7 +30,7 @@
         <h2>Restore Instance from Backup</h2>
         <button class="modal-close" aria-label="Close dialog" on:click={() => (showRestoreBackupModal = false)}>&times;</button>
       </div>
-      <form on:submit|preventDefault={() => instanceActions.executeRestoreInstance()}>
+      <form on:submit|preventDefault={submit}>
         <div class="modal-body" style="display: flex; flex-direction: column; gap: 16px;">
           <div class="form-group">
             <label for="restore-given-name">New Instance Name</label>
@@ -36,12 +44,7 @@
           </div>
           <div class="form-group">
             <label for="restore-address">Access Address</label>
-            <input
-              id="restore-address"
-              type="text"
-              bind:value={restoreAccessAddress}
-              required
-            />
+            <AddressField id="restore-address" bind:value={restoreAccessAddress} bind:valid={addressOk} required />
           </div>
           <div class="form-group">
             <label for="restore-port">Port (Optional)</label>
@@ -85,7 +88,7 @@
         </div>
         <div class="modal-footer">
           <button type="button" class="btn btn-neutral" on:click={() => (showRestoreBackupModal = false)}>Cancel</button>
-          <button type="submit" class="btn btn-start" disabled={loading}>Restore & Create</button>
+          <button type="submit" class="btn btn-start" disabled={loading || !addressOk}>Restore & Create</button>
         </div>
       </form>
     </div>

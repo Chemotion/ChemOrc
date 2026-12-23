@@ -5,6 +5,7 @@ import (
 	"embed"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -12,6 +13,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/rs/zerolog"
 
 	"github.com/Chemotion/chemOrc/core"
 )
@@ -88,7 +91,7 @@ func TestRaceSessionExchangeWhileRequestsRead(t *testing.T) {
 func TestRaceSwitchWhileSelectedIsRead(t *testing.T) {
 	teardown := apiTestSetup(t)
 	defer teardown()
-	core.Conf.SetConfigFile(core.WorkDir.Join(core.DefaultConfigFilepath).String())
+	core.Conf.SetConfigFile(core.WorkPath(core.DefaultConfigFilepath))
 	_ = core.Conf.WriteConfig()
 	server := NewServer()
 
@@ -246,6 +249,74 @@ func TestIdleShutdownDue(t *testing.T) {
 	} {
 		if got := idleShutdownDue(tc.headless, tc.idle, tc.active); got != tc.want {
 			t.Errorf("%s: due = %t, want %t", tc.name, got, tc.want)
+		}
+	}
+}
+
+// The announcement of a listening server comes once the address is bound,
+// and never when it could not be.
+func TestServeAnnouncedCallsBackOnlyWhenBound(t *testing.T) {
+	t.Cleanup(forgetShutdownRequest)
+	taken, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer taken.Close()
+	called := false
+	if err := serveAnnounced(taken.Addr().String(), http.NotFoundHandler(), func() { called = true }); err == nil || called {
+		t.Fatalf("an address in use: err = %v, called = %v", err, called)
+	}
+
+	listening := make(chan struct{})
+	done := make(chan error, 1)
+	go func() { done <- serveAnnounced("127.0.0.1:0", http.NotFoundHandler(), func() { close(listening) }) }()
+	select {
+	case <-listening:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no call once bound")
+	}
+	deadline := time.After(5 * time.Second)
+	for {
+		Shutdown()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Errorf("serve: %v", err)
+			}
+			return
+		case <-deadline:
+			t.Fatal("did not stop")
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+}
+
+// The idle monitor ends when its server does, instead of waiting for ever.
+func TestIdleMonitorEndsWithItsServer(t *testing.T) {
+	orig := zerolog.GlobalLevel()
+	zerolog.SetGlobalLevel(zerolog.InfoLevel)
+	defer zerolog.SetGlobalLevel(orig)
+	stop := make(chan struct{})
+	ended := make(chan struct{})
+	go func() { startIdleMonitor(stop); close(ended) }()
+	close(stop)
+	select {
+	case <-ended:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the idle monitor kept running after its server ended")
+	}
+}
+
+// The address printed for the started dashboard is a valid URL for every
+// kind of host.
+func TestDashboardURL(t *testing.T) {
+	for host, want := range map[string]string{
+		"":          "http://0.0.0.0:4009/?token=tok",
+		"127.0.0.1": "http://127.0.0.1:4009/?token=tok",
+		"::1":       "http://[::1]:4009/?token=tok",
+	} {
+		if got := dashboardURL(host, 4009, "tok"); got != want {
+			t.Errorf("host %q: %q, want %q", host, got, want)
 		}
 	}
 }

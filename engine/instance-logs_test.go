@@ -4,7 +4,6 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
-	"context"
 	"io"
 	"os"
 	"runtime"
@@ -164,7 +163,7 @@ func TestGetServiceLogsOpts_ServiceNotFound(t *testing.T) {
 func TestGetServiceLogsOpts_SingleServiceSuccess(t *testing.T) {
 	logTestFixture(t, "inst1", "inst1-123")
 	logTestStubExecCommand(t, "web\tweb1\ndb\tdb1\n", map[string]string{
-		"inst1-123-web-1": "web log line 1\nweb log line 2\n",
+		"web1": "web log line 1\nweb log line 2\n",
 	})
 
 	res, err := GetServiceLogsOpts("inst1", "web", LogOptions{Tail: "50"})
@@ -179,8 +178,8 @@ func TestGetServiceLogsOpts_SingleServiceSuccess(t *testing.T) {
 func TestGetServiceLogsOpts_AllServices(t *testing.T) {
 	logTestFixture(t, "inst1", "inst1-123")
 	logTestStubExecCommand(t, "web\tweb1\ndb\tdb1\n", map[string]string{
-		"inst1-123-web-1": "web content",
-		"inst1-123-db-1":  "db content",
+		"web1": "web content",
+		"db1":  "db content",
 	})
 
 	res, err := GetServiceLogsOpts("inst1", "all", LogOptions{})
@@ -199,7 +198,7 @@ func TestFollowServiceLogs_ServiceNotFound(t *testing.T) {
 	logTestFixture(t, "inst1", "inst1-123")
 	logTestStubExecCommand(t, "db\tdb1\n", nil)
 
-	err := FollowServiceLogs(context.Background(), "inst1", "web", LogOptions{}, io.Discard)
+	err := FollowServiceLogs(t.Context(), "inst1", "web", LogOptions{}, io.Discard)
 	if err == nil {
 		t.Fatalf("expected an error for a missing service")
 	}
@@ -213,7 +212,7 @@ func TestFollowServiceLogs_InvalidInstanceName(t *testing.T) {
 
 	var err error
 	if didFatal(func() {
-		err = FollowServiceLogs(context.Background(), "no-such-instance", "web", LogOptions{}, io.Discard)
+		err = FollowServiceLogs(t.Context(), "no-such-instance", "web", LogOptions{}, io.Discard)
 	}) {
 		t.Fatal("FollowServiceLogs of an unknown instance is fatal: it must be an error")
 	}
@@ -224,8 +223,8 @@ func TestFollowServiceLogs_InvalidInstanceName(t *testing.T) {
 
 func TestInstanceLog_PrintsLogsToStdout(t *testing.T) {
 	logTestFixture(t, "inst1", "inst1-123")
-	logTestStubExecCommand(t, "", map[string]string{
-		"inst1-123-web-1": "hello from web\n",
+	logTestStubExecCommand(t, "web\tweb1\n", map[string]string{
+		"web1": "hello from web\n",
 	})
 
 	logOf := []string{"web"}
@@ -241,21 +240,21 @@ func TestInstanceLog_PrintsLogsToStdout(t *testing.T) {
 func TestDumpInstanceLogs(t *testing.T) {
 	logTestFixture(t, "inst1", "inst1-123")
 	logTestStubExecCommand(t, "web\tweb1\ndb\tdb1\n", map[string]string{
-		"inst1-123-web-1": "web container log content",
-		"inst1-123-db-1":  "db container log content",
+		"web1": "web container log content",
+		"db1":  "db container log content",
 	})
 
 	// Populate the exposed shared/log host directory with a file that should
 	// be picked up and included in the dump under "eln/".
-	logDir := core.WorkDir.Join(core.InstancesWord, "inst1-123", "shared", "log")
-	if err := logDir.MkdirAll(); err != nil {
+	logDir := core.JoinPath(core.WorkDir, core.InstancesWord, "inst1-123", "shared", "log")
+	if err := core.MkdirAllDefault(logDir); err != nil {
 		t.Fatalf("failed to create shared log dir: %v", err)
 	}
-	if err := logDir.Join("app.log").WriteFile([]byte("shared eln log content")); err != nil {
+	if err := core.WriteFileDefault(core.JoinPath(logDir, "app.log"), []byte("shared eln log content")); err != nil {
 		t.Fatalf("failed to write shared log file: %v", err)
 	}
 
-	destFile := core.WorkDir.Join("dump.tar.gz").String()
+	destFile := core.WorkPath("dump.tar.gz")
 	if err := DumpInstanceLogs("inst1", destFile); err != nil {
 		t.Fatalf("DumpInstanceLogs failed: %v", err)
 	}
@@ -325,12 +324,13 @@ func TestDumpInstanceLogsIncludesChemOrcLog(t *testing.T) {
 		core.LogFilename + ".1.tmp":     "half-filtered\n",
 		core.LogFilename + ".unrelated": "no\n",
 	}
+	_ = os.MkdirAll(core.WorkPath(core.LogFolder), core.LogFolderMode)
 	for name, content := range logs {
-		if err := os.WriteFile(core.WorkDir.Join(name).String(), []byte(content), 0o600); err != nil {
+		if err := os.WriteFile(core.LogPath(name), []byte(content), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	destFile := core.WorkDir.Join("dump.tar.gz").String()
+	destFile := core.WorkPath("dump.tar.gz")
 	if err := DumpInstanceLogs("inst1", destFile); err != nil {
 		t.Fatalf("DumpInstanceLogs failed: %v", err)
 	}
@@ -345,7 +345,7 @@ func TestDumpInstanceLogsIncludesChemOrcLog(t *testing.T) {
 			t.Errorf("tar entry chemorc/%s should not be in the dump", name)
 		}
 	}
-	if data, _ := os.ReadFile(core.WorkDir.Join(core.LogFilename).String()); string(data) != logs[core.LogFilename] {
+	if data, _ := os.ReadFile(core.LogPath(core.LogFilename)); string(data) != logs[core.LogFilename] {
 		t.Errorf("chem_orc.log changed by the dump: %q", data)
 	}
 	if runtime.GOOS != "windows" {
@@ -360,10 +360,11 @@ func TestDumpInstanceLogsIncludesChemOrcLog(t *testing.T) {
 func TestDumpInstanceLogsWaitsForLogLock(t *testing.T) {
 	logTestFixture(t, "inst1", "inst1-123")
 	logTestStubExecCommand(t, "web\tweb1\n", nil)
-	if err := os.WriteFile(core.WorkDir.Join(core.LogFilename).String(), []byte("before\n"), 0o600); err != nil {
+	_ = os.MkdirAll(core.WorkPath(core.LogFolder), core.LogFolderMode)
+	if err := os.WriteFile(core.LogPath(core.LogFilename), []byte("before\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	lock, err := os.OpenFile(core.WorkDir.Join(core.LogLockFilename).String(), os.O_CREATE|os.O_RDWR, 0o600)
+	lock, err := os.OpenFile(core.LogPath(core.LogLockFilename), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -371,7 +372,7 @@ func TestDumpInstanceLogsWaitsForLogLock(t *testing.T) {
 	if err := core.LockFileBlocking(lock); err != nil {
 		t.Fatal(err)
 	}
-	destFile := core.WorkDir.Join("dump.tar.gz").String()
+	destFile := core.WorkPath("dump.tar.gz")
 	done := make(chan error, 1)
 	go func() { done <- DumpInstanceLogs("inst1", destFile) }()
 	select {
@@ -381,7 +382,7 @@ func TestDumpInstanceLogsWaitsForLogLock(t *testing.T) {
 	case <-time.After(300 * time.Millisecond):
 	}
 	// a write that completes while the lock is held is in the dump
-	if f, err := os.OpenFile(core.WorkDir.Join(core.LogFilename).String(), os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
+	if f, err := os.OpenFile(core.LogPath(core.LogFilename), os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
 		_, _ = f.WriteString("after\n")
 		f.Close()
 	}
@@ -428,4 +429,17 @@ func keysOfLogTestMap(m map[string]string) []string {
 		keys = append(keys, k)
 	}
 	return keys
+}
+
+// A container is found by its labels, not by the name Compose usually gives
+// it; only a service with no container falls back to that name.
+func TestLogContainer(t *testing.T) {
+	logTestFixture(t, "inst1", "inst1-123")
+	logTestStubExecCommand(t, "web\tabc123\n", nil)
+	if got := logContainer("inst1", "web"); got != "abc123" {
+		t.Errorf("a labelled container: %q", got)
+	}
+	if got := logContainer("inst1", "db"); got != "inst1-123-db-1" {
+		t.Errorf("no container: %q", got)
+	}
 }

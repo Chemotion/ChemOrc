@@ -14,11 +14,12 @@ var removeRetired = engine.RemoveInstance
 // cleanupRetired suggests removing the retired instances, with the space
 // it frees, all selected: interactively only (quiet mode and --dry-run list
 // them and remove none). Their backups are kept, moved aside; the images
-// only they used are offered by the image cleanup that follows.
-func cleanupRetired() error {
+// only they used are offered afterwards. removed counts the instances it
+// removed.
+func cleanupRetired() (removed int, err error) {
 	candidates := engine.ListRetiredCandidates()
 	if len(candidates) == 0 {
-		return nil
+		return 0, nil
 	}
 	core.ZBoth.Info().Msgf("Found %d retired instance(s), replaced by a restore; removing them frees space:", len(candidates))
 	labels := make([]string, len(candidates))
@@ -31,11 +32,11 @@ func cleanupRetired() error {
 	}
 	if quietMode() || core.DryRun() {
 		core.ZBoth.Info().Msgf("Remove them interactively, or with `%s instance maintain remove -n <name>`.", core.CommandForCLI)
-		return nil
+		return 0, nil
 	}
 	picked, err := prompter.MultiSelect("Remove these retired instances (their backups are kept)?", labels, selected)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	for _, i := range picked {
 		c := candidates[i]
@@ -44,12 +45,13 @@ func cleanupRetired() error {
 			core.ZBoth.Warn().Err(err).Msgf("Could not remove %s", c.GivenName)
 			continue
 		}
+		removed++
 		core.ZBoth.Info().Msgf("Removed %s.", c.GivenName)
 		if keptIn != "" {
 			core.ZBoth.Info().Msgf("Its backups are kept in %s.", keptIn)
 		}
 	}
-	return nil
+	return removed, nil
 }
 
 // retiredImagesNote names the images only a retired instance uses.

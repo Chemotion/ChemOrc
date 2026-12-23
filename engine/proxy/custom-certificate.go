@@ -7,6 +7,7 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -260,7 +261,7 @@ func CheckCustomCertificate(given CustomCertificate) (CertificateReport, error) 
 // CurrentCustomCertificate describes the user's certificate the proxy has in
 // proxy/ssl; ok is false when there is none (or chemOrc's own).
 func CurrentCustomCertificate() (report CertificateReport, ok bool) {
-	content, err := os.ReadFile(core.ProxyCompanion.Dir().Join("ssl", "cert.pem").String())
+	content, err := os.ReadFile(core.JoinPath(core.ProxyCompanion.Dir(), "ssl", "cert.pem"))
 	if err != nil {
 		return CertificateReport{}, false
 	}
@@ -306,4 +307,43 @@ func installCustomCertificate(proxyDir string, given CustomCertificate) error {
 		Time("expires", leaf.NotAfter).Int("intermediates", len(chain)).Str("choice", "installed").Str("reason", "given with the configuration").
 		Msgf("The proxy has the certificate of %s now, valid until %s.", subjectName(leaf), leaf.NotAfter.Format("2006-01-02"))
 	return nil
+}
+
+// SaveCustomCertificate copies the user's own certificate and key of the
+// proxy (proxy/ssl/cert.pem and key.pem) into destDir, which it creates for
+// the current user only, and returns the files' names. Nothing is copied,
+// and no folder made, unless the proxy is set to core.SSLCustom: chemOrc's
+// self-signed and Let's Encrypt certificates are made again when needed.
+func SaveCustomCertificate(destDir string) (saved []string, err error) {
+	if settings, ok := ReadProxySettings(); !ok || settings.SSL != core.SSLCustom {
+		return nil, nil
+	}
+	sslDir := core.JoinPath(core.ProxyCompanion.Dir(), "ssl")
+	contents := map[string][]byte{}
+	for _, name := range []string{"cert.pem", "key.pem"} {
+		content, err := os.ReadFile(filepath.Join(sslDir, name))
+		if errors.Is(err, fs.ErrPermission) {
+			// a container made the folder; its files go to the current user first
+			if errClaim := core.ClaimFolderTree(sslDir); errClaim == nil {
+				content, err = os.ReadFile(filepath.Join(sslDir, name))
+			}
+		}
+		if err != nil {
+			return nil, core.ToError("could not read %s: %w", filepath.Join(sslDir, name), err)
+		}
+		contents[name] = content
+	}
+	if err := os.MkdirAll(destDir, core.PrivateFolderMode); err != nil {
+		return nil, err
+	}
+	if err := os.Chmod(destDir, core.PrivateFolderMode); err != nil { // MkdirAll's mode goes through the umask
+		return nil, err
+	}
+	for _, name := range []string{"cert.pem", "key.pem"} {
+		if err := core.WriteFileAtomic(filepath.Join(destDir, name), contents[name], core.PrivateFileMode); err != nil {
+			return nil, err
+		}
+		saved = append(saved, name)
+	}
+	return saved, nil
 }

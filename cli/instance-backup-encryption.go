@@ -48,9 +48,9 @@ func showEncryptionStatus(instanceName string) {
 	}
 	core.ZBoth.Info().Msgf("Backup encryption of %s: %s.", instanceName, state)
 	if s.KeyID != "" {
-		where := "stored in " + s.KeyPath
+		where := "stored in " + s.KeyFile
 		if !s.KeyStored {
-			where = "NOT in " + backup.BackupKeysDir() + ": snapshots made with it need a copy of it (--" + flagKeyFile + ")"
+			where = "NOT in " + core.CredentialsPath() + ": snapshots made with it need a copy of it (--" + flagKeyFile + ")"
 		}
 		core.ZBoth.Info().Msgf("  Key %s (%s, %s), %s.", s.KeyID, s.Format, s.Algorithm, where)
 	}
@@ -77,7 +77,7 @@ var backupEncryptionStatusCmd = &cobra.Command{
 var backupEncryptionOnCmd = &cobra.Command{
 	Use:   "on",
 	Short: "Encrypt the new snapshots of an instance (with its key; a new key the first time or with --" + flagNewKey + ")",
-	Long: "Encrypt every file of the new snapshot sets of an instance with age, to a key kept in " + core.BackupKeysFolder + "/ of the work folder, " +
+	Long: "Encrypt every file of the new snapshot sets of an instance with age, to a key kept in " + core.CredentialsFilename + " in the work folder, " +
 		"outside the backups. The first time, or with --" + flagNewKey + ", a new key is made; older sets keep the key they were made with. " +
 		core.BackupKeyLossWarning + " Quiet mode needs --" + flagIUnderstandKeyLoss + ". " + archivesAlwaysEncrypted,
 	Args: cobra.NoArgs,
@@ -114,8 +114,8 @@ var backupEncryptionOnCmd = &cobra.Command{
 			return nil
 		}
 		if made {
-			core.ZBoth.Info().Msgf("Made the backup key %s (%s) for %s: %s. The new snapshots are encrypted with it.", status.KeyID, status.Algorithm, instanceName, status.KeyPath)
-			core.ZBoth.Info().Msgf("Keep a copy of it apart from the backups now: `%s instance backup encryption key export -n %s --output <file>`. The key files are read-only on purpose: removing one needs rm -f.", core.CommandForCLI, instanceName)
+			core.ZBoth.Info().Msgf("Made the backup key %s (%s) for %s: %s. The new snapshots are encrypted with it.", status.KeyID, status.Algorithm, instanceName, status.KeyFile)
+			core.ZBoth.Info().Msgf("Keep a copy of it apart from the backups now: a copy of %s, or of the key alone: `%s instance backup encryption key export -n %s --output <file>`.", core.CredentialsFilename, core.CommandForCLI, instanceName)
 		} else {
 			core.ZBoth.Info().Msgf("The new snapshots of %s are encrypted with its key %s again.", instanceName, status.KeyID)
 		}
@@ -141,7 +141,7 @@ var backupEncryptionOffCmd = &cobra.Command{
 		s := backup.GetEncryptionStatus(instanceName)
 		core.ZBoth.Info().Msgf("New snapshots of %s are not encrypted.", instanceName)
 		if s.KeyID != "" {
-			core.ZBoth.Info().Msgf("The snapshots encrypted before stay restorable with their key; keep %s.", backup.BackupKeysDir())
+			core.ZBoth.Info().Msgf("The snapshots encrypted before stay restorable with their key; keep %s.", core.CredentialsPath())
 		}
 		return nil
 	},
@@ -214,7 +214,7 @@ func writeKeyCopy(path string, content []byte) error {
 
 // addKeyFileFlag gives a restore command --key-file.
 func addKeyFileFlag(cmd *cobra.Command) {
-	cmd.Flags().String(flagKeyFile, "", "A backup key file (age identity) for encrypted snapshots whose key is not in "+core.BackupKeysFolder+"/; used for this run only (more keys are asked for)")
+	cmd.Flags().String(flagKeyFile, "", "A backup key file (age identity) for encrypted snapshots whose key is not in "+core.CredentialsFilename+"; used for this run only (more keys are asked for)")
 }
 
 // ensureBackupKeys makes sure the keys keyIDs are known before a restore
@@ -232,9 +232,9 @@ func ensureBackupKeys(cmd *cobra.Command, keyIDs []string) error {
 	for _, id := range keyIDs {
 		for !backup.HaveKey(id) {
 			if quietMode() {
-				return toError("the backup is encrypted with the key %s, which is not in %s; give its key file with --%s <file>", id, backup.BackupKeysDir(), flagKeyFile)
+				return toError("the backup is encrypted with the key %s, which is not in %s; give its key file with --%s <file>", id, core.CredentialsPath(), flagKeyFile)
 			}
-			path, err := prompter.String(toSprintf("The backup is encrypted with the key %s, which is not in %s. Path of its key file:", id, backup.BackupKeysDir()), fileValidate)
+			path, err := prompter.String(toSprintf("The backup is encrypted with the key %s, which is not in %s. Path of its key file:", id, core.CredentialsPath()), fileValidate)
 			if err != nil {
 				return err
 			}

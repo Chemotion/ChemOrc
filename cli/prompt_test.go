@@ -81,3 +81,36 @@ func TestFileValidate(t *testing.T) {
 		t.Errorf("missing file: err = %v, want 'does not exist'", err)
 	}
 }
+
+// The commits of a patch are asked for in one answer, separated by spaces;
+// a password may hold spaces too.
+func TestShaListValidateTakesSpaceSeparatedShas(t *testing.T) {
+	a, b := strings.Repeat("a", 40), strings.Repeat("0123456789", 4)
+	for _, ok := range []string{a, a + " " + b, "  " + a + "  " + b + " "} {
+		if err := shaListValidate(ok); err != nil {
+			t.Errorf("%q refused: %v", ok, err)
+		}
+	}
+	for _, bad := range []string{"", "   ", "abc", a + " 989d489", a + "x"} {
+		if shaListValidate(bad) == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+	if err := passwordValidate("two words and more"); err != nil {
+		t.Errorf("a password with spaces refused: %v", err)
+	}
+}
+
+// Paths of files to write may be anywhere, on Windows too.
+func TestNewPathValidate(t *testing.T) {
+	for _, ok := range []string{`C:\Users\me\my copy (1).txt`, "/mnt/usb stick/copy.txt", "copy"} {
+		if err := newPathValidate(ok); err != nil {
+			t.Errorf("%q: %v", ok, err)
+		}
+	}
+	for _, bad := range []string{"", "  ", "a\nb"} {
+		if newPathValidate(bad) == nil {
+			t.Errorf("%q was taken", bad)
+		}
+	}
+}

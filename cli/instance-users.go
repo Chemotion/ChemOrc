@@ -93,6 +93,9 @@ func newUserActionCmd(action, short string) *cobra.Command {
 	if action != "list" && action != "create" {
 		cmd.Flags().String("user", "", "email address or abbreviation of the user")
 	}
+	if action == "update" {
+		cmd.Flags().String(flagNewEmail, "", "new email address of the user; it takes effect at once")
+	}
 	if action == "create" || action == "update" {
 		cmd.Flags().String("firstname", "", "(updated) firstname of the new (existing) user")
 		cmd.Flags().String("lastname", "", "(updated) lastname of the new (existing) user")
@@ -119,299 +122,381 @@ var userActionCmds = []*cobra.Command{
 	newUserActionCmd("delete", "Delete a user"),
 }
 
+// flagNewEmail changes the address of the user `update` acts on (--email
+// and --user name the user).
+const flagNewEmail = "new-email"
+
+// userInput is what the flags of a user subcommand give: userKey names an
+// existing user (--user, or --email as before); passwordGiven says that
+// --password was used, passwordTyped that it carried a value (otherwise one
+// was made, which is shown once).
+type userInput struct {
+	firstname, lastname, email, password, abbreviation string
+	userKey                                            string
+	passwordGiven, passwordTyped                       bool
+}
+
 // runUserAction is the handler of every user subcommand.
 func runUserAction(cmd *cobra.Command, selected string) error {
-	{
-		if status, up := engine.InstanceUpStatus(core.CurrentInstance); !up {
-			return toError("cannot perform user operations on %s: instance is %s (must be Up)", core.CurrentInstance, status)
-		}
-		firstname, lastname, email, password, abbreviation, typeOfUser := "", "", "", "", "", "Person"
-		// userKey names an existing user: --user, or --email as before
-		userKey := ""
-		passwordFlagUsed, passwordFlagValueProvided := false, false
+	if status, up := engine.InstanceUpStatus(core.CurrentInstance); !up {
+		return toError("cannot perform user operations on %s: instance is %s (must be Up)", core.CurrentInstance, status)
+	}
+	in, err := readUserFlags(cmd, selected)
+	if err != nil {
+		return err
+	}
+	switch selected {
+	case "list":
+		return listUsersAction(cmd)
+	case "unlock":
+		return unlockUserAction(in)
+	case "reset-2fa":
+		return resetTwoFactorAction(in)
+	case "create":
+		return createUserAction(cmd, in)
+	case "describe":
+		return describeUserAction(in)
+	case "update":
+		return updateUserAction(cmd, in)
+	case "delete":
+		return deleteUserAction(in)
+	}
+	return nil
+}
 
-		createOrUpdate := []string{"create", "update"}
-		allButList := []string{"create", "update", "describe", "delete", "unlock", "reset-2fa"}
-		listOnly := []string{"list"}
+// readUserFlags checks and reads the flags of the user subcommand selected.
+func readUserFlags(cmd *cobra.Command, selected string) (in userInput, err error) {
+	createOrUpdate := []string{"create", "update"}
+	allButList := []string{"create", "update", "describe", "delete", "unlock", "reset-2fa"}
+	listOnly := []string{"list"}
 
-		// firstname, lastname, abbreviation and password are flags of create
-		// and update only; email is not one of list's.
-		validations := []struct {
-			flag               string
-			uselessOn, applyOn []string
-			target             *string
-			validate           func(string) error
-			errFmt             string
-		}{
-			{"firstname", nil, createOrUpdate, &firstname, nameValidate, "firstname is invalid: %w"},
-			{"lastname", nil, createOrUpdate, &lastname, nameValidate, "lastname is invalid: %w"},
-			{"email", listOnly, allButList, &email, emailValidate, "invalid email address: %w"},
-			{"abbreviation", nil, createOrUpdate, &abbreviation, nameValidate, "abbreviation is invalid: %w"},
+	// firstname, lastname, abbreviation and password are flags of create
+	// and update only; email is not one of list's.
+	validations := []struct {
+		flag               string
+		uselessOn, applyOn []string
+		target             *string
+		validate           func(string) error
+		errFmt             string
+	}{
+		{"firstname", nil, createOrUpdate, &in.firstname, nameValidate, "firstname is invalid: %w"},
+		{"lastname", nil, createOrUpdate, &in.lastname, nameValidate, "lastname is invalid: %w"},
+		{"email", listOnly, allButList, &in.email, emailValidate, "invalid email address: %w"},
+		{"abbreviation", nil, createOrUpdate, &in.abbreviation, nameValidate, "abbreviation is invalid: %w"},
+	}
+	for _, v := range validations {
+		if !flagChanged(cmd, v.flag) {
+			continue
 		}
-		for _, v := range validations {
-			if !flagChanged(cmd, v.flag) {
-				continue
-			}
-			if core.ElementInSlice(selected, &v.uselessOn) != -1 {
-				core.ZBoth.Warn().Err(toError("useless flag")).Msgf("The flag --%s is useless when used with `%s`", v.flag, selected)
-				continue
-			}
-			if core.ElementInSlice(selected, &v.applyOn) != -1 {
-				*v.target = flagVal(cmd, v.flag)
-				if err := v.validate(*v.target); err != nil {
-					return toError(v.errFmt, err)
-				}
+		if core.ElementInSlice(selected, &v.uselessOn) != -1 {
+			core.ZBoth.Warn().Err(toError("useless flag")).Msgf("The flag --%s is useless when used with `%s`", v.flag, selected)
+			continue
+		}
+		if core.ElementInSlice(selected, &v.applyOn) != -1 {
+			*v.target = flagVal(cmd, v.flag)
+			if err := v.validate(*v.target); err != nil {
+				return in, toError(v.errFmt, err)
 			}
 		}
+	}
 
-		if flagChanged(cmd, "user") {
-			userKey = strings.TrimSpace(flagVal(cmd, "user"))
-			if err := engine.UserKeyValidate(userKey); err != nil {
-				return toError("invalid --user: %w", err)
-			}
-			if email != "" {
-				return toError("give the user with --user or with --email, not both")
-			}
+	if flagChanged(cmd, "user") {
+		in.userKey = strings.TrimSpace(flagVal(cmd, "user"))
+		if err := engine.UserKeyValidate(in.userKey); err != nil {
+			return in, toError("invalid --user: %w", err)
 		}
-		if selected != "create" && userKey == "" {
-			userKey = email
+		if in.email != "" {
+			return in, toError("give the user with --user or with --email, not both")
 		}
+	}
+	if selected != "create" && in.userKey == "" {
+		in.userKey = in.email
+	}
 
-		if flagChanged(cmd, "password") {
-			switch selected {
-			case "create", "update":
-				passwordFlagUsed = true
-				password = flagVal(cmd, "password")
-				if password == "<random string>" {
-					// Quiet mode prints nothing, so nobody could learn a
-					// generated password (and it never goes to the log).
-					if quietMode() {
-						return toError("quiet mode can't show a generated password: pass --password=<value>")
-					}
-					password = core.GetNewPassword()
-					passwordFlagValueProvided = false
-				} else {
-					passwordFlagValueProvided = true
-				}
-				if err := passwordValidate(password); err != nil {
-					return toError("password is invalid: %w", err)
-				}
-			}
-		}
-
+	if flagChanged(cmd, "password") {
 		switch selected {
-		case "list":
-			inactive, _ := cmd.Flags().GetInt("inactive")
-			if inactive < 0 {
-				return toError("--inactive must be 0 or more days, got %d", inactive)
-			}
-			if core.DryRun() {
-				dryRunUserAction("list the users of")
-				break
-			}
-			users, err := engine.ListUsers(core.CurrentInstance, inactive)
-			if err != nil {
-				return err
-			}
-			if len(users) == 0 {
-				core.ZBoth.Warn().Err(toError("no users found")).Msgf("No users were gathered from the instance %s.", core.CurrentInstance)
-				break
-			}
-			// The table goes to the terminal only: emails are personal data
-			// and stay out of the log at info (the count is logged by engine).
-			consolef("%s", formatUserTable(users))
-		case "unlock":
-			var err error
-			if userKey, err = promptString(userKey, "--user", "Please enter email address or abbreviation of the user you wish to unlock", engine.UserKeyValidate); err != nil {
-				return err
-			}
-			if core.DryRun() {
-				dryRunUserAction("unlock a user of")
-				break
-			}
-			if _, _, err := engine.UnlockUser(core.CurrentInstance, userKey); err != nil {
-				return err
-			}
-		case "reset-2fa":
-			var err error
-			if userKey, err = promptString(userKey, "--user", "Please enter email address or abbreviation of the user whose two-factor sign-in you wish to reset", engine.UserKeyValidate); err != nil {
-				return err
-			}
-			if core.DryRun() {
-				dryRunUserAction("reset the two-factor sign-in of a user of")
-				break
-			}
-			ref, err := engine.FindUser(core.CurrentInstance, userKey)
-			if err != nil {
-				return err
-			}
-			// who is reset is shown by name, address and abbreviation, not as typed
-			if !quietMode() {
-				sure, err := prompter.Confirm(toSprintf("Switch off two-factor sign-in of %s on %s? First make sure the request really comes from that person (call them, or see them).", ref, core.CurrentInstance), false)
-				if err != nil {
-					return err
+		case "create", "update":
+			in.passwordGiven = true
+			in.password = flagVal(cmd, "password")
+			if in.password == "<random string>" {
+				// Quiet mode prints nothing, so nobody could learn a
+				// generated password (and it never goes to the log).
+				if quietMode() {
+					return in, toError("quiet mode can't show a generated password: pass --password=<value>")
 				}
-				if !sure {
-					core.LogInfo("Nothing was reset.")
-					break
-				}
-			}
-			if _, _, err := engine.ResetTwoFactor(core.CurrentInstance, ref.Email); err != nil {
-				return toError("failed to reset two-factor sign-in: %w", err)
-			}
-		case "create":
-			var err error
-			if core.ToBool(flagVal(cmd, "admin")) {
-				typeOfUser = "Admin"
-			}
-			if email == "" && !quietMode() {
-				if email, err = prompter.String("Please enter email address of the user you wish to create", emailValidate); err != nil {
-					return err
-				}
-				if typeOfUser != "Admin" {
-					admin, err := prompter.Confirm("Is this user an Admin?", false)
-					if err != nil {
-						return err
-					}
-					if admin {
-						typeOfUser = "Admin"
-					}
-				}
-			}
-			core.ZLog.Debug().Str("type", typeOfUser).Msg("User type for the new user")
-			if email == "" {
-				return toError("--email is required in quiet mode")
-			}
-			if core.DryRun() {
-				dryRunUserAction("create a user in")
-				break
-			}
-			if engine.UserExists(core.CurrentInstance, email) {
-				return toError("a user with email %s already exists in instance %s", email, core.CurrentInstance)
-			}
-			if firstname, err = promptString(firstname, "--firstname", "Please enter first name for the user", nameValidate); err != nil {
-				return err
-			}
-			if lastname, err = promptString(lastname, "--lastname", "Please enter last name for the user", nameValidate); err != nil {
-				return err
-			}
-			if abbreviation, err = promptString(abbreviation, "--abbreviation", "Please enter abbreviation name for the user", nameValidate); err != nil {
-				return err
-			}
-			if passwordFlagUsed {
-				if !passwordFlagValueProvided {
-					consolef("Setting password for %s. Please take note - this will not be stored in logs. Password is:\n%s\n", email, password)
-				}
-			} else if !quietMode() {
-				if password, err = prompter.Password(""); err != nil {
-					return err
-				}
+				in.password = core.GetNewPassword()
+				in.passwordTyped = false
 			} else {
-				// Quiet mode can't prompt; an empty password would go to
-				// the ELN, which rejects it only after the fact.
-				return toError("--password is required in quiet mode: give one with --password='...', or --password=<value>")
+				in.passwordTyped = true
 			}
-			if err := engine.CreateUser(core.CurrentInstance, email, firstname, lastname, typeOfUser, abbreviation, password); err != nil {
-				return toError("failed to create user: %w", err)
-			}
-		case "describe":
-			var err error
-			if userKey, err = promptString(userKey, "--user", "Please enter email address or abbreviation of the user you wish to describe", engine.UserKeyValidate); err != nil {
-				return err
-			}
-			if core.DryRun() {
-				dryRunUserAction("show the details of a user of")
-				break
-			}
-			details, err := engine.GetUserDetails(core.CurrentInstance, userKey)
-			if err != nil {
-				return err
-			}
-			consoleln("The user has following details: ")
-			for _, k := range engine.SortedKeys(details) {
-				consolef("%s: %s\n", k, details[k])
-			}
-		case "update":
-			var err error
-			if userKey, err = promptString(userKey, "--user", "Please enter email address or abbreviation of the user you wish to update", engine.UserKeyValidate); err != nil {
-				return err
-			}
-			if quietMode() && firstname == "" && lastname == "" && abbreviation == "" && !passwordFlagUsed {
-				return toError("in quiet mode `update` needs --user and at least one of --firstname, --lastname, --abbreviation, --password")
-			}
-			if core.DryRun() {
-				dryRunUserAction("update a user of")
-				break
-			}
-			// the user is found once; the changes go by the email address, as
-			// an abbreviation change would lose the key typed
-			ref, err := engine.FindUser(core.CurrentInstance, userKey)
-			if err != nil {
-				return err
-			}
-			email = ref.Email
-			if !quietMode() && firstname == "" && lastname == "" && abbreviation == "" && password == "" {
-				if err := updateUserInteraction(core.CurrentInstance, email, &firstname, &lastname, &abbreviation, &password); err != nil {
-					return err
-				}
-			}
-			if firstname != "" {
-				if _, err := engine.UpdateUser(core.CurrentInstance, email, map[string]any{"first_name": firstname}); err != nil {
-					return toError("failed to change user's firstname: %w", err)
-				}
-				core.ZBoth.Info().Msgf("Firstname changed successfully.")
-			}
-			if lastname != "" {
-				if _, err := engine.UpdateUser(core.CurrentInstance, email, map[string]any{"last_name": lastname}); err != nil {
-					return toError("failed to change user's lastname: %w", err)
-				}
-				core.ZBoth.Info().Msgf("Lastname changed successfully.")
-			}
-			if abbreviation != "" {
-				if _, err := engine.UpdateUser(core.CurrentInstance, email, map[string]any{"name_abbreviation": abbreviation}); err != nil {
-					return toError("failed to change user's abbreviation (ensure all conditions are met): %w", err)
-				}
-				core.ZBoth.Info().Msgf("Abbreviation changed successfully.")
-			}
-			if password != "" {
-				if _, err := engine.UpdateUser(core.CurrentInstance, email, map[string]any{"password": password}); err != nil {
-					return toError("failed to change user's password (ensure all conditions are met): %w", err)
-				}
-				if passwordFlagUsed && !passwordFlagValueProvided {
-					consolef("Setting password as for %s. Please take note - this will not be stored in logs. Password is:\n%s\n", email, password)
-				}
-				core.ZBoth.Info().Msgf("Password changed successfully.")
-			}
-		case "delete":
-			var err error
-			if userKey, err = promptString(userKey, "--user", "Please enter email address or abbreviation of the user you wish to delete", engine.UserKeyValidate); err != nil {
-				return err
-			}
-			if core.DryRun() {
-				dryRunUserAction("delete a user of")
-				break
-			}
-			ref, err := engine.FindUser(core.CurrentInstance, userKey)
-			if err != nil {
-				return err
-			}
-			// who is deleted is shown by name, address and abbreviation, not as typed
-			if !quietMode() {
-				sure, err := prompter.Confirm(toSprintf("Delete the user %s of %s?", ref, core.CurrentInstance), false)
-				if err != nil {
-					return err
-				}
-				if !sure {
-					core.LogInfo("Nothing was deleted.")
-					break
-				}
-			}
-			if _, err := engine.DeleteUser(core.CurrentInstance, ref.Email); err != nil {
-				return toError("failed to delete user: %w", err)
+			if err := passwordValidate(in.password); err != nil {
+				return in, toError("password is invalid: %w", err)
 			}
 		}
+	}
+	return in, nil
+}
+
+// listUsersAction lists the users of the instance (--inactive: those not
+// signed in for that many days).
+func listUsersAction(cmd *cobra.Command) error {
+	inactive, _ := cmd.Flags().GetInt("inactive")
+	if inactive < 0 {
+		return toError("--inactive must be 0 or more days, got %d", inactive)
+	}
+	if core.DryRun() {
+		dryRunUserAction("list the users of")
 		return nil
 	}
+	users, err := engine.ListUsers(core.CurrentInstance, inactive)
+	if err != nil {
+		return err
+	}
+	if len(users) == 0 {
+		core.ZBoth.Warn().Err(toError("no users found")).Msgf("No users were gathered from the instance %s.", core.CurrentInstance)
+		return nil
+	}
+	// The table goes to the terminal only: emails are personal data
+	// and stay out of the log at info (the count is logged by engine).
+	consolef("%s", formatUserTable(users))
+	return nil
+}
+
+// unlockUserAction unlocks a user.
+func unlockUserAction(in userInput) error {
+	userKey, err := promptString(in.userKey, "--user", "Please enter email address or abbreviation of the user you wish to unlock", engine.UserKeyValidate)
+	if err != nil {
+		return err
+	}
+	if core.DryRun() {
+		dryRunUserAction("unlock a user of")
+		return nil
+	}
+	if _, _, err := engine.UnlockUser(core.CurrentInstance, userKey); err != nil {
+		return err
+	}
+	return nil
+}
+
+// resetTwoFactorAction switches off the two-factor sign-in of a user, once
+// confirmed.
+func resetTwoFactorAction(in userInput) error {
+	userKey, err := promptString(in.userKey, "--user", "Please enter email address or abbreviation of the user whose two-factor sign-in you wish to reset", engine.UserKeyValidate)
+	if err != nil {
+		return err
+	}
+	if core.DryRun() {
+		dryRunUserAction("reset the two-factor sign-in of a user of")
+		return nil
+	}
+	ref, err := engine.FindUser(core.CurrentInstance, userKey)
+	if err != nil {
+		return err
+	}
+	// who is reset is shown by name, address and abbreviation, not as typed
+	if !quietMode() {
+		sure, err := prompter.Confirm(toSprintf("Switch off two-factor sign-in of %s on %s? First make sure the request really comes from that person (call them, or see them).", ref, core.CurrentInstance), false)
+		if err != nil {
+			return err
+		}
+		if !sure {
+			core.LogInfo("Nothing was reset.")
+			return nil
+		}
+	}
+	if _, _, err := engine.ResetTwoFactor(core.CurrentInstance, ref.Email); err != nil {
+		return toError("failed to reset two-factor sign-in: %w", err)
+	}
+	return nil
+}
+
+// createUserAction makes a user, asking for what the flags left out.
+func createUserAction(cmd *cobra.Command, in userInput) error {
+	var err error
+	typeOfUser := "Person"
+	if core.ToBool(flagVal(cmd, "admin")) {
+		typeOfUser = "Admin"
+	}
+	email := in.email
+	if email == "" && !quietMode() {
+		if email, err = prompter.String("Please enter email address of the user you wish to create", emailValidate); err != nil {
+			return err
+		}
+		if typeOfUser != "Admin" {
+			admin, err := prompter.Confirm("Is this user an Admin?", false)
+			if err != nil {
+				return err
+			}
+			if admin {
+				typeOfUser = "Admin"
+			}
+		}
+	}
+	core.ZLog.Debug().Str("type", typeOfUser).Msg("User type for the new user")
+	if email == "" {
+		return toError("--email is required in quiet mode")
+	}
+	if core.DryRun() {
+		dryRunUserAction("create a user in")
+		return nil
+	}
+	taken, errLookup := engine.UserExists(core.CurrentInstance, email)
+	if errLookup != nil {
+		return errLookup
+	}
+	if taken {
+		return toError("a user with email %s already exists in instance %s", email, core.CurrentInstance)
+	}
+	firstname, lastname, abbreviation, password := in.firstname, in.lastname, in.abbreviation, in.password
+	if firstname, err = promptString(firstname, "--firstname", "Please enter first name for the user", nameValidate); err != nil {
+		return err
+	}
+	if lastname, err = promptString(lastname, "--lastname", "Please enter last name for the user", nameValidate); err != nil {
+		return err
+	}
+	if abbreviation, err = promptString(abbreviation, "--abbreviation", "Please enter abbreviation name for the user", nameValidate); err != nil {
+		return err
+	}
+	if in.passwordGiven {
+		if !in.passwordTyped {
+			consolef("Setting password for %s. Please take note - this will not be stored in logs. Password is:\n%s\n", email, password)
+		}
+	} else if !quietMode() {
+		if password, err = prompter.Password(""); err != nil {
+			return err
+		}
+	} else {
+		// Quiet mode can't prompt; an empty password would go to
+		// the ELN, which rejects it only after the fact.
+		return toError("--password is required in quiet mode: give one with --password='...', or --password=<value>")
+	}
+	if err := engine.CreateUser(core.CurrentInstance, email, firstname, lastname, typeOfUser, abbreviation, password); err != nil {
+		return toError("failed to create user: %w", err)
+	}
+	return nil
+}
+
+// describeUserAction shows the details of a user.
+func describeUserAction(in userInput) error {
+	userKey, err := promptString(in.userKey, "--user", "Please enter email address or abbreviation of the user you wish to describe", engine.UserKeyValidate)
+	if err != nil {
+		return err
+	}
+	if core.DryRun() {
+		dryRunUserAction("show the details of a user of")
+		return nil
+	}
+	details, err := engine.GetUserDetails(core.CurrentInstance, userKey)
+	if err != nil {
+		return err
+	}
+	consoleln("The user has following details: ")
+	for _, k := range engine.SortedKeys(details) {
+		consolef("%s: %s\n", k, details[k])
+	}
+	return nil
+}
+
+// updateUserAction changes a user: what the flags give, or what is asked
+// when they give nothing. All the changes go in one call.
+func updateUserAction(cmd *cobra.Command, in userInput) error {
+	userKey, err := promptString(in.userKey, "--user", "Please enter email address or abbreviation of the user you wish to update", engine.UserKeyValidate)
+	if err != nil {
+		return err
+	}
+	firstname, lastname, abbreviation, password := in.firstname, in.lastname, in.abbreviation, in.password
+	newEmail := ""
+	if flagChanged(cmd, flagNewEmail) {
+		newEmail = strings.TrimSpace(flagVal(cmd, flagNewEmail))
+		if err := emailValidate(newEmail); err != nil {
+			return toError("the new email address is invalid: %w", err)
+		}
+	}
+	if quietMode() && newEmail == "" && firstname == "" && lastname == "" && abbreviation == "" && !in.passwordGiven {
+		return toError("in quiet mode `update` needs --user and at least one of --%s, --firstname, --lastname, --abbreviation, --password", flagNewEmail)
+	}
+	if core.DryRun() {
+		dryRunUserAction("update a user of")
+		return nil
+	}
+	// the user is found once; the changes go by the email address, as
+	// an abbreviation change would lose the key typed
+	ref, err := engine.FindUser(core.CurrentInstance, userKey)
+	if err != nil {
+		return err
+	}
+	email := ref.Email
+	if !quietMode() && newEmail == "" && firstname == "" && lastname == "" && abbreviation == "" && password == "" {
+		if err := updateUserInteraction(core.CurrentInstance, email, &firstname, &lastname, &abbreviation, &password); err != nil {
+			return err
+		}
+	}
+	// all the changes in one call: they are all made or none is
+	updates := map[string]any{}
+	for key, value := range map[string]string{"email": newEmail, "first_name": firstname, "last_name": lastname, "name_abbreviation": abbreviation, "password": password} {
+		if value != "" {
+			updates[key] = value
+		}
+	}
+	if len(updates) == 0 {
+		return nil
+	}
+	updated, err := engine.UpdateUser(core.CurrentInstance, email, updates)
+	if err != nil {
+		return toError("failed to update the user (ensure all conditions are met): %w", err)
+	}
+	if newEmail != "" {
+		// the address is shown to the user only, never written to the log
+		consolef("Email address changed to %s.\n", updated.Email)
+		core.ZBoth.Info().Msg("Email address changed.")
+	}
+	if firstname != "" {
+		core.ZBoth.Info().Msg("Firstname changed successfully.")
+	}
+	if lastname != "" {
+		core.ZBoth.Info().Msg("Lastname changed successfully.")
+	}
+	if abbreviation != "" {
+		core.ZBoth.Info().Msg("Abbreviation changed successfully.")
+	}
+	if password != "" {
+		if in.passwordGiven && !in.passwordTyped {
+			consolef("Setting password as for %s. Please take note - this will not be stored in logs. Password is:\n%s\n", updated.Email, password)
+		}
+		core.ZBoth.Info().Msg("Password changed successfully.")
+	}
+	return nil
+}
+
+// deleteUserAction deletes a user, once confirmed.
+func deleteUserAction(in userInput) error {
+	userKey, err := promptString(in.userKey, "--user", "Please enter email address or abbreviation of the user you wish to delete", engine.UserKeyValidate)
+	if err != nil {
+		return err
+	}
+	if core.DryRun() {
+		dryRunUserAction("delete a user of")
+		return nil
+	}
+	ref, err := engine.FindUser(core.CurrentInstance, userKey)
+	if err != nil {
+		return err
+	}
+	// who is deleted is shown by name, address and abbreviation, not as typed
+	if !quietMode() {
+		sure, err := prompter.Confirm(toSprintf("Delete the user %s of %s?", ref, core.CurrentInstance), false)
+		if err != nil {
+			return err
+		}
+		if !sure {
+			core.LogInfo("Nothing was deleted.")
+			return nil
+		}
+	}
+	if _, err := engine.DeleteUser(core.CurrentInstance, ref.Email); err != nil {
+		return toError("failed to delete user: %w", err)
+	}
+	return nil
 }
 
 // dryRunUserAction says what a user command would do: the users live in the

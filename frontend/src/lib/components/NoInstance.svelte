@@ -10,7 +10,7 @@
   <p class="no-instance-title">No instance selected.</p>
   <p class="no-instance-text">
     {#if $instances.length > 0}
-      Choose an instance in the picker at the top {purpose}, or create a new one.
+      Choose an instance with the button beside the title of the side bar {purpose}, or create a new one.
     {:else}
       There is no instance yet. Create one {purpose}.
     {/if}

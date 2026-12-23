@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 
 	"github.com/Chemotion/chemOrc/core"
+	"github.com/Chemotion/chemOrc/engine/backup"
 	"github.com/Chemotion/chemOrc/engine/compose"
 )
 
@@ -77,7 +79,10 @@ func InstanceStart(givenName string) {
 	// Create host directories before starting containers to prevent Docker daemon from creating them as root-owned
 	name := core.GetInternalName(givenName)
 	for _, folder := range core.InstanceHostFolders {
-		dirPath := core.WorkDir.Join(core.InstancesWord, name, folder).String()
+		dirPath := core.WorkPath(core.InstancesWord, name, folder)
+		if folder == core.InstanceBackupFolder {
+			dirPath = core.InstanceBackupDir(name) // the one mounted at /backup
+		}
 		if err := os.MkdirAll(dirPath, 0755); err != nil {
 			core.LogFatal(err, "Could not create directory %s on the host system. Please check folder permissions.", dirPath)
 		}
@@ -92,8 +97,8 @@ func InstanceStart(givenName string) {
 	}
 
 	// Update/correct compose.orc.yml before starting if compose.yml exists
-	composePath := core.WorkDir.Join(core.InstancesWord, name, core.ComposeFilename)
-	if exists, _ := composePath.Exists(); exists {
+	composePath := core.WorkPath(core.InstancesWord, name, core.ComposeFilename)
+	if exists, _ := core.PathExists(composePath); exists {
 		details := map[string]string{
 			"name":          name,
 			"accessAddress": accessAddr,
@@ -101,6 +106,11 @@ func InstanceStart(givenName string) {
 		if err := compose.WriteOverrideCompose(givenName, details); err != nil {
 			core.LogFatal(err, "Could not update the docker compose override configuration file for %s.", givenName)
 		}
+	}
+
+	// chemOrc mounts the snapshot folder at /backup; the admin's file may not
+	if err := backup.CheckBackupMount(givenName); err != nil {
+		core.LogFatal(err, "Refusing to start the instance '%s'", givenName)
 	}
 
 	// What the compose files claim on the host that another instance
@@ -129,30 +139,56 @@ func InstanceStart(givenName string) {
 		waitFor = core.PingTimeoutExited
 	}
 	startTime := time.Now()
-	instanceDir := core.WorkDir.Join(core.InstancesWord, name).String()
+	instanceDir := core.WorkPath(core.InstancesWord, name)
 	// an image can be missing, e.g. of a service that was just turned on
 	if err := core.PullMissing(givenName, instanceDir); errors.Is(err, core.ErrPullCancelled) {
 		core.StopCancelled(err)
 	} else if err != nil {
 		core.LogFatal(err, "Could not download the images of the instance '%s'", givenName)
 	}
-	composeUp := func() error {
+	defer compose.EndStartWait(givenName)
+	composeUp := func(flags ...string) error {
 		timedUp := core.TimeStep(givenName, "compose up")
 		// the services that wait for eln keep compose here while it prepares
 		stop := compose.WatchStartup(givenName)
-		errUp := core.CallVirtualizerDir(instanceDir, []string{"compose", "up", "-d"})
+		errUp := core.CallVirtualizerDir(instanceDir, append([]string{"compose", "up", "-d"}, flags...))
 		stop()
 		timedUp(errUp)
 		return errUp
 	}
 	errUp := composeUp()
+	// Containers that are off name their networks by id, and compose looks at
+	// that only while they run: after a network was removed and made again (the
+	// proxy's, or by `docker network prune`), only new containers can start.
+	if failedOnMissingNetwork(errUp) {
+		core.LogDecision(givenName, "start again").Str("choice", "new containers").Str("reason", "a network its containers were made with is gone").
+			Msgf("A network the containers of %s were made with is gone; starting it again with new containers. Its data is in volumes and stays.", givenName)
+		errUp = composeUp("--force-recreate")
+	}
 	// compose gives up on the services that wait for an eln Docker calls
-	// unhealthy; while it only prepares its start, wait and start them then
-	for failedOnUnhealthy(errUp) && compose.WaitWhilePreparing(givenName) {
+	// unhealthy; while it only prepares its start, or is slow to get healthy,
+	// wait and start them then. Only an ELN that was not healthy and then got
+	// so is a reason to try again, and only a few times: another service
+	// that is unhealthy fails the start.
+	for try := 1; failedOnUnhealthy(errUp) && try <= core.StartUnhealthyRetries; try++ {
+		if !compose.WaitWhilePreparing(givenName) && !compose.WaitWhileUnhealthyRunning(givenName) {
+			break
+		}
+		core.LogDecision(givenName, "start again").Int("try", try).Int("of", core.StartUnhealthyRetries).
+			Msgf("The ELN of %s got healthy after compose gave up on it; starting the services that wait for it again (%d of %d).", givenName, try, core.StartUnhealthyRetries)
+		time.Sleep(core.StartRetryPause)
 		errUp = composeUp()
 	}
+	if failedOnUnhealthy(errUp) {
+		unhealthy := compose.UnhealthyServices(givenName)
+		which := "a service that others wait for is unhealthy"
+		if len(unhealthy) > 0 {
+			which = core.ToSprintf("unhealthy: %s", strings.Join(unhealthy, ", "))
+		}
+		core.LogFatal(errUp, "Could not start the instance '%s': %s, so the services that depend on it were not started. Details are in %s; '%s instance check logs' shows the container logs", givenName, which, core.LogFilename, core.CommandForCLI)
+	}
 	if errUp != nil {
-		core.LogFatal(errUp, "Could not start the instance '%s'", givenName)
+		core.LogFatal(errUp, "Could not start the instance '%s'. Details are in %s; '%s instance check logs' shows the container logs", givenName, core.LogFilename, core.CommandForCLI)
 	}
 	// networks left behind by a switch of its networks (per-link/shared)
 	compose.PruneStaleNetworks(givenName)
@@ -198,9 +234,18 @@ func InstanceStart(givenName string) {
 // failedOnUnhealthy says whether `compose up` failed because a service that
 // others wait for is unhealthy.
 func failedOnUnhealthy(err error) bool {
-	var op *core.OpError
-	return errors.As(err, &op) && strings.Contains(op.Output, "is unhealthy")
+	op, ok := errors.AsType[*core.OpError](err)
+	return ok && strings.Contains(op.Output, "unhealthy")
 }
+
+// failedOnMissingNetwork says whether `compose up` failed because a
+// container names a network that does not exist any more.
+func failedOnMissingNetwork(err error) bool {
+	op, ok := errors.AsType[*core.OpError](err)
+	return ok && missingNetwork.MatchString(op.Output)
+}
+
+var missingNetwork = regexp.MustCompile(`network [0-9a-f]{64} not found`)
 
 // InstanceStop stops the specified instance containers.
 func InstanceStop(givenName string) {
@@ -208,7 +253,7 @@ func InstanceStop(givenName string) {
 	defer func() { done(nil, recover()) }()
 	status := core.InstanceStatus(givenName)
 	if core.ElementInSlice(status, &[]string{core.StatusExited, core.StatusCreated}) == -1 {
-		instanceDir := core.WorkDir.Join(core.InstancesWord, core.GetInternalName(givenName)).String()
+		instanceDir := core.WorkPath(core.InstancesWord, core.GetInternalName(givenName))
 		if err := core.CallVirtualizerDir(instanceDir, []string{"compose", "stop", "--timeout", core.StopTimeoutSeconds}); err == nil {
 			core.LogDone("Successfully stopped instance called %s.", "stop the instance called %s", givenName)
 		} else {

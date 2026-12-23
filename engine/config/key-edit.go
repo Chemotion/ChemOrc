@@ -9,7 +9,8 @@ import (
 	"strconv"
 	"strings"
 
-	"gopkg.in/yaml.v3"
+	"github.com/Chemotion/chemOrc/core"
+	"go.yaml.in/yaml/v3"
 )
 
 // This file edits the ELN's config files in place: one key at a time, on the
@@ -402,6 +403,9 @@ func valueNode(text string, old *yaml.Node, colon bool) (*yaml.Node, error) {
 			return n, nil
 		}
 	}
+	if text == core.ConfigNoValue {
+		return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!null", Value: text}, nil
+	}
 	n := &yaml.Node{Kind: yaml.ScalarNode, Value: text}
 	if old != nil && old.Kind == yaml.ScalarNode && old.ShortTag() == "!!str" {
 		n.Tag, n.Style = "!!str", old.Style&^yaml.TaggedStyle
@@ -518,7 +522,8 @@ func revertYAMLKey(doc, image *yaml.Node, segs []string, only string) (yamlEdit,
 		}
 		have, _ := lookup(topSection(doc, name), segs)
 		var want *yaml.Node
-		if imgSec := topSection(image, name); imgSec != nil {
+		imgSec := topSection(image, name)
+		if imgSec != nil {
 			want, _ = lookup(imgSec, segs)
 		}
 		switch {
@@ -527,7 +532,7 @@ func revertYAMLKey(doc, image *yaml.Node, segs []string, only string) (yamlEdit,
 		case want == nil:
 			removePath(topSection(doc, name), segs)
 		default:
-			if err := setPath(ensureSection(doc, name), segs, deepCopy(want), false); err != nil {
+			if err := setPath(ensureSection(doc, name), segs, deepCopy(want), usesColonKeys(imgSec, false)); err != nil {
 				return yamlEdit{}, err
 			}
 		}
@@ -762,7 +767,7 @@ func parseEnvLine(l string) envLine {
 		if c := strings.Index(rest, " #"); c >= 0 {
 			value, line.suffix = rest[:c], rest[c:]
 		}
-		trailing := len(value) - len(strings.TrimRight(value, " \t"))
+		trailing := len(value) - len(strings.TrimRight(value, " \t\r"))
 		line.Value, line.suffix = value[:len(value)-trailing], value[len(value)-trailing:]+line.suffix
 	}
 	line.Name = name

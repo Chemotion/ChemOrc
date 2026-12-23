@@ -15,7 +15,6 @@ import (
 
 	"github.com/Chemotion/chemOrc/core"
 	"github.com/Chemotion/chemOrc/engine/backup"
-	"github.com/chigopher/pathlib"
 )
 
 // apiValidBackupFiles writes a dump and a data archive that pass
@@ -63,13 +62,13 @@ func TestHandleRestoreInstanceDefaultsUse(t *testing.T) {
 
 	var capturedURL string
 	downloaded := false
-	core.DownloadFile = func(fileURL string, downloadLocation string) (pathlib.Path, error) {
+	core.DownloadFile = func(fileURL string, downloadLocation string) (string, error) {
 		capturedURL, downloaded = fileURL, true
 		// Fail deliberately after capturing the URL - this test only cares
 		// what handleRestoreInstance resolved "use" to, not whether the rest
 		// of InstanceCreate/InstanceRestore's DB/data restore chain succeeds
 		// (that's covered separately by engine's own InstanceRestore tests).
-		return pathlib.Path{}, fmt.Errorf("stop here: deliberate test failure")
+		return "", fmt.Errorf("stop here: deliberate test failure")
 	}
 
 	dbFile, dataFile := apiValidBackupFiles(t)
@@ -83,7 +82,7 @@ func TestHandleRestoreInstanceDefaultsUse(t *testing.T) {
 		// "use" deliberately omitted - this is exactly the field the real
 		// bug left unset.
 	})
-	req := httptest.NewRequest("POST", "/api/instances/testinst/restore", bytes.NewReader(body))
+	req := httptest.NewRequest("POST", "/api/instances/from-backup", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	server.ServeHTTP(rec, req)
@@ -109,9 +108,9 @@ func TestHandleRestoreInstanceRespectsExplicitUse(t *testing.T) {
 	defer func() { core.DownloadFile = origDownloadFile }()
 
 	var capturedURL string
-	core.DownloadFile = func(fileURL string, downloadLocation string) (pathlib.Path, error) {
+	core.DownloadFile = func(fileURL string, downloadLocation string) (string, error) {
 		capturedURL = fileURL
-		return pathlib.Path{}, fmt.Errorf("stop here: deliberate test failure")
+		return "", fmt.Errorf("stop here: deliberate test failure")
 	}
 
 	dbFile, dataFile := apiValidBackupFiles(t)
@@ -125,7 +124,7 @@ func TestHandleRestoreInstanceRespectsExplicitUse(t *testing.T) {
 		"dbFile":        dbFile,
 		"dataFile":      dataFile,
 	})
-	req := httptest.NewRequest("POST", "/api/instances/testinst/restore", bytes.NewReader(body))
+	req := httptest.NewRequest("POST", "/api/instances/from-backup", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	server.ServeHTTP(rec, req)
@@ -138,18 +137,18 @@ func TestHandleRestoreInstanceRespectsExplicitUse(t *testing.T) {
 // apiWriteSnapshotFiles creates the named files in testinst's backup folder.
 func apiWriteSnapshotFiles(t *testing.T, names ...string) {
 	t.Helper()
-	backupDir := core.WorkDir.Join(core.InstancesWord, "testinst-12345", core.InstanceBackupFolder)
-	if err := backupDir.MkdirAll(); err != nil {
+	backupDir := core.JoinPath(core.WorkDir, core.InstancesWord, "testinst-12345", core.InstanceBackupFolder)
+	if err := core.MkdirAllDefault(backupDir); err != nil {
 		t.Fatal(err)
 	}
 	for _, f := range names {
-		if err := backupDir.Join(f).WriteFile([]byte("x")); err != nil {
+		if err := core.WriteFileDefault(core.JoinPath(backupDir, f), []byte("x")); err != nil {
 			t.Fatal(err)
 		}
 		// a set with a data archive is a full one: its folder and settings too
 		if prefix, ok := strings.CutSuffix(f, core.SnapshotDataSuffix); ok {
 			for _, suffix := range []string{core.SnapshotFolderSuffix, core.SnapshotSettingsSuffix} {
-				if err := backupDir.Join(prefix + suffix).WriteFile([]byte("x")); err != nil {
+				if err := core.WriteFileDefault(core.JoinPath(backupDir, prefix+suffix), []byte("x")); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -211,5 +210,71 @@ func TestHandleReplaceInstancePassesSnapshot(t *testing.T) {
 	server.ServeHTTP(rec, req)
 	if rec.Code == http.StatusOK || !strings.Contains(rec.Body.String(), "has no snapshot 20250101-000000") {
 		t.Fatalf("want the unknown-stamp refusal, got %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+// An address that is not one an instance may have is refused before anything
+// is made.
+func TestRestoreRefusesAnInvalidAddress(t *testing.T) {
+	defer apiTestSetup(t)()
+	log := recordDocker(nil)
+	log.calls = nil
+	rec := doRequest(t, "POST", "/api/instances/from-backup", `{"givenName":"fresh","accessAddress":"not an address","dbFile":"db.sql.gz","dataFile":"data.tar.gz"}`)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "address is invalid") {
+		t.Errorf("%d %s", rec.Code, rec.Body)
+	}
+	if len(log.calls) != 0 {
+		t.Errorf("a refused restore ran docker: %v", log.calls)
+	}
+}
+
+// A new instance from backup files has its own route, which does not clash
+// with the routes of a named instance; the old path through an existing
+// instance is gone.
+func TestFromBackupRoute(t *testing.T) {
+	defer apiTestSetup(t)()
+	rec := doRequest(t, "POST", "/api/instances/from-backup", `{"givenName":"fresh","accessAddress":"not an address","dbFile":"db.sql.gz","dataFile":"data.tar.gz"}`)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "address is invalid") {
+		t.Errorf("from-backup did not reach the handler: %d %s", rec.Code, rec.Body)
+	}
+	rec = doRequest(t, "POST", "/api/instances/testinst/restore", `{"givenName":"fresh","dbFile":"db.sql.gz","dataFile":"data.tar.gz"}`)
+	if rec.Code != http.StatusNotFound && rec.Code != http.StatusMethodNotAllowed {
+		t.Errorf("the old path answers %d, want 404", rec.Code)
+	}
+}
+
+// A restore without the database backup is a bad request, not a server
+// error about a file that does not exist.
+func TestHandleRestoreInstanceNeedsTheDatabaseFile(t *testing.T) {
+	defer apiTestSetup(t)()
+	rec := doRequest(t, "POST", "/api/instances/from-backup", `{"givenName":"restored","accessAddress":"http://localhost:4020"}`)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "dbFile") {
+		t.Errorf("no dbFile: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+// A restore without the data archive is refused as a bad request before
+// anything is made.
+func TestRestoreRequiresTheDataFile(t *testing.T) {
+	defer apiTestSetup(t)()
+	log := recordDocker(nil)
+	log.calls = nil
+	rec := doRequest(t, "POST", "/api/instances/from-backup", `{"givenName":"fresh","dbFile":"db.sql.gz","dataFile":"  "}`)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "dataFile") {
+		t.Errorf("%d %s", rec.Code, rec.Body)
+	}
+	if len(log.calls) != 0 {
+		t.Errorf("a refused restore ran docker: %v", log.calls)
+	}
+}
+
+// A port that is no TCP port is refused as a bad request.
+func TestRestoreRefusesABadPort(t *testing.T) {
+	defer apiTestSetup(t)()
+	for _, port := range []string{"0", "65536", "http", "-1"} {
+		rec := doRequest(t, "POST", "/api/instances/from-backup", `{"givenName":"fresh","port":"`+port+`","dbFile":"db.sql.gz","dataFile":"data.tar.gz"}`)
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "port") {
+			t.Errorf("port %s: %d %s", port, rec.Code, rec.Body)
+		}
 	}
 }

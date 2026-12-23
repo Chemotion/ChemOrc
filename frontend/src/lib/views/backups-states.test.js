@@ -1,11 +1,13 @@
 import "@testing-library/jest-dom";
-import { render, screen, fireEvent, waitFor } from "@testing-library/svelte";
+import { render, screen, fireEvent, waitFor, within } from "@testing-library/svelte";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import BackupsView from "./BackupsView.svelte";
 import { createBackupsState } from "../state/backups.svelte.js";
 import { selectedInstance } from "../state/app-state.js";
 
 const json = (data, status = 200) => Promise.resolve(new Response(JSON.stringify(data), { status }));
+// the Snapshots section of the page
+const snapshots = () => within(document.getElementById("snapshots-section"));
 const defer = () => {
   let resolve;
   const promise = new Promise((r) => (resolve = r));
@@ -17,7 +19,7 @@ describe("the Backups page states", () => {
   let instance;
   function setup() {
     const notify = { setLoading() {}, setError() {}, setSuccess() {} };
-    const backups = createBackupsState({ backendUrl: "", notify, getSelectedInstance: () => instance, getCurrentPage: () => "instance" });
+    const backups = createBackupsState({ backendUrl: "", notify, getSelectedInstance: () => instance, getCurrentPage: () => "backups" });
     render(BackupsView, { backups, onOpenRestoreBackupModal() {}, onExecuteRestoreArchive() {} });
     return backups;
   }
@@ -32,8 +34,8 @@ describe("the Backups page states", () => {
     globalThis.fetch = vi.fn(() => d.promise);
     const backups = setup();
     const p = backups.fetchBackupsList();
-    expect(await screen.findByRole("status")).toHaveTextContent("Loading…");
-    expect(screen.queryByText("No snapshots found in the backups directory.")).toBeNull();
+    expect(await snapshots().findByRole("status")).toHaveTextContent("Loading…");
+    expect(screen.queryByText(/No snapshots of/)).toBeNull();
     d.resolve(new Response(JSON.stringify([{ timestampStr: "20261202-020000", keep: true, reason: "newest" }]), { status: 200 }));
     await p;
     expect(await screen.findByText("20261202-020000")).toBeInTheDocument();
@@ -47,7 +49,7 @@ describe("the Backups page states", () => {
     globalThis.fetch = vi.fn(() => d.promise);
     const p = backups.fetchBackupsList();
     expect(screen.getByText("20261202-020000")).toBeInTheDocument();
-    expect(screen.queryByText("Loading…")).toBeNull();
+    expect(snapshots().queryByText("Loading…")).toBeNull();
     d.resolve(new Response("[]", { status: 200 }));
     await p;
   });
@@ -56,7 +58,10 @@ describe("the Backups page states", () => {
     globalThis.fetch = vi.fn(() => json([]));
     const backups = setup();
     await backups.fetchBackupsList();
-    expect(await screen.findByText("No snapshots found in the backups directory.")).toBeInTheDocument();
+    // whether a remote place holds some is not known yet
+    expect(document.getElementById("snapshots-section")).not.toHaveTextContent("No snapshots of inst yet.");
+    await backups.fetchPlaces();
+    await waitFor(() => expect(document.getElementById("snapshots-section")).toHaveTextContent("No snapshots of inst yet."));
   });
 
   it("shows a failed list with Try again, not the empty sentence", async () => {
@@ -65,9 +70,9 @@ describe("the Backups page states", () => {
     const backups = setup();
     await backups.fetchBackupsList();
     expect(await screen.findByText(/The snapshots could not be loaded\. docker down/)).toBeInTheDocument();
-    expect(screen.queryByText("No snapshots found in the backups directory.")).toBeNull();
+    expect(screen.queryByText(/No snapshots of/)).toBeNull();
     fail = false;
-    await fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await fireEvent.click(snapshots().getByRole("button", { name: "Try again" }));
     expect(await screen.findByText("20261202-020000")).toBeInTheDocument();
   });
 
@@ -80,12 +85,13 @@ describe("the Backups page states", () => {
       return json([]);
     });
     const backups = setup();
-    expect(screen.queryByText("Backup Creation")).toBeNull();
+    expect(screen.queryByLabelText("Snapshots taken here:")).toBeNull();
     await backups.fetchBackupSchedule();
     expect(await screen.findByText(/The schedule could not be loaded\. no crontab/)).toBeInTheDocument();
+    expect(document.querySelector("#settings-schedule > summary")).toHaveTextContent("Could not be loaded");
     fail = false;
-    await fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-    expect(await screen.findByText("Backup Creation")).toBeInTheDocument();
+    await fireEvent.click(within(document.getElementById("settings-schedule")).getByRole("button", { name: "Try again" }));
+    expect(await screen.findByLabelText("Snapshots taken here:")).toBeInTheDocument();
   });
 
   it("shows the encryption and retention failures apart, each with Try again", async () => {

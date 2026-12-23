@@ -64,7 +64,7 @@ func imagesInstance(t *testing.T, bad bool) string {
 	coretest.CoreTestFixture(t)
 	setTestMatrix(t, imagesTestMatrix(bad))
 	core.Conf.Set(core.JoinKey(core.InstancesWord, "img", "name"), "img-1")
-	dir := core.WorkDir.Join(core.InstancesWord, "img-1").String()
+	dir := core.WorkPath(core.InstancesWord, "img-1")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}

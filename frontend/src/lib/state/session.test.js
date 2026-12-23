@@ -43,6 +43,23 @@ describe("createSessionController", () => {
     expect(token).toBe("");
   });
 
+  it("does not take an answer it cannot read for a session", async () => {
+    connectionState = "reconnecting";
+    globalThis.fetch = vi.fn(() => Promise.resolve(new Response("<html>bad gateway</html>", { status: 200 })));
+    expect(await controller.exchangeToken("acid-zoom-crane-jolt")).toBe(false);
+    expect(token).toBe("");
+    expect(connectionState).toBe("reconnecting");
+  });
+
+  it("says the answer could not be read when the token was accepted but the body is no JSON", async () => {
+    globalThis.fetch = vi.fn(() => Promise.resolve(new Response("<html>proxy page</html>", { status: 200 })));
+    expect(await controller.exchangeToken("acid-zoom-crane-jolt")).toBe(false);
+    expect(controller.exchangeError()).toMatch(/could not be read/);
+    globalThis.fetch = vi.fn(() => Promise.resolve(new Response("{}", { status: 401 })));
+    await controller.exchangeToken("wrong-words-here-now");
+    expect(controller.exchangeError()).toBe("");
+  });
+
   it("reports a rate-limit answer as its status", async () => {
     globalThis.fetch = vi.fn(() => Promise.resolve(new Response("{}", { status: 429 })));
     expect(await controller.exchangeToken("acid-zoom-crane-jolt")).toBe(false);

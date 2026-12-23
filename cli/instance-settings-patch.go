@@ -71,7 +71,7 @@ var patchListCmd = &cobra.Command{
 			return err
 		}
 		if len(list.Patches) == 0 {
-			patchSay("%s has no patches: it runs the %s release.", instanceName, list.Release)
+			patchSay("No patches applied.")
 			return nil
 		}
 		patch.SyncLocalTrace(instanceName, list)
@@ -147,8 +147,7 @@ one first; one snapshot covers the whole change.`,
 			}
 		}
 		out, err := add(checked)
-		var need *patch.ConfirmationNeeded
-		if errors.As(err, &need) {
+		if need, ok := errors.AsType[*patch.ConfirmationNeeded](err); ok {
 			ok, errAsk := askConfirmation(need, false, "Add the local patch anyway?")
 			if errAsk != nil || !ok {
 				return errAsk
@@ -277,7 +276,7 @@ func printAvailable(r *patch.AvailableReport) {
 	}
 	patchSay("Patches for %s (ELN %s), from the index of %s:", r.Instance, r.ELN, r.Generated.Format("2006-01-02 15:04"))
 	if len(r.Lines) == 0 {
-		patchSay("  none")
+		patchSay("No patches available for ELN %s.", r.ELN)
 	}
 	for _, l := range r.Lines {
 		e := l.Entry
@@ -360,7 +359,7 @@ func promptPatchAddArgs() ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	shas, err := prompter.String("Full SHAs of the commits, separated by spaces:", textValidate)
+	shas, err := prompter.String("Full SHAs of the commits, separated by spaces:", shaListValidate)
 	return append([]string{url}, strings.Fields(shas)...), err
 }
 
@@ -443,6 +442,9 @@ var patchResetCmd = &cobra.Command{
 // interactively), so that the change takes effect now; otherwise it says
 // that it waits for the next start.
 func afterPatchChange(cmd *cobra.Command, instanceName string) error {
+	if core.DryRun() {
+		return nil // nothing changed, so nothing waits for a restart
+	}
 	running, err := patch.ELNRunning(instanceName)
 	if err != nil {
 		return err

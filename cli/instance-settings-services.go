@@ -14,7 +14,7 @@ var servicesInstanceCmd = &cobra.Command{
 	Short: "Manage modular services (enable/disable) for an instance",
 	Args:  cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
-		return runMenu(cmd, subItems(cmd, "list", "enable", "disable", "version", "rollback"), "Choose a services operation:")
+		return runMenu(cmd, subItems(cmd, "list", "enable", "disable", "address", "version", "rollback"), "Choose a services operation:")
 	},
 }
 
@@ -45,14 +45,32 @@ var listServicesCmd = &cobra.Command{
 	},
 }
 
+// imageWhyText says why a service runs its image; "" when it is the one the
+// ELN release comes with, the usual case.
+func imageWhyText(why, reason string) string {
+	texts := map[string]string{
+		compose.ImageDefault:   "",
+		compose.ImagePinned:    "chosen for this instance",
+		compose.ImageUnsupport: "chosen for this instance, not a supported image",
+		compose.ImagePinBack:   "the release's own image, chosen although it has a known problem",
+		compose.ImageKnownBad:  "used because the release's own image has a known problem",
+		compose.ImageRefused:   "the image chosen for this instance can't be used",
+	}
+	text, known := texts[why]
+	if !known {
+		text = why
+	}
+	if text != "" && reason != "" {
+		text += ": " + reason
+	}
+	return text
+}
+
 // serviceListLines renders the services, a few lines each.
 func serviceListLines(details []compose.ServiceDetail) []string {
 	var lines []string
 	for _, d := range details {
-		onOff := "on"
-		if !d.Enabled {
-			onOff = "off"
-		}
+		onOff := map[string]string{core.ServiceHere: "on", core.ServiceElsewhere: "on, from another server", core.ServiceOff: "off"}[d.Source]
 		state := d.Runtime.State
 		if state == "" {
 			state = "no container"
@@ -60,27 +78,39 @@ func serviceListLines(details []compose.ServiceDetail) []string {
 		if d.Runtime.Health != "" {
 			state += ", " + d.Runtime.Health
 		}
-		lines = append(lines, toSprintf("  %s: %s, %s", d.Name, onOff, state))
-		image := "    runs " + d.Image
+		if d.Source == core.ServiceElsewhere && !d.Enabled {
+			lines = append(lines, toSprintf("  %s: %s", d.Name, onOff))
+		} else {
+			lines = append(lines, toSprintf("  %s: %s, %s", d.Name, onOff, state))
+		}
+		if d.Address != "" && d.GoesWith == "" {
+			label := "    address: "
+			if d.Source == core.ServiceOff {
+				label = "    came from: "
+			}
+			lines = append(lines, label+d.Address)
+		}
+		if d.Unused && d.GoesWith == "" {
+			remove := "disable " + d.Name
+			if d.Source == core.ServiceElsewhere {
+				remove = "address " + d.Name + " " + d.Address
+			}
+			lines = append(lines, toSprintf("    its container here is not used by the ELN; `%s instance settings services %s` removes it", core.CommandForCLI, remove))
+		}
+		image := "    runs "
+		if !d.Enabled {
+			image = "    here it would run "
+		}
+		image += d.Image
 		if d.Product != "" {
 			image += " (" + d.Product + ")"
 		}
-		pin := "follows the matrix"
-		switch {
-		case d.Pin != "" && d.Unsupported:
-			pin = "pinned, unsupported"
-		case d.Pin != "":
-			pin = "pinned"
+		lines = append(lines, image)
+		if why := imageWhyText(d.ImageWhy, d.ImageReason); why != "" {
+			lines = append(lines, "    "+why)
 		}
-		if d.ImageWhy != "" && d.ImageWhy != "default" && d.ImageWhy != "pinned" {
-			pin += "; " + d.ImageWhy
-			if d.ImageReason != "" {
-				pin += ": " + d.ImageReason
-			}
-		}
-		lines = append(lines, image+" ["+pin+"]")
 		if d.Default != "" && d.Default != d.Image {
-			lines = append(lines, "    matrix default: "+d.Default)
+			lines = append(lines, "    this ELN release comes with: "+d.Default)
 		}
 		var others []string
 		for _, o := range d.Options {
@@ -117,6 +147,90 @@ func serviceListLines(details []compose.ServiceDetail) []string {
 		}
 	}
 	return lines
+}
+
+// addressHere is what `services address` takes for the container of the
+// instance.
+const addressHere = "here"
+
+// addressServiceCmd says where the ELN gets a service.
+var addressServiceCmd = &cobra.Command{
+	Use:   "address <service> <address|here>",
+	Short: "Let the ELN get a service from another server, or from this instance again",
+	Long: `Let the ELN get a service from another server: give the web address the ELN shall use
+for it. The service then has no container in this instance. ` + "`here`" + ` brings the
+container back.
+
+chemOrc asks the server first whether it is that service and works; the ELN must run for
+that. The files the service works on leave this computer, so use a server you trust. A
+service of another ELN release may not fit this one. Settings of the converter that belong
+to the other server (profile, secret_key) are in ` + "`instance settings config`" + `.
+
+` + "`disable`" + ` keeps the address, and ` + "`enable`" + ` goes back to it.`,
+	Args: cobra.MaximumNArgs(2),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		instanceName, err := getTargetInstance(cmd)
+		if err != nil {
+			return err
+		}
+		service, err := resolveServiceName(instanceName, args)
+		if err != nil {
+			return err
+		}
+		target := ""
+		if len(args) > 1 {
+			target = args[1]
+		}
+		if target == "" {
+			if quietMode() {
+				return toError("name the address, or `%s`, as the second argument in quiet mode", addressHere)
+			}
+			if target, err = prompter.String("Enter the address of "+service+" (or `"+addressHere+"` for this instance)", textValidate); err != nil {
+				return err
+			}
+		}
+		use := compose.ServiceUse{Source: core.ServiceHere}
+		if target != addressHere {
+			address, err := compose.CheckedServiceAddress(instanceName, service, target)
+			if err != nil {
+				return err
+			}
+			use = compose.ServiceUse{Source: core.ServiceElsewhere, Address: address}
+			if ok, err := confirmServiceAddress(instanceName, service, address); err != nil || !ok {
+				return err
+			}
+		}
+		wasRunning := core.InstanceStatus(instanceName) == core.StatusUp
+		res, err := compose.SetServiceUse(instanceName, service, use)
+		if err != nil {
+			return toError("failed to set where %s of %s comes from: %w", service, instanceName, err)
+		}
+		where := "this instance"
+		if use.Address != "" {
+			where = use.Address
+		}
+		core.ShowDone("The ELN of %s gets %s from %s after a restart.", "let the ELN of %s get %s from %s after a restart", instanceName, service, where)
+		if res.ElnFileChanged {
+			return offerConfigRestart(instanceName, wasRunning, true)
+		}
+		return nil
+	},
+}
+
+// confirmServiceAddress says what the server at address answered, and asks
+// whether to go on when it doesn't work; quiet mode goes on.
+func confirmServiceAddress(instanceName, service, address string) (bool, error) {
+	check := compose.ProbeService(instanceName, service, address)
+	text := toSprintf("%s at %s: %s.", service, address, check.Text)
+	if check.State == compose.CheckWorks || check.State == compose.CheckUnknown {
+		core.ZBoth.Info().Msg(text)
+		return true, nil
+	}
+	core.ZBoth.Warn().Msg(text)
+	if quietMode() || core.DryRun() {
+		return true, nil
+	}
+	return prompter.Confirm("Use this address anyway?", false)
 }
 
 // versionServiceCmd gives one service another image.
@@ -407,10 +521,16 @@ func getTargetInstance(cmd *cobra.Command) (string, error) {
 		if core.ElementInSlice(instanceName, &all) == -1 {
 			return "", toError("instance %s does not exist", instanceName)
 		}
+		if core.InstanceCreating(instanceName) {
+			return "", toError("the instance %s is still being created", instanceName)
+		}
 		return instanceName, nil
 	}
 	if core.CurrentInstance == "" {
 		return "", toError("no instance specified")
+	}
+	if core.InstanceCreating(core.CurrentInstance) {
+		return "", toError("the instance %s is still being created", core.CurrentInstance)
 	}
 	return core.CurrentInstance, nil
 }
@@ -419,6 +539,7 @@ func init() {
 	listServicesCmd.Flags().StringP("name", "n", "", "Name of the instance")
 	enableServiceCmd.Flags().StringP("name", "n", "", "Name of the instance")
 	disableServiceCmd.Flags().StringP("name", "n", "", "Name of the instance")
+	addressServiceCmd.Flags().StringP("name", "n", "", "Name of the instance")
 
 	for _, c := range []*cobra.Command{versionServiceCmd, rollbackServiceCmd} {
 		c.Flags().StringP("name", "n", "", "Name of the instance")
@@ -428,6 +549,7 @@ func init() {
 	servicesInstanceCmd.AddCommand(listServicesCmd)
 	servicesInstanceCmd.AddCommand(enableServiceCmd)
 	servicesInstanceCmd.AddCommand(disableServiceCmd)
+	servicesInstanceCmd.AddCommand(addressServiceCmd)
 	servicesInstanceCmd.AddCommand(versionServiceCmd)
 	servicesInstanceCmd.AddCommand(rollbackServiceCmd)
 

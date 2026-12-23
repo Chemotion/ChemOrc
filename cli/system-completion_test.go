@@ -97,7 +97,7 @@ func TestTabAnswersAndLeavesNoTrace(t *testing.T) {
 		{"-i second instance settings services disable |", "eln ketchersvc " + noFiles},
 		{"instance maintain files out |", noFiles},
 		{"instance maintain files out /a |", withFiles},
-		{"instance settings archives set --credentials-file |", withFiles},
+		{"instance settings backups archives set --storage-logins-file |", withFiles},
 		{"system plugins proxy configure --ssl-type |", "none self-signed letsencrypt custom " + noFiles},
 		{"system completion enable |", "bash zsh fish powershell " + noFiles},
 		{"-d --dry-run --airgap system maintain parcel load |", withFiles},

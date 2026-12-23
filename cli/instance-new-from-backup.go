@@ -14,24 +14,39 @@ var restoreInstanceRootCmd = &cobra.Command{
 	Args:  cobra.NoArgs,
 	Short: "Restore an instance of " + core.NameCLI + " from backup files, or rebuild a site from its copied backups (--scan)",
 	Long: "Restore one instance from named backup files (--db, --data; the rest of their snapshot set is found next to them), " +
-		"or, with --archive-location <location>, rebuild the instances whose archives are in a bucket or on a server (their password, and logins in files, are asked for: --credentials-file, --storage-key-file, --archive-password-file; the archives stay there and the new instance goes on using them), " +
+		"or, with --snapshot-location <location>, rebuild the instances whose snapshots are at a remote place, the same way, " +
+		"or, with --archive-location <location>, rebuild the instances whose archives are in a bucket or on a server (their password, and logins in files, are asked for: --storage-logins-file, --storage-key-file, --archive-password-file, or all taken from a copy of the old installation's " + core.CredentialsFilename + " given with --credentials-file; the archives stay there and the new instance goes on using them), " +
 		"or, with --scan <folder>, rebuild the instances whose backups were copied into that folder from another machine " +
-		"(instances/<name>/backup and instances/<name>/archive with its password file, or chemCLI 0.2's backup.sql.gz and backup.data.tar.gz): " +
+		"(instances/<name>/backup and instances/<name>/archive, opened with the password in the folder's " + core.CredentialsFilename + " or in the copy given with --credentials-file, or chemCLI 0.2's backup.sql.gz and backup.data.tar.gz): " +
 		"each under its own name, address and port, from its newest full snapshot (or the one chosen), from its newest archive when no snapshot survived. " +
 		"Each is started and checked; one summary at the end. Quiet mode needs --instances and the answers (--copy-backups or --leave-backups, " +
 		"--recreate-schedules or --skip-schedules).",
 	RunE: func(cmd *cobra.Command, _ []string) error {
-		if flagChanged(cmd, flagScan) && flagChanged(cmd, flagArchiveLocation) {
-			return toError("--%s and --%s are two ways to find the backups; give one", flagScan, flagArchiveLocation)
+		var ways []string
+		for _, f := range []string{flagScan, flagArchiveLocation, flagSnapshotLocation} {
+			if flagChanged(cmd, f) {
+				ways = append(ways, "--"+f)
+			}
 		}
-		if flagChanged(cmd, flagScan) {
+		if len(ways) > 1 {
+			return toError("%s are ways to find the backups; give one", strings.Join(ways, " and "))
+		}
+		if flagChanged(cmd, flagCredentialsFile) {
+			f := flagVal(cmd, flagCredentialsFile)
+			if _, err := backup.AddCredentialsFile(f); err != nil {
+				return toError("cannot use the credentials file %s: %w", f, err)
+			}
+		}
+		switch {
+		case flagChanged(cmd, flagScan):
 			return recoverFromScan(cmd, flagVal(cmd, flagScan))
-		}
-		if flagChanged(cmd, flagArchiveLocation) {
-			return recoverFromLocation(cmd)
+		case flagChanged(cmd, flagArchiveLocation):
+			return recoverFromLocation(cmd, flagArchiveLocation)
+		case flagChanged(cmd, flagSnapshotLocation):
+			return recoverFromLocation(cmd, flagSnapshotLocation)
 		}
 		if flagChanged(cmd, flagInstances) {
-			return toError("--%s goes with --%s or --%s", flagInstances, flagScan, flagArchiveLocation)
+			return toError("--%s goes with --%s, --%s or --%s", flagInstances, flagScan, flagArchiveLocation, flagSnapshotLocation)
 		}
 		db, err := resolveString(cmd, "db", "Please enter the absolute path of your database backup file (e.g. /path/to/backup.sql.gz)", fileValidate)
 		if err != nil {

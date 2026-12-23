@@ -3,6 +3,7 @@
   import { formatDaysSinceLogin } from "../state/users.svelte.js";
   import NoInstance from "../components/NoInstance.svelte";
   import DataState from "../components/DataState.svelte";
+  import InfoTip from "../components/InfoTip.svelte";
 
   let { users, statusLoading = false, onOpenNewUserModal, onConfirmDeleteUser, onConfirmResetTwoFactor, onNewInstance } = $props();
 
@@ -30,12 +31,53 @@
   });
   const listBusy = $derived(users.listLoading || (!users.listLoaded && !users.listError));
 
-  function handleSubmit() {
-    users.updateUser($selectedInstance, {
+  let secureEmail = $state("");
+  let secureFirstname = $state("");
+  let secureLastname = $state("");
+  let securePassword = $state("");
+  const secureReady = $derived(
+    secureEmail.trim().includes("@") &&
+      secureEmail.trim().toLowerCase() !== (users.defaultAdmin?.email || "").toLowerCase() &&
+      secureFirstname.trim() !== "" &&
+      secureLastname.trim() !== "" &&
+      securePassword !== ""
+  );
+  async function secureAdmin() {
+    const done = await users.secureAdmin($selectedInstance, {
+      newEmail: secureEmail.trim(),
+      firstname: secureFirstname.trim(),
+      lastname: secureLastname.trim(),
+      password: securePassword
+    });
+    // nothing typed stays, the password least of all
+    securePassword = "";
+    if (done) {
+      secureEmail = "";
+      secureFirstname = "";
+      secureLastname = "";
+    }
+  }
+
+  // Another instance, or none (the session ended): what was typed for one
+  // never stays for the next.
+  $effect(() => {
+    $selectedInstance;
+    secureEmail = "";
+    secureFirstname = "";
+    secureLastname = "";
+    securePassword = "";
+    editUserPassword = "";
+  });
+
+  async function handleSubmit() {
+    const password = editUserPassword;
+    // the password is not kept, whether or not the change worked
+    editUserPassword = "";
+    await users.updateUser($selectedInstance, {
       firstname: editUserFirstname,
       lastname: editUserLastname,
       abbreviation: editUserAbbreviation,
-      password: editUserPassword
+      password
     });
   }
 </script>
@@ -56,6 +98,44 @@
       </div>
     </div>
   {:else}
+    {#if users.defaultAdmin}
+      <section class="panel" style="padding: 20px;" aria-labelledby="users-secure-admin" data-testid="secure-admin">
+        <div class="panel-header" style="margin-bottom: 12px; border-bottom: 1px solid var(--border-color, #2d3748); padding-bottom: 10px; display: flex; align-items: center; gap: 8px;">
+          <h3 id="users-secure-admin" style="margin: 0; font-size: 18px; font-weight: 600;">Secure the admin account</h3>
+          <InfoTip
+            label="Secure the admin account"
+            text={`Every new ELN has an admin account, ${users.defaultAdmin.email}, with a password that is publicly known. Give it your own e-mail address and name and a password of your own; the new address takes effect at once. This card goes away once the account is changed.`}
+          />
+        </div>
+        <p style="font-size: 13px; margin: 0 0 12px; color: var(--text-muted, #a0aec0);">This instance still has the ELN's default admin account. Change its details now.</p>
+        <form
+          style="display: flex; flex-direction: column; gap: 10px; max-width: 420px;"
+          onsubmit={(e) => {
+            e.preventDefault();
+            if (secureReady) secureAdmin();
+          }}
+        >
+          <div class="form-group">
+            <label for="secure-email">E-mail address</label>
+            <input id="secure-email" type="email" bind:value={secureEmail} autocomplete="off" disabled={$loading} />
+          </div>
+          <div class="form-group">
+            <label for="secure-firstname">First name</label>
+            <input id="secure-firstname" type="text" bind:value={secureFirstname} autocomplete="off" disabled={$loading} />
+          </div>
+          <div class="form-group">
+            <label for="secure-lastname">Last name</label>
+            <input id="secure-lastname" type="text" bind:value={secureLastname} autocomplete="off" disabled={$loading} />
+          </div>
+          <div class="form-group">
+            <label for="secure-password">New password</label>
+            <input id="secure-password" type="password" bind:value={securePassword} autocomplete="new-password" disabled={$loading} />
+          </div>
+          <button type="submit" class="btn btn-save" style="align-self: flex-start;" disabled={$loading || !secureReady}>Secure the account</button>
+        </form>
+      </section>
+    {/if}
+
     <section class="panel" style="padding: 20px;" aria-labelledby="users-statistics" data-testid="users-statistics">
       <div class="panel-header" style="margin-bottom: 12px; border-bottom: 1px solid var(--border-color, #2d3748); padding-bottom: 10px; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;">
         <h3 id="users-statistics" style="margin: 0; font-size: 18px; font-weight: 600;">Statistics</h3>

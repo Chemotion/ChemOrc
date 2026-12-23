@@ -150,8 +150,7 @@ func TestClosureOrderAndCycles(t *testing.T) {
 	}
 	idx.Patches[3].Requires = []Requirement{{"CP-2026-0005", 1}}
 	_, err = idx.Closure("CP-2026-0005")
-	var cycle *CycleError
-	if !errors.As(err, &cycle) {
+	if _, ok := errors.AsType[*CycleError](err); !ok {
 		t.Fatalf("a loop was not found: %v", err)
 	}
 	if _, err := idx.Closure("CP-2026-0099"); err == nil {

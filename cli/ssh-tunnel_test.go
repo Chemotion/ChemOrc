@@ -3,12 +3,13 @@ package cli
 import (
 	"os/exec"
 	"slices"
+	"strings"
 	"testing"
 )
 
 // TestSSHArgsPinNoAlgorithms: ssh and scp get no algorithm choice from
 // chemOrc - no -c (ciphers), -m (MACs) or algorithm -o options; the only
-// option is the connect timeout (docs/security.md). The source
+// option is the connect timeout (docs/reference/security.md). The source
 // guard internal/guards TestNoPinnedSSHAlgorithms covers every literal.
 func TestSSHArgsPinNoAlgorithms(t *testing.T) {
 	for name, argv := range map[string][]string{
@@ -21,7 +22,7 @@ func TestSSHArgsPinNoAlgorithms(t *testing.T) {
 			if arg == "-c" || arg == "-m" {
 				t.Errorf("%s: %s pins algorithms: %q", name, arg, argv)
 			}
-			if arg == "-o" && options[i+1] != "ConnectTimeout=8" && options[i+1] != "ExitOnForwardFailure=yes" {
+			if arg == "-o" && options[i+1] != "ConnectTimeout=8" && options[i+1] != "ExitOnForwardFailure=yes" && !strings.HasPrefix(options[i+1], "ServerAlive") {
 				t.Errorf("%s: unexpected ssh option %q in %q", name, options[i+1], argv)
 			}
 		}

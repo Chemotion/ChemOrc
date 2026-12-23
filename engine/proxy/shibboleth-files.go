@@ -135,7 +135,12 @@ func generateShibbolethConfig(instances map[string]core.Instance, idpMetadata, i
 	// no attributes (eppn, mail, ...) on.
 	sb.WriteString("        <AttributeExtractor type=\"XML\" validate=\"true\" reloadChanges=\"false\" path=\"attribute-map.xml\"/>\n")
 	sb.WriteString("        <AttributeFilter type=\"XML\" validate=\"true\" path=\"attribute-policy.xml\"/>\n")
-	sb.WriteString("        <CredentialResolver type=\"File\" key=\"sp-key.pem\" certificate=\"sp-cert.pem\"/>\n\n")
+	// chemOrc's own image copies the key to a file of shibd's account at start.
+	keyPath := "sp-key.pem"
+	if !own {
+		keyPath = "/run/shibboleth/sp-key.pem"
+	}
+	sb.WriteString(fmt.Sprintf("        <CredentialResolver type=\"File\" key=%s certificate=\"sp-cert.pem\"/>\n\n", xmlQuoted(keyPath)))
 
 	for _, inst := range proxiedInstances(instances) {
 		name := inst.Name

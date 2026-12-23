@@ -10,13 +10,14 @@ import (
 	"os"
 	"os/signal"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
 	"github.com/Chemotion/chemOrc/api"
 	"github.com/Chemotion/chemOrc/core"
 	"github.com/spf13/cobra"
-	yaml "gopkg.in/yaml.v3"
+	yaml "go.yaml.in/yaml/v3"
 )
 
 // clientOnlyCommands only talk to a remote installation (over SSH), so they
@@ -29,7 +30,13 @@ var clientOnlyCommands = map[string]bool{
 var connectGuiCmd = &cobra.Command{
 	Use:   "connect <server>",
 	Short: "Establish an SSH port-forwarding connection to a headless GUI server",
-	Args:  cobra.MaximumNArgs(1),
+	Long: `Establish an SSH port-forwarding connection to a headless GUI server and open the dashboard in your browser.
+The tunnel sends keep-alive messages, so a dead link is found within about 30 seconds. When the tunnel is
+lost (the network changed, the link died) it says "Connection lost; reconnecting…" and tries again with
+growing pauses (1 second, doubling, at most 30 seconds) on the same local port, so the browser's session
+goes on, and says "Reconnected." when it is back. A reconnection never asks for a password: it needs a key
+or agent login. Ctrl-C ends the connection; the headless server keeps running.`,
+	Args: cobra.MaximumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		host, err := resolveConnectServer(args)
 		if err != nil {
@@ -134,34 +141,20 @@ var connectGuiCmd = &cobra.Command{
 		// One forward: the dashboard's server also serves the remote host's
 		// Dozzle and Traefik dashboard (api/tool-proxy.go).
 		core.ZBoth.Info().Msgf("Establishing SSH tunnel on %s...", guiConnectAddress(clientLocalPort))
-		tunnelCmd := sshTunnelCommand("ssh", sshTunnelArgs(sshHostAlias, clientSSHUser, clientSSHPort, clientLocalPort, remoteGuiPort)...)
-		tunnelCmd.Stdin = os.Stdin
-		if !quietMode() {
-			tunnelCmd.Stdout = os.Stdout
-		}
-		said := keepErrorText(tunnelCmd)
+		tunnelArgs := sshTunnelArgs(sshHostAlias, clientSSHUser, clientSSHPort, clientLocalPort, remoteGuiPort)
 		// before the tunnel starts: a signal must never leave it behind
 		sigChan := make(chan os.Signal, 1)
 		signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM)
 		defer signal.Stop(sigChan)
-		if errStart := tunnelCmd.Start(); errStart != nil {
+		tunnel, errStart := startSSHTunnel(tunnelArgs, true)
+		if errStart != nil {
 			return toError("failed to start SSH tunnel process: %w", errStart)
 		}
-		defer func() {
-			if tunnelCmd.Process != nil {
-				_ = tunnelCmd.Process.Kill()
-			}
-		}()
-
-		// Monitor the SSH tunnel process
-		errChan := make(chan error, 1)
-		go func() {
-			errChan <- said.explain(tunnelCmd.Wait())
-		}()
+		defer tunnel.Kill()
 
 		select {
-		case err := <-errChan:
-			return toError("SSH tunnel process exited immediately: %w; check your SSH configuration, host reachability, and credentials", err)
+		case <-tunnel.ended:
+			return toError("SSH tunnel process exited immediately: %w; check your SSH configuration, host reachability, and credentials", tunnel.result)
 		case <-sigChan:
 			return nil
 		case <-time.After(1 * time.Second):
@@ -185,17 +178,14 @@ var connectGuiCmd = &cobra.Command{
 			background.Wait()
 		}()
 
-		// Continue monitoring in the background
-		background.Add(1)
-		go func() {
-			defer background.Done()
-			select {
-			case errWait := <-errChan:
-				core.ZBoth.Warn().Err(errWait).Msg("The SSH tunnel process exited. Exiting client...")
-				endClient()
-			case <-clientDone:
-			}
-		}()
+		// Keep the tunnel up: when the link dies or the network changes, bring
+		// it back on the same local port, so the browser's session goes on.
+		var reconnecting atomic.Bool
+		background.Go(func() {
+			superviseTunnel(clientDone, tunnel, redialTunnel(tunnelArgs, clientLocalPort, core.GUIReconnectLimit, clientDone), &reconnecting, sleepUnlessDone,
+				func() { core.ZBoth.Warn().Msg("Connection lost; reconnecting…") },
+				func() { core.ZBoth.Info().Msg("Reconnected.") })
+		})
 
 		// The health check runs beside this command: it gets its own copy of
 		// the port, as the flag's variable can be written again meanwhile.
@@ -203,9 +193,7 @@ var connectGuiCmd = &cobra.Command{
 
 		// Watch the remote dashboard through the tunnel.
 		var connectErr error // written before clientDone closes
-		background.Add(1)
-		go func() {
-			defer background.Done()
+		background.Go(func() {
 			probe := func() (int, error) {
 				resp, errResp := authedRequest("GET", guiConnectAddress(localPort)+"/api/instances", apiToken, core.GUIProbeTimeout)
 				if errResp != nil {
@@ -214,23 +202,17 @@ var connectGuiCmd = &cobra.Command{
 				_ = resp.Body.Close()
 				return resp.StatusCode, nil
 			}
-			err := watchRemoteGUI(clientDone, probe, 2*time.Second, core.GUIConnectLimit)
+			err := watchRemoteGUI(clientDone, probe, 2*time.Second, core.GUIConnectLimit, deadLinkTolerance(&reconnecting))
 			clientDoneOnce.Do(func() { connectErr = err; close(clientDone) })
-		}()
+		})
 
 		core.InfoWithSecret(fmt.Sprintf("Opening browser to %s...", guiConnectURL(clientLocalPort, apiToken)), apiToken)
-		background.Add(1)
-		go func() {
-			defer background.Done()
+		background.Go(func() {
 			openConnectedBrowser(clientDone, localPort, apiToken)
-		}()
+		})
 
-		// Kill the tunnel on any exit path; goroutines only signal clientDone.
-		defer func() {
-			if tunnelCmd.Process != nil {
-				_ = tunnelCmd.Process.Kill()
-			}
-		}()
+		// The tunnel ends on any exit path: the supervisor kills it when
+		// clientDone closes; goroutines only signal clientDone.
 
 		select {
 		case <-sigChan:
@@ -254,11 +236,12 @@ var connectGuiCmd = &cobra.Command{
 // there was none) at every interval until done closes. It returns nil when
 // the connection was up and has ended, and why when it never came up: the
 // token is refused, or there is no proper answer within limit.
-func watchRemoteGUI(done <-chan struct{}, probe func() (int, error), interval, limit time.Duration) error {
+func watchRemoteGUI(done <-chan struct{}, probe func() (int, error), interval, limit time.Duration, tolerate func(silent time.Duration) bool) error {
 	t := time.NewTicker(interval)
 	defer t.Stop()
 	established := false
 	started := time.Now()
+	var failingSince time.Time // when the answers stopped, once the connection was up
 	for {
 		select {
 		case <-done:
@@ -266,10 +249,21 @@ func watchRemoteGUI(done <-chan struct{}, probe func() (int, error), interval, l
 		case <-t.C:
 		}
 		status, err := probe()
+		if err == nil {
+			failingSince = time.Time{}
+		}
 		switch {
 		case err == nil && status == http.StatusOK:
 			established = true
 		case established && err != nil:
+			// the tunnel may be coming back (tolerate): a dead link takes a
+			// while to be found, and the reconnection a while more
+			if failingSince.IsZero() {
+				failingSince = time.Now()
+			}
+			if tolerate != nil && tolerate(time.Since(failingSince)) {
+				continue
+			}
 			core.ZBoth.Warn().Msg("Failed to ping remote GUI server. Exiting client...")
 			return nil
 		case established:

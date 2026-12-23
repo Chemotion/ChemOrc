@@ -86,7 +86,7 @@ func TestNewInstanceSuffixFlag(t *testing.T) {
 			if got := core.Conf.GetString(core.JoinKey(core.InstancesWord, "suffixed", "name")); got != "suffixed-abcde" {
 				t.Errorf("internal name %q, want suffixed-abcde", got)
 			}
-			if _, err := os.Stat(core.WorkDir.Join(core.InstancesWord, "suffixed-abcde").String()); err != nil {
+			if _, err := os.Stat(core.WorkPath(core.InstancesWord, "suffixed-abcde")); err != nil {
 				t.Errorf("the instance folder does not carry the suffix: %v", err)
 			}
 		})

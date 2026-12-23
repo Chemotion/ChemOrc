@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/Chemotion/chemOrc/core"
-	"github.com/chigopher/pathlib"
 )
 
 // writeCertEnding writes a self-signed certificate of the organization org
@@ -94,7 +93,7 @@ func TestProxyConfigureAndStartRenewTheSelfSignedCertificate(t *testing.T) {
 	stubNetworkDocker(t, nil)
 	t.Chdir(t.TempDir())
 	origWorkDir := core.WorkDir
-	core.WorkDir = *pathlib.NewPath(".")
+	core.WorkDir = "."
 	t.Cleanup(func() { core.WorkDir = origWorkDir })
 	emptyProxyConf(t)
 
@@ -136,7 +135,7 @@ func TestCertificateWarnings(t *testing.T) {
 	stubNetworkDocker(t, nil)
 	t.Chdir(t.TempDir())
 	origWorkDir := core.WorkDir
-	core.WorkDir = *pathlib.NewPath(".")
+	core.WorkDir = "."
 	t.Cleanup(func() { core.WorkDir = origWorkDir })
 	emptyProxyConf(t)
 
@@ -166,7 +165,7 @@ func TestCertificateWarnings(t *testing.T) {
 	// the Shibboleth SP certificate, with Shibboleth on
 	settings, _ := ReadProxySettings()
 	settings.Shibboleth = true
-	if err := writeProxyCompose(core.ProxyCompanion.Dir().String(), "services: {}\n", settings); err != nil {
+	if err := writeProxyCompose(core.ProxyCompanion.Dir(), "services: {}\n", settings); err != nil {
 		t.Fatal(err)
 	}
 	writeCertEnding(t, cert, key, "The Institute", time.Now().Add(200*24*time.Hour))
@@ -195,7 +194,7 @@ func certWarningsTest(t *testing.T, proxyType, sslType string, hosts ...string) 
 	t.Helper()
 	t.Chdir(t.TempDir())
 	origWorkDir := core.WorkDir
-	core.WorkDir = *pathlib.NewPath(".")
+	core.WorkDir = "."
 	t.Cleanup(func() { core.WorkDir = origWorkDir })
 	addresses := map[string]string{}
 	for _, h := range hosts {

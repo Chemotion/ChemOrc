@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"net/mail"
 	"regexp"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -409,7 +409,7 @@ func CheckEnvSettings(values map[string]string) (map[string]string, error) {
 	for name := range values {
 		names = append(names, name)
 	}
-	sort.Strings(names)
+	slices.Sort(names)
 	for _, name := range names {
 		s, ok := FindEnvSetting(name)
 		if !ok {

@@ -2,10 +2,12 @@ package api
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/Chemotion/chemOrc/core"
 	"github.com/Chemotion/chemOrc/engine"
+	"github.com/Chemotion/chemOrc/engine/proxy"
 	"github.com/gomarten/marten"
 )
 
@@ -21,6 +23,11 @@ type addressResponse struct {
 	Changed       bool   `json:"changed"`
 	RestartNeeded bool   `json:"restartNeeded"`
 	Message       string `json:"message,omitempty"`
+	// Routed: chemOrc's reverse proxy routes the instance now; NoProxy: it
+	// is kept out on purpose (core.NoProxyKey). Both false: no proxy, or a
+	// localhost address.
+	Routed  bool `json:"routed"`
+	NoProxy bool `json:"noProxy"`
 }
 
 func handleGetAddress(c *marten.Ctx) error {
@@ -32,7 +39,58 @@ func handleGetAddress(c *marten.Ctx) error {
 	if err != nil {
 		return c.ServerError(err.Error())
 	}
-	return c.OK(addressResponse{Address: inst.AccessAddress})
+	return c.OK(addressResponse{Address: inst.AccessAddress, PublicURL: inst.PublicURL(), Routed: instanceRouted(name), NoProxy: inst.NoProxy})
+}
+
+// instanceRouted says whether chemOrc's reverse proxy, if configured,
+// routes the instance.
+func instanceRouted(name string) bool {
+	if _, ok := proxy.ReadProxySettings(); !ok {
+		return false
+	}
+	instances, err := core.GetInstances()
+	if err != nil {
+		return false
+	}
+	return slices.Contains(proxy.RoutedInstances(instances), name)
+}
+
+// handleSetProxyRouting routes the instance through chemOrc's reverse
+// proxy, or keeps it out ({routed: false}), as `instance settings address --route` or `--no-route`.
+func handleSetProxyRouting(c *marten.Ctx) error {
+	name := c.Param("name")
+	if err := instanceValidate(name); err != nil {
+		return c.BadRequest(err.Error())
+	}
+	var req struct {
+		Routed *bool `json:"routed"`
+	}
+	if err := c.Bind(&req); err != nil || req.Routed == nil {
+		return c.BadRequest("the body must say routed: true or false")
+	}
+	before := core.InstanceNoProxy(name)
+	publicURL, err := engine.InstanceSetProxyRouting(name, *req.Routed)
+	if err != nil {
+		return c.ServerError(err.Error())
+	}
+	dry := core.DryRun()
+	changed := before == *req.Routed && !dry
+	status := core.InstanceStatus(name)
+	running := core.ElementInSlice(status, &[]string{core.StatusExited, core.StatusCreated}) == -1
+	inst, _ := core.GetInstance(name)
+	res := addressResponse{Address: inst.AccessAddress, PublicURL: publicURL, Changed: changed, RestartNeeded: changed && running,
+		Routed: instanceRouted(name), NoProxy: core.InstanceNoProxy(name)}
+	switch {
+	case dry:
+		res.Message = "[DRY-RUN] the proxy routing would change."
+	case !changed:
+		res.Message = "The proxy routing is so already."
+	case running:
+		res.Message = fmt.Sprintf("Saved: %s is reached at %s. Restart the instance so that it uses it.", name, publicURL)
+	default:
+		res.Message = fmt.Sprintf("Saved: %s is reached at %s from its next start.", name, publicURL)
+	}
+	return c.OK(res)
 }
 
 func handleSetAddress(c *marten.Ctx) error {

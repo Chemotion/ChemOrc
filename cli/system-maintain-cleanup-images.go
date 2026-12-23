@@ -2,6 +2,7 @@ package cli
 
 import (
 	"os"
+	"slices"
 
 	"github.com/Chemotion/chemOrc/core"
 	"github.com/Chemotion/chemOrc/engine"
@@ -9,7 +10,7 @@ import (
 )
 
 // Image cleanup in the CLI (GitHub #45): `system maintain
-// cleanup` after the containers, volumes and networks; the one-off offer at
+// cleanup` with the stale containers, volumes and networks; the one-off offer at
 // the move to 3.0; uninstall's offer; the note after an upgrade or a
 // service version change. Removal is interactive only: quiet mode lists
 // nothing and removes none, a dry run lists without removing.
@@ -43,24 +44,38 @@ func printImageGroup(title string, cs []engine.ImageCandidate) {
 	}
 }
 
-// chooseAndRemoveImages shows the candidates and, interactively, lets the
-// user pick (this installation's selected, the others not), warns before
-// the final yes when an untracked one is picked, and removes the picked
-// ones. oneOff adds that chemOrc can't tell who downloaded them before
-// 3.0. remove does the removal (engine.RemoveImages, or the uninstall's
-// variant). It reports whether the user was asked.
+// chooseAndRemoveImages shows the candidates and offers to remove them
+// (pickAndRemoveImages). It reports whether the user was asked.
 func chooseAndRemoveImages(tracked, untracked []engine.ImageCandidate, oneOff bool, remove func([]string) ([]engine.RemovedImage, int64, error)) (asked bool, err error) {
 	if quietMode() {
 		core.LogDecision("", "image cleanup").Str("choice", "skipped").Str("reason", "quiet mode").
 			Msg("Images are never removed in quiet mode")
 		return false, nil
 	}
+	printImageCandidates(tracked, untracked)
+	return pickAndRemoveImages(tracked, untracked, oneOff, remove)
+}
+
+// printImageCandidates lists the candidates in their two groups.
+func printImageCandidates(tracked, untracked []engine.ImageCandidate) {
 	if len(tracked)+len(untracked) == 0 {
 		consoleln("No unused Chemotion images found.")
-		return false, nil
+		return
 	}
 	printImageGroup("This installation's images, no longer used (selected)", tracked)
 	printImageGroup("Chemotion images this installation didn't use (not selected)", untracked)
+}
+
+// pickAndRemoveImages lets the user pick among the listed candidates (this
+// installation's selected, the others not), warns before the final yes when
+// an untracked one is picked, and removes the picked ones. oneOff adds that
+// chemOrc can't tell who downloaded them before 3.0. remove does the removal
+// (engine.RemoveImages, or the uninstall's variant). It reports whether the
+// user was asked. Never in quiet mode: the callers see to it.
+func pickAndRemoveImages(tracked, untracked []engine.ImageCandidate, oneOff bool, remove func([]string) ([]engine.RemovedImage, int64, error)) (asked bool, err error) {
+	if len(tracked)+len(untracked) == 0 {
+		return false, nil
+	}
 	if core.DryRun() {
 		consoleln("Dry run: no image is removed.")
 		return false, nil
@@ -127,23 +142,46 @@ func chooseAndRemoveImages(tracked, untracked []engine.ImageCandidate, oneOff bo
 	return true, nil
 }
 
-// cleanupImages is the image part of `system maintain cleanup`. Running it
-// settles the one-off.
-func cleanupImages() error {
-	if quietMode() {
-		core.LogDecision("", "image cleanup").Str("choice", "skipped").Str("reason", "quiet mode").
-			Msg("Images are never listed or removed in quiet mode")
-		return nil
-	}
+// scanImages lists the candidates for `system maintain cleanup`.
+func scanImages() (engine.ImageCleanup, error) {
 	listing, err := listCandidates()
 	if err != nil {
-		return toError("cannot list the images: %w", err)
+		return engine.ImageCleanup{}, toError("cannot list the images: %w", err)
 	}
-	if _, err := chooseAndRemoveImages(listing.Tracked, listing.Untracked, false, removeImages); err != nil {
+	return listing, nil
+}
+
+// imageIDs are the IDs of the candidates of listing.
+func imageIDs(listing engine.ImageCleanup) (ids []string) {
+	for _, c := range append(append([]engine.ImageCandidate{}, listing.Tracked...), listing.Untracked...) {
+		ids = append(ids, c.ID)
+	}
+	return ids
+}
+
+// imagesExcept is listing without the candidates ids names.
+func imagesExcept(listing engine.ImageCleanup, ids []string) (rest engine.ImageCleanup) {
+	named := func(c engine.ImageCandidate) bool { return slices.Contains(ids, c.ID) }
+	rest.Tracked = slices.DeleteFunc(slices.Clone(listing.Tracked), named)
+	rest.Untracked = slices.DeleteFunc(slices.Clone(listing.Untracked), named)
+	return rest
+}
+
+// cleanupFreedImages offers, after retired instances were removed, the
+// images that became unused: those in offered were offered already and are
+// not asked about again.
+func cleanupFreedImages(offered []string) error {
+	listing, err := scanImages()
+	if err != nil {
 		return err
 	}
-	settleImageOneOff(core.ImageOneOffDone)
-	return nil
+	freed := imagesExcept(listing, offered)
+	if len(freed.Tracked)+len(freed.Untracked) == 0 {
+		return nil
+	}
+	consoleln("Images unused since the retired instances were removed:")
+	_, err = chooseAndRemoveImages(freed.Tracked, freed.Untracked, false, removeImages)
+	return err
 }
 
 // settleImageOneOff keeps the one-off's answer unless it has one.

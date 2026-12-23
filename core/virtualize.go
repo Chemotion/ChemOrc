@@ -138,9 +138,9 @@ func ConfirmCompose(minimum string) error {
 // exec a binary literally named e.g. "rm -rf" (space included) and fail with
 // "executable file not found in $PATH".
 func ModifyContainer(givenName, command, source, target string) error {
-	folderPath, err := filepath.Abs(WorkDir.Join(InstancesWord, GetInternalName(givenName)).String())
+	folderPath, err := filepath.Abs(WorkPath(InstancesWord, GetInternalName(givenName)))
 	if err != nil {
-		folderPath = WorkDir.Join(InstancesWord, GetInternalName(givenName)).String()
+		folderPath = WorkPath(InstancesWord, GetInternalName(givenName))
 	}
 	argv := []string{"run", "--rm", "-v", folderPath + ":/mountedFolder", ImageBusybox}
 	argv = append(argv, strings.Fields(command)...)
@@ -295,13 +295,9 @@ var CallVirtualizerDir = func(dir string, args []string) error {
 	if instName != "" {
 		if val, ok := InstanceOutputWriters.Load(instName); ok {
 			instWriter, _ = val.(io.Writer)
-		} else {
-			lastHyphen := strings.LastIndex(instName, "-")
-			if lastHyphen != -1 {
-				givenName := instName[:lastHyphen]
-				if val, ok := InstanceOutputWriters.Load(givenName); ok {
-					instWriter, _ = val.(io.Writer)
-				}
+		} else if givenName, _, found := strings.CutLast(instName, "-"); found {
+			if val, ok := InstanceOutputWriters.Load(givenName); ok {
+				instWriter, _ = val.(io.Writer)
 			}
 		}
 	}

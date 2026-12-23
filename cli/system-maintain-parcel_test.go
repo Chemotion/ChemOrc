@@ -110,12 +110,12 @@ func TestAdvancedParcelUpgradeCLI(t *testing.T) {
 	// engine.InstanceUpgrade reads the existing
 	// instance's real compose.yml from disk - the default testinst fixture
 	// only registers Conf entries, not an on-disk instance directory.
-	instDir := core.WorkDir.Join(core.InstancesWord, "testinst-12345")
-	if err := instDir.MkdirAll(); err != nil {
+	instDir := core.JoinPath(core.WorkDir, core.InstancesWord, "testinst-12345")
+	if err := core.MkdirAllDefault(instDir); err != nil {
 		t.Fatalf("failed to create instance dir: %v", err)
 	}
 	composeContent := "services:\n  eln:\n    image: eln-image:4.0.0\n    ports:\n      - \"4000:4000\"\n"
-	if err := instDir.Join(core.ComposeFilename).WriteFile([]byte(composeContent)); err != nil {
+	if err := core.WriteFileDefault(core.JoinPath(instDir, core.ComposeFilename), []byte(composeContent)); err != nil {
 		t.Fatalf("failed to write fixture compose.yml: %v", err)
 	}
 
@@ -193,12 +193,12 @@ func TestAdvancedParcelUpgradeCLI(t *testing.T) {
 func parcelRequestInstance(t *testing.T) {
 	t.Helper()
 	core.Conf.Set(core.JoinKey(core.InstancesWord, "testinst", "image"), "c:eln-4.0.0")
-	instDir := core.WorkDir.Join(core.InstancesWord, "testinst-12345")
-	if err := instDir.MkdirAll(); err != nil {
+	instDir := core.JoinPath(core.WorkDir, core.InstancesWord, "testinst-12345")
+	if err := core.MkdirAllDefault(instDir); err != nil {
 		t.Fatal(err)
 	}
 	compose := "services:\n  eln:\n    image: c:eln-4.0.0\n  worker:\n    image: c:eln-4.0.0\n  db:\n    image: c:db-4.0.0\n  ketcher:\n    image: c:ketcher-4.0.0\n"
-	if err := instDir.Join(core.ComposeFilename).WriteFile([]byte(compose)); err != nil {
+	if err := core.WriteFileDefault(core.JoinPath(instDir, core.ComposeFilename), []byte(compose)); err != nil {
 		t.Fatal(err)
 	}
 }

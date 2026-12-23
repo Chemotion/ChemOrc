@@ -9,7 +9,7 @@ import (
 
 	"github.com/Chemotion/chemOrc/core"
 	"github.com/Chemotion/chemOrc/core/coretest"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 // privUpstream is a compose.yml with the services of the payload (images
@@ -29,11 +29,11 @@ func privInstance(t *testing.T, orc, admin string) string {
 		files[core.AdminComposeFilename] = admin
 	}
 	clashInstance(t, "priv", files)
-	core.Conf.SetConfigFile(core.WorkDir.Join(core.DefaultConfigFilepath).String())
+	core.Conf.SetConfigFile(core.WorkPath(core.DefaultConfigFilepath))
 	if err := core.WriteConfig(true); err != nil {
 		t.Fatal(err)
 	}
-	return core.WorkDir.Join(core.InstancesWord, "priv-1", core.AdminComposeFilename).String()
+	return core.WorkPath(core.InstancesWord, "priv-1", core.AdminComposeFilename)
 }
 
 func readFile(t *testing.T, path string) string {
@@ -224,10 +224,14 @@ func TestPrivilegesLeaveTheAdminFile(t *testing.T) {
 func TestPrivilegesDryRunWritesNothing(t *testing.T) {
 	path := privInstance(t, "services: {}\n", core.AdminComposeContent)
 	orc := filepath.Join(filepath.Dir(path), core.OrcComposeFilename)
+	recorded := core.InstancePrivileges("priv")
 	core.Conf.Set(core.JoinKey(core.StateWord, "dry-run"), true)
 	defer core.Conf.Set(core.JoinKey(core.StateWord, "dry-run"), false)
 	if _, changed := setPriv(t, core.PrivilegesMinimal); !changed {
 		t.Error("a dry run should report what would change")
+	}
+	if got := core.InstancePrivileges("priv"); got != recorded {
+		t.Errorf("a dry run recorded %q (was %q)", got, recorded)
 	}
 	if readFile(t, path) != core.AdminComposeContent || readFile(t, orc) != "services: {}\n" {
 		t.Error("a dry run wrote a file")
@@ -296,5 +300,25 @@ func TestPrivilegesDecisionLogLevel(t *testing.T) {
 	core.SetInstancePrivileges("priv", core.PrivilegesStandard)
 	if got := levelOfLine(); got != "info" {
 		t.Errorf("minimal to standard: %s, want info", got)
+	}
+}
+
+// When the level can't be recorded, the instance is as it was: the level in
+// memory and compose.orc.yml.
+func TestSetPrivilegesRollsBackWhenTheConfigCannotBeWritten(t *testing.T) {
+	path := privInstance(t, "services: {}\n", core.AdminComposeContent)
+	orcPath := filepath.Join(filepath.Dir(path), core.OrcComposeFilename)
+	before := readFile(t, orcPath)
+	recorded := core.InstancePrivileges("priv")
+	core.Conf.SetConfigFile(filepath.Join(core.WorkDir, "missing-folder", core.DefaultConfigFilepath))
+
+	if _, _, err := SetPrivileges("priv", core.PrivilegesMinimal); err == nil {
+		t.Fatal("expected the failed write to be an error")
+	}
+	if got := core.InstancePrivileges("priv"); got != recorded {
+		t.Errorf("the level stayed %q in memory, was %q", got, recorded)
+	}
+	if after := readFile(t, orcPath); after != before {
+		t.Errorf("compose.orc.yml was left changed:\n%s", after)
 	}
 }

@@ -2,13 +2,13 @@ package backup
 
 import (
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"github.com/Chemotion/chemOrc/core"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 // folderArchiveExcludes are the tar --exclude patterns of the folder part of
@@ -29,11 +29,11 @@ func folderArchiveExcludes() []string {
 // FolderArchiveScript is the busybox script that writes the folder part of a
 // snapshot of the instance folder mounted at /src to /out/<file>.
 func FolderArchiveScript(file string) string {
-	excludes := ""
+	var excludes strings.Builder
 	for _, e := range folderArchiveExcludes() {
-		excludes += " --exclude=" + core.ShellQuoteArg(e)
+		excludes.WriteString(" --exclude=" + core.ShellQuoteArg(e))
 	}
-	return "cd /src && tar" + excludes + " -czf /out/" + core.ShellQuoteArg(file) + " ."
+	return "cd /src && tar" + excludes.String() + " -czf /out/" + core.ShellQuoteArg(file) + " ."
 }
 
 // archiveInstanceFolder writes the folder part of a snapshot to dest (a new
@@ -47,7 +47,7 @@ func archiveInstanceFolder(givenName, dest string) error {
 	if name == "" {
 		return errors.New("instance name is invalid")
 	}
-	instancePath, err := filepath.Abs(core.WorkDir.Join(core.InstancesWord, name).String())
+	instancePath, err := filepath.Abs(core.WorkPath(core.InstancesWord, name))
 	if err != nil {
 		return err
 	}
@@ -86,16 +86,17 @@ func archiveInstanceFolder(givenName, dest string) error {
 // chemOrc prepared for the new instance (its port, its ELN, its own admin
 // file, names and keys), and the backups, which no archive holds.
 func FolderRestoreScript() string {
-	skip := strings.Join([]string{core.ComposeFilename, core.OrcComposeFilename, core.AdminComposeFilename}, " ")
+	var skip strings.Builder
+	skip.WriteString(strings.Join([]string{core.ComposeFilename, core.OrcComposeFilename, core.AdminComposeFilename}, " "))
 	for _, folder := range core.BackupExcludedFolders {
-		skip += " " + folder
+		skip.WriteString(" " + folder)
 	}
-	prune := ""
+	var prune strings.Builder
 	for i, k := range externalKeptFolders {
 		if i > 0 {
-			prune += " -o"
+			prune.WriteString(" -o")
 		}
-		prune += " -path shared/" + k
+		prune.WriteString(" -path shared/" + k)
 	}
 	return `set -e
 cd "$1"
@@ -103,11 +104,11 @@ tar -tzf "$2" >/dev/null
 rm -rf .folder_restore_tmp
 mkdir .folder_restore_tmp
 tar -xzf "$2" -C .folder_restore_tmp
-for f in ` + skip + `; do rm -rf ".folder_restore_tmp/$f"; done
+for f in ` + skip.String() + `; do rm -rf ".folder_restore_tmp/$f"; done
 for d in shared services; do
   [ -d ".folder_restore_tmp/$d" ] || continue
   mkdir -p "$d"
-  find "$d" \(` + prune + ` \) -prune -o ! -type d -print | while IFS= read -r f; do
+  find "$d" \(` + prune.String() + ` \) -prune -o ! -type d -print | while IFS= read -r f; do
     [ -e ".folder_restore_tmp/$f" ] || [ -L ".folder_restore_tmp/$f" ] || rm -f "$f"
   done
 done
@@ -136,7 +137,7 @@ func RestoreFolderInto(givenName, archivePath string) (err error) {
 	}
 	if IsEncryptedFile(archivePath) {
 		// busybox reads a plain archive: a private copy for the restore only
-		scratch, errTmp := os.MkdirTemp(core.WorkDir.String(), ".restore-folder-")
+		scratch, errTmp := os.MkdirTemp(core.WorkDir, ".restore-folder-")
 		if errTmp != nil {
 			return errTmp
 		}
@@ -149,7 +150,7 @@ func RestoreFolderInto(givenName, archivePath string) (err error) {
 			return err
 		}
 	}
-	instancePath, err := filepath.Abs(core.WorkDir.Join(core.InstancesWord, name).String())
+	instancePath, err := filepath.Abs(core.WorkPath(core.InstancesWord, name))
 	if err != nil {
 		return err
 	}
@@ -165,12 +166,9 @@ func RestoreFolderInto(givenName, archivePath string) (err error) {
 	return nil
 }
 
-// settingsLeftOut are the keys of an instance's section of chem_orc.yml a
-// settings file leaves out: the archive password has its own file.
-var settingsLeftOut = []string{strings.ToLower(core.ResticPasswordKey)}
-
 // WriteSettingsFile writes the instance's section of chem_orc.yml to dest
-// (a new file, private), without settingsLeftOut.
+// (a new file, private). It holds no secret that opens backups: those are
+// only in the credentials file (core.CredentialsFilename).
 func WriteSettingsFile(givenName, dest string) error {
 	live := core.Conf.GetStringMap(core.JoinKey(core.InstancesWord, givenName))
 	if len(live) == 0 {
@@ -178,11 +176,7 @@ func WriteSettingsFile(givenName, dest string) error {
 	}
 	// a copy: the map is the configuration's own
 	section := make(map[string]any, len(live))
-	for key, value := range live {
-		if !slices.Contains(settingsLeftOut, strings.ToLower(key)) {
-			section[key] = value
-		}
-	}
+	maps.Copy(section, live)
 	content, err := yaml.Marshal(section)
 	if err != nil {
 		return err

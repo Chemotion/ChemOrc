@@ -52,3 +52,20 @@ func TestShibbolethConfigEscapesValuesForXML(t *testing.T) {
 		t.Errorf("entityID read back as %q", sso)
 	}
 }
+
+// chemOrc's own Apache runs shibd as its own account, which cannot read the
+// bind-mounted key (the host user's file, mode 0600): the container copies it
+// to a place that account owns, and the configuration names that copy. An
+// Apache of an institution keeps the key where its distribution puts it.
+func TestShibbolethConfigNamesTheKeyTheDaemonCanRead(t *testing.T) {
+	for _, own := range []bool{false, true} {
+		conf := generateShibbolethConfig(map[string]core.Instance{}, "idp-metadata.xml", "", "", false, own)
+		want := `key="/run/shibboleth/sp-key.pem"`
+		if own {
+			want = `key="sp-key.pem"`
+		}
+		if !strings.Contains(conf, want) {
+			t.Errorf("own=%v: the configuration lacks %s:\n%s", own, want, conf)
+		}
+	}
+}

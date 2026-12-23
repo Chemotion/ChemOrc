@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -8,7 +9,6 @@ import (
 	"github.com/Chemotion/chemOrc/core/coretest"
 	"github.com/Chemotion/chemOrc/engine/compose"
 	"github.com/Chemotion/chemOrc/engine/parcel"
-	"github.com/chigopher/pathlib"
 )
 
 // TestAirgappedDefaultsFalse proves a fresh config is not air-gapped.
@@ -23,7 +23,7 @@ func TestAirgappedDefaultsFalse(t *testing.T) {
 // flag and durably writes cli_state.airgap: true to disk.
 func TestPersistAirgapWritesConfig(t *testing.T) {
 	coretest.CoreTestFixture(t)
-	core.Conf.SetConfigFile(core.WorkDir.Join(core.DefaultConfigFilepath).String())
+	core.Conf.SetConfigFile(core.WorkPath(core.DefaultConfigFilepath))
 
 	if err := core.PersistAirgap(true); err != nil {
 		t.Fatalf("PersistAirgap returned error: %v", err)
@@ -32,7 +32,7 @@ func TestPersistAirgapWritesConfig(t *testing.T) {
 		t.Errorf("expected Airgapped() to be true immediately after PersistAirgap")
 	}
 
-	onDisk, err := core.ReadYAML(core.WorkDir.Join(core.DefaultConfigFilepath).String())
+	onDisk, err := core.ReadYAML(core.WorkPath(core.DefaultConfigFilepath))
 	if err != nil {
 		t.Fatalf("failed to read persisted config: %v", err)
 	}
@@ -48,7 +48,7 @@ func TestPersistAirgapWritesConfig(t *testing.T) {
 // PersistAirgap's doc comment.
 func TestAirgapIsStickyAcrossWriteConfig(t *testing.T) {
 	coretest.CoreTestFixture(t)
-	core.Conf.SetConfigFile(core.WorkDir.Join(core.DefaultConfigFilepath).String())
+	core.Conf.SetConfigFile(core.WorkPath(core.DefaultConfigFilepath))
 
 	if err := core.PersistAirgap(true); err != nil {
 		t.Fatalf("PersistAirgap returned error: %v", err)
@@ -64,7 +64,7 @@ func TestAirgapIsStickyAcrossWriteConfig(t *testing.T) {
 	if !core.Airgapped() {
 		t.Errorf("expected airgap to remain true after an unrelated WriteConfig(false) call")
 	}
-	onDisk, err := core.ReadYAML(core.WorkDir.Join(core.DefaultConfigFilepath).String())
+	onDisk, err := core.ReadYAML(core.WorkPath(core.DefaultConfigFilepath))
 	if err != nil {
 		t.Fatalf("failed to read persisted config: %v", err)
 	}
@@ -79,9 +79,9 @@ func TestAirgapIsStickyAcrossWriteConfig(t *testing.T) {
 // WriteConfig must not also reset airgap).
 func TestAirgapPersistsFromFirstRun(t *testing.T) {
 	coretest.CoreTestFixture(t)
-	core.Conf.SetConfigFile(core.WorkDir.Join(core.DefaultConfigFilepath).String())
+	core.Conf.SetConfigFile(core.WorkPath(core.DefaultConfigFilepath))
 
-	if exists, _ := core.WorkDir.Join(core.DefaultConfigFilepath).Exists(); exists {
+	if exists, _ := core.PathExists(core.JoinPath(core.WorkDir, core.DefaultConfigFilepath)); exists {
 		t.Fatalf("setup: expected no pre-existing config file")
 	}
 
@@ -91,7 +91,7 @@ func TestAirgapPersistsFromFirstRun(t *testing.T) {
 	if !core.Airgapped() {
 		t.Errorf("expected Airgapped() to be true after the very first PersistAirgap call")
 	}
-	onDisk, err := core.ReadYAML(core.WorkDir.Join(core.DefaultConfigFilepath).String())
+	onDisk, err := core.ReadYAML(core.WorkPath(core.DefaultConfigFilepath))
 	if err != nil {
 		t.Fatalf("failed to read persisted config: %v", err)
 	}
@@ -106,7 +106,7 @@ func TestAirgapPersistsFromFirstRun(t *testing.T) {
 // does not invert into switching air-gap mode ON.
 func TestPersistAirgapHonorsFalse(t *testing.T) {
 	coretest.CoreTestFixture(t)
-	core.Conf.SetConfigFile(core.WorkDir.Join(core.DefaultConfigFilepath).String())
+	core.Conf.SetConfigFile(core.WorkPath(core.DefaultConfigFilepath))
 
 	if err := core.PersistAirgap(true); err != nil {
 		t.Fatalf("PersistAirgap(true) returned error: %v", err)
@@ -121,7 +121,7 @@ func TestPersistAirgapHonorsFalse(t *testing.T) {
 	if core.Airgapped() {
 		t.Errorf("expected PersistAirgap(false) to clear the air-gap mark")
 	}
-	onDisk, err := core.ReadYAML(core.WorkDir.Join(core.DefaultConfigFilepath).String())
+	onDisk, err := core.ReadYAML(core.WorkPath(core.DefaultConfigFilepath))
 	if err != nil {
 		t.Fatalf("failed to read persisted config: %v", err)
 	}
@@ -135,12 +135,12 @@ func TestPersistAirgapHonorsFalse(t *testing.T) {
 // on a machine that was never air-gapped should leave the filesystem alone.
 func TestPersistAirgapFalseOnFreshInstallWritesNothing(t *testing.T) {
 	coretest.CoreTestFixture(t)
-	core.Conf.SetConfigFile(core.WorkDir.Join(core.DefaultConfigFilepath).String())
+	core.Conf.SetConfigFile(core.WorkPath(core.DefaultConfigFilepath))
 
 	if err := core.PersistAirgap(false); err != nil {
 		t.Fatalf("PersistAirgap(false) returned error: %v", err)
 	}
-	if exists, _ := core.WorkDir.Join(core.DefaultConfigFilepath).Exists(); exists {
+	if exists, _ := core.PathExists(core.JoinPath(core.WorkDir, core.DefaultConfigFilepath)); exists {
 		t.Errorf("expected no configuration file to be created by a no-op PersistAirgap(false)")
 	}
 }
@@ -158,7 +158,7 @@ func TestPersistAirgapFalseOnFreshInstallWritesNothing(t *testing.T) {
 // quietly stop testing anything the day that implicit coupling changed.
 func TestAirgappedAutoCheckUpdateNeverDownloads(t *testing.T) {
 	coretest.CoreTestFixture(t)
-	core.Conf.SetConfigFile(core.WorkDir.Join(core.DefaultConfigFilepath).String())
+	core.Conf.SetConfigFile(core.WorkPath(core.DefaultConfigFilepath))
 	core.Conf.Set(core.JoinKey(core.StateWord, "airgap"), true)
 
 	origDownloadFile := core.DownloadFile
@@ -167,9 +167,9 @@ func TestAirgappedAutoCheckUpdateNeverDownloads(t *testing.T) {
 		core.DownloadFile = origDownloadFile
 		GetLatestVersion = origGetLatestVersion
 	}()
-	core.DownloadFile = func(fileURL, downloadLocation string) (pathlib.Path, error) {
+	core.DownloadFile = func(fileURL, downloadLocation string) (string, error) {
 		t.Errorf("air-gapped AutoCheckUpdate must never attempt a download, but it requested %s", fileURL)
-		return pathlib.Path{}, core.ToError("download attempted while air-gapped")
+		return "", core.ToError("download attempted while air-gapped")
 	}
 	GetLatestVersion = func() string { return "999.0.0" }
 
@@ -193,8 +193,8 @@ func TestAirgappedDownloadFileRefuses(t *testing.T) {
 	coretest.CoreTestFixture(t)
 	core.Conf.Set(core.JoinKey(core.StateWord, "airgap"), true)
 
-	dest := pathlib.NewPath(t.TempDir()).Join("downloaded")
-	_, err := core.DownloadFile("https://example.invalid/does-not-matter", dest.String())
+	dest := filepath.Join(t.TempDir(), "downloaded")
+	_, err := core.DownloadFile("https://example.invalid/does-not-matter", dest)
 	if err == nil {
 		t.Fatalf("expected DownloadFile to refuse when air-gapped")
 	}
@@ -226,12 +226,12 @@ func TestAirgappedParseAndPullComposeSkipsPull(t *testing.T) {
 		return nil
 	}
 
-	composePath := pathlib.NewPath(t.TempDir()).Join("compose.yml")
-	if err := composePath.WriteFile([]byte(parcelTestComposeBody)); err != nil {
+	composePath := filepath.Join(t.TempDir(), "compose.yml")
+	if err := core.WriteFileDefault(composePath, []byte(parcelTestComposeBody)); err != nil {
 		t.Fatalf("failed to write test compose file: %v", err)
 	}
 
-	compose := compose.ParseAndPullCompose(composePath.String())
+	compose := compose.ParseAndPullCompose(composePath)
 	if pullCalled {
 		t.Errorf("expected ParseAndPullCompose to skip pulling when air-gapped")
 	}
@@ -248,17 +248,17 @@ func TestAirgappedExportParcelRefuses(t *testing.T) {
 	core.Conf.Set(core.JoinKey(core.StateWord, "airgap"), true)
 	parcelTestStubDocker(t)
 
-	composePath := pathlib.NewPath(t.TempDir()).Join("compose.yml")
-	if err := composePath.WriteFile([]byte(parcelTestComposeBody)); err != nil {
+	composePath := filepath.Join(t.TempDir(), "compose.yml")
+	if err := core.WriteFileDefault(composePath, []byte(parcelTestComposeBody)); err != nil {
 		t.Fatalf("failed to write test compose file: %v", err)
 	}
 
-	outPath := pathlib.NewPath(t.TempDir()).Join("out.parcel.tar").String()
-	err := parcel.ExportParcel(composePath.String(), outPath, core.PlatformLinuxAmd64, "")
+	outPath := filepath.Join(t.TempDir(), "out.parcel.tar")
+	err := parcel.ExportParcel(composePath, outPath, core.PlatformLinuxAmd64, "")
 	if err == nil {
 		t.Fatalf("expected ExportParcel to refuse when the local installation is air-gapped")
 	}
-	if exists, _ := pathlib.NewPath(outPath).Exists(); exists {
+	if exists, _ := core.PathExists(outPath); exists {
 		t.Errorf("expected no parcel file to be written when ExportParcel refuses")
 	}
 }

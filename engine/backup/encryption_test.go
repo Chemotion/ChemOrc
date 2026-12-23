@@ -38,24 +38,16 @@ func TestBackupEncryption_RoundTrip(t *testing.T) {
 	if !enc.Enabled || enc.Algorithm != core.BackupEncryptionAlg || enc.KeyID != keyID || KeyIDFor(enc.Recipient) != keyID || !strings.HasPrefix(enc.Recipient, "age1pq1") {
 		t.Fatalf("recorded: %+v", enc)
 	}
-	keyPath := StoredKeyPath(keyID)
-	if keyPath == "" || filepath.Dir(keyPath) != BackupKeysDir() || strings.Contains(keyPath, core.InstanceBackupFolder+string(os.PathSeparator)) {
-		t.Fatalf("key stored at %q", keyPath)
+	// the key is in the credentials file only, in the entry of the instance
+	c, _ := core.ReadCredentials()
+	content := []byte(c.Of("encround-123").BackupKeys[keyID])
+	if len(content) == 0 {
+		t.Fatalf("the key is not in the credentials file: %+v", c)
 	}
-	if info, _ := os.Stat(keyPath); info.Mode().Perm() != 0o400 {
-		t.Errorf("key file mode %o, want read-only 0400", info.Mode().Perm())
+	if status := GetEncryptionStatus("encround"); !status.KeyStored || status.KeyFile != core.CredentialsPath() {
+		t.Errorf("status %+v", status)
 	}
-	if filepath.Base(BackupKeysDir()) != "backup-keys" {
-		t.Errorf("the keys folder is %s, want a visible backup-keys", BackupKeysDir())
-	}
-	if readme, err := os.ReadFile(filepath.Join(BackupKeysDir(), core.BackupKeysReadmeFilename)); err != nil ||
-		!strings.Contains(string(readme), core.BackupKeyLossWarning) || !strings.Contains(string(readme), "read-only") {
-		t.Errorf("the note in the keys folder: %v", err)
-	}
-	if info, _ := os.Stat(BackupKeysDir()); info.Mode().Perm() != core.BackupKeysFolderMode {
-		t.Errorf("keys folder mode %o", info.Mode().Perm())
-	}
-	content, _ := os.ReadFile(keyPath)
+	assertNowhereBut(t, core.WorkDir, "AGE-SECRET-KEY-PQ-1")
 	if !strings.Contains(string(content), "# public key: "+enc.Recipient) || !strings.Contains(string(content), "AGE-SECRET-KEY-PQ-1") {
 		t.Errorf("the key file is not an age identity file as age-keygen writes it")
 	}
@@ -118,8 +110,7 @@ func TestBackupEncryption_WrongKeyRefused(t *testing.T) {
 	m.KeyID = other.KeyID
 	writeManifestForTest(t, set.Manifest, m)
 	err = RequireKeys(set.DB)
-	var wrong *WrongKeyError
-	if !errors.As(err, &wrong) || wrong.KeyID != other.KeyID || !strings.Contains(err.Error(), "does not open") {
+	if wrong, ok := errors.AsType[*WrongKeyError](err); !ok || wrong.KeyID != other.KeyID || !strings.Contains(err.Error(), "does not open") {
 		t.Fatalf("a wrong key: %v", err)
 	}
 	if err := VerifyPgDump(set.DB); err == nil {
@@ -133,13 +124,9 @@ func TestBackupEncryption_WrongKeyRefused(t *testing.T) {
 // is not stored.
 func TestBackupEncryption_MissingKeyThenKeyFile(t *testing.T) {
 	set, keyID := encryptedSnapshot(t, "encmiss")
-	away := filepath.Join(t.TempDir(), "kept-elsewhere.txt")
-	if err := os.Rename(StoredKeyPath(keyID), away); err != nil {
-		t.Fatal(err)
-	}
+	away := takeKeyAway(t, keyID)
 	err := RequireKeys(set.DB, set.Data, set.Folder)
-	var missing *MissingKeyError
-	if !errors.As(err, &missing) || missing.KeyID != keyID || !strings.Contains(err.Error(), keyID) {
+	if missing, ok := errors.AsType[*MissingKeyError](err); !ok || missing.KeyID != keyID || !strings.Contains(err.Error(), keyID) {
 		t.Fatalf("missing key: %v", err)
 	}
 	if got := MissingKeyIDs(set.DB, set.Data, set.Settings); len(got) != 1 || got[0] != keyID {
@@ -158,7 +145,7 @@ func TestBackupEncryption_MissingKeyThenKeyFile(t *testing.T) {
 	if err := VerifyPgDump(set.DB); err != nil {
 		t.Errorf("with the key given: %v", err)
 	}
-	if StoredKeyPath(keyID) != "" {
+	if haveStored(keyID) {
 		t.Error("a key given for the run was stored")
 	}
 	if _, err := AddKeyFile(set.Settings); err == nil {
@@ -245,7 +232,7 @@ func TestBackupEncryption_OffReKeyAndMixedSets(t *testing.T) {
 			t.Errorf("%s: %v", filepath.Base(f), err)
 		}
 	}
-	if StoredKeyPath(firstKey) == "" {
+	if !haveStored(firstKey) {
 		t.Error("the old key was removed by re-keying")
 	}
 
@@ -269,7 +256,7 @@ func TestBackupEncryption_OffReKeyAndMixedSets(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := PruneSnapshots("encmix"); err != nil {
+	if _, _, err := PruneSnapshots("encmix"); err != nil {
 		t.Fatal(err)
 	}
 	entries, _ := os.ReadDir(dir)
@@ -290,7 +277,7 @@ func TestBackupEncryption_DryRunChangesNothing(t *testing.T) {
 	if _, made, err := EncryptionOn("encdry", false); err != nil || made {
 		t.Fatalf("dry-run on: made %v, %v", made, err)
 	}
-	if core.ExistingDir(BackupKeysDir()) || EncryptionOf("encdry").Enabled {
+	if core.ExistingFile(core.CredentialsPath()) || EncryptionOf("encdry").Enabled {
 		t.Error("dry-run made a key or recorded encryption")
 	}
 	if err := EncryptionOff("encdry"); err != nil {
@@ -315,12 +302,16 @@ func TestBackupEncryption_KeyNeverLogged(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := AddKeyFile(StoredKeyPath(status.KeyID)); err != nil {
+	keyFile := filepath.Join(t.TempDir(), "key")
+	if err := os.WriteFile(keyFile, content, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := AddKeyFile(keyFile); err != nil {
 		t.Fatal(err)
 	}
 	_ = VerifyPgDump(set.DB)
 	var secret string
-	for _, line := range strings.Split(string(content), "\n") {
+	for line := range strings.SplitSeq(string(content), "\n") {
 		if strings.HasPrefix(line, "AGE-SECRET-KEY-") {
 			secret = line
 		}
@@ -348,19 +339,18 @@ func writeManifestForTest(t *testing.T, path string, m SetManifest) {
 	}
 }
 
-// chemOrc's own removal of a key file works although the file is
-// read-only.
-func TestBackupEncryption_RemoveKeyFile(t *testing.T) {
+// A key removed from the credentials file is gone; removing it again is
+// no error.
+func TestBackupEncryption_RemoveKey(t *testing.T) {
 	_, keyID := encryptedSnapshot(t, "encrm")
-	path := StoredKeyPath(keyID)
-	if err := removeKeyFile(path); err != nil {
+	if err := removeKey("encrm-123", keyID); err != nil {
 		t.Fatal(err)
 	}
-	if core.ExistingFile(path) || HaveKey(keyID) {
-		t.Error("the key file is still there")
+	if haveStored(keyID) || HaveKey(keyID) {
+		t.Error("the key is still there")
 	}
-	if err := removeKeyFile(path); err != nil {
-		t.Errorf("removing a missing key file: %v", err)
+	if err := removeKey("encrm-123", keyID); err != nil {
+		t.Errorf("removing a missing key: %v", err)
 	}
 }
 
@@ -421,50 +411,52 @@ func TestEncryptStoredSet(t *testing.T) {
 	}
 }
 
-// A recovery that scanned a copy of a work folder finds the key of the
-// copied backups in that folder's keys folder, reads them with it, and
-// keeps it in this work folder's keys folder (once; a key given by hand is
-// not kept).
+// A recovery given the credentials file of another work folder finds the
+// key of the copied backups in it, reads them with it, and keeps it in this
+// work folder's credentials file (once; a key given by hand is not kept).
 func TestBackupEncryption_KeyOfAScannedFolder(t *testing.T) {
 	set, keyID := encryptedSnapshot(t, "encscan")
-	scanned := filepath.Join(t.TempDir(), "backup-keys")
-	if err := os.MkdirAll(scanned, 0o700); err != nil {
+	content, _ := StoredKey(keyID)
+	scanned := filepath.Join(t.TempDir(), core.CredentialsFilename)
+	copied := "version: 1\ninstances:\n  encscan-old:\n    backup_keys:\n      " + keyID + ": |\n"
+	for line := range strings.SplitSeq(strings.TrimRight(string(content), "\n"), "\n") {
+		copied += "        " + line + "\n"
+	}
+	if err := os.WriteFile(scanned, []byte(copied), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	content, err := os.ReadFile(StoredKeyPath(keyID))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(scanned, "copied"+core.BackupKeyFileSuffix), content, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Remove(StoredKeyPath(keyID)); err != nil {
-		t.Fatal(err)
-	}
+	takeKeyAway(t, keyID)
 	if err := RequireKeys(set.DB, set.Data); err == nil {
 		t.Fatal("the backups read without their key")
 	}
 
-	AddKeyFolder(filepath.Join(t.TempDir(), "no-such-folder")) // a folder that is not there is ignored
-	AddKeyFolder(scanned)
-	AddKeyFolder(scanned) // and one is listed once
+	if _, err := AddCredentialsFile(filepath.Join(t.TempDir(), "no-such-file")); err == nil {
+		t.Error("a given file that is not there was accepted")
+	}
+	if _, err := AddCredentialsFile(scanned); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := AddCredentialsFile(scanned); err != nil { // and one is listed once
+		t.Fatal(err)
+	}
 	if err := RequireKeys(set.DB, set.Data); err != nil {
-		t.Fatalf("with the scanned folder: %v", err)
+		t.Fatalf("with the given credentials file: %v", err)
 	}
 	if err := VerifyPgDump(set.DB); err != nil {
-		t.Errorf("reading with the scanned folder's key: %v", err)
+		t.Errorf("reading with the given file's key: %v", err)
 	}
-	if StoredKeyPath(keyID) != "" {
+	if haveStored(keyID) {
 		t.Fatal("reading kept the key")
 	}
 	if err := KeepScannedKey("encscan-123", keyID); err != nil {
 		t.Fatal(err)
 	}
-	kept := StoredKeyPath(keyID)
-	if kept == "" || filepath.Dir(kept) != BackupKeysDir() {
-		t.Fatalf("the key was not kept in the keys folder: %q", kept)
+	c, _ := core.ReadCredentials()
+	if c.Of("encscan-123").BackupKeys[keyID] == "" {
+		t.Fatalf("the key was not kept: %+v", c)
 	}
-	if err := KeepScannedKey("encscan-123", keyID); err != nil || StoredKeyPath(keyID) != kept {
+	before := coretest.CredentialsFileText(t)
+	if err := KeepScannedKey("encscan-123", keyID); err != nil || coretest.CredentialsFileText(t) != before {
 		t.Errorf("a second keeping changed something: %v", err)
 	}
 	if err := KeepScannedKey("encscan-123", "nosuchkey"); err != nil {

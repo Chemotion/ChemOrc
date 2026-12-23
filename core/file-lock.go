@@ -2,8 +2,7 @@ package core
 
 import (
 	"os"
-
-	"github.com/chigopher/pathlib"
+	"path/filepath"
 )
 
 // LockFile represents a held file lock
@@ -23,7 +22,7 @@ func (l *LockFile) Unlock() {
 // AcquireGUILock attempts to lock the GUI lock file non-blockingly.
 // If it succeeds, it returns the LockFile. If it is already locked, it returns an error.
 func AcquireGUILock() (*LockFile, error) {
-	lockFilePath := pathlib.NewPath(Conf.ConfigFileUsed()).Parent().Join(ConfigLockFilename).String()
+	lockFilePath := JoinPath(filepath.Dir(Conf.ConfigFileUsed()), ConfigLockFilename)
 	file, err := OpenLockFile(lockFilePath, os.O_CREATE|os.O_WRONLY)
 	if err != nil {
 		return nil, ToError("failed to open GUI lock file: %w", err)

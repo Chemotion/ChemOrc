@@ -21,11 +21,12 @@
 // The released ELN versions that Applies-To must match come from the
 // service matrix (-matrix, default payload/matrix.yml when it exists), the
 // -releases list and the tags of the -eln checkout.
-// docs/developer-guide.md, "The ELN patch feed", has the maintainer steps.
+// docs/development/eln-releases.md, "The ELN patch feed", has the maintainer steps.
 package main
 
 import (
 	"bytes"
+	"cmp"
 	"flag"
 	"fmt"
 	"io"
@@ -33,12 +34,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/Chemotion/chemOrc/engine/patchfeed"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 const (
@@ -121,15 +122,14 @@ func run(args []string, stdout, stderr io.Writer, now time.Time) int {
 // report prints the problems, errors first, and says whether any is an
 // error.
 func report(problems []patchfeed.Problem, w io.Writer) (failed bool) {
-	sort.SliceStable(problems, func(i, j int) bool {
-		a, b := problems[i], problems[j]
+	slices.SortStableFunc(problems, func(a, b patchfeed.Problem) int {
 		if a.Warning != b.Warning {
-			return !a.Warning
+			if !a.Warning {
+				return -1
+			}
+			return 1
 		}
-		if a.Rule != b.Rule {
-			return a.Rule < b.Rule
-		}
-		return a.File < b.File
+		return cmp.Or(cmp.Compare(a.Rule, b.Rule), strings.Compare(a.File, b.File))
 	})
 	for _, p := range problems {
 		fmt.Fprintln(w, p.String())
@@ -191,7 +191,7 @@ func knownReleases(o options) ([]string, error) {
 			set[strings.TrimPrefix(v, "v")] = true
 		}
 	}
-	for _, v := range strings.Split(o.releases, ",") {
+	for v := range strings.SplitSeq(o.releases, ",") {
 		if v = strings.TrimPrefix(strings.TrimSpace(v), "v"); v != "" {
 			if !patchfeed.ValidRelease(v) {
 				return nil, fmt.Errorf("-releases: %q is not an ELN version", v)
@@ -219,7 +219,16 @@ func knownReleases(o options) ([]string, error) {
 }
 
 func sortVersions(vs []string) {
-	sort.Slice(vs, func(i, j int) bool { return patchfeed.AtOrAfter(vs[j], vs[i]) && vs[i] != vs[j] })
+	slices.SortFunc(vs, func(a, b string) int {
+		aAfter, bAfter := patchfeed.AtOrAfter(a, b), patchfeed.AtOrAfter(b, a)
+		switch {
+		case aAfter == bAfter: // equal as versions, or not comparable: by text
+			return strings.Compare(a, b)
+		case bAfter:
+			return -1
+		}
+		return 1
+	})
 }
 
 // git runs git in dir and returns its output.
@@ -257,7 +266,7 @@ func checkHistory(dir string, feed *patchfeed.Feed, now time.Time) ([]patchfeed.
 		}
 		commit, date := "", ""
 		addedIn := map[string]int{}
-		for _, line := range strings.Split(out, "\n") {
+		for line := range strings.SplitSeq(out, "\n") {
 			if strings.HasPrefix(line, "@") {
 				fields := strings.Fields(line[1:])
 				commit, date = fields[0], fields[1]
@@ -281,7 +290,7 @@ func checkHistory(dir string, feed *patchfeed.Feed, now time.Time) ([]patchfeed.
 				if m := patchPath.FindStringSubmatch(file); m != nil && strings.HasSuffix(file, "/v1.patch") && len(date) >= 4 && m[1][3:7] != date[:4] {
 					add(4, name, "the id says %s, but v1 was published in %s", m[1][3:7], date[:4])
 				}
-			case status == "M":
+			case status == "M" || status == "T":
 				add(5, name, "commit %s changes a merged patch file; a fix to a fix is a new version", short(commit))
 			case status == "D":
 				add(5, name, "commit %s deletes a merged patch file", short(commit))
@@ -291,12 +300,12 @@ func checkHistory(dir string, feed *patchfeed.Feed, now time.Time) ([]patchfeed.
 		if err != nil {
 			return nil, err
 		}
-		for _, line := range strings.Split(status, "\n") {
+		for line := range strings.SplitSeq(status, "\n") {
 			if len(line) < 4 || !strings.HasSuffix(line, ".patch") {
 				continue
 			}
 			name := strings.TrimPrefix(strings.TrimSpace(line[3:]), feedFolder+"/")
-			if _, merged := added[name]; merged && strings.ContainsAny(line[:2], "MD") {
+			if _, merged := added[name]; merged && strings.ContainsAny(line[:2], "MDT") {
 				add(5, name, "the working tree changes or deletes a merged patch file")
 			}
 		}
@@ -376,7 +385,7 @@ func elnReleaseTags(dir string) ([]string, error) {
 		return nil, fmt.Errorf("-eln %s: %w", dir, err)
 	}
 	var tags []string
-	for _, t := range strings.Fields(out) {
+	for t := range strings.FieldsSeq(out) {
 		if releaseTag.MatchString(t) {
 			tags = append(tags, t)
 		}

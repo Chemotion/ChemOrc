@@ -15,7 +15,7 @@ func DropIntoConsole(givenName string, consoleName string) {
 	}
 	if core.ElementInSlice(status, &[]string{core.StatusCreated, core.StatusExited}) == -1 {
 		core.LogInfo("Entering %s for instance `%s`.", properName, givenName)
-		instanceDir := core.WorkDir.Join(core.InstancesWord, core.GetInternalName(givenName)).String()
+		instanceDir := core.WorkPath(core.InstancesWord, core.GetInternalName(givenName))
 		if err := core.CallVirtualizerDir(instanceDir, []string{"compose", "exec", core.PrimaryService, "chemotion", consoleName}); err == nil {
 			core.LogDebug("Successfully closed %s for `%s`.", properName, givenName)
 		} else {

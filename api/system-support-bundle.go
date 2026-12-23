@@ -1,11 +1,9 @@
 package api
 
 import (
-	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
-	"time"
 
 	"github.com/Chemotion/chemOrc/core"
 	"github.com/Chemotion/chemOrc/engine"
@@ -26,11 +24,7 @@ func handleDownloadSupportBundle(c *marten.Ctx) error {
 	}
 	defer os.RemoveAll(tempDir)
 
-	infix := ""
-	if withPII {
-		infix = core.SupportBundlePIIInfix
-	}
-	filename := fmt.Sprintf("%s%s-%s.tar.gz", core.SupportBundlePrefix, infix, time.Now().Format(core.FileStampLayout))
+	filename := engine.SupportBundleFilename(withPII)
 	tempFile := filepath.Join(tempDir, filename)
 	core.ZLog.Info().Bool("with_pii", withPII).Str("reason", "dashboard").Msg("Writing a support bundle for download.")
 	if err := engine.SupportBundle(tempFile, withPII); err != nil {
@@ -39,7 +33,7 @@ func handleDownloadSupportBundle(c *marten.Ctx) error {
 	if core.DryRun() {
 		return c.JSON(http.StatusOK, marten.M{"status": "success", "message": "[DRY-RUN] would write the support bundle " + filename})
 	}
-	c.Writer.Header().Set("Content-Disposition", "attachment; filename="+filename)
+	c.Writer.Header().Set("Content-Disposition", attachmentDisposition(filename))
 	http.ServeFile(c.Writer, c.Request, tempFile)
 	return nil
 }

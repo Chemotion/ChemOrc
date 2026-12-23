@@ -12,22 +12,17 @@ import (
 	"github.com/Chemotion/chemOrc/core"
 	"github.com/Chemotion/chemOrc/core/coretest"
 	"github.com/Chemotion/chemOrc/engine/compose"
-	"github.com/chigopher/pathlib"
 )
 
 func TestConfigureProxyCertbotAndCustom(t *testing.T) {
 	stubDockerForProxyTest(t)
 	tempDir := t.TempDir()
-	origPwd, _ := os.Getwd()
-	_ = os.Chdir(tempDir)
-	defer func() {
-		_ = os.Chdir(origPwd)
-	}()
+	t.Chdir(tempDir)
 
 	// Mock global state
 	origWorkDir := core.WorkDir
 	origConf := core.Conf
-	core.WorkDir = *pathlib.NewPath(".")
+	core.WorkDir = "."
 	core.Conf = core.NewSafeViper()
 	defer func() {
 		core.WorkDir = origWorkDir
@@ -40,7 +35,7 @@ func TestConfigureProxyCertbotAndCustom(t *testing.T) {
 	core.Conf.Set(core.JoinKey(core.InstancesWord, "inst1", "accessAddress"), "https://eln.example.org")
 
 	// Create instance directory
-	instDir := core.WorkDir.Join(core.InstancesWord, "inst1-name")
+	instDir := core.WorkPath(core.InstancesWord, "inst1-name")
 	writeProxyTestCompose(t, instDir)
 
 	// 1. Test Nginx with Certbot
@@ -132,7 +127,7 @@ func TestProxyNamesArePerInstallation(t *testing.T) {
 	}()
 	core.Conf = core.NewSafeViper()
 
-	core.WorkDir = *pathlib.NewPath(t.TempDir())
+	core.WorkDir = t.TempDir()
 	if got := ProxyProjectName(); got != core.ProxyProjectPrefix {
 		t.Errorf("without a key ProxyProjectName() = %q, want %s", got, core.ProxyProjectPrefix)
 	}
@@ -144,7 +139,7 @@ func TestProxyNamesArePerInstallation(t *testing.T) {
 	if first != core.ProxyProjectPrefix+"-"+id[:8] {
 		t.Errorf("ProxyProjectName() = %q, want %s-%s", first, core.ProxyProjectPrefix, id[:8])
 	}
-	core.WorkDir = *pathlib.NewPath(t.TempDir()) // the folder moved
+	core.WorkDir = t.TempDir() // the folder moved
 	if ProxyProjectName() != first {
 		t.Errorf("moving the work folder renamed the proxy to %q", ProxyProjectName())
 	}
@@ -227,7 +222,7 @@ func TestRenamedProxyIsRecreatedUnderItsNewName(t *testing.T) {
 		if !slices.Equal(calls, want) {
 			t.Errorf("running=%v: calls %v, want %v", running, calls, want)
 		}
-		compose, _ := os.ReadFile(core.WorkDir.Join("proxy", core.ComposeFilename).String())
+		compose, _ := os.ReadFile(core.WorkPath("proxy", core.ComposeFilename))
 		if !strings.HasPrefix(string(compose), "name: "+ProxyProjectName()+"\n") {
 			t.Errorf("the compose file names another project:\n%s", compose)
 		}
@@ -239,7 +234,7 @@ func TestRenamedProxyIsRecreatedUnderItsNewName(t *testing.T) {
 func TestProxyCarriesInstallationLabel(t *testing.T) {
 	origWorkDir, origConf := core.WorkDir, core.Conf
 	t.Cleanup(func() { core.WorkDir, core.Conf = origWorkDir, origConf })
-	core.WorkDir = *pathlib.NewPath(t.TempDir())
+	core.WorkDir = t.TempDir()
 	core.Conf = core.NewSafeViper()
 	seed, id, _ := core.NewInstallationKey()
 	if err := core.SetInstallation(seed, nil); err != nil {
@@ -290,22 +285,22 @@ func TestProxyPublicURL(t *testing.T) {
 	core.Conf.Set(core.JoinKey(core.InstancesWord, "local", "port"), 4200)
 	core.Conf.Set(core.JoinKey(core.InstancesWord, "local", "accessAddress"), "http://localhost:4200")
 	for _, dir := range []string{"web-123", "local-456"} {
-		instDir := core.WorkDir.Join(core.InstancesWord, dir)
-		if err := os.MkdirAll(instDir.String(), 0755); err != nil {
+		instDir := core.WorkPath(core.InstancesWord, dir)
+		if err := os.MkdirAll(instDir, 0755); err != nil {
 			t.Fatal(err)
 		}
 		compose := "services:\n  eln:\n    image: complat/chemotion:eln-4.0.2\n  worker:\n    image: complat/chemotion:eln-4.0.2\n"
-		if err := os.WriteFile(instDir.Join(core.ComposeFilename).String(), []byte(compose), 0644); err != nil {
+		if err := os.WriteFile(core.JoinPath(instDir, core.ComposeFilename), []byte(compose), 0644); err != nil {
 			t.Fatal(err)
 		}
 	}
 	publicURL := func(dir string) string {
 		t.Helper()
-		raw, err := os.ReadFile(core.WorkDir.Join(core.InstancesWord, dir, core.OrcComposeFilename).String())
+		raw, err := os.ReadFile(core.WorkPath(core.InstancesWord, dir, core.OrcComposeFilename))
 		if err != nil {
 			t.Fatalf("read override: %v", err)
 		}
-		for _, line := range strings.Split(string(raw), "\n") {
+		for line := range strings.SplitSeq(string(raw), "\n") {
 			if v, ok := strings.CutPrefix(strings.TrimSpace(line), "- PUBLIC_URL="); ok {
 				return v
 			}
@@ -342,7 +337,7 @@ func TestProxyPublicURL(t *testing.T) {
 
 	// Without the proxy (its compose file gone), the next start's override
 	// write goes back to the access address.
-	if err := os.Remove(core.WorkDir.Join("proxy", core.ComposeFilename).String()); err != nil {
+	if err := os.Remove(core.WorkPath("proxy", core.ComposeFilename)); err != nil {
 		t.Fatal(err)
 	}
 	if err := compose.WriteOverrideCompose("web", map[string]string{"name": "web-123", "accessAddress": domainAddr}); err != nil {
@@ -377,11 +372,11 @@ func TestProxyWarnsAboutEnvPublicURL(t *testing.T) {
 		dir := name + "-123"
 		core.Conf.Set(core.JoinKey(core.InstancesWord, name, "name"), dir)
 		core.Conf.Set(core.JoinKey(core.InstancesWord, name, "accessAddress"), addr)
-		pullin := core.WorkDir.Join(core.InstancesWord, dir, "shared", "pullin")
-		if err := pullin.MkdirAll(); err != nil {
+		pullin := core.WorkPath(core.InstancesWord, dir, "shared", "pullin")
+		if err := core.MkdirAllDefault(pullin); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(core.WorkDir.Join(core.InstancesWord, dir, core.ComposeFilename).String(), []byte("services:\n  eln:\n    image: complat/chemotion:eln-4.0.2\n"), 0644); err != nil {
+		if err := os.WriteFile(core.WorkPath(core.InstancesWord, dir, core.ComposeFilename), []byte("services:\n  eln:\n    image: complat/chemotion:eln-4.0.2\n"), 0644); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -390,7 +385,7 @@ func TestProxyWarnsAboutEnvPublicURL(t *testing.T) {
 		"same-123": "PUBLIC_URL=\"https://same.example.org/\"\n",
 	}
 	for dir, content := range envFiles {
-		if err := os.WriteFile(core.WorkDir.Join(core.InstancesWord, dir, "shared", "pullin", ".env").String(), []byte(content), 0644); err != nil {
+		if err := os.WriteFile(core.WorkPath(core.InstancesWord, dir, "shared", "pullin", ".env"), []byte(content), 0644); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -431,7 +426,7 @@ func TestProxyWarnsAboutEnvPublicURL(t *testing.T) {
 func TestProxyPublishesOnlyItsWebPortsToTheNetwork(t *testing.T) {
 	stubDockerForProxyTest(t)
 	origWorkDir, origConf := core.WorkDir, core.Conf
-	core.WorkDir = *pathlib.NewPath(t.TempDir())
+	core.WorkDir = t.TempDir()
 	core.Conf = core.NewSafeViper()
 	defer func() { core.WorkDir, core.Conf = origWorkDir, origConf }()
 
@@ -441,7 +436,7 @@ func TestProxyPublishesOnlyItsWebPortsToTheNetwork(t *testing.T) {
 		if err := ConfigureProxy(proxyType, 80, 443, "self-signed", "", false, "", 0); err != nil {
 			t.Fatalf("%s: %v", proxyType, err)
 		}
-		b, err := os.ReadFile(core.WorkDir.Join("proxy", core.ComposeFilename).String())
+		b, err := os.ReadFile(core.WorkPath("proxy", core.ComposeFilename))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -463,7 +458,7 @@ func TestStartProxyAppliesAChangedConfiguration(t *testing.T) {
 	stubNetworkDocker(t, nil)
 	t.Chdir(t.TempDir())
 	origWorkDir, origExec, origCompose := core.WorkDir, core.ExecCommand, core.CallVirtualizerDir
-	core.WorkDir = *pathlib.NewPath(".")
+	core.WorkDir = "."
 	t.Cleanup(func() {
 		core.WorkDir, core.ExecCommand, core.CallVirtualizerDir = origWorkDir, origExec, origCompose
 	})

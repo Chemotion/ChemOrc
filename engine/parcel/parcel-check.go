@@ -2,7 +2,6 @@ package parcel
 
 import (
 	"slices"
-	"sort"
 	"strings"
 
 	"github.com/Chemotion/chemOrc/core"
@@ -41,7 +40,7 @@ func CheckParcelImages(m ParcelManifest, needed map[string]string, givenName str
 	for service := range needed {
 		services = append(services, service)
 	}
-	sort.Strings(services)
+	slices.Sort(services)
 	var missing []string
 	for _, service := range services {
 		image := needed[service]

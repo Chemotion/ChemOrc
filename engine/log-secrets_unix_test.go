@@ -21,7 +21,6 @@ import (
 	"github.com/Chemotion/chemOrc/core"
 	"github.com/Chemotion/chemOrc/core/coretest"
 	"github.com/Chemotion/chemOrc/engine/backup"
-	"github.com/chigopher/pathlib"
 	"github.com/rs/zerolog"
 )
 
@@ -67,7 +66,7 @@ echo "$@"
 // level is written; then every line of chem_orc.log is scanned for them.
 func TestNoSecretReachesTheLog(t *testing.T) {
 	coretest.CoreTestFixture(t)
-	dir := core.WorkDir.String()
+	dir := core.WorkDir
 	bin := t.TempDir()
 	if err := os.WriteFile(filepath.Join(bin, core.Virtualizer), []byte(fakeDocker), 0o755); err != nil {
 		t.Fatal(err)
@@ -82,25 +81,25 @@ func TestNoSecretReachesTheLog(t *testing.T) {
 		zerolog.SetGlobalLevel(origLevel)
 	})
 	os.Args = []string{"chemOrc", "-q", "--debug", "instance", "users", "new", "--password", "ARGVPASSfake01",
-		"--server-token=ARGVTOKENfake02", "--value", "ARGVVALUEfake03"}
-	core.WorkDir = *pathlib.NewPath(dir)
+		"--token=ARGVTOKENfake02", "--value", "ARGVVALUEfake03"}
+	core.WorkDir = dir
 	core.InitLog()
 
 	// chem_orc.yml with the secrets a configuration holds
-	configPath := core.WorkDir.Join(core.DefaultConfigFilepath).String()
+	configPath := core.WorkPath(core.DefaultConfigFilepath)
 	core.Conf.SetConfigFile(configPath)
 	core.Conf.Set("version", "3.0")
 	core.Conf.Set(core.JoinKey(core.StateWord, "version"), core.VersionCLI)
 	core.Conf.Set(core.JoinKey(core.StateWord, "quiet"), true) // as in a cron run: docker output goes to the log
 	core.Conf.Set(core.JoinKey("gui_state", "token"), "CONFTOKENfake11")
 	core.Conf.Set(core.JoinKey(core.InstancesWord, "main", "name"), "main-1234")
-	core.Conf.Set(core.JoinKey(core.InstancesWord, "main", "resticPassword"), "RESTICfake08")
+	coretest.SetArchivePassword(t, "main-1234", "RESTICfake08")
 	core.Conf.Set(core.JoinKey(core.InstancesWord, "main", "env", "SMTP_PASSWORD"), "SMTPfake12")
 	defer core.SetCrontabMocksForTest(func() (string, error) { return "", nil }, func(string) error { return nil })()
 	if err := core.WriteConfig(true); err != nil {
 		t.Fatal(err)
 	}
-	instanceDir := core.WorkDir.Join(core.InstancesWord, "main-1234").String()
+	instanceDir := core.WorkPath(core.InstancesWord, "main-1234")
 	for _, f := range []string{core.ComposeFilename, core.OrcComposeFilename} {
 		writeBundleFile(t, core.InstancesWord+"/main-1234/"+f, "services: {}\n")
 	}
@@ -148,7 +147,7 @@ func TestNoSecretReachesTheLog(t *testing.T) {
 			t.Fatalf("the log lacks %s; the flows did not run as planned:\n%s", want, log)
 		}
 	}
-	for _, line := range strings.Split(log, "\n") {
+	for line := range strings.SplitSeq(log, "\n") {
 		if strings.Contains(line, "AGE-SECRET-KEY-") && !strings.Contains(line, "AGE-SECRET-KEY-"+core.Redacted) {
 			t.Errorf("an age secret key reached the log:\n%s", line)
 		}
@@ -256,7 +255,7 @@ func backupKeyFlows(t *testing.T) []string {
 
 	var secrets []string
 	for _, content := range [][]byte{first, second} {
-		for _, line := range strings.Split(string(content), "\n") {
+		for line := range strings.SplitSeq(string(content), "\n") {
 			if strings.HasPrefix(line, "AGE-SECRET-KEY-") {
 				secrets = append(secrets, line, line[strings.LastIndex(line, "-")+1:])
 			}

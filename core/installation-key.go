@@ -9,7 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 // The installation's identity: one signature key per work folder (see
@@ -157,7 +157,7 @@ func InstallationLabels() []string {
 }
 
 // InstallationFilePath is the copy of the key in the work folder.
-func InstallationFilePath() string { return WorkDir.Join(InstallationFilename).String() }
+func InstallationFilePath() string { return WorkPath(InstallationFilename) }
 
 // installationFile is the format of the key's copies.
 type installationFile struct {
@@ -233,24 +233,37 @@ func WriteInstallationFile(path string, k InstallationKey, exclusive bool) error
 	if err != nil {
 		return err
 	}
-	flags := os.O_WRONLY | os.O_CREATE | os.O_TRUNC
 	if exclusive {
-		flags = os.O_WRONLY | os.O_CREATE | os.O_EXCL
+		err = writeNewPrivateFile(path, content)
+	} else {
+		// the new copy is complete before it takes the old one's place
+		err = WriteFileAtomic(path, content, PrivateFileMode)
 	}
-	f, err := os.OpenFile(path, flags, PrivateFileMode)
 	if err != nil {
-		return err
-	}
-	if _, err := f.Write(content); err != nil {
-		_ = f.Close()
-		return err
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	if err := os.Chmod(path, PrivateFileMode); err != nil { // through the umask, and an older file's mode
 		return err
 	}
 	hideDotFile(path)
 	return nil
+}
+
+// writeNewPrivateFile creates path, which must not exist (the check and the
+// creation are one step), private to its owner before anything is in it.
+func writeNewPrivateFile(path string, content []byte) (err error) {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, PrivateFileMode)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if errClose := f.Close(); err == nil {
+			err = errClose
+		}
+		if err != nil {
+			_ = os.Remove(path)
+		}
+	}()
+	if err = f.Chmod(PrivateFileMode); err != nil { // whatever the umask took
+		return err
+	}
+	_, err = f.Write(content)
+	return err
 }

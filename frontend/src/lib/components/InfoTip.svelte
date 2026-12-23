@@ -1,26 +1,71 @@
 <script module>
   let next = 0;
+
+  const EDGE = 8; // px kept free between a tooltip and the window's edge
+
+  // tipPosition is where a tooltip of the size tip goes for a button at the
+  // rectangle button: under it, or above it when there is no room below,
+  // and always inside a window of the size view.
+  export function tipPosition(button, tip, view) {
+    const within = (at, size, room) => Math.max(EDGE, Math.min(at, room - size - EDGE));
+    const below = button.bottom + 8;
+    const above = button.top - 8 - tip.height;
+    const top = below + tip.height > view.height - EDGE && above >= EDGE ? above : below;
+    return { left: within(button.left - 6, tip.width, view.width), top: within(top, tip.height, view.height) };
+  }
 </script>
 
 <script>
   // An (i) button whose tooltip explains a control in full. The tooltip
   // shows on hover and on keyboard focus, is tied to the button by
   // aria-describedby (screen readers read it with the button), and Escape
-  // hides it until the pointer or focus leaves.
+  // hides it until the pointer or focus leaves. As a popover it lies above
+  // everything, so that no panel or dialog cuts it off.
   let { text, label } = $props();
 
   const id = `infotip-${++next}`;
   let dismissed = $state(false);
+  let hovered = $state(false);
+  let focused = $state(false);
+  let button = $state();
+  let tip = $state();
+  let at = $state({ left: 0, top: 0 });
+  const open = $derived((hovered || focused) && !dismissed);
+
+  function place() {
+    at = tipPosition(button.getBoundingClientRect(), tip.getBoundingClientRect(), {
+      width: document.documentElement.clientWidth,
+      height: window.innerHeight
+    });
+  }
+
+  $effect(() => {
+    if (!open) return;
+    const shown = tip;
+    shown.showPopover?.();
+    place();
+    window.addEventListener("scroll", place, true);
+    window.addEventListener("resize", place);
+    return () => {
+      window.removeEventListener("scroll", place, true);
+      window.removeEventListener("resize", place);
+      if (shown.isConnected) shown.hidePopover?.();
+    };
+  });
 </script>
 
 <span
   class="infotip"
-  class:dismissed
   role="presentation"
-  onmouseleave={() => (dismissed = false)}
+  onmouseenter={() => (hovered = true)}
+  onmouseleave={() => {
+    hovered = false;
+    dismissed = false;
+  }}
 >
   <button
     type="button"
+    bind:this={button}
     class="infotip-btn"
     aria-label={`About ${label}`}
     aria-describedby={id}
@@ -30,9 +75,22 @@
         e.stopPropagation();
       }
     }}
-    onblur={() => (dismissed = false)}>i</button
+    onfocus={(e) => (focused = e.currentTarget.matches(":focus-visible"))}
+    onblur={() => {
+      focused = false;
+      dismissed = false;
+    }}>i</button
   >
-  <span class="infotip-text" role="tooltip" {id}>{text}</span>
+  <span
+    bind:this={tip}
+    class="infotip-text"
+    class:open
+    role="tooltip"
+    popover="manual"
+    {id}
+    style:left={`${at.left}px`}
+    style:top={`${at.top}px`}>{text}</span
+  >
 </span>
 
 <style>
@@ -65,12 +123,14 @@
     outline-offset: 2px;
   }
   .infotip-text {
-    position: absolute;
+    position: fixed;
+    inset: auto;
     z-index: 50;
-    left: -6px;
-    top: calc(100% + 8px);
+    box-sizing: border-box;
+    margin: 0;
     width: max-content;
-    max-width: min(360px, 80vw);
+    max-width: min(360px, calc(100vw - 16px));
+    max-height: calc(100vh - 16px);
     padding: 10px 12px;
     border-radius: 8px;
     border: 1px solid var(--dc-line);
@@ -86,13 +146,8 @@
     transition: opacity var(--transition-fast);
     pointer-events: none;
   }
-  .infotip:hover .infotip-text,
-  .infotip-btn:focus-visible + .infotip-text {
+  .infotip-text.open {
     visibility: visible;
     opacity: 1;
-  }
-  .infotip.dismissed .infotip-text {
-    visibility: hidden;
-    opacity: 0;
   }
 </style>

@@ -28,7 +28,7 @@ func CopyIntoInstance(givenName, hostSrcPath, instanceDestRelPath string) error 
 
 	srcDir := filepath.Dir(absSrc)
 	srcName := filepath.Base(absSrc)
-	instanceDir := core.WorkDir.Join(core.InstancesWord, name).String()
+	instanceDir := core.WorkPath(core.InstancesWord, name)
 
 	// Use busybox helper container to bypass permission constraints
 	argv := []string{
@@ -68,7 +68,7 @@ func CopyOutInstance(givenName, instanceSrcRelPath, hostDestPath string) error {
 	if destDir == absDest || destName == "." || destName == ".." {
 		return core.ToError("the destination %s is not a file or folder to copy to", hostDestPath)
 	}
-	instanceDir := core.WorkDir.Join(core.InstancesWord, name).String()
+	instanceDir := core.WorkPath(core.InstancesWord, name)
 
 	// Use busybox helper container to bypass permission constraints
 	argv := []string{

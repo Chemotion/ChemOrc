@@ -107,7 +107,7 @@ func oidcRedirectURI(address string) string {
 
 // oidcAddress is the address an instance is reached at, with any proxy.
 func oidcAddress(inst core.Instance) string {
-	return core.ProxyPublicURL(inst.AccessAddress)
+	return inst.PublicURL()
 }
 
 // registrationMail is the text for the people who run the provider.
@@ -262,7 +262,7 @@ SELECT json_build_object(
 // readELNOIDC asks the instance's database.
 func readELNOIDC(givenName string) (elnOIDCState, error) {
 	var found elnOIDCState
-	dir := core.WorkDir.Join(core.InstancesWord, core.GetInternalName(givenName)).String()
+	dir := core.WorkPath(core.InstancesWord, core.GetInternalName(givenName))
 	out, err := core.ExecCommandDir(dir, nil, core.Virtualizer, "compose", "exec", "-T", core.ServiceDB,
 		"psql", "-X", "-U", "postgres", "-d", core.ElnDatabaseName, "-v", "ON_ERROR_STOP=1", "-tA", "-c", elnOIDCQuery)
 	if err != nil {
@@ -555,7 +555,6 @@ func SetELNOIDC(givenName string, s ELNOIDC, secret string) (changed bool, err e
 	if secret == "" && !stored {
 		return false, oidcError("there is no client secret yet. Give the one the provider gave you")
 	}
-	s.HasSecret = true
 	// always written: the return address and the provider's endpoints may have
 	// changed although nothing that was asked for has
 	block := map[string]any{
@@ -687,7 +686,7 @@ func CheckOIDC(givenName string) (checks []OIDCCheck, err error) {
 
 // oidcReachFromELN asks, from the ELN's container, whether the hosts answer.
 func oidcReachFromELN(givenName string, hosts []string) error {
-	dir := core.WorkDir.Join(core.InstancesWord, core.GetInternalName(givenName)).String()
+	dir := core.WorkPath(core.InstancesWord, core.GetInternalName(givenName))
 	found, err := core.ProbeInContainer(dir, core.PrimaryService, hosts)
 	if err != nil {
 		return core.ToError("the test could not run in the ELN's container: %w", err)

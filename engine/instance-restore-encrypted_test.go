@@ -44,7 +44,7 @@ func TestInstanceRestore_RefusesDamagedEncryptedSetBeforeChanging(t *testing.T) 
 	if calls != 0 {
 		t.Errorf("%d virtualizer calls before the set was checked", calls)
 	}
-	if exists, _ := core.WorkDir.Join(core.InstancesWord, "copy-1").Exists(); exists {
+	if exists, _ := core.PathExists(core.JoinPath(core.WorkDir, core.InstancesWord, "copy-1")); exists {
 		t.Error("the new instance folder was made")
 	}
 	if core.Conf.IsSet(core.JoinKey(core.InstancesWord, "copy")) {

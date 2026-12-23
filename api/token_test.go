@@ -64,7 +64,7 @@ func TestAuthLockoutThreshold(t *testing.T) {
 	server := NewServer()
 
 	attacker := "203.0.113.5:4444"
-	for i := 0; i < authFailureThreshold; i++ {
+	for i := range authFailureThreshold {
 		req := httptest.NewRequest("GET", "/api/instances", nil)
 		req.RemoteAddr = attacker
 		req.Header.Set("Authorization", "Bearer wrongtoken")
@@ -112,7 +112,7 @@ func TestRequestsWithoutATokenDoNotLockOut(t *testing.T) {
 	authFailuresLock.Unlock()
 	server := NewServer()
 	user := "203.0.113.9:4444"
-	for i := 0; i < 3*authFailureThreshold; i++ {
+	for i := range 3 * authFailureThreshold {
 		req := httptest.NewRequest("GET", "/api/instances", nil)
 		req.RemoteAddr = user
 		rec := httptest.NewRecorder()
@@ -154,7 +154,7 @@ func lockoutTestClock(t *testing.T) *time.Time {
 func TestAuthLockoutStaleTabNeverLocks(t *testing.T) {
 	now := lockoutTestClock(t)
 	ip := "203.0.113.9"
-	for i := 0; i < 60; i++ { // ten minutes of polling
+	for i := range 60 { // ten minutes of polling
 		recordAuthFailure(ip)
 		if authLocked(ip) {
 			t.Fatalf("locked out after %d failures 10 s apart", i+1)
@@ -249,13 +249,13 @@ func TestStartRefusesNonLoopback(t *testing.T) {
 	}
 	// Check the refusal is the guard's own: Start also fails later in tests
 	// (no embedded frontend), which would otherwise pass for the wrong reason.
-	if err := Start("0.0.0.0", 0); err == nil || !strings.Contains(err.Error(), "non-loopback") {
-		t.Fatalf("expected the non-loopback guard to refuse a generated token, got %v", err)
+	if err := Start("0.0.0.0", 0); err == nil || !strings.Contains(err.Error(), "all addresses") {
+		t.Fatalf("expected the --insecure guard to refuse a generated token, got %v", err)
 	}
 	// An explicit but short token is refused too.
 	SetToken("short")
-	if err := Start("0.0.0.0", 0); err == nil || !strings.Contains(err.Error(), "non-loopback") {
-		t.Fatalf("expected the non-loopback guard to refuse a short explicit token, got %v", err)
+	if err := Start("0.0.0.0", 0); err == nil || !strings.Contains(err.Error(), "all addresses") {
+		t.Fatalf("expected the --insecure guard to refuse a short explicit token, got %v", err)
 	}
 
 	// loopback hosts pass the guard (Start would then bind; we don't run it here)

@@ -23,7 +23,7 @@ func systemInfo() {
 		core.ZLog.Info().Msgf("[DRY-RUN] would write a .system.info file with:\n%s", info)
 	} else {
 		sysFilename := toSprintf("%s.system.info", time.Now().Format(core.FileStampLayout))
-		if err := core.WorkDir.Join(sysFilename).WriteFile([]byte(info + "\n")); err == nil {
+		if err := core.WriteFileDefault(core.JoinPath(core.WorkDir, sysFilename), []byte(info+"\n")); err == nil {
 			core.ZBoth.Info().Msgf("Written %s containing system information.", sysFilename)
 		} else {
 			core.ZBoth.Warn().Err(err).Msgf("Failed to write system.info. Writing all information in the log file instead.")
@@ -39,6 +39,9 @@ var infoAdvancedRootCmd = &cobra.Command{
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		watch, _ := cmd.Flags().GetBool("watch")
 		if watch {
+			if quietMode() {
+				return toError("--watch shows the information on the screen, and quiet mode prints nothing; leave out --quiet or --watch")
+			}
 			for {
 				console("\033[H\033[2J")
 				consoleln("System Info (Watching in real-time - Press Ctrl+C to exit):")

@@ -1,0 +1,176 @@
+=== error
+=== files
+compose.orc.yml: -rw-------
+compose.override.yml: -rw-------
+.env: -rw-------
+shared/log: dtrwxrwxrwx
+=== commands
+docker volume inspect g-1_chemotion_app --format {{index .Labels "net.chemotion.cli.project"}}|{{index .Labels "net.chemotion.orc.installation"}}|{{index .Labels "net.chemotion.orc.managed"}}
+docker volume inspect g-1_chemotion_data --format {{index .Labels "net.chemotion.cli.project"}}|{{index .Labels "net.chemotion.orc.installation"}}|{{index .Labels "net.chemotion.orc.managed"}}
+docker volume inspect g-1_chemotion_db --format {{index .Labels "net.chemotion.cli.project"}}|{{index .Labels "net.chemotion.orc.installation"}}|{{index .Labels "net.chemotion.orc.managed"}}
+docker volume inspect g-1_chemotion_spectra --format {{index .Labels "net.chemotion.cli.project"}}|{{index .Labels "net.chemotion.orc.installation"}}|{{index .Labels "net.chemotion.orc.managed"}}
+=== log
+{"choice":"compose.yml","decision":"port binding","instance":"g","level":"info","message":"The port of g is published as compose.yml says: no proxy routes it","reason":"no proxy routes the instance"}
+{"choice":"default","decision":"service image","eln_version":"4.0.2","instance":"g","level":"info","matrix":"embedded","message":"The services of g run the images of compose.yml","services":["dbupgrade","db","msconvert","spectra","worker","eln","ketchersvc","converter","pdftext","indigo_service"]}
+{"choice":"standard","decision":"privileges","file":"compose.orc.yml","instance":"g","level":"info","message":"g: standard privileges (the images' own): no privilege keys in compose.orc.yml"}
+{"choice":"per-link","decision":"networks","instance":"g","level":"info","message":"dbupgrade of g gets no network","networks":[],"reason":"it calls no service and needs no internet","service":"dbupgrade"}
+{"choice":"per-link","decision":"networks","instance":"g","level":"info","message":"db of g joins link-eln-worker-db","networks":["link-eln-worker-db"],"reason":"link-eln-worker-db: called by eln, worker","service":"db"}
+{"choice":"per-link","decision":"networks","instance":"g","level":"info","message":"msconvert of g joins link-spectra-msconvert","networks":["link-spectra-msconvert"],"reason":"link-spectra-msconvert: called by spectra","service":"msconvert"}
+{"choice":"per-link","decision":"networks","instance":"g","level":"info","message":"spectra of g joins link-eln-worker-spectra, link-spectra-msconvert","networks":["link-eln-worker-spectra","link-spectra-msconvert"],"reason":"link-eln-worker-spectra: called by eln, worker; link-spectra-msconvert: calls msconvert","service":"spectra"}
+{"choice":"per-link","decision":"networks","instance":"g","level":"info","message":"worker of g joins egress-eln-worker, link-eln-worker-db, link-eln-worker-ketchersvc, link-eln-worker-spectra, link-eln-worker-converter","networks":["egress-eln-worker","link-eln-worker-db","link-eln-worker-ketchersvc","link-eln-worker-spectra","link-eln-worker-converter"],"reason":"egress-eln-worker: the internet; link-eln-worker-db: calls db; link-eln-worker-ketchersvc: calls ketchersvc; link-eln-worker-spectra: calls spectra; link-eln-worker-converter: calls converter","service":"worker"}
+{"choice":"per-link","decision":"networks","instance":"g","level":"info","message":"eln of g joins egress-eln-worker, link-eln-worker-db, link-eln-worker-ketchersvc, link-eln-worker-spectra, link-eln-worker-converter","networks":["egress-eln-worker","link-eln-worker-db","link-eln-worker-ketchersvc","link-eln-worker-spectra","link-eln-worker-converter"],"reason":"egress-eln-worker: the internet; link-eln-worker-db: calls db; link-eln-worker-ketchersvc: calls ketchersvc; link-eln-worker-spectra: calls spectra; link-eln-worker-converter: calls converter","service":"eln"}
+{"choice":"per-link","decision":"networks","instance":"g","level":"info","message":"ketchersvc of g joins link-eln-worker-ketchersvc","networks":["link-eln-worker-ketchersvc"],"reason":"link-eln-worker-ketchersvc: called by eln, worker","service":"ketchersvc"}
+{"choice":"per-link","decision":"networks","instance":"g","level":"info","message":"converter of g joins link-eln-worker-converter","networks":["link-eln-worker-converter"],"reason":"link-eln-worker-converter: called by eln, worker","service":"converter"}
+=== shown
+info|g: standard privileges (the images' own): no privilege keys in compose.orc.yml
+=== compose.orc.yml
+# written by hand
+name: g-1
+x-mine: kept
+services:
+  eln:
+    environment:
+      - PUBLIC_URL=http://localhost:4000
+      - SECRET_KEY_BASE=kept-secret=with-equals
+      - OTP_SECRET_KEY=kept-otp
+    labels:
+      - net.chemotion.orc.project=g-1
+      - net.chemotion.orc.managed=true
+      - dev.dozzle.url=http://localhost:4000
+    mem_limit: 2g
+    healthcheck:
+      start_period: 1h
+    volumes:
+      - ./shared/log:/chemotion/app/log
+      - ./backup:/backup
+    networks: !override
+      egress-eln-worker: {}
+      link-eln-worker-db: {}
+      link-eln-worker-ketchersvc: {}
+      link-eln-worker-spectra: {}
+      link-eln-worker-converter: {}
+  worker:
+    labels:
+      - net.chemotion.orc.project=g-1
+      - net.chemotion.orc.managed=true
+    healthcheck:
+      start_period: 1h
+    environment:
+      - PUBLIC_URL=http://localhost:4000
+      - SECRET_KEY_BASE=kept-secret=with-equals
+      - OTP_SECRET_KEY=kept-otp
+    volumes:
+      - ./shared/log:/chemotion/app/log
+    networks: !override
+      egress-eln-worker: {}
+      link-eln-worker-db: {}
+      link-eln-worker-ketchersvc: {}
+      link-eln-worker-spectra: {}
+      link-eln-worker-converter: {}
+  converter:
+    environment:
+      - SECRET_KEY=kept-converter
+    labels:
+      - net.chemotion.orc.project=g-1
+      - net.chemotion.orc.managed=true
+    extra_hosts:
+      - www.w3.org:127.0.0.1
+    networks: !override
+      link-eln-worker-converter: {}
+  db:
+    environment:
+      - MINE=1
+    labels:
+      - net.chemotion.orc.project=g-1
+      - net.chemotion.orc.managed=true
+    networks: !override
+      link-eln-worker-db: {}
+  dbupgrade:
+    labels:
+      - net.chemotion.orc.project=g-1
+      - net.chemotion.orc.managed=true
+    network_mode: none
+    networks: !reset null
+  pdftext: !reset null
+  indigo_service: !override null
+  ketchersvc:
+    network_mode: none
+    networks: !override
+      link-eln-worker-ketchersvc: {}
+    depends_on:
+      - eln
+    labels:
+      - net.chemotion.orc.project=g-1
+      - net.chemotion.orc.managed=true
+  msconvert:
+    labels:
+      - net.chemotion.orc.project=g-1
+      - net.chemotion.orc.managed=true
+    networks: !override
+      link-spectra-msconvert: {}
+  spectra:
+    labels:
+      - net.chemotion.orc.project=g-1
+      - net.chemotion.orc.managed=true
+    networks: !override
+      link-eln-worker-spectra: {}
+      link-spectra-msconvert: {}
+networks:
+  mine: {}
+  chemotion:
+    labels:
+      - net.chemotion.orc.project=g-1
+      - net.chemotion.orc.managed=true
+  egress-eln-worker:
+    labels:
+      - net.chemotion.orc.project=g-1
+      - net.chemotion.orc.managed=true
+  link-eln-worker-db:
+    internal: true
+    labels:
+      - net.chemotion.orc.project=g-1
+      - net.chemotion.orc.managed=true
+  link-eln-worker-ketchersvc:
+    internal: true
+    labels:
+      - net.chemotion.orc.project=g-1
+      - net.chemotion.orc.managed=true
+  link-eln-worker-spectra:
+    labels:
+      - net.chemotion.orc.project=g-1
+      - net.chemotion.orc.managed=true
+  link-eln-worker-converter:
+    labels:
+      - net.chemotion.orc.project=g-1
+      - net.chemotion.orc.managed=true
+  link-spectra-msconvert:
+    internal: true
+    labels:
+      - net.chemotion.orc.project=g-1
+      - net.chemotion.orc.managed=true
+volumes:
+  chemotion_app:
+    name: stale
+    driver: local
+  gone:
+    name: g-1_gone
+  chemotion:
+    name: g-1_chemotion_app
+    labels:
+      - net.chemotion.orc.project=g-1
+      - net.chemotion.orc.managed=true
+  chemotion_data:
+    name: g-1_chemotion_data
+    labels:
+      - net.chemotion.orc.project=g-1
+      - net.chemotion.orc.managed=true
+  chemotion_db:
+    name: g-1_chemotion_db
+    labels:
+      - net.chemotion.orc.project=g-1
+      - net.chemotion.orc.managed=true
+  spectra:
+    name: g-1_chemotion_spectra
+    labels:
+      - net.chemotion.orc.project=g-1
+      - net.chemotion.orc.managed=true

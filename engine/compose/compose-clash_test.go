@@ -18,7 +18,7 @@ func clashInstance(t *testing.T, givenName string, files map[string]string) {
 	internal := givenName + "-1"
 	core.Conf.Set(core.JoinKey(core.InstancesWord, givenName, "name"), internal)
 	core.Conf.Set(core.JoinKey(core.InstancesWord, givenName, "accessAddress"), "http://localhost")
-	dir := core.WorkDir.Join(core.InstancesWord, internal).String()
+	dir := core.WorkPath(core.InstancesWord, internal)
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +106,7 @@ func TestCheckClashesRefusesASharedVolume(t *testing.T) {
 	}
 
 	// the copy names the same volume, last file wins
-	_ = os.WriteFile(core.WorkDir.Join(core.InstancesWord, "copy-1", core.AdminComposeFilename).String(), []byte("services:\n  eln:\n    container_name: x\nvolumes:\n  chemotion_db:\n    name: lab-db\n"), 0600)
+	_ = os.WriteFile(core.WorkPath(core.InstancesWord, "copy-1", core.AdminComposeFilename), []byte("services:\n  eln:\n    container_name: x\nvolumes:\n  chemotion_db:\n    name: lab-db\n"), 0600)
 	err := CheckClashes("copy")
 	if !errors.Is(err, ErrSharedVolume) || !strings.Contains(err.Error(), "lab-db") || !strings.Contains(err.Error(), "main") {
 		t.Fatalf("CheckClashes = %v, want the refusal naming the volume and the other instance", err)
@@ -170,7 +170,7 @@ func TestCheckClashesLeavesOutTheInstanceReplaced(t *testing.T) {
 	// and a shared volume is refused even with the one replaced
 	core.SetRetired("retired-main-2026-12-07", &core.Retired{Since: "2026-12-07", ReplacedBy: "main"})
 	for _, internal := range []string{"retired-main-2026-12-07-1", "main-1"} {
-		_ = os.WriteFile(core.WorkDir.Join(core.InstancesWord, internal, core.AdminComposeFilename).String(), []byte("volumes:\n  chemotion_db:\n    name: lab-db\n"), 0600)
+		_ = os.WriteFile(core.WorkPath(core.InstancesWord, internal, core.AdminComposeFilename), []byte("volumes:\n  chemotion_db:\n    name: lab-db\n"), 0600)
 	}
 	if err := CheckClashes("main"); !errors.Is(err, ErrSharedVolume) {
 		t.Errorf("CheckClashes = %v, want the shared volume refused", err)
@@ -190,7 +190,7 @@ func TestInstanceClashesFollowTheMerge(t *testing.T) {
 	if clashes, err := InstanceClashes("b"); err != nil || len(clashes) != 0 {
 		t.Errorf("a reset service clashed: %+v, %v", clashes, err)
 	}
-	_ = os.WriteFile(core.WorkDir.Join(core.InstancesWord, "b-1", core.AdminComposeFilename).String(), []byte("services:\n  extra:\n    ports: !override\n      - \"7001:7000\"\n    container_name: own\n"), 0600)
+	_ = os.WriteFile(core.WorkPath(core.InstancesWord, "b-1", core.AdminComposeFilename), []byte("services:\n  extra:\n    ports: !override\n      - \"7001:7000\"\n    container_name: own\n"), 0600)
 	if clashes, err := InstanceClashes("b"); err != nil || len(clashes) != 0 {
 		t.Errorf("an !override port list and a later container_name clashed: %+v, %v", clashes, err)
 	}

@@ -1,15 +1,12 @@
 <script>
   // The Instance page: a header with the instance's state and backup
-  // freshness, its services and configuration files, one list of every
-  // operation on it, its backups, and — apart, at the bottom — what applies
-  // to the whole installation (telemetry, the support bundle).
-  import { createEventDispatcher } from "svelte";
+  // freshness, one list of every operation on it, and — apart, at the bottom —
+  // what removed instances left in this installation.
+  import { createEventDispatcher, onDestroy } from "svelte";
   import OpEntry from "../components/OpEntry.svelte";
-  import BackupsView from "./BackupsView.svelte";
-  import TelemetryPanel from "../components/TelemetryPanel.svelte";
-  import SupportBundlePanel from "../components/SupportBundlePanel.svelte";
+  import KeptLoginsPanel from "../components/KeptLoginsPanel.svelte";
   import NoInstance from "../components/NoInstance.svelte";
-  import DataState from "../components/DataState.svelte";
+  import AddressField from "../components/AddressField.svelte";
   import { describePrivileges, PRIVILEGES_MINIMAL, PRIVILEGES_STANDARD } from "../state/privileges.js";
   import { describeNetworks, NETWORKS_PER_LINK, NETWORKS_SHARED } from "../state/networks.js";
   import { describeFreshness } from "../util/backup-freshness.js";
@@ -23,24 +20,21 @@
     selectedInstanceRetired,
     selectedInstanceBackupFreshness,
     selectedInstancePatchFeed,
+    selectedInstanceElnVersion,
     loading
   } from "../state/app-state.js";
 
   const dispatch = createEventDispatcher();
 
-  export let mergedItems = [];
+  export let services = []; // GET .../services
+  export let envFile = null; // the .env among GET .../configs, null until read
   // the fetch state ({loading, error}) per area: services, configs,
   // privileges, networks, address, status
   export let fetches = {};
   const retry = (area) => dispatch("retry", { area });
   $: servicesFetch = fetches.services || { loading: false, error: "" };
-  $: configsFetch = fetches.configs || { loading: false, error: "" };
-  // the services block shows the first failure of its two fetches
-  $: listError = servicesFetch.error || configsFetch.error;
-  $: listFailedArea = servicesFetch.error ? "services" : "configs";
-  $: listLoading = servicesFetch.loading || configsFetch.loading;
   // while they are read again, the former count stays
-  $: countUnknown = !!listError || (listLoading && !(mergedItems && mergedItems.length));
+  $: countUnknown = !!servicesFetch.error || !services.length;
   // the instance's privileges (GET .../privileges), null until read
   export let privileges = null;
   // its services, background jobs and disk (GET .../health), null until read
@@ -49,17 +43,15 @@
   export let networks = null;
   // the address the instance is reached at (GET .../address), "" until read
   export let address = "";
-  // the Backups block (lib/state/backups.svelte.js) and its two restore dialogs
-  export let backups = null;
-  export let onOpenRestoreBackupModal = () => {};
-  export let onOpenRecoverSite = undefined;
-  export let onExecuteRestoreArchive = () => {};
-  // the installation-wide blocks: telemetry (lib/state/system-settings.svelte.js) and
-  // the support bundle (lib/state/system-tools.svelte.js)
-  export let settings = null;
+  // {routed, noProxy}: whether chemOrc's reverse proxy routes the instance,
+  // or it is kept out on purpose; proxyType: the configured proxy, "" none
+  export let addressRouting = { routed: false, noProxy: false };
+  export let proxyType = "";
+  // the installation-wide block: the kept logins (lib/state/system-tools.svelte.js)
   export let tools = null;
 
   let addressDraft = "";
+  let addressOk = false;
   let addressFor = "";
   // the field follows the instance's address until the user types in it
   $: if (address !== addressFor) {
@@ -72,6 +64,8 @@
   let upgradeKnown = false;
   let upgradeVersion = "";
   let upgradeRun = 0;
+  // an answer that arrives after the page is left is dropped
+  onDestroy(() => (upgradeRun += 1));
   async function loadUpgradeAvailability(instance) {
     const mine = ++upgradeRun;
     if (!instance) {
@@ -84,14 +78,22 @@
     upgradeKnown = got.known;
     upgradeVersion = got.version;
   }
+  // another instance has no use for what was read for the one before: it is
+  // forgotten at once, not when the new answer arrives
+  let upgradeFor = "";
+  $: if ($selectedInstance !== upgradeFor) {
+    upgradeFor = $selectedInstance;
+    upgradeRun += 1; // an answer for the former instance is dropped
+    upgradeKnown = false;
+    upgradeVersion = "";
+  }
   // read again for another instance and after every operation (an upgrade
   // changes the answer)
   $: if (!$loading) loadUpgradeAvailability($selectedInstance);
   $: upToDate = upgradeKnown && !upgradeVersion;
 
-  $: serviceItems = (mergedItems || []).filter((i) => i.serviceName && i.enabled !== null);
-  $: onlineCount = serviceItems.filter((i) => i.enabled).length;
-  $: totalServices = serviceItems.length;
+  $: optional = services.filter((s) => s.optional && !s.goes_with);
+  $: usedCount = optional.filter((s) => s.source !== "off").length;
   $: isUp = $selectedInstanceStatus === "Up";
   // An instance below ELN 4 may only be upgraded, stopped, backed up or
   // removed; the backend refuses the rest and says why in the instance
@@ -110,35 +112,37 @@
 
 <div class="dash" class:retired-instance={!!retired}>
   {#if $selectedInstance}
+    <h2 class="inst-title">Managing <span class="instance-name">{$selectedInstance}</span></h2>
     <!-- ============ header: the instance at a glance ============ -->
     <header class="inst-header" data-testid="instance-header">
-      <div class="inst-head-row">
-        <div class="inst-head-name">
-          <span class="eyebrow">Instance</span>
-          <h2 class="inst-title"><span class="instance-name">{$selectedInstance}</span></h2>
+      <dl class="inst-facts">
+        <div class="fact">
+          <dt>status</dt>
+          {#if isUp}
+            <dd class="up">● UP</dd>
+          {:else if $selectedInstanceStatus === "Exited"}
+            <dd class="warn">● DOWN</dd>
+          {:else if $selectedInstanceStatus === "Unknown" && fetches.status?.error}
+            <dd class="muted" role="alert">
+              ● could not be read
+              <button class="btn btn-sm btn-neutral" on:click={() => retry("status")}>Try again</button>
+            </dd>
+          {:else}
+            <dd class="muted">● {$selectedInstanceStatus}</dd>
+          {/if}
         </div>
-        <dl class="inst-facts">
-          <div class="fact">
-            <dt>status</dt>
-            {#if isUp}
-              <dd class="up">● UP</dd>
-            {:else if $selectedInstanceStatus === "Exited"}
-              <dd class="warn">● DOWN</dd>
-            {:else if $selectedInstanceStatus === "Unknown" && fetches.status?.error}
-              <dd class="muted" role="alert">
-                ● could not be read
-                <button class="btn btn-sm btn-neutral" on:click={() => retry("status")}>Try again</button>
-              </dd>
-            {:else}
-              <dd class="muted">● {$selectedInstanceStatus}</dd>
+        <div class="fact">
+          <dt>optional services on</dt>
+          <dd>
+            <button type="button" class="fact-link" title="Open the Services page" on:click={() => dispatch("openServices")}
+              >{countUnknown ? "–" : `${usedCount} of ${optional.length}`} ›</button
+            >
+            {#if servicesFetch.error}
+              <button class="btn btn-sm btn-neutral" title={servicesFetch.error} on:click={() => retry("services")}>Try again</button>
             {/if}
-          </div>
-          <div class="fact">
-            <dt>services online</dt>
-            <dd>{countUnknown ? "–" : `${onlineCount}/${totalServices}`}</dd>
-          </div>
-        </dl>
-      </div>
+          </dd>
+        </div>
+      </dl>
       {#if healthShown || fetches.health?.error}
         <div class="instance-health" data-testid="instance-health">
           <span class="eyebrow">Health</span>
@@ -162,6 +166,7 @@
           <span>Newest full snapshot: {freshness.snapshot}</span>
           <span>Newest archive: {freshness.archive}</span>
           <span class="limit">({freshness.limit})</span>
+          <button class="btn btn-sm btn-neutral" on:click={() => dispatch("openBackups")}>Open Backups</button>
           {#if freshness.stale}
             <div class="freshness-warning" role="alert">{freshness.warning}</div>
           {/if}
@@ -171,7 +176,7 @@
         <div class="patch-feed">
           <span class="eyebrow">Patches</span>
           {#if patchFeed.offers.length === 0}
-            <span>None offered by the feed</span>
+            <span>{$selectedInstanceElnVersion ? `No patches available for ELN ${$selectedInstanceElnVersion}.` : "No patches available."}</span>
           {/if}
           {#each patchFeed.offers as o (o.id)}
             <span class="feed-offer" class:critical={o.critical} title={o.subject}>
@@ -204,111 +209,6 @@
     {/if}
 
     <div class="inst-body">
-      <!-- ============ Services and Configurations ============ -->
-      <section class="block" aria-labelledby="block-services">
-        <div class="block-head">
-          <h2 id="block-services" class="block-title">Services and Configurations</h2>
-          <span class="count">{countUnknown ? "" : `${onlineCount}/${totalServices} online`}</span>
-        </div>
-        <div class="inset">
-          <DataState
-            loading={listLoading}
-            error={listError}
-            empty={!mergedItems || mergedItems.length === 0}
-            emptyText="No services or configurations configured or retrieved"
-            failedText="The services and configurations could not be listed."
-            onRetry={() => retry(listFailedArea)}
-          >
-            {#each mergedItems as item}
-              <div class="svc-row">
-                <div class="svc-id">
-                  {#if item.serviceName && item.enabled !== null}
-                    <span class="dot" class:on={item.enabled} class:off={!item.enabled}></span>
-                  {/if}
-                  <div class="svc-name-wrap">
-                    <span class="svc-name" title={item.tooltip || undefined}>{item.displayName}</span>
-                    {#if item.configName && item.configName !== item.displayName}
-                      <span class="svc-sub">{item.configName}</span>
-                    {/if}
-                  </div>
-                </div>
-
-                <div class="svc-actions">
-                  <!-- config edit / back to the image's file -->
-                  {#if item.configName}
-                    <span
-                      class="status-tag"
-                      title={item.configExists
-                        ? "The instance has its own copy, which replaces the image's file"
-                        : "The instance uses the eln image's own file"}
-                    >
-                      {item.configExists ? "Own copy" : "Image's file"}
-                    </span>
-                    <button
-                      class="btn btn-sm btn-neutral"
-                      disabled={locked || $loading}
-                      on:click={() => dispatch("openConfigEditor", { name: item.configName, kind: item.configKind })}
-                    >
-                      Edit
-                    </button>
-                    {#if item.configExists}
-                      <button
-                        class="btn btn-sm btn-delete"
-                        disabled={locked || $loading}
-                        title="Give the instance the eln image's own file back"
-                        on:click={() => dispatch("confirmDeleteConfig", { name: item.configName })}
-                      >
-                        Restore
-                      </button>
-                    {/if}
-                  {/if}
-
-                  <!-- service logs + toggle -->
-                  {#if item.serviceName && item.enabled !== null}
-                    {#if item.enabled}
-                      <button
-                        class="btn btn-sm btn-neutral"
-                        title="Open this service's log on the Logs page"
-                        on:click|stopPropagation={() => dispatch("openLogsViewer", { service: item.serviceName })}
-                      >
-                        Logs
-                      </button>
-                    {/if}
-                    <span class="status-tag" class:warn={!item.enabled}>
-                      {item.enabled ? "Enabled" : "Disabled"}
-                    </span>
-                    {#if item.goesWith}
-                      <span
-                        class="status-tag"
-                        title={`${item.serviceName} is switched on and off together with ${item.goesWith}`}
-                        data-testid="goes-with-tag"
-                      >
-                        With {item.goesWith}
-                      </span>
-                    {:else}
-                    <label class="switch">
-                      <input
-                        type="checkbox"
-                        aria-label={`Service ${item.serviceName}`}
-                        checked={item.enabled}
-                        disabled={locked || $loading}
-                        on:change={(e) => {
-                          // the switch shows what is true until the change is made
-                          e.currentTarget.checked = item.enabled;
-                          dispatch("toggleService", { service: item.serviceName });
-                        }}
-                      />
-                      <span class="slider"></span>
-                    </label>
-                    {/if}
-                  {/if}
-                </div>
-              </div>
-            {/each}
-          </DataState>
-        </div>
-      </section>
-
       <!-- ============ Operations: everything one can do to the instance ============ -->
       <section class="block" aria-labelledby="block-operations" data-testid="operations">
         <div class="block-head">
@@ -366,29 +266,18 @@
           </OpEntry>
 
           <OpEntry
-            title="Service versions"
-            description="Change or roll back the image of a single service."
-            info="Shows each service's image and version; pins a service to another version or rolls it back to the one before, and downloads the parcel request an air-gapped host needs. Use it when one service (the converter, say) needs a different release than the rest. Only that service's container changes, and Roll back undoes it."
-          >
-            <button
-              class="btn btn-sm btn-neutral"
-              disabled={locked || $loading}
-              title="Versions, pins and rollback of each service"
-              on:click={() => dispatch("openServicesPanel")}>Services</button
-            >
-          </OpEntry>
-
-          <OpEntry
             title="Address"
             description="The address users reach the instance at."
             info="Change it when the instance moves to another host name or behind a proxy, for example to https://eln.example.org. It is saved in chem_orc.yml and as PUBLIC_URL in the instance's compose file; a running instance reads it when it restarts (a restart is offered). Data is untouched; change it back the same way."
           >
-            <input
+            <AddressField
+              id="instance-address"
               class="addr-input"
-              type="text"
-              aria-label="Access address"
+              ariaLabel="Access address"
               placeholder="https://eln.example.org"
               bind:value={addressDraft}
+              bind:valid={addressOk}
+              current={address}
               disabled={locked || $loading || !address}
             />
             {#if fetches.address?.loading && !address}<span class="empty-hint" role="status" aria-live="polite">Loading…</span>{/if}
@@ -398,11 +287,102 @@
             {/if}
             <button
               class="btn btn-sm btn-apply"
-              disabled={locked || $loading || !address || !addressDraft.trim() || addressDraft.trim() === address}
+              disabled={locked || $loading || !address || !addressDraft.trim() || addressDraft.trim() === address || !addressOk}
               on:click={() => dispatch("setAddress", { address: addressDraft.trim() })}>Change</button
+            >
+            {#if proxyType && address}
+              <label class="proxy-routing" title="Off: the instance is reached at its own port, at the address above">
+                <input
+                  type="checkbox"
+                  checked={!addressRouting.noProxy}
+                  disabled={locked || $loading}
+                  on:change={(e) => {
+                    // the box shows what is true until the change is made
+                    const routed = e.currentTarget.checked;
+                    e.currentTarget.checked = !addressRouting.noProxy;
+                    dispatch("setProxyRouting", { routed });
+                  }}
+                />
+                <span>Through the reverse proxy ({proxyType})</span>
+              </label>
+              {#if !addressRouting.noProxy && !addressRouting.routed}
+                <span class="empty-hint">The proxy routes only an address with a public host name of its own.</span>
+              {/if}
+            {/if}
+          </OpEntry>
+
+          <OpEntry
+            title="Settings File (.env)"
+            description={envFile?.purpose || "Environment settings of the ELN."}
+            info="Opens the ELN's .env, with a form for the usual settings. The instance starts with the file of the ELN image; with the first change it gets a copy of its own, and Restore gives it the image's file back. The ELN reads it when it starts, so a restart is offered after a change. The files of the single services are on the Services page."
+          >
+            {#if fetches.configs?.error}
+              <span class="empty-hint" role="alert">Could not be read: {fetches.configs.error}</span>
+              <button class="btn btn-sm btn-neutral" on:click={() => retry("configs")}>Try again</button>
+            {/if}
+            {#if envFile}
+              <span class="status-tag">{envFile.exists ? "Own copy" : "Image's file"}</span>
+            {/if}
+            <button
+              class="btn btn-sm btn-neutral"
+              title="Edit .env"
+              disabled={locked || $loading || !envFile}
+              on:click={() => dispatch("openConfigEditor", { name: envFile.name, kind: envFile.kind })}>Edit</button
+            >
+            {#if envFile?.exists}
+              <button
+                class="btn btn-sm btn-delete"
+                title="Give the instance the eln image's own file back"
+                disabled={locked || $loading}
+                on:click={() => dispatch("confirmDeleteConfig", { name: envFile.name })}>Restore</button
+              >
+            {/if}
+          </OpEntry>
+
+          <OpEntry
+            title="Duplicate"
+            description="Make a copy of the instance on this host."
+            info="Creates a new instance, under a name you choose, from this instance's data and settings: for example to try an upgrade or a setting on the copy first. This instance stays as it is. Remove the copy when it is no longer needed."
+          >
+            <button class="btn btn-sm btn-start" disabled={locked || $loading} on:click={() => dispatch("openDuplicateModal")}
+              >Duplicate</button
             >
           </OpEntry>
 
+          <OpEntry
+            title="Restore from Backup"
+            description="Replace the instance with one of its snapshots or archives."
+            info="Use it after lost or damaged data, or to roll back an upgrade. A restore never overwrites this instance: it is turned off and retired, and a new instance made from the snapshot takes over its address and port; any failure puts everything back. The retired instance stays until you remove it (Advanced › Cleanup), so you can still go back to it."
+          >
+            <button
+              class="btn btn-sm btn-start"
+              title="Restore from a full snapshot or an archive (also the rollback of an upgrade): a new instance replaces this one, which is retired"
+              disabled={!!retired || $loading}
+              on:click={() => dispatch("openRollbackModal")}>Restore from Backup</button
+            >
+          </OpEntry>
+        </ul>
+      </section>
+    </div>
+  {:else}
+    <NoInstance purpose="to see and manage it" onNewInstance={() => dispatch("newInstance")} />
+  {/if}
+
+  <!-- ============ Installation: applies to all instances ============ -->
+  {#if tools?.keptLogins?.length}
+    <section class="block installation" aria-labelledby="block-installation" data-testid="installation">
+      <div class="block-head">
+        <h2 id="block-installation" class="block-title">Installation — applies to all instances</h2>
+      </div>
+      <KeptLoginsPanel {tools} />
+    </section>
+  {/if}
+
+  {#if $selectedInstance}
+    <!-- ============ this instance's rarely used settings, then its destructive actions ============ -->
+    <section class="block" aria-labelledby="block-advanced" data-testid="instance-advanced">
+      <h2 id="block-advanced" class="block-title">Advanced</h2>
+      <ul class="ops-list">
           <OpEntry
             title="Minimal privileges"
             description="Run the services with only the Linux capabilities they need."
@@ -467,34 +447,12 @@
               <span class="slider"></span>
             </label>
           </OpEntry>
+      </ul>
+    </section>
 
-          <OpEntry
-            title="Duplicate"
-            description="Make a copy of the instance on this host."
-            info="Creates a new instance, under a name you choose, from this instance's data and settings: for example to try an upgrade or a setting on the copy first. This instance stays as it is. Remove the copy when it is no longer needed."
-          >
-            <button class="btn btn-sm btn-start" disabled={locked || $loading} on:click={() => dispatch("openDuplicateModal")}
-              >Duplicate</button
-            >
-          </OpEntry>
-
-          <OpEntry
-            title="Restore from Backup"
-            description="Replace the instance with one of its snapshots or archives."
-            info="Use it after lost or damaged data, or to roll back an upgrade. A restore never overwrites this instance: it is turned off and retired, and a new instance made from the snapshot takes over its address and port; any failure puts everything back. The retired instance stays until you remove it (Advanced › Cleanup), so you can still go back to it."
-          >
-            <button
-              class="btn btn-sm btn-start"
-              title="Restore from a full snapshot or an archive (also the rollback of an upgrade): a new instance replaces this one, which is retired"
-              disabled={locked || !!retired || $loading}
-              on:click={() => dispatch("openRollbackModal")}>Restore from Backup</button
-            >
-          </OpEntry>
-        </ul>
-
-        <div class="ops-danger" role="group" aria-labelledby="ops-danger-title" data-testid="ops-danger">
+        <section class="block ops-danger" aria-labelledby="ops-danger-title" data-testid="ops-danger">
           <h3 id="ops-danger-title" class="danger-title">
-            <span aria-hidden="true">⚠</span> Danger zone — destructive, data is deleted
+            <span aria-hidden="true">⚠</span> Danger zone
           </h3>
           <ul class="ops-list">
             <OpEntry
@@ -516,47 +474,17 @@
               <button class="btn btn-sm btn-delete" on:click={() => dispatch("removeInstanceConfirm")}>Remove Instance</button>
             </OpEntry>
           </ul>
-        </div>
-      </section>
-
-      <!-- ============ Backups ============ -->
-      {#if backups}
-        <section class="block" aria-labelledby="block-backups" data-testid="backups-block">
-          <div class="block-head">
-            <h2 id="block-backups" class="block-title">Backups</h2>
-          </div>
-          <BackupsView
-            {backups}
-            {onOpenRestoreBackupModal}
-            {onOpenRecoverSite}
-            {onExecuteRestoreArchive}
-            onTriggerPortionBackup={(type) => dispatch("triggerPortionBackup", { type })}
-          />
         </section>
-      {/if}
-    </div>
-  {:else}
-    <NoInstance purpose="to see and manage it" onNewInstance={() => dispatch("newInstance")} />
-  {/if}
-
-  <!-- ============ Installation: applies to all instances ============ -->
-  {#if settings || tools}
-    <section class="block installation" aria-labelledby="block-installation" data-testid="installation">
-      <div class="block-head">
-        <h2 id="block-installation" class="block-title">Installation — applies to all instances</h2>
-      </div>
-      <p class="installation-note">
-        These cover chemOrc and every instance it manages, not only the one selected above.
-      </p>
-      <div class="installation-grid">
-        {#if settings}<TelemetryPanel {settings} />{/if}
-        {#if tools}<SupportBundlePanel {tools} />{/if}
-      </div>
-    </section>
   {/if}
 </div>
 
 <style>
+  .proxy-routing {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 13px;
+  }
   .upgrade-required {
     padding: 12px 16px;
     border: 1px solid var(--dc-warn-line);
@@ -593,22 +521,9 @@
     flex-direction: column;
     gap: 12px;
   }
-  .inst-head-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 16px;
-    flex-wrap: wrap;
-  }
-  .inst-head-name {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    min-width: 0;
-  }
   .inst-title {
     margin: 0;
-    font-size: 22px;
+    font-size: 24px;
     font-weight: 600;
     overflow-wrap: anywhere;
   }
@@ -639,6 +554,17 @@
     font: 600 14px var(--font-mono);
     color: var(--dc-ink);
   }
+  .fact-link {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+  }
+  .fact-link:hover {
+    text-decoration: underline;
+  }
   .fact dd.up {
     color: var(--dc-up);
   }
@@ -667,76 +593,7 @@
     font-weight: 600;
     color: var(--dc-ink);
   }
-  .count {
-    font: 500 11px var(--font-mono);
-    color: var(--dc-mut);
-  }
-  .inset {
-    background: var(--dc-panel2);
-    border: 1px solid var(--dc-line);
-    border-radius: 10px;
-    padding: 12px;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-  }
 
-  /* service rows */
-  .svc-row {
-    min-width: 0;
-    background: var(--dc-panel);
-    border: 1px solid var(--dc-line);
-    border-radius: 8px;
-    padding: 10px 13px;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    flex-wrap: wrap;
-  }
-  .svc-id {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    min-width: 0;
-  }
-  .dot {
-    flex: none;
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-  }
-  .dot.on {
-    background: var(--dc-up);
-  }
-  .dot.off {
-    background: var(--dc-faint);
-  }
-  .svc-name-wrap {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    min-width: 0;
-  }
-  .svc-name {
-    font: 600 13px var(--font-mono);
-    color: var(--dc-ink);
-  }
-  .svc-sub {
-    font: 400 10.5px var(--font-mono);
-    color: var(--dc-mut);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .svc-actions {
-    flex: none;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-  }
   .status-tag {
     font: 600 9.5px var(--font-mono);
     text-transform: uppercase;
@@ -763,7 +620,7 @@
     list-style: none;
     padding: 0 13px;
   }
-  .addr-input {
+  :global(.addr-input) {
     margin: 0;
     padding: 6px 10px;
     font: 500 12px var(--font-mono);
@@ -772,9 +629,6 @@
   }
   .ops-danger {
     margin-top: 6px;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
   }
   .ops-danger .ops-list {
     border-color: var(--dc-danger-line);
@@ -885,16 +739,5 @@
     margin-top: 10px;
     padding-top: 18px;
     border-top: 2px dashed var(--dc-line);
-  }
-  .installation-note {
-    margin: 0;
-    font-size: 13px;
-    color: var(--dc-ink2);
-  }
-  .installation-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
-    gap: 18px;
-    align-items: start;
   }
 </style>

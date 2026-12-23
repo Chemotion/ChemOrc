@@ -7,6 +7,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/Chemotion/chemOrc/core"
@@ -155,7 +156,7 @@ var AllowedConfigs = func() map[string]string {
 // the app folder (e.g. "config/spectra.yml"): found is false when the image
 // has no such file. AppFileRestorer writes a file into the instance's app
 // volume (the copy the ELN reads), or removes it when found is false. Both
-// are set by package core (they run Docker); tests stub them.
+// are set by package engine (they run Docker); tests stub them.
 var (
 	ImageFileReader func(givenName, name string) (content string, found bool, err error)
 	AppFileRestorer func(givenName, name, content string, found bool) error
@@ -214,6 +215,9 @@ type ConfigFileInfo struct {
 	Name   string `json:"name"`
 	Kind   string `json:"kind"`
 	Exists bool   `json:"exists"`
+	// Purpose describes a file no service owns; a service's file goes by
+	// the service's purpose.
+	Purpose string `json:"purpose,omitempty"`
 }
 
 // AllowedConfigNames lists the names of the editable config files, in
@@ -236,7 +240,7 @@ func GetConfigPath(givenName string, filename string) (string, error) {
 	if name == "" {
 		return "", errors.New("invalid instance name")
 	}
-	return core.WorkDir.Join(core.InstancesWord, name).Join(relPath).String(), nil
+	return core.JoinPath(core.WorkPath(core.InstancesWord, name), relPath), nil
 }
 
 // ListInstanceConfigs returns every editable config file with whether the
@@ -253,7 +257,11 @@ func ListInstanceConfigs(givenName string) ([]ConfigFileInfo, error) {
 			continue
 		}
 		_, statErr := os.Stat(p)
-		configs = append(configs, ConfigFileInfo{Name: f.Name, Kind: f.Kind, Exists: statErr == nil})
+		info := ConfigFileInfo{Name: f.Name, Kind: f.Kind, Exists: statErr == nil}
+		if f.Name == envFile {
+			info.Purpose = core.EnvFilePurpose
+		}
+		configs = append(configs, info)
 	}
 	return configs, nil
 }
@@ -337,7 +345,10 @@ func writePulledIn(givenName, filename, content string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 		return err
 	}
-	return os.WriteFile(path, []byte(content), 0644)
+	if err := os.WriteFile(path, []byte(content), core.PulledInFileMode); err != nil {
+		return err
+	}
+	return os.Chmod(path, core.PulledInFileMode) // an existing file keeps its mode on write
 }
 
 // DeleteInstanceConfig gives the instance the image's own file back: it
@@ -383,8 +394,13 @@ func DeleteInstanceConfig(givenName string, filename string) (err error) {
 	if f, ok := fileByName(filename); ok && f.Kind != "" {
 		key := recordKey(givenName, f.Kind)
 		if core.Conf.IsSet(key) {
+			recorded := core.Conf.Get(key)
 			core.Conf.Set(key, []string{})
-			return core.WriteConfig(false)
+			err := core.WriteConfig(false)
+			if err != nil || core.DryRun() {
+				core.Conf.Set(key, recorded) // not written: nothing stays recorded
+			}
+			return err
 		}
 	}
 	return nil
@@ -454,6 +470,87 @@ func parseRecord(rec string) (section, key, value string) {
 		}
 	}
 	return "", key, value
+}
+
+// SnapshotEdit notes what an edit of a pulled-in file is about to change (the
+// file and the records of its kind in memory) and returns the function that
+// puts it all back, for when the edit can't be recorded.
+func SnapshotEdit(givenName, kind, filename string) (undo func()) {
+	records := slices.Clone(core.Conf.GetStringSlice(recordKey(givenName, kind)))
+	path, errPath := GetConfigPath(givenName, filename)
+	var content []byte
+	var errRead error
+	if errPath == nil {
+		content, errRead = os.ReadFile(path)
+	}
+	return func() {
+		if len(records) > 0 {
+			core.Conf.Set(recordKey(givenName, kind), records)
+		} else if err := core.Conf.Replace(recordKey(givenName, kind), nil); err != nil {
+			core.LogDebugErr(err, "Could not take the record of %s back", kind)
+		}
+		if errPath != nil || core.DryRun() {
+			return
+		}
+		var err error
+		if errRead == nil {
+			err = os.WriteFile(path, content, core.PulledInFileMode)
+		} else if os.IsNotExist(errRead) {
+			err = os.Remove(path)
+			if os.IsNotExist(err) {
+				err = nil
+			}
+		}
+		if err != nil {
+			core.LogWarn(err, "Could not put %s back after the change could not be recorded", filename)
+		}
+	}
+}
+
+// PulledInValues are values of a YAML file as the ELN reads them, "" for a key
+// without one, when the instance has its own copy of the file (own); without
+// one the image's file holds, which is not looked at. It reads only.
+func PulledInValues(givenName, kind string, dottedKeys ...string) (values []string, own bool, err error) {
+	f, err := editableByKind(kind)
+	if err != nil {
+		return nil, false, err
+	}
+	path, err := GetConfigPath(givenName, f.Name)
+	if err != nil {
+		return nil, false, err
+	}
+	raw, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return make([]string, len(dottedKeys)), false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	doc, err := parseYAMLDocument(string(raw))
+	if err != nil {
+		return nil, true, parseError(f.Name, SourcePulledIn, err)
+	}
+	settings, err := effectiveYAML(doc)
+	if err != nil {
+		return nil, true, err
+	}
+	for _, key := range dottedKeys {
+		segs, err := keySegments(key)
+		if err != nil {
+			return nil, true, err
+		}
+		var at any = settings
+		for _, seg := range segs {
+			m, _ := at.(map[string]any)
+			at = m[seg]
+		}
+		text, err := valueText(at)
+		if err != nil {
+			return nil, true, err
+		}
+		values = append(values, text)
+	}
+	return values, true, nil
 }
 
 // recordSet records a set: it replaces what was recorded for the key, for
@@ -611,14 +708,21 @@ func SetStructuredConfigValue(givenName, kind, dottedKey string, value any, sect
 		changed, reason, landed = edit.Changed, edit.Reason, edit.Section
 	}
 
-	recordSet(givenName, kind, key, text, section)
-	if err := core.WriteConfig(false); err != nil {
-		return false, err
-	}
+	// The file first, the record after it: a failure to write the record
+	// puts the file and the record in memory back.
+	undo := SnapshotEdit(givenName, kind, f.Name)
 	if changed || source != SourcePulledIn {
 		if err := writePulledIn(givenName, f.Name, newContent); err != nil {
 			return false, err
 		}
+	}
+	recordSet(givenName, kind, key, text, section)
+	if err := core.WriteConfig(false); err != nil {
+		undo()
+		return false, err
+	}
+	if core.DryRun() {
+		undo() // nothing was written: nothing stays recorded
 	}
 	// never the value: these files hold passwords and keys
 	core.LogDecision(givenName, "config set").Str("file", f.Name).Str("base", source).
@@ -661,10 +765,15 @@ func DeleteStructuredConfigKey(givenName, kind, dottedKey, section string) (chan
 		return false, err
 	}
 	if _, statErr := os.Stat(p); statErr != nil {
+		undo := SnapshotEdit(givenName, kind, f.Name)
 		recordDelete(givenName, kind, key, section, false)
 		core.LogDecision(givenName, "config delete key").Str("file", f.Name).Str("key", key).
 			Str("choice", "nothing to do").Str("reason", "no pulled-in copy; the instance reads the image's file").Msg("Left the config file alone")
-		return false, core.WriteConfig(false)
+		errWrite := core.WriteConfig(false)
+		if errWrite != nil || core.DryRun() {
+			undo() // not written: nothing stays recorded
+		}
+		return false, errWrite
 	}
 	if core.DryRun() {
 		core.LogInfo("[DRY-RUN] Would give %s in %s of instance %s the image's value back", key, f.Name, givenName)
@@ -701,14 +810,19 @@ func DeleteStructuredConfigKey(givenName, kind, dottedKey, section string) (chan
 		}
 		sections, changed = edit.Section, edit.Changed
 	}
-	recordDelete(givenName, kind, key, section, dropAutomatic)
-	if err := core.WriteConfig(false); err != nil {
-		return false, err
-	}
+	undo := SnapshotEdit(givenName, kind, f.Name)
 	if changed {
 		if err := writePulledIn(givenName, f.Name, newContent); err != nil {
 			return false, err
 		}
+	}
+	recordDelete(givenName, kind, key, section, dropAutomatic)
+	if err := core.WriteConfig(false); err != nil {
+		undo()
+		return false, err
+	}
+	if core.DryRun() {
+		undo() // nothing was written: nothing stays recorded
 	}
 	core.LogDecision(givenName, "config delete key").Str("file", f.Name).Str("key", key).
 		Str("section", sections).Str("choice", "the image's value").Bool("changed", changed).
@@ -738,11 +852,11 @@ func AppPath(name string) string {
 // "missing", then the file. Docker's own lines (a pull) come before it.
 func ParseImageFileOutput(out string) (content string, found bool, err error) {
 	marker := core.ConfigImageMarker
-	i := strings.Index(out, marker)
-	if i < 0 {
+	_, after, ok := strings.Cut(out, marker)
+	if !ok {
 		return "", false, fmt.Errorf("the container printed no %q line", marker)
 	}
-	rest := out[i+len(marker):]
+	rest := after
 	line, body, _ := strings.Cut(rest, "\n")
 	switch strings.TrimSpace(line) {
 	case "found":

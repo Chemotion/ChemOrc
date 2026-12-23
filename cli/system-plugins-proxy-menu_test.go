@@ -20,7 +20,7 @@ func proxyMenuLabels(t *testing.T) []string {
 // Until a proxy is configured the menu offers only the three set-ups.
 func TestProxyMenuUnconfiguredOffersOnlySetup(t *testing.T) {
 	defer testSetup(t)()
-	_ = os.RemoveAll(core.ProxyCompanion.Dir().String())
+	_ = os.RemoveAll(core.ProxyCompanion.Dir())
 
 	got := strings.Join(proxyMenuLabels(t), "|")
 	want := "set up the reverse proxy with nginx|set up the reverse proxy with Traefik|set up the reverse proxy with Apache (choose it for the Shibboleth sign-in)"

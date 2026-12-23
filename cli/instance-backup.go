@@ -1,7 +1,9 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/Chemotion/chemOrc/core"
@@ -18,7 +20,7 @@ var backupsCmd = &cobra.Command{
 		return runMenu(cmd, labeledSubItems(cmd,
 			[2]string{"list", "list - the snapshots and archives, which ones a prune would remove, and whether they read back intact (see instance check backups)"},
 			[2]string{"snapshot", "snapshot - file-based backup of the database and the data"},
-			[2]string{"archive", "archive - incremental restic archive (kept in the folder, or elsewhere: instance settings archives)"},
+			[2]string{"archive", "archive - incremental restic archive (kept in the folder, or elsewhere: instance settings backups archives)"},
 			[2]string{"schedule", "schedule - backups and prunes on a timetable, and what a prune keeps"},
 			[2]string{"prune", "prune - delete the backups past their retention"},
 			[2]string{"restore", "restore - put a backup back into the instance"},
@@ -39,13 +41,16 @@ func listArchives(instanceName string) (int, error) {
 		return 0, nil
 	}
 	where := ""
-	if p, err := backup.ArchivePlaceOf(instanceName); err == nil && p.Location != "" {
+	if p, err := backup.PlaceOf(instanceName, core.BackupKindArchive); err == nil && p.Location != "" {
 		where = " at " + core.RedactSecrets(p.Location)
 	}
 	core.ZBoth.Info().Msgf("Existing restic archives in instance %s%s:", instanceName, where)
 	core.ZBoth.Info().Msg(backup.ArchivePasswordNotice(instanceName, false))
 	if r := backup.ArchiveVerifyResult(instanceName); r != nil {
 		core.ZBoth.Info().Msgf("  The archive was last checked %s.", strings.TrimSpace(verifiedNote(r)[2:]))
+	}
+	if err := backup.MarkArchivesWhere(instanceName, snapshots); err != nil {
+		whereNotChecked(err)
 	}
 	pruneCount := 0
 	for _, s := range snapshots {
@@ -54,9 +59,41 @@ func listArchives(instanceName string) (int, error) {
 			statusStr = "PRUNE"
 			pruneCount++
 		}
-		core.ZBoth.Info().Msgf("  - ID: %s, Time: %s, Host: %s: %s (%s)", s.ID, s.Time.Format("2006-01-02 15:04:05"), s.Hostname, statusStr, s.Reason)
+		core.ZBoth.Info().Msgf("  - ID: %s, Time: %s, Host: %s: %s (%s)%s", s.ID, s.Time.Format("2006-01-02 15:04:05"), s.Hostname, statusStr, s.Reason, whereNote(s.Where, false))
 	}
 	return pruneCount, nil
+}
+
+// whereNotChecked says, in one line, that a list could not tell where each
+// backup is: the remote place did not answer in time, or failed.
+func whereNotChecked(err error) {
+	if errors.Is(err, backup.ErrPlaceNotReadDryRun) {
+		core.ZBoth.Info().Msg("  [DRY-RUN] The remote place is not read, so where each backup is was not checked.")
+		return
+	}
+	var slow backup.WhereTimeoutError
+	if errors.As(err, &slow) {
+		core.ZBoth.Warn().Msgf("  %v; where each backup is was not checked.", slow)
+		return
+	}
+	core.ZBoth.Warn().Msgf("  The remote place could not be read, so where each backup is was not checked: %v", err)
+}
+
+// whereNote words where a listed backup is (core.BackupWhere*), with a
+// leading ", ": only where that tells something, as when its kind has a
+// remote place. there: the listing is of a remote place.
+func whereNote(where string, there bool) string {
+	switch where {
+	case core.BackupWhereBoth:
+		return ", here and there"
+	case core.BackupWhereUnsent:
+		return ", NOT YET SENT to the remote place"
+	case core.BackupWhereThere:
+		if there {
+			return ", there only"
+		}
+	}
+	return ""
 }
 
 // listSnapshots prints the instance's snapshots with their KEEP/PRUNE marks
@@ -73,6 +110,9 @@ func listSnapshots(instanceName string) (int, error) {
 	pruneCount := 0
 	encrypted := false
 	core.ZBoth.Info().Msgf("Existing snapshots in instance %s:", instanceName)
+	if err := backup.MarkSnapshotsWhere(instanceName, snapshots); err != nil {
+		whereNotChecked(err)
+	}
 	for _, b := range snapshots {
 		statusStr := "KEEP"
 		if !b.Keep {
@@ -80,7 +120,7 @@ func listSnapshots(instanceName string) (int, error) {
 			pruneCount++
 		}
 		line := toSprintf("  - %s: %s (%s)", b.TimestampStr, statusStr, b.Reason)
-		line += verifiedNote(b.Verified)
+		line += verifiedNote(b.Verified) + whereNote(b.Where, false)
 		if b.Encrypted {
 			encrypted = true
 			key := b.KeyID
@@ -89,13 +129,16 @@ func listSnapshots(instanceName string) (int, error) {
 			}
 			line += ", encrypted, key " + key
 			if !b.KeyPresent {
-				line += " (NOT in " + backup.BackupKeysDir() + ")"
+				line += " (NOT in " + core.CredentialsFilename + ")"
 			}
 		}
 		core.ZBoth.Info().Msg(line)
 	}
 	if encrypted {
 		core.ZBoth.Warn().Msg(core.BackupKeyLossWarning)
+	}
+	if unsent := backup.UnsentStamps(snapshots); len(unsent) > 0 {
+		core.ZBoth.Warn().Msg(backup.UnsentWarning(instanceName, unsent))
 	}
 	return pruneCount, nil
 }
@@ -157,26 +200,35 @@ var backupsVerifyCmd = &cobra.Command{
 // backupsListCmd shows what is there and what a prune would remove; read-only.
 var backupsListCmd = &cobra.Command{
 	Use:   "list",
-	Short: "List the snapshots and restic archives of an instance, marked KEEP or PRUNE (deletes nothing)",
-	Args:  cobra.NoArgs,
+	Short: "List the snapshots and restic archives of an instance, here or at their remote places, marked KEEP or PRUNE (deletes nothing)",
+	Long: "Lists the snapshots and restic archives of an instance, marked KEEP or PRUNE by the retention of their place; it deletes nothing. " +
+		"When a kind has a remote place, each backup also says where it is: \"here and there\", or, at the place (--remote), \"there only\". " +
+		"A full snapshot set or an archive on this computer that is not at the place yet is marked NOT YET SENT: the next run of its kind sends it. " +
+		"A database-only snapshot is never sent.",
+	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		instanceName, err := getTargetInstance(cmd)
 		if err != nil {
 			return err
 		}
-		typeFlag := flagVal(cmd, "type")
-		if typeFlag != "" && typeFlag != "snapshot" && typeFlag != "archive" {
-			return toError("invalid --type %q: must be 'snapshot' or 'archive'", typeFlag)
+		typeFlag, err := backupTypeFlag(cmd)
+		if err != nil {
+			return err
 		}
-		if typeFlag != "archive" {
+		if core.ToBool(flagVal(cmd, core.RemoteFlag)) {
+			return listRemote(instanceName, typeFlag)
+		}
+		if typeFlag != core.BackupKindArchive {
 			if _, err := listSnapshots(instanceName); err != nil {
 				return err
 			}
+			remotePlaceNote(instanceName, core.BackupKindSnapshot)
 		}
-		if typeFlag != "snapshot" {
+		if typeFlag != core.BackupKindSnapshot {
 			if _, err := listArchives(instanceName); err != nil {
 				return err
 			}
+			remotePlaceNote(instanceName, core.BackupKindArchive)
 		}
 		return nil
 	},
@@ -187,17 +239,27 @@ var backupsListCmd = &cobra.Command{
 var backupsPruneCmd = &cobra.Command{
 	Use:   "prune",
 	Short: "Apply age-based retention rules to prune older snapshots or restic archives",
-	Long: `Apply the instance's retention rules: delete the snapshots, or forget the restic archives,
-that are past them. It asks first. Quiet mode can't ask: it prunes only with --force, and
-fails without it.`,
+	Long: `Apply the retention rules of one place of the backups: delete the snapshots, or forget the
+restic archives, on this computer or, with --remote, at the remote place of their kind, that
+are past the place's retention. It asks first. Quiet mode can't ask: it prunes only with
+--force, and fails without it.`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
+		if allInstances(cmd) {
+			if err := backup.AllInstancesUpkeepRefusal("a prune"); err != nil {
+				return err
+			}
+		}
 		force := core.ToBool(flagVal(cmd, "force"))
-		typeFlag := flagVal(cmd, "type")
+		typeFlag, err := backupTypeFlag(cmd)
+		if err != nil {
+			return err
+		}
+		remote := core.ToBool(flagVal(cmd, core.RemoteFlag))
 
 		if typeFlag == "" {
 			if quietMode() {
-				typeFlag = "snapshot"
+				typeFlag = core.BackupKindSnapshot
 			} else {
 				choice, err := prompter.Select("Choose backups management action:", []string{
 					"Prune old snapshots",
@@ -207,20 +269,21 @@ fails without it.`,
 					return err
 				}
 				if choice == "Prune old restic archives" {
-					typeFlag = "archive"
+					typeFlag = core.BackupKindArchive
 				} else {
-					typeFlag = "snapshot"
+					typeFlag = core.BackupKindSnapshot
 				}
 			}
 		}
 
-		if typeFlag != "snapshot" && typeFlag != "archive" {
-			return toError("invalid --type %q: must be 'snapshot' or 'archive'", typeFlag)
+		where := ""
+		if remote {
+			where = " at their remote places"
 		}
 		if allInstances(cmd) {
 			// one question for all of them; each instance's list is shown
 			if !force {
-				sure, err := confirmAction(toSprintf("Prune the %ss past their retention in every instance?", typeFlag), false, "pass --force to prune without asking")
+				sure, err := confirmAction(toSprintf("Prune the %ss past their retention in every instance%s?", typeFlag, where), false, "pass --force to prune without asking")
 				if err != nil {
 					return err
 				}
@@ -229,13 +292,24 @@ fails without it.`,
 					return nil
 				}
 			}
-			return forEachInstance("prune of the "+typeFlag+"s", func(givenName string) error {
-				return pruneInstance(givenName, typeFlag, true)
+			return forEachInstance("prune of the "+typeFlag+"s"+where, func(givenName string) error {
+				if !remote {
+					return pruneInstance(givenName, typeFlag, true)
+				}
+				err := pruneRemote(givenName, typeFlag, true)
+				if errors.Is(err, backup.ErrNoRemotePlace) {
+					core.ZBoth.Info().Msgf("Skipping %s: its %ss have no remote place.", givenName, typeFlag)
+					return nil
+				}
+				return err
 			})
 		}
 		instanceName, err := getTargetInstance(cmd)
 		if err != nil {
 			return err
+		}
+		if remote {
+			return pruneRemote(instanceName, typeFlag, force)
 		}
 		return pruneInstance(instanceName, typeFlag, force)
 	},
@@ -244,7 +318,11 @@ fails without it.`,
 // pruneInstance prunes the snapshots or archives (typeFlag) of one instance
 // past their retention, asking first unless force.
 func pruneInstance(instanceName, typeFlag string, force bool) error {
-	if typeFlag == "archive" {
+	if typeFlag == core.BackupKindArchive {
+		if !backup.KeptLocally(instanceName, core.BackupKindArchive) {
+			core.ZBoth.Info().Msgf("The archives of %s are kept only at their remote place; prune them there with --%s.", instanceName, core.RemoteFlag)
+			return nil
+		}
 		pruneCount, err := listArchives(instanceName)
 		if err != nil {
 			return err
@@ -263,8 +341,12 @@ func pruneInstance(instanceName, typeFlag string, force bool) error {
 			core.ZBoth.Info().Msg("Cleanup aborted.")
 			return nil
 		}
-		if err := backup.ResticPrune(instanceName); err != nil {
+		unsent, err := backup.ResticPrune(instanceName)
+		if err != nil {
 			return toError("failed to prune restic archives: %w", err)
+		}
+		if len(unsent) > 0 {
+			core.ZBoth.Warn().Msg(backup.UncopiedArchivesWarning(instanceName, unsent))
 		}
 		core.ShowDone("Restic archive pruning completed successfully.", "prune the restic archives")
 		return nil
@@ -288,7 +370,7 @@ func pruneInstance(instanceName, typeFlag string, force bool) error {
 		core.ZBoth.Info().Msg("Cleanup aborted.")
 		return nil
 	}
-	deleted, err := backup.PruneSnapshots(instanceName)
+	deleted, _, err := backup.PruneSnapshots(instanceName)
 	if err != nil {
 		return toError("failed to prune snapshots: %w", err)
 	}
@@ -321,12 +403,13 @@ func scheduleLabel(instanceName string, all bool) string {
 	return instanceName
 }
 
-// describeJob renders one schedule entry as "daily (0 3 * * *)" or "disabled".
-func describeJob(job string, enabled bool, cron string) string {
+// describeJob renders one schedule entry as "daily (0 3 * * *)" or
+// "disabled"; key is the job's key in core.SchedulePeriods.
+func describeJob(key string, enabled bool, cron string) string {
 	if !enabled {
 		return "disabled"
 	}
-	for period, expr := range core.SchedulePeriods[job] {
+	for period, expr := range core.SchedulePeriods[key] {
 		if expr == cron {
 			return toSprintf("%s (%s)", period, cron)
 		}
@@ -334,19 +417,56 @@ func describeJob(job string, enabled bool, cron string) string {
 	return toSprintf("custom (%s)", cron)
 }
 
-// applyPeriod updates one job's enabled/cron pair from a periodicity word.
-func applyPeriod(job, period string, enabled *bool, cron *string) error {
+// applyPeriod updates one job's enabled/cron pair from a periodicity word;
+// key is the job's key in core.SchedulePeriods.
+func applyPeriod(job, key, period string, enabled *bool, cron *string) error {
 	if period == "disabled" {
 		*enabled = false
 		return nil
 	}
-	expr, ok := core.SchedulePeriods[job][period]
+	expr, ok := core.SchedulePeriods[key][period]
 	if !ok {
 		return toError("invalid periodicity %q for %s; use one of: disabled, hourly, daily, weekly, monthly", period, job)
 	}
 	*enabled = true
 	*cron = expr
 	return nil
+}
+
+// scheduleJob is one job of `instance backup schedule`: its flag (and name
+// in the editor), its key in core.SchedulePeriods, and its fields in the
+// schedule.
+type scheduleJob struct {
+	name, key string
+	enabled   *bool
+	cron      *string
+}
+
+// pruneFlag is the flag of the prune of place.
+func pruneFlag(place string) string { return "prune-" + place }
+
+// scheduleJobsOf are the jobs of sched that `instance backup schedule`
+// shows and sets: the snapshot and archive runs, and the prune of each
+// place; the prune of a remote place only when the instance has that place,
+// or the prune is on or asked for (an "all instances" schedule shows all).
+func scheduleJobsOf(sched *backup.BackupSchedule, instanceName string, all bool, cmd *cobra.Command) []scheduleJob {
+	jobs := []scheduleJob{
+		{"snapshot", core.ScheduleJobSnapshot, &sched.SnapshotEnabled, &sched.SnapshotCron},
+		{"archive", core.ScheduleJobArchive, &sched.ArchiveEnabled, &sched.ArchiveCron},
+	}
+	var places map[string]backup.KindPlaces
+	if !all {
+		places, _ = backup.PlacesOf(instanceName)
+	}
+	for _, place := range core.BackupPlaces {
+		j := sched.Prunes.Of(place)
+		kind, where := core.PlaceParts(place)
+		if !all && where == core.BackupPlaceRemote && places[kind].Remote.Location == "" && !j.Enabled && !flagChanged(cmd, pruneFlag(place)) {
+			continue
+		}
+		jobs = append(jobs, scheduleJob{pruneFlag(place), core.SchedulePruneJobs[place], &j.Enabled, &j.Cron})
+	}
+	return jobs
 }
 
 // backupsScheduleCmd edits an instance's backup policy: when the snapshot,
@@ -356,8 +476,11 @@ func applyPeriod(job, period string, enabled *bool, cron *string) error {
 // offers an editor.
 var backupsScheduleCmd = &cobra.Command{
 	Use:   "schedule",
-	Short: "View or set when backups and prunes run, and what a prune keeps",
-	Args:  cobra.NoArgs,
+	Short: "View or set when backups and the prune of each place run, and what a prune keeps",
+	Long: "The snapshot and archive runs (--snapshot, --archive) each write to every place their kind is kept: on this computer, at the remote place, or both. " +
+		"Each place is pruned by a job of its own (--prune-snapshot-local, --prune-snapshot-remote, --prune-archive-local, --prune-archive-remote), by the place's own retention (--place with the --keep-* flags). " +
+		"A prune turned on in the dashboard starts daily for the snapshots and weekly for the archives: a prune of a restic repository rewrites its packs and is heavy.",
+	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		// the one schedule of every instance, or that of one instance
 		all := allInstances(cmd)
@@ -365,8 +488,9 @@ var backupsScheduleCmd = &cobra.Command{
 		instanceName := ""
 		var retention backup.Retention
 		retentionChanged := false
+		place := flagVal(cmd, flagPlace)
 		if all {
-			for _, f := range append(retentionFields, retentionField{flag: "default-retention"}) {
+			for _, f := range append(retentionFields, retentionField{flag: "default-retention"}, retentionField{flag: flagPlace}) {
 				if flagChanged(cmd, f.flag) {
 					return toError("--%s: the retention is set per instance; give --name instead of --all-instances", f.flag)
 				}
@@ -378,7 +502,13 @@ var backupsScheduleCmd = &cobra.Command{
 			}
 			get = func() (backup.BackupSchedule, error) { return backup.GetBackupSchedule(instanceName) }
 			set = func(s backup.BackupSchedule) error { return backup.SetBackupSchedule(instanceName, s) }
-			retention = backup.RetentionOf(instanceName)
+			if place == "" {
+				place = core.PlaceName(core.BackupKindSnapshot, core.BackupPlaceLocal)
+			}
+			if !slices.Contains(core.BackupPlaces, place) {
+				return toError("invalid --%s %q: one of %s", flagPlace, place, strings.Join(core.BackupPlaces, ", "))
+			}
+			retention = backup.PlaceRetention(instanceName, place)
 			if retentionChanged, err = retentionFromFlags(cmd, &retention); err != nil {
 				return err
 			}
@@ -394,15 +524,7 @@ var backupsScheduleCmd = &cobra.Command{
 			return toError(noCrontab)
 		}
 
-		jobs := []struct {
-			name    string
-			enabled *bool
-			cron    *string
-		}{
-			{"snapshot", &sched.SnapshotEnabled, &sched.SnapshotCron},
-			{"archive", &sched.ArchiveEnabled, &sched.ArchiveCron},
-			{"prune", &sched.PruneEnabled, &sched.PruneCron},
-		}
+		jobs := scheduleJobsOf(&sched, instanceName, all, cmd)
 
 		changed := false
 		for _, job := range jobs {
@@ -410,7 +532,7 @@ var backupsScheduleCmd = &cobra.Command{
 				if !sched.Supported {
 					return toError("--%s: %s", job.name, noCrontab)
 				}
-				if err := applyPeriod(job.name, flagVal(cmd, job.name), job.enabled, job.cron); err != nil {
+				if err := applyPeriod(job.name, job.key, flagVal(cmd, job.name), job.enabled, job.cron); err != nil {
 					return err
 				}
 				changed = true
@@ -426,6 +548,9 @@ var backupsScheduleCmd = &cobra.Command{
 			core.LogDecision(scheduleLabel(instanceName, all), "scheduled snapshot verify").Bool("choice", sched.SnapshotVerify).
 				Str("reason", "given with --verify").Msg("Chose whether the scheduled snapshot reads itself through")
 		}
+		if !sched.SnapshotEnabled && !flagChanged(cmd, "verify") {
+			sched.SnapshotVerify = false // goes with the snapshot it reads through
+		}
 		if sched.SnapshotVerify && !sched.SnapshotEnabled && changed {
 			return toError("--verify: the snapshot is not scheduled; give --snapshot too")
 		}
@@ -437,7 +562,7 @@ var backupsScheduleCmd = &cobra.Command{
 				var labels []string
 				if sched.Supported {
 					for _, job := range jobs {
-						labels = append(labels, toSprintf("%s: %s", job.name, describeJob(job.name, *job.enabled, *job.cron)))
+						labels = append(labels, toSprintf("%s: %s", job.name, describeJob(job.key, *job.enabled, *job.cron)))
 					}
 					if sched.SnapshotEnabled {
 						labels = append(labels, toSprintf("snapshot verify: %s", onOff(sched.SnapshotVerify)))
@@ -468,7 +593,7 @@ var backupsScheduleCmd = &cobra.Command{
 						if err != nil {
 							return err
 						}
-						if err := applyPeriod(job.name, period, job.enabled, job.cron); err != nil {
+						if err := applyPeriod(job.name, job.key, period, job.enabled, job.cron); err != nil {
 							return err
 						}
 						changed = true
@@ -491,14 +616,14 @@ var backupsScheduleCmd = &cobra.Command{
 			core.ShowDone("Backup schedule updated.", "update the backup schedule")
 		}
 		if retentionChanged {
-			if err := backup.SetRetention(instanceName, retention); err != nil {
+			if err := backup.SetPlaceRetention(instanceName, place, retention); err != nil {
 				return toError("failed to update the backup retention: %w", err)
 			}
-			core.ShowDone("Backup retention updated.", "update the backup retention")
+			core.ShowDone("Backup retention of %s updated.", "update the backup retention of %s", place)
 		}
 		if sched.Supported {
 			for _, job := range jobs {
-				core.ZBoth.Info().Msgf("  %s: %s%s", job.name, describeJob(job.name, *job.enabled, *job.cron), verifiedNoteOf(job.name, sched))
+				core.ZBoth.Info().Msgf("  %s: %s%s", job.name, describeJob(job.key, *job.enabled, *job.cron), verifiedNoteOf(job.name, sched))
 			}
 		} else {
 			core.ZBoth.Info().Msgf("  No schedule: %s; prune by hand with `instance backup prune`.", noCrontab)
@@ -506,6 +631,7 @@ var backupsScheduleCmd = &cobra.Command{
 		if !all {
 			core.ZBoth.Info().Msgf("Backup retention of %s:", instanceName)
 			describeRetention(backup.RetentionOf(instanceName))
+			describePlaceRetentions(instanceName)
 		}
 		return nil
 	},
@@ -517,10 +643,15 @@ func init() {
 	backupsPruneCmd.Flags().String("type", "", "The type of backups to manage ('snapshot' or 'archive')")
 	backupsListCmd.Flags().StringP("name", "n", "", "Name of the instance")
 	backupsListCmd.Flags().String("type", "", "List only this type of backups ('snapshot' or 'archive'; default: both)")
+	backupsListCmd.Flags().Bool(core.RemoteFlag, false, "list what is at the remote places of the snapshots and archives (instance settings backups) instead of what is here")
+	backupsPruneCmd.Flags().Bool(core.RemoteFlag, false, "prune the remote place of the snapshots or archives by its own retention instead of this computer")
 	backupsScheduleCmd.Flags().StringP("name", "n", "", "Name of the instance")
 	backupsScheduleCmd.Flags().String("snapshot", "", "snapshot periodicity: disabled|hourly|daily|weekly|monthly")
 	backupsScheduleCmd.Flags().Bool("verify", false, "run each scheduled snapshot with --verify, so it reads itself through (--verify=false takes it off); needs a snapshot schedule")
 	backupsScheduleCmd.Flags().String("archive", "", "restic archive periodicity: disabled|hourly|daily|weekly|monthly")
-	backupsScheduleCmd.Flags().String("prune", "", "prune periodicity: disabled|hourly|daily|weekly|monthly")
+	for _, place := range core.BackupPlaces {
+		backupsScheduleCmd.Flags().String(pruneFlag(place), "", "periodicity of the prune of the "+placeWords[place]+", by its own retention: disabled|hourly|daily|weekly|monthly")
+	}
+	backupsScheduleCmd.Flags().String(flagPlace, "", "the place whose retention the --keep-* flags set: "+strings.Join(core.BackupPlaces, ", ")+" (default snapshot-local, the retention every place without its own follows)")
 	addRetentionFlags(backupsScheduleCmd)
 }

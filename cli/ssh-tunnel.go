@@ -3,9 +3,11 @@ package cli
 import (
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"os/signal"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -34,6 +36,15 @@ func resolveConnectServer(args []string) (string, error) {
 	return host, checkSSHTarget(host, "", "")
 }
 
+var (
+	// sshHostPattern: a host name or IPv4 address, or an IPv6 address in
+	// brackets (a zone after % included).
+	sshHostPattern = regexp.MustCompile(`^(?:[A-Za-z0-9][A-Za-z0-9._-]*|\[[0-9A-Fa-f:.]+(?:%[A-Za-z0-9._-]+)?\])$`)
+	// sshUserPattern: a user name; no "@" or ":" that would name another
+	// host or a path.
+	sshUserPattern = regexp.MustCompile(`^[A-Za-z0-9_.][A-Za-z0-9_.\\$-]*$`)
+)
+
 // checkSSHTarget refuses a host, SSH user or SSH port that ssh (or scp)
 // could read as an option: a host such as "-oProxyCommand=..." runs a local
 // command. The callers also put "--" before the host; this check makes the
@@ -49,8 +60,25 @@ func checkSSHTarget(host, sshUser, sshPort string) error {
 	if strings.HasPrefix(host, "-") {
 		return toError("the remote server host %q starts with \"-\", which ssh would read as an option", host)
 	}
+	// host, user@host, an address, or an IPv6 address in brackets; a second
+	// "@", a ":" outside brackets (scp reads it as a path) or other
+	// punctuation could name another host or an option
+	embeddedUser, hostPart, hasUser := strings.Cut(host, "@")
+	if hasUser {
+		if strings.HasPrefix(embeddedUser, "-") || !sshUserPattern.MatchString(embeddedUser) {
+			return toError("the user in %q is not a plain user name", host)
+		}
+	} else {
+		hostPart = host
+	}
+	if !sshHostPattern.MatchString(hostPart) && net.ParseIP(hostPart) == nil {
+		return toError("the remote server host %q is not a host name or address (use name, user@name, an IP address or [IPv6 address])", host)
+	}
 	if strings.HasPrefix(sshUser, "-") {
 		return toError("the SSH user %q starts with \"-\", which ssh would read as an option", sshUser)
+	}
+	if sshUser != "" && !sshUserPattern.MatchString(sshUser) {
+		return toError("the SSH user %q is not a plain user name", sshUser)
 	}
 	if sshPort != "" {
 		if port, err := strconv.Atoi(sshPort); err != nil || port < 1 || port > core.MaxPort {
@@ -145,7 +173,8 @@ func sshTunnelArgs(host, sshUser, sshPort string, localPort, remotePort int) []s
 // port was free a moment ago, and without this another process that took it
 // meanwhile would receive what is meant for the tunnel.
 func sshForwardArgs(host, sshUser, sshPort string, forwards ...[2]int) []string {
-	options := []string{"-o", "ExitOnForwardFailure=yes", "-N"}
+	options := []string{"-o", "ExitOnForwardFailure=yes",
+		"-o", fmt.Sprintf("ServerAliveInterval=%d", core.SSHKeepAliveInterval), "-o", fmt.Sprintf("ServerAliveCountMax=%d", core.SSHKeepAliveMisses), "-N"}
 	for _, f := range forwards {
 		options = append(options, "-L", fmt.Sprintf("127.0.0.1:%d:127.0.0.1:%d", f[0], f[1]))
 	}
@@ -161,12 +190,21 @@ func scpArgs(localPath, host, sshUser, sshPort, remotePath string) []string {
 	if sshPort != "" {
 		args = append(args, "-P", sshPort)
 	}
-	target := host
+	user, name := "", host
+	if i := strings.LastIndex(host, "@"); i >= 0 {
+		user, name = host[:i], host[i+1:]
+	}
 	if sshUser != "" {
-		if at := strings.LastIndex(target, "@"); at >= 0 {
-			target = target[at+1:]
-		}
-		target = sshUser + "@" + target
+		user = sshUser
+	}
+	// scp reads the first colon as the end of the host: an IPv6 address
+	// goes in brackets
+	if strings.Contains(name, ":") && !strings.HasPrefix(name, "[") {
+		name = "[" + name + "]"
+	}
+	target := name
+	if user != "" {
+		target = user + "@" + name
 	}
 	return append(args, "--", localPath, target+":"+scpRemotePath(remotePath))
 }

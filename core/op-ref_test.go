@@ -154,3 +154,26 @@ func TestTheConsoleNeverShowsTheReferenceFields(t *testing.T) {
 		t.Errorf("console shows reference fields: %s", out)
 	}
 }
+
+// The same error failing in two actions, one after the other, is referred to
+// the later one; inside one action it is still the innermost.
+func TestReferenceForPrefersTheLatestFailure(t *testing.T) {
+	resetOps(t)
+	errDisk := errors.New("disk full")
+	var first, second string
+	_ = func() (err error) {
+		done := ActionStart("snapshot", "a")
+		defer func() { done(err, recover()) }()
+		first = CurrentOpID()
+		return errDisk
+	}()
+	_ = func() (err error) {
+		done := ActionStart("snapshot", "a")
+		defer func() { done(err, recover()) }()
+		second = CurrentOpID()
+		return errDisk
+	}()
+	if got, want := ReferenceFor(errDisk), logRunID+"/"+second; got != want {
+		t.Errorf("reference %q, want the later failure %q (not %q)", got, want, first)
+	}
+}

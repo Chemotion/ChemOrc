@@ -62,11 +62,11 @@ describe("backup verification in the Backups view", () => {
   it("shows each set's last result and verifies a set on its button", async () => {
     const { backups, notify } = setup();
     await backups.fetchBackupsList();
-    expect(await screen.findByText("DAMAGED")).toBeInTheDocument();
+    expect(await screen.findByText("damaged", { selector: ".badge" })).toBeInTheDocument();
     expect(screen.getByText(/unexpected EOF/)).toBeInTheDocument();
     expect(screen.getByText("not verified")).toBeInTheDocument();
 
-    const buttons = screen.getAllByRole("button", { name: "Verify" });
+    const buttons = screen.getAllByRole("button", { name: /^Verify 2026/ });
     expect(buttons).toHaveLength(2);
     await fireEvent.click(buttons[0]);
     await waitFor(() => expect(verifyBodies).toEqual([{ target: "20261202-020000" }]));
@@ -77,26 +77,29 @@ describe("backup verification in the Backups view", () => {
     const { backups, notify } = setup();
     verifyAnswer = { kind: "snapshot", target: "20261202-020000", ok: false, reason: "x.sql.gz: it is incomplete" };
     await backups.fetchBackupsList();
-    await fireEvent.click((await screen.findAllByRole("button", { name: "Verify" }))[0]);
+    await fireEvent.click((await screen.findAllByRole("button", { name: /^Verify 2026/ }))[0]);
     await waitFor(() =>
       expect(notify.setError).toHaveBeenLastCalledWith("Snapshot 20261202-020000 is DAMAGED: x.sql.gz: it is incomplete")
     );
 
     records = { archive: { ok: true, time: "2026-12-03T04:00:00Z" } };
     verifyAnswer = { kind: "archive", ok: true, time: "2026-12-03T04:00:00Z" };
-    await backups.changeBackupTab("archive");
-    expect(await screen.findByText(/checked/)).toBeInTheDocument();
+    await backups.fetchBackupsList({ kind: "archive" });
+    await fireEvent.click(screen.getByRole("tab", { name: /Archives/ }));
+    expect(await screen.findByText(/^checked /)).toBeInTheDocument();
     await fireEvent.click(await screen.findByRole("button", { name: "Verify Archive" }));
     await waitFor(() => expect(verifyBodies.at(-1)).toEqual({ target: "" }));
     await waitFor(() => expect(notify.setSuccess).toHaveBeenCalledWith("The archive read back intact."));
   });
 
-  it("marks each archive KEEP or PRUNE with the reason, as the snapshots are", async () => {
+  it("marks the archive the next clean-up deletes, with the reason, and keeps the reason of one that stays", async () => {
     const { backups } = setup();
-    await backups.changeBackupTab("archive");
-    expect(await screen.findByText("Newest archive (always kept)")).toBeInTheDocument();
-    expect(screen.getByText("Exceeds weekly limit of 2 (Week 3)")).toBeInTheDocument();
-    expect(screen.getByText("KEEP")).toBeInTheDocument();
-    expect(screen.getByText("PRUNE")).toBeInTheDocument();
+    await backups.fetchBackupsList({ kind: "archive" });
+    await fireEvent.click(screen.getByRole("tab", { name: /Archives/ }));
+    const row = (name) => document.querySelector(`tr[data-backup="${name}"]`);
+    expect(row("ccc333dd")).toHaveTextContent("deleted by the next clean-up");
+    expect(row("ccc333dd")).toHaveTextContent("on this computer: Exceeds weekly limit of 2 (Week 3)");
+    expect(row("aaa111bb")).not.toHaveTextContent("deleted by the next clean-up");
+    expect(row("aaa111bb").querySelector('[title="Newest archive (always kept)"]')).not.toBeNull();
   });
 });

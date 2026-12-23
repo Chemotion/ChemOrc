@@ -6,7 +6,7 @@ import { apiError } from "./mocks.js";
 async function openEditor(app) {
   const { page } = app;
   await app.open();
-  await page.locator(".svc-row", { has: page.getByText(".env", { exact: true }) }).getByRole("button", { name: "Edit" }).click();
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
   const editor = dialog(page, "Edit Configuration: .env");
   await expect(editor.getByText("Accounts and sign-up")).toBeVisible();
   return editor;

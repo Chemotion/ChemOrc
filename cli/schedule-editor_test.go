@@ -46,7 +46,7 @@ func TestBackupScheduleEditorEditsRetention(t *testing.T) {
 		return ""
 	}
 	var rejected []string
-	prompter = answeringPrompter{stubPrompter: stubPrompter{selectFn: sel}, answers: []string{"many", "99", "5"}, rejected: &rejected}
+	prompter = answeringPrompter{selectFn: sel, answers: []string{"many", "99", "5"}, rejected: &rejected}
 	if _, err := runEncCLI(t, "instance", "backup", "schedule"); err != nil {
 		t.Fatal(err)
 	}

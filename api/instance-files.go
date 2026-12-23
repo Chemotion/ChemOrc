@@ -1,8 +1,8 @@
 package api
 
 import (
+	"errors"
 	"io"
-	"mime"
 	"net/http"
 	"os"
 	"path"
@@ -14,21 +14,34 @@ import (
 	"github.com/gomarten/marten"
 )
 
+// copyInLimit is the most an upload into an instance may hold; a variable
+// for the tests. copyInMemory is how much of it a form keeps in memory.
+var copyInLimit int64 = core.CopyInMaxBytes
+
+const copyInMemory = 32 << 20
+
 func handleUploadFile(c *marten.Ctx) error {
 	name := c.Param("name")
 	if err := instanceValidate(name); err != nil {
 		return c.BadRequest(err.Error())
 	}
 
+	// the whole upload is parsed, and may be spooled to temporary files:
+	// they go on every way out
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, copyInLimit)
+	parseErr := c.Request.ParseMultipartForm(copyInMemory)
+	if c.Request.MultipartForm != nil {
+		defer func() { _ = c.Request.MultipartForm.RemoveAll() }()
+	}
+	if _, tooLarge := errors.AsType[*http.MaxBytesError](parseErr); tooLarge {
+		return c.JSON(http.StatusRequestEntityTooLarge, marten.M{"error": core.ToSprintf("the upload is larger than %d GiB", copyInLimit>>30)})
+	}
 	destPath := c.Request.FormValue("destPath")
 	if destPath == "" {
 		return c.BadRequest("destPath parameter is required")
 	}
 
 	file, header, err := c.Request.FormFile("file")
-	if c.Request.MultipartForm != nil {
-		defer func() { _ = c.Request.MultipartForm.RemoveAll() }()
-	}
 	if err != nil {
 		return c.BadRequest("failed to parse uploaded file: " + err.Error())
 	}
@@ -128,11 +141,7 @@ func handleDownloadFile(c *marten.Ctx) error {
 
 	// Set header for file download attachment
 	// The name is encoded as a header parameter, so no name can add to the header.
-	disposition := mime.FormatMediaType("attachment", map[string]string{"filename": filename})
-	if disposition == "" {
-		disposition = "attachment"
-	}
-	c.Writer.Header().Set("Content-Disposition", disposition)
+	c.Writer.Header().Set("Content-Disposition", attachmentDisposition(filename))
 	http.ServeFile(c.Writer, c.Request, tempFile)
 	return nil
 }

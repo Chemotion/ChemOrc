@@ -17,6 +17,8 @@
 </script>
 
 <script>
+  import { readJSON } from "../util/http-error.js";
+
   // Which compose file to create or upgrade an instance with: the list the
   // CLI menu offers too. The built-in file (the default) needs no network;
   // other ELN versions this chemOrc supports come by their pinned URLs; a
@@ -41,7 +43,7 @@
     failed = "";
     try {
       const res = await fetch(`/api/system/compose-sources?${params}`);
-      const data = await res.json().catch(() => null);
+      const data = await readJSON(res);
       if (mine !== run) return;
       if (!res.ok) {
         failed = (data && data.error) || `The request failed (HTTP ${res.status}).`;

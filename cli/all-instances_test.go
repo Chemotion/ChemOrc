@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/Chemotion/chemOrc/core"
+	"github.com/Chemotion/chemOrc/core/coretest"
 	"github.com/Chemotion/chemOrc/engine/backup"
 )
 
@@ -39,11 +40,12 @@ func TestForEachInstance_GoesOnAndSummarises(t *testing.T) {
 // The "all instances" schedule is one set of crontab blocks of this
 // installation, running the jobs with --all-instances.
 func TestAllInstancesSchedule(t *testing.T) {
+	coretest.OfferAllInstancesUpkeep(t)
 	teardown := testSetup(t)
 	defer teardown()
 	crontab := ""
 	defer core.SetCrontabMocksForTest(func() (string, error) { return crontab, nil }, func(c string) error { crontab = c; return nil })()
-	rootCmd.SetArgs([]string{"--quiet", "instance", "backup", "schedule", "--" + core.AllInstancesFlag, "--snapshot", "daily", "--prune", "weekly"})
+	rootCmd.SetArgs([]string{"--quiet", "instance", "backup", "schedule", "--" + core.AllInstancesFlag, "--snapshot", "daily", "--prune-snapshot-local", "weekly", "--prune-archive-remote", "weekly"})
 	err := rootCmd.Execute()
 	resetCommandFlagsRecursively(rootCmd)
 	if err != nil {
@@ -52,12 +54,27 @@ func TestAllInstancesSchedule(t *testing.T) {
 	if !strings.Contains(crontab, "'snapshot' '-q' '--"+core.AllInstancesFlag+"'") || !strings.Contains(crontab, "'--"+core.AllInstancesFlag+"' '--type' 'snapshot' '--force'") {
 		t.Errorf("crontab:\n%s", crontab)
 	}
+	// the remote places are pruned for every instance that has one
+	if !strings.Contains(crontab, "# BEGIN CHEMORC PRUNE-ARCHIVE-REMOTE FOR") || !strings.Contains(crontab, "'--"+core.AllInstancesFlag+"' '--type' 'archive' '--remote' '--force'") {
+		t.Errorf("no prune of the remote places of the archives:\n%s", crontab)
+	}
 	if strings.Contains(crontab, "'-i'") {
 		t.Errorf("the schedule of one instance was written:\n%s", crontab)
 	}
 	sched, err := backup.GetAllInstancesSchedule()
-	if err != nil || !sched.SnapshotEnabled || !sched.PruneEnabled || sched.ArchiveEnabled {
+	if err != nil || !sched.SnapshotEnabled || !sched.Prunes.SnapshotLocal.Enabled || !sched.Prunes.ArchiveRemote.Enabled || sched.Prunes.ArchiveLocal.Enabled || sched.ArchiveEnabled {
 		t.Errorf("read back: %+v, %v", sched, err)
+	}
+}
+
+// A prune of the remote places of every instance passes over those without
+// one.
+func TestPruneTheRemotePlacesOfAllInstances(t *testing.T) {
+	coretest.OfferAllInstancesUpkeep(t)
+	teardown := testSetup(t)
+	defer teardown()
+	if err := runSchedule(t, "--quiet", "instance", "backup", "prune", "--"+core.AllInstancesFlag, "--"+core.RemoteFlag, "--type", "snapshot", "--force"); err != nil {
+		t.Errorf("no instance has a remote place: %v", err)
 	}
 }
 
@@ -172,5 +189,52 @@ func TestBackupVerifyDamageIsReportedOnce(t *testing.T) {
 	}
 	if n := strings.Count(out, "invalid gzip format"); n != 1 {
 		t.Errorf("the damage is in %d places of the output, want 1:\n%s", n, out)
+	}
+}
+
+// A schedule or a prune of every instance at once is not offered: the flag
+// is not shown, a prune and a new schedule are refused, and a schedule that
+// is still there is read and turned off, job by job.
+func TestAllInstancesUpkeepIsNotOffered(t *testing.T) {
+	teardown := testSetup(t)
+	defer teardown()
+	for _, path := range []string{"instance backup prune", "instance backup schedule"} {
+		if f := findCommand(t, path).Flags().Lookup(core.AllInstancesFlag); f == nil || !f.Hidden {
+			t.Errorf("%s shows --%s", path, core.AllInstancesFlag)
+		}
+	}
+	for _, path := range []string{"instance backup snapshot", "instance backup archive"} {
+		if findCommand(t, path).Flags().Lookup(core.AllInstancesFlag).Hidden {
+			t.Errorf("%s hides --%s", path, core.AllInstancesFlag)
+		}
+	}
+	crontab := ""
+	defer core.SetCrontabMocksForTest(func() (string, error) { return crontab, nil }, func(c string) error { crontab = c; return nil })()
+	all := "--" + core.AllInstancesFlag
+	refused := func(args ...string) {
+		t.Helper()
+		before := strings.Count(crontab, "'"+all+"'") // the first run adds the daily self-check
+		if err := runSchedule(t, append([]string{"-q", "instance", "backup"}, args...)...); !errors.Is(err, backup.ErrAllInstancesUpkeep) || strings.Count(crontab, "'"+all+"'") != before {
+			t.Errorf("%v: %v, crontab %q", args, err, crontab)
+		}
+	}
+	refused("prune", all, "--type", "snapshot", "--force")
+	refused("schedule", all, "--snapshot", "daily")
+
+	core.AllInstancesUpkeep = true
+	err := runSchedule(t, "-q", "instance", "backup", "schedule", all, "--snapshot", "daily", "--archive", "weekly", "--prune-snapshot-local", "daily")
+	core.AllInstancesUpkeep = false
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused("schedule", all, "--snapshot", "weekly")
+	refused("schedule", all, "--prune-archive-local", "weekly")
+	for _, job := range []string{"--snapshot", "--prune-snapshot-local", "--archive"} {
+		if err := runSchedule(t, "-q", "instance", "backup", "schedule", all, job, "disabled"); err != nil {
+			t.Errorf("%s disabled: %v", job, err)
+		}
+	}
+	if strings.Contains(crontab, all) {
+		t.Errorf("still scheduled:\n%s", crontab)
 	}
 }

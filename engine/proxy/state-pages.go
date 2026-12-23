@@ -139,9 +139,65 @@ func (p pageState) render() (page, data []byte, err error) {
 	return sb.Bytes(), append(data, '\n'), err
 }
 
+var defaultPageTemplate = template.Must(template.New("default").Parse(`<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>{{.Title}}</title>
+<style>
+:root{color-scheme:light dark}
+body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;font:16px/1.6 system-ui,sans-serif;background:#f4f6f7;color:#1d2a2c}
+main{max-width:34rem;margin:1.5rem;padding:2rem 2.25rem;background:#fff;border:1px solid #d7dfe0;border-radius:12px}
+h1{margin:0 0 .75rem;font-size:1.5rem;line-height:1.3}
+p{margin:.5rem 0}
+a{color:inherit}
+@media (prefers-color-scheme:dark){body{background:#0e1718;color:#e4eced}main{background:#152224;border-color:#2b3b3e}}
+</style>
+</head>
+<body>
+<main>
+<h1>{{.Text}}</h1>
+<p>{{.Hint}}</p>
+<p><a href="{{.FirstInstance}}">Creating your first instance</a><br><a href="{{.ReverseProxy}}">The reverse proxy</a></p>
+</main>
+</body>
+</html>
+`))
+
+// defaultPage is what the proxy shows while no instance is routed, and for
+// an address no instance has.
+func defaultPage() ([]byte, error) {
+	var sb bytes.Buffer
+	err := defaultPageTemplate.Execute(&sb, map[string]string{
+		"Title": core.ProxyDefaultPageTitle, "Text": core.ProxyDefaultPageText, "Hint": core.ProxyDefaultPageHint,
+		"FirstInstance": core.ProxyDocsFirstInstanceURL, "ReverseProxy": core.ProxyDocsReverseProxyURL,
+	})
+	return sb.Bytes(), err
+}
+
+// writeDefaultPage puts the default page where the web servers have it.
+func writeDefaultPage(root string) {
+	page, err := defaultPage()
+	if err == nil {
+		dir := filepath.Join(root, core.ProxyDefaultPageFolder)
+		if err = os.MkdirAll(dir, 0755); err == nil {
+			tmp := filepath.Join(dir, ".state.html.new")
+			if err = os.WriteFile(tmp, page, 0644); err == nil {
+				_ = os.Chmod(tmp, 0644) // the web server is another user, whatever the umask here
+				err = os.Rename(tmp, filepath.Join(dir, "state.html"))
+			}
+		}
+	}
+	if err != nil {
+		core.LogWarn(err, "Could not write the page the proxy shows for unknown addresses")
+	}
+}
+
 // statePageDir is the folder of the files of the instances at host.
 func statePageDir(host string) string {
-	return filepath.Join(core.ProxyCompanion.Dir().String(), core.ProxyPagesFolder, pageFolder(host))
+	return filepath.Join(core.ProxyCompanion.Dir(), core.ProxyPagesFolder, pageFolder(host))
 }
 
 // pageFolder is the name of the folder for host, also in the web servers'
@@ -191,10 +247,12 @@ func syncStatePages() {
 			core.LogWarn(err, "Could not write the page the proxy shows while %s is off", inst.Name)
 		}
 	}
-	root := filepath.Join(core.ProxyCompanion.Dir().String(), core.ProxyPagesFolder)
+	root := filepath.Join(core.ProxyCompanion.Dir(), core.ProxyPagesFolder)
 	if err := os.MkdirAll(root, 0755); err != nil { // the mount needs it
 		core.LogWarn(err, "Could not create %s", root)
 	}
+	writeDefaultPage(root)
+	keep[core.ProxyDefaultPageFolder] = true
 	entries, _ := os.ReadDir(root)
 	for _, entry := range entries {
 		if entry.IsDir() && !keep[entry.Name()] {
@@ -349,13 +407,22 @@ func nginxStateLocation(host string) string {
 		fmt.Sprintf("        add_header Retry-After %d always;\n        add_header Cache-Control no-store always;\n    }\n", int(core.StatePageReload.Seconds()))
 }
 
+// nginxDefaultPage makes a server answer 404 with the default page (the
+// status stays: error_page without "=" keeps it). It goes in a server whose
+// `location /` returns 404.
+func nginxDefaultPage() string {
+	return "    error_page 404 " + statePagesPath + "state.html;\n" +
+		fmt.Sprintf("    location %s {\n        internal;\n        alias %s/%s/;\n        add_header Cache-Control no-store always;\n    }\n",
+			statePagesPath, statePagesMount, core.ProxyDefaultPageFolder)
+}
+
 // generateStatePagesConf is the configuration of the small nginx that
 // answers for an ELN Traefik has no container for.
 func generateStatePagesConf() string {
 	var sb strings.Builder
 	sb.WriteString("# Managed by chemOrc - what Traefik shows while an ELN is not there\n")
 	sb.WriteString(nginxStateMap())
-	sb.WriteString("server {\n    listen 80 default_server;\n    server_name _;\n    return 404;\n}\n\n")
+	sb.WriteString("server {\n    listen 80 default_server;\n    server_name _;\n    location / {\n        return 404;\n    }\n" + nginxDefaultPage() + "}\n\n")
 	instances, err := core.GetInstances()
 	if err != nil {
 		instances = nil
@@ -371,16 +438,16 @@ func generateStatePagesConf() string {
 // statePagesService is the service of Traefik's compose file that serves the
 // state pages. Its routers have the lowest priority: they get a request only
 // while the instance's own router is gone, which Traefik drops with a
-// container that is stopped or not healthy yet. "" without routed instances.
+// container that is stopped or not healthy yet. Below them, a catch-all
+// router answers for every address no instance has (and for all of them
+// while none is routed) with the default page, which Traefik can't serve
+// itself.
 func statePagesService(sslType string) string {
 	instances, err := core.GetInstances()
 	if err != nil {
 		return ""
 	}
 	routed := proxiedInstances(instances)
-	if len(routed) == 0 {
-		return ""
-	}
 	labels := []string{"traefik.enable=true",
 		traefikProxyLabel + "=" + ProxyProjectName(), "traefik.docker.network=" + ProxyProjectName() + "_default",
 		"traefik.http.services.chemorc-pages.loadbalancer.server.port=80"}
@@ -388,10 +455,17 @@ func statePagesService(sslType string) string {
 		router := inst.Name + "-state"
 		host := core.GetHost(inst.AccessAddress)
 		labels = append(labels, fmt.Sprintf("traefik.http.routers.%s.rule=Host(`%s`)", router, host),
-			fmt.Sprintf("traefik.http.routers.%s.priority=1", router),
+			fmt.Sprintf("traefik.http.routers.%s.priority=2", router),
 			fmt.Sprintf("traefik.http.routers.%s.service=chemorc-pages", router))
 		labels = append(labels, traefikRouterEntry(router, host, sslType)...)
 	}
+	// no certresolver: an address that is no instance's gets no certificate
+	// of its own, only the one Traefik serves by default
+	const catchAll = "chemorc-default"
+	labels = append(labels, "traefik.http.routers."+catchAll+".rule=PathPrefix(`/`)",
+		"traefik.http.routers."+catchAll+".priority=1",
+		"traefik.http.routers."+catchAll+".service=chemorc-pages")
+	labels = append(labels, traefikRouterEntry(catchAll, "", sslType)...)
 	var sb strings.Builder
 	sb.WriteString("  " + core.ProxyPagesComponent + ":\n    image: " + core.ImageNginx + "\n")
 	sb.WriteString("    container_name: " + proxyContainerName("pages") + "\n    restart: always\n    labels:\n")

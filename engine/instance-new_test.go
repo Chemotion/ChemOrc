@@ -6,12 +6,14 @@ import (
 	"io"
 	"net"
 	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/Chemotion/chemOrc/core"
 	"github.com/Chemotion/chemOrc/core/coretest"
-	"github.com/chigopher/pathlib"
+	"github.com/Chemotion/chemOrc/engine/webtool"
 )
 
 // ---------------------------------------------------------------------------
@@ -21,6 +23,8 @@ import (
 // TestGetFreshPortInstanceNewExtra covers several existing-instance port
 // layouts and asserts the returned port always avoids every occupied port.
 func TestGetFreshPortInstanceNewExtra(t *testing.T) {
+	// the floors and gaps are what is tested, not what this machine happens to use
+	coretest.AllPortsFree(t)
 	origConf := core.Conf
 	defer func() { core.Conf = origConf }()
 
@@ -108,11 +112,11 @@ const instanceNewExtraTestMalformedCompose = "services: [eln: {ports: - untermin
 // instanceNewExtraTestSetup wires up the common WorkDir/Conf fixture used by
 // the InstanceCreate cleanup-asymmetry tests below. WorkDir/Conf are restored
 // automatically via t.Cleanup (coreTestFixture).
-func instanceNewExtraTestSetup(t *testing.T) (workDir pathlib.Path) {
+func instanceNewExtraTestSetup(t *testing.T) (workDir string) {
 	t.Helper()
 	coretest.CoreTestFixture(t)
 	workDir = core.WorkDir
-	core.Conf.SetConfigFile(core.WorkDir.Join(core.DefaultConfigFilepath).String())
+	core.Conf.SetConfigFile(core.WorkPath(core.DefaultConfigFilepath))
 	return workDir
 }
 
@@ -131,8 +135,8 @@ func TestInstanceCreate_ChangeExposedPortFailureRemovesComposeFile(t *testing.T)
 		return coretest.ErrStubFailed
 	}
 
-	badComposePath := pathlib.NewPath(t.TempDir()).Join("bad-compose.yml")
-	if err := badComposePath.WriteFile([]byte(instanceNewExtraTestMalformedCompose)); err != nil {
+	badComposePath := filepath.Join(t.TempDir(), "bad-compose.yml")
+	if err := core.WriteFileDefault(badComposePath, []byte(instanceNewExtraTestMalformedCompose)); err != nil {
 		t.Fatalf("failed to write malformed fixture compose file: %v", err)
 	}
 
@@ -140,7 +144,7 @@ func TestInstanceCreate_ChangeExposedPortFailureRemovesComposeFile(t *testing.T)
 		"givenName":     "badinst",
 		"name":          "badinst-abc12",
 		"accessAddress": "http://localhost",
-		"use":           badComposePath.String(),
+		"use":           badComposePath,
 	}
 
 	err := InstanceCreate(details)
@@ -153,12 +157,12 @@ func TestInstanceCreate_ChangeExposedPortFailureRemovesComposeFile(t *testing.T)
 	// (it was written directly under WorkDir before the rename step, then
 	// removed by the composeFile.Remove() cleanup at the ChangeExposedPort
 	// failure site).
-	instanceDir := workDir.Join(core.InstancesWord, details["name"])
-	if exists, _ := instanceDir.Exists(); exists {
-		t.Errorf("instance directory %s should not exist: ChangeExposedPort failed before MkdirAll", instanceDir.String())
+	instanceDir := core.JoinPath(workDir, core.InstancesWord, details["name"])
+	if exists, _ := core.PathExists(instanceDir); exists {
+		t.Errorf("instance directory %s should not exist: ChangeExposedPort failed before MkdirAll", instanceDir)
 	}
 
-	entries, errList := workDir.ReadDir()
+	entries, errList := os.ReadDir(workDir)
 	if errList != nil {
 		t.Fatalf("failed to list WorkDir: %v", errList)
 	}
@@ -208,8 +212,8 @@ func TestInstanceCreate_CallVirtualizerDirFailureRemovesInstanceDir(t *testing.T
 		}
 	})
 
-	composePath := pathlib.NewPath(t.TempDir()).Join("good-compose.yml")
-	if err := composePath.WriteFile([]byte(instanceNewExtraTestComposeWithPort4000)); err != nil {
+	composePath := filepath.Join(t.TempDir(), "good-compose.yml")
+	if err := core.WriteFileDefault(composePath, []byte(instanceNewExtraTestComposeWithPort4000)); err != nil {
 		t.Fatalf("failed to write fixture compose file: %v", err)
 	}
 
@@ -217,7 +221,7 @@ func TestInstanceCreate_CallVirtualizerDirFailureRemovesInstanceDir(t *testing.T
 		"givenName":     "goodinst",
 		"name":          "goodinst-abc12",
 		"accessAddress": "http://localhost",
-		"use":           composePath.String(),
+		"use":           composePath,
 	}
 
 	err := InstanceCreate(details)
@@ -228,9 +232,9 @@ func TestInstanceCreate_CallVirtualizerDirFailureRemovesInstanceDir(t *testing.T
 		t.Fatalf("expected CallVirtualizerDir to have been invoked (ChangeExposedPort should have succeeded first)")
 	}
 
-	instanceDir := workDir.Join(core.InstancesWord, details["name"])
-	if exists, _ := instanceDir.Exists(); exists {
-		t.Errorf("the failed instance's directory %s was left behind", instanceDir.String())
+	instanceDir := core.JoinPath(workDir, core.InstancesWord, details["name"])
+	if exists, _ := core.PathExists(instanceDir); exists {
+		t.Errorf("the failed instance's directory %s was left behind", instanceDir)
 	}
 
 	// The in-memory config is rolled back as well: a half-created instance
@@ -248,7 +252,7 @@ func TestInstanceCreateFailureLeavesNoInstanceInMemory(t *testing.T) {
 	t.Cleanup(func() {
 		core.WorkDir, core.Conf, core.CallVirtualizerDir, core.CurrentInstance = origWorkDir, origConf, origCall, origCurrent
 	})
-	core.WorkDir = *pathlib.NewPath(t.TempDir())
+	core.WorkDir = t.TempDir()
 	core.Conf = core.NewSafeViper()
 	core.CurrentInstance = "alpha"
 	var calls []string
@@ -262,7 +266,7 @@ func TestInstanceCreateFailureLeavesNoInstanceInMemory(t *testing.T) {
 		return []byte("Error: No such volume"), errors.New("exit status 1") // no Docker in tests
 	}
 
-	cfgPath := core.WorkDir.Join(core.DefaultConfigFilepath).String()
+	cfgPath := core.WorkPath(core.DefaultConfigFilepath)
 	yml := `version: "3.0"
 cli_state:
   selected: alpha
@@ -284,7 +288,7 @@ instances:
 	if err := core.Conf.ReadInConfig(); err != nil {
 		t.Fatal(err)
 	}
-	compose := core.WorkDir.Join("my-compose.yml").String()
+	compose := core.WorkPath("my-compose.yml")
 	if err := os.WriteFile(compose, []byte("services:\n  eln:\n    image: eln:4\n    ports:\n      - \"4000:4000\"\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -310,7 +314,7 @@ instances:
 		t.Errorf("CurrentInstance = %q, want alpha", core.CurrentInstance)
 	}
 	// Nor anything on disk or in Docker.
-	if exists, _ := core.WorkDir.Join(core.InstancesWord, "beta-d4e5f6").Exists(); exists {
+	if exists, _ := core.PathExists(core.JoinPath(core.WorkDir, core.InstancesWord, "beta-d4e5f6")); exists {
 		t.Error("the failed instance's folder was left behind")
 	}
 	if len(calls) != 2 || calls[1] != "compose down --volumes --remove-orphans --timeout "+core.StopTimeoutSeconds {
@@ -341,7 +345,7 @@ func TestInstanceCreateRefusesPortsInUse(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("port %d: %v, want a refusal naming %q", port, err, want)
 		}
-		entries, _ := os.ReadDir(core.WorkDir.String())
+		entries, _ := os.ReadDir(core.WorkDir)
 		for _, e := range entries {
 			if strings.HasSuffix(e.Name(), core.ComposeFilename) || e.Name() == core.InstancesWord {
 				t.Errorf("port %d: %s was made before the refusal", port, e.Name())
@@ -353,5 +357,41 @@ func TestInstanceCreateRefusesPortsInUse(t *testing.T) {
 	details := map[string]string{"givenName": "beta", "name": "beta-d4e5f6", "accessAddress": "http://localhost:4711", "use": core.ComposeEmbedded, DetailKeepsPort: "true"}
 	if err := InstanceCreate(details); err != nil && (strings.Contains(err.Error(), "taken") || strings.Contains(err.Error(), "in use")) {
 		t.Errorf("the port of the replaced instance was refused: %v", err)
+	}
+}
+
+func TestGetFreshPortSkipsAPortTheHostUses(t *testing.T) {
+	origConf, origListen := core.Conf, core.ListenTCP
+	defer func() { core.Conf, core.ListenTCP = origConf, origListen }()
+	core.Conf = core.NewSafeViper()
+	core.ListenTCP = func(network, address string) (net.Listener, error) {
+		if strings.HasSuffix(address, ":4000") {
+			return nil, errors.New("address already in use")
+		}
+		return origListen(network, address)
+	}
+	if port := GetFreshPort(); port == 4000 || port == 0 {
+		t.Errorf("a port in use on the host was handed out: %d", port)
+	}
+}
+
+// The port of a web tool or of the proxy is theirs whether they run or not:
+// a new instance is not given it nor allowed it.
+func TestNewInstanceKeepsClearOfToolPorts(t *testing.T) {
+	coretest.CoreTestFixture(t)
+	toolPort := coretest.FreePorts(t, 1)[0]
+	webtool.RegisterForTest(t, &webtool.Tool{
+		Companion:   &core.Companion{Name: "newporttool", Folder: "newporttool", ComposeFile: core.ComposeFilename},
+		Title:       "Newporttool",
+		DefaultPort: toolPort,
+		PortPattern: regexp.MustCompile(`"127\.0\.0\.1:(\d+):80"`),
+	})
+	coretest.AllPortsFree(t)
+	if err := CheckNewInstancePort(uint64(toolPort)); err == nil || !strings.Contains(err.Error(), "Newporttool") {
+		t.Errorf("the port of a tool: %v, want a refusal naming it", err)
+	}
+	core.Conf.Set(core.JoinKey(core.StateWord, "first_port"), toolPort)
+	if port := GetFreshPort(); port == uint64(toolPort) {
+		t.Errorf("the port of a tool was handed out: %d", port)
 	}
 }

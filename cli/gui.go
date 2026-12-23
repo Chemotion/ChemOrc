@@ -26,11 +26,12 @@ var guiRootCmd = &cobra.Command{
 	Args:              cobra.NoArgs, // a mistyped subcommand (`gui conect`) must not start the server
 	PersistentPreRunE: warnIfSelectedInstanceIgnored("gui"),
 	RunE: func(cmd *cobra.Command, _ []string) error {
-		host, _ := cmd.Flags().GetString("host")
+		host := guiBindHost(cmd)
 		port, _ := cmd.Flags().GetInt("port")
 		if err := applyServerToken(cmd); err != nil {
 			return err
 		}
+		handedOver := applyHandover()
 
 		// Acquire GUI lock file to prevent concurrent execution
 		// Through AcquireConfigLock, so this process's own WriteConfig calls
@@ -41,6 +42,11 @@ var guiRootCmd = &cobra.Command{
 		defer core.ReleaseConfigLock()
 		if err := refreshConfig(cmd.Root()); err != nil {
 			return err
+		}
+		// Starting the dashboard on purpose is also the choice for later
+		// plain starts.
+		if textMenu, _ := core.StartTextMenu(); textMenu {
+			persistStartChoice(false)
 		}
 
 		// Redefine zerolog's exit handler to panic rather than call os.Exit
@@ -64,6 +70,9 @@ var guiRootCmd = &cobra.Command{
 
 		// Run GUI locally: start server and immediately open default browser
 		go func() {
+			if handedOver {
+				return // the open page reconnects by itself
+			}
 			time.Sleep(500 * time.Millisecond) // Allow server a split second to bind
 			core.InfoWithSecret(fmt.Sprintf("Opening local browser to %s...", guiConnectURL(port, token)), token)
 			code, errCode := api.NewLoginCode()
@@ -86,10 +95,12 @@ func init() {
 	guiRootCmd.AddCommand(headlessGuiCmd)
 	guiRootCmd.AddCommand(connectGuiCmd)
 
-	// Register serve flags (inherited as persistent on parent command)
-	guiRootCmd.PersistentFlags().StringP("host", "H", "127.0.0.1", "Host interface to bind the GUI server to")
+	// Register serve flags (--insecure belongs to the two commands that serve)
+	for _, c := range []*cobra.Command{guiRootCmd, headlessGuiCmd} {
+		c.Flags().Bool("insecure", false, "listen on all network addresses instead of this machine only (needs --token or "+core.ServerTokenEnv+"; the dashboard is then served unencrypted: prefer `gui connect`, an SSH tunnel)")
+	}
 	guiRootCmd.PersistentFlags().IntP("port", "p", core.DashboardPort, "Port to run the GUI server on")
-	guiRootCmd.PersistentFlags().String("server-token", "", "explicit session token (min. 16 characters); required to bind to a non-loopback host. Other users of this machine can read it in the process list: better set the environment variable "+core.ServerTokenEnv)
+	guiRootCmd.PersistentFlags().String("token", "", "explicit session token (min. 16 characters); required with --insecure. Other users of this machine can read it in the process list: better set the environment variable "+core.ServerTokenEnv)
 
 	// Register client / connect flags
 	connectGuiCmd.Flags().StringVar(&clientSSHPort, "ssh-port", "22", "Remote SSH port (default 22)")

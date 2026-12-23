@@ -23,8 +23,8 @@ describe("the health of the instance", () => {
   });
 
   it("counts the services and the jobs", () => {
-    expect(describeHealth(good).facts).toEqual(["9 of 9 services run", "no background jobs waiting or failing"]);
-    expect(describeHealth(bad).facts).toEqual(["8 of 9 services run", "background jobs: 0 running, 2 waiting, 1 failing"]);
+    expect(describeHealth(good).facts).toEqual(["9 of 9 containers running", "no background jobs waiting or failing"]);
+    expect(describeHealth(bad).facts).toEqual(["8 of 9 containers running", "background jobs: 0 running, 2 waiting, 1 failing"]);
   });
 
   it("the header shows every problem, says so when there is none, and offers to look again", async () => {

@@ -11,7 +11,7 @@ import (
 
 func TestEnvSettingsAPI(t *testing.T) {
 	defer apiTestSetup(t)()
-	if err := core.WorkDir.Join(core.InstancesWord, "testinst-12345").MkdirAll(); err != nil {
+	if err := core.MkdirAllDefault(core.JoinPath(core.WorkDir, core.InstancesWord, "testinst-12345")); err != nil {
 		t.Fatal(err)
 	}
 	apiTestImageFiles[".env"] = "SMTP_PASSWORD='s3cr3t'\n"

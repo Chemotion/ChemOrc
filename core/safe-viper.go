@@ -239,10 +239,30 @@ func setInTree(tree map[string]any, path []string, value any) {
 // replaced whole (WriteFileAtomic), readable by its owner only, and indented
 // by 2 like every YAML file here (Viper's own indent is 4).
 func (c *SafeViper) WriteConfig() error {
+	return c.WriteConfigWith(nil)
+}
+
+// WriteConfigWith is WriteConfig with the values of overrides (key to value)
+// written in place of the ones held: what is held, and what other goroutines
+// read meanwhile, stays as it is.
+func (c *SafeViper) WriteConfigWith(overrides map[string]any) error {
 	c.rmu.Lock()
 	defer c.rmu.Unlock()
+	source := c.v
+	if len(overrides) > 0 {
+		settings := c.v.AllSettings()
+		for key, value := range overrides {
+			setInTree(settings, strings.Split(strings.ToLower(key), "."), value)
+		}
+		source = viper.New()
+		source.SetConfigFile(c.v.ConfigFileUsed())
+		source.SetConfigType("yaml")
+		if err := source.MergeConfigMap(settings); err != nil {
+			return err
+		}
+	}
 	var buf bytes.Buffer
-	if err := c.v.WriteConfigTo(&buf); err != nil {
+	if err := source.WriteConfigTo(&buf); err != nil {
 		return err
 	}
 	content, err := EvaluateYamlExpression(buf.String())

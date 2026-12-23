@@ -342,7 +342,7 @@ func readTrailers(values map[string]string) (Trailers, []string) {
 	}
 	if v, ok := values[KeyRequires]; ok {
 		seen := map[string]bool{}
-		for _, part := range strings.Split(v, ",") {
+		for part := range strings.SplitSeq(v, ",") {
 			m := requirePattern.FindStringSubmatch(strings.TrimSpace(part))
 			if m == nil || !ValidID(m[1]) {
 				bad(KeyRequires, strings.TrimSpace(part), "\"CP-YYYY-NNNN v<n>\"")
@@ -359,7 +359,7 @@ func readTrailers(values map[string]string) (Trailers, []string) {
 	}
 	if v, ok := values[KeySupersedes]; ok {
 		seen := map[string]bool{}
-		for _, part := range strings.Split(v, ",") {
+		for part := range strings.SplitSeq(v, ",") {
 			id := strings.TrimSpace(part)
 			if !ValidID(id) {
 				bad(KeySupersedes, id, "a patch id CP-YYYY-NNNN")

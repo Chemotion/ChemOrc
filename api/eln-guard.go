@@ -32,6 +32,7 @@ var belowMinimumAllowed = map[string]bool{
 	"POST backups/prune":    true,
 	"GET backups/schedule":  true,
 	"GET backups/retention": true, // explains the KEEP/PRUNE marks of the list
+	"GET backups/folder":    true, // where the backups are: removing the instance names the folders it leaves
 	"GET logs":              true,
 	"GET logs/dump":         true,
 	// the parcel request of an air-gapped instance is how it gets to ELN 4

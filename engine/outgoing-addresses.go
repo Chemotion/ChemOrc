@@ -138,7 +138,7 @@ func TestOutgoingAddresses(givenName string) (rows []AddressRow, err error) {
 		core.ZBoth.Info().Msgf("[DRY-RUN] Would try %d internet addresses once, from the containers of %s and from this machine.", len(rows), givenName)
 		return rows, nil
 	}
-	dir := core.WorkDir.Join(core.InstancesWord, core.GetInternalName(givenName)).String()
+	dir := core.WorkPath(core.InstancesWord, core.GetInternalName(givenName))
 	var running map[string]bool
 	if core.InstanceStatus(givenName) == core.StatusUp {
 		if running, err = core.RunningComposeServices(dir); err != nil {
@@ -278,8 +278,8 @@ func classifyGoAnswer(code int, err error) (status, text string) {
 }
 
 func isTimeout(err error) bool {
-	var n net.Error
-	return errors.As(err, &n) && n.Timeout()
+	n, ok := errors.AsType[net.Error](err)
+	return ok && n.Timeout()
 }
 
 // targetsOf is the targets of rows[idx], for core.ProbeInContainer.

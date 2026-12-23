@@ -31,9 +31,9 @@ func portProbeFixture(t *testing.T, port, psOutput string) (ups *int) {
 		}
 		return nil
 	}
-	dir := core.WorkDir.Join(core.InstancesWord, "inst1-123")
-	_ = dir.MkdirAll()
-	_ = dir.Join(core.ComposeFilename).WriteFile([]byte("services:\n  eln:\n    image: eln:4.0.2\n    ports:\n      - \"127.0.0.1:" + port + ":4000\"\n"))
+	dir := core.JoinPath(core.WorkDir, core.InstancesWord, "inst1-123")
+	_ = core.MkdirAllDefault(dir)
+	_ = core.WriteFileDefault(core.JoinPath(dir, core.ComposeFilename), []byte("services:\n  eln:\n    image: eln:4.0.2\n    ports:\n      - \"127.0.0.1:"+port+":4000\"\n"))
 	return ups
 }
 
@@ -89,7 +89,7 @@ func TestPortAnsweredSkipsTheAccessAddress(t *testing.T) {
 	defer srv.Close()
 	portProbeFixture(t, "1", "")
 	core.Conf.Set(core.JoinKey(core.InstancesWord, "inst1", "accessAddress"), srv.URL)
-	_ = os.Remove(core.WorkDir.Join(core.InstancesWord, "inst1-123", core.ComposeFilename).String())
+	_ = os.Remove(core.WorkPath(core.InstancesWord, "inst1-123", core.ComposeFilename))
 	if _, _, answered := PortAnswered("inst1"); answered || hits != 0 {
 		t.Errorf("answered %v, %d probes; want none", answered, hits)
 	}

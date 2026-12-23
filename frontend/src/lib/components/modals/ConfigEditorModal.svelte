@@ -104,7 +104,7 @@
     if (isPlainList(original)) {
       const entries = rawText.split("\n").map((l) => l.trim()).filter((l) => l !== "");
       const numbers = original.length > 0 && original.every((v) => typeof v === "number");
-      if (numbers && entries.every((e) => !Number.isNaN(Number(e)))) return entries.map(Number);
+      if (numbers && entries.every((e) => Number.isFinite(Number(e)))) return entries.map(Number);
       return entries;
     }
     if (original !== null && typeof original === "object") {
@@ -117,12 +117,12 @@
     }
     if (typeof original === "number") {
       const n = Number(rawText);
-      return rawText.trim() !== "" && !Number.isNaN(n) ? n : rawText;
+      return rawText.trim() !== "" && Number.isFinite(n) ? n : rawText; // "Infinity" stays text: JSON has no such number
     }
     if (original === undefined) {
       if (rawText === "true") return true;
       if (rawText === "false") return false;
-      if (rawText.trim() !== "" && !Number.isNaN(Number(rawText))) return Number(rawText);
+      if (rawText.trim() !== "" && Number.isFinite(Number(rawText))) return Number(rawText);
     }
     return rawText;
   }
@@ -130,14 +130,24 @@
   const textOf = (value) =>
     value == null ? "" : isPlainList(value) ? value.join("\n") : typeof value === "object" ? JSON.stringify(value) : String(value);
 
-  // Per-row edit buffer, keyed by row id, reset whenever the underlying data
-  // changes (modal (re)opened, or a save/delete round-trip refreshed it).
+  // Per-row edit buffer, keyed by row id. It starts again from the data when
+  // that changes (modal (re)opened, or a save/delete round-trip refreshed
+  // it), but a row the user is editing keeps its text as long as the value
+  // under it is the same: saving one row must not wipe the others' edits.
   let editedValues = {};
-  $: {
+  let baseTexts = {};
+  function resetEdits(rows, shown) {
+    if (!shown) editedValues = {}; // closed: the next opening starts from the data
     const next = {};
-    for (const r of allRows) next[r.id] = textOf(r.value);
+    const base = {};
+    for (const r of rows) {
+      base[r.id] = textOf(r.value);
+      next[r.id] = r.id in editedValues && baseTexts[r.id] === base[r.id] ? editedValues[r.id] : base[r.id];
+    }
+    baseTexts = base;
     editedValues = next;
   }
+  $: resetEdits(allRows, show);
 
   let newKeyName = "";
   let newKeyValue = "";

@@ -4,10 +4,10 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 	"time"
 
-	"github.com/chigopher/pathlib"
 	"github.com/rs/zerolog"
 )
 
@@ -15,7 +15,15 @@ const (
 	NameProject   = "Chemotion ELN"
 	NameCLI       = "chemOrc"
 	VersionConfig = "3.0"
-	LogFilename   = "chem_orc.log"
+	// LogFolder is the folder of the work folder that holds chemOrc's own log
+	// files (LogFilename, LogWarnFilename, their rotated files and
+	// LogLockFilename), mode LogFolderMode. It is the only part of the work
+	// folder the log tailer of Dozzle can read. LogDisplayName is how the
+	// log is named in messages.
+	LogFolder      = "logs"
+	LogFolderMode  = 0o700
+	LogFilename    = "chem_orc.log"
+	LogDisplayName = LogFolder + "/" + LogFilename
 	// The log rotates at LogMaxBytes into LogFilename.1.gz (newest) …
 	// LogFilename.<LogKeepRotated>.gz; a rotated file is gzip-compressed
 	// (LogGzipSuffix). Warn and error lines are also written to
@@ -30,10 +38,15 @@ const (
 	LogWarnMaxBytes    = 2 << 20
 	LogWarnKeepRotated = 20
 	LogLockFilename    = LockFilePrefix + LogFilename + LockFileSuffix
+	// After a rotation fails (Windows refuses to rename a log another
+	// process holds open) the next try is LogRotateRetry later.
+	LogRotateRetry = time.Minute
 	// ValueShorthands are the one-letter flags that take a value (-i, -H,
 	// -p, -n): in a bundle such as -ih the rest after one of them is its
 	// value, not more flags.
 	ValueShorthands = "iHpn"
+	// SelectedInstanceFlag is the long name of -i.
+	SelectedInstanceFlag = "selected-instance"
 	// The shells chemOrc can complete its commands in with Tab. The script for a shell
 	// that does not look for it by itself lies in CompletionFolder of the
 	// user's configuration folder, loaded by a block between these two
@@ -68,25 +81,35 @@ const (
 	// default: cron jobs set it to IfaceCron. Every log line carries it as
 	// `iface`.
 	InvokedByEnv = "CHEMORC_INVOKED_BY"
-	// ServerTokenEnv holds the dashboard's session token, as --server-token
+	// ServerTokenEnv holds the dashboard's session token, as --token
 	// does, but out of the process list.
 	ServerTokenEnv = "CHEMORC_SERVER_TOKEN"
-	IfaceCLI       = "cli"
-	IfaceGUI       = "gui"
-	IfaceCron      = "cron"
+	// GUISessionEnv carries the dashboard's session id to the program that
+	// takes over after an update of chemOrc, so the open page stays signed
+	// in; it is read once and removed.
+	GUISessionEnv = "CHEMORC_GUI_SESSION"
+	// GUITokenEnv carries a generated session token the same way; a token
+	// the operator gave travels as ServerTokenEnv.
+	GUITokenEnv = "CHEMORC_GUI_TOKEN"
+	IfaceCLI    = "cli"
+	IfaceGUI    = "gui"
+	IfaceCron   = "cron"
 	// IfaceDashboard marks the lines the dashboard's own page reported
 	// (POST /api/system/client-log): errors in the browser, not in the
 	// server. ClientLogMaxBytes caps a report's body; at most
 	// ClientLogRateLimit reports are taken per ClientLogRateWindow, the rest
 	// are counted and dropped; the Max...Chars limits cut the text fields.
-	IfaceDashboard          = "dashboard"
-	ClientLogMaxBytes       = 8 << 10
-	ClientLogRateLimit      = 20
-	ClientLogRateWindow     = time.Minute
-	ClientLogMaxMessage     = 1000
-	ClientLogMaxStack       = 3000
-	ClientLogMaxField       = 200
-	DefaultConfigFilepath   = "chem_orc.yml"
+	IfaceDashboard        = "dashboard"
+	ClientLogMaxBytes     = 8 << 10
+	ClientLogRateLimit    = 20
+	ClientLogRateWindow   = time.Minute
+	ClientLogMaxMessage   = 1000
+	ClientLogMaxStack     = 3000
+	ClientLogMaxField     = 200
+	DefaultConfigFilepath = "chem_orc.yml"
+	// DebugConfigFilename: the copy of the configuration a debug run writes;
+	// shown and compared with its secrets replaced, like chem_orc.yml.
+	DebugConfigFilename     = "chem_orc.debug.yml"
 	ChemCLI01ConfigFilename = "chemotion-cli.yml" // chemCLI 0.1's configuration file (version "1.0")
 	ChemCLI01ConfigVersion  = "1.0"
 	ChemCLI01Refusal        = "This folder belongs to chemCLI 0.1. Convert it with chemCLI 0.2.33 first (copy chemotion-cli.yml to chem_cli.yml and run chemCLI 0.2.33 here once, as its README describes), then run " + NameCLI + " again."
@@ -100,11 +123,15 @@ const (
 	// archives what it changes as ChemCLITakeoverArchivePrefix + stamp +
 	// ChemCLITakeoverArchiveSuffix (FileStampLayout, host clock).
 	//
-	// ChemCLI takeover only: remove once chemOrc is the standard (see docs/developer-guide.md, "Removing the chemCLI takeover").
-	ChemCLILabelProject          = "net.chemotion.cli.project"
-	ChemCLIComposeFilename       = "docker-compose.yml"
-	ChemCLIOverrideFilename      = "docker-compose.cli.yml"
-	ChemCLILogFilename           = "chem_cli.log"
+	// ChemCLI takeover only: remove once chemOrc is the standard (see docs/development/removing-the-takeover.md, "Removing the chemCLI takeover").
+	ChemCLILabelProject     = "net.chemotion.cli.project"
+	ChemCLIComposeFilename  = "docker-compose.yml"
+	ChemCLIOverrideFilename = "docker-compose.cli.yml"
+	ChemCLILogFilename      = "chem_cli.log"
+	// RetiredProgramSuffix is added to the name of a program that is set
+	// aside: chemOrc's previous version after `system maintain update`, and
+	// chemCLI's program after the takeover.
+	RetiredProgramSuffix         = ".old"
 	ChemCLITakeoverArchivePrefix = "migration-from-chemCLI-"
 	ChemCLITakeoverArchiveSuffix = ".tar.gz"
 	// ChemCLIBackupStampLayout is the stamp chemCLI's backup script puts in
@@ -117,7 +144,7 @@ const (
 	// an instance below MinimumELNVersion: upgrade it with that chemCLI
 	// first, so it isn't down until `instance upgrade`.
 	//
-	// ChemCLI takeover only: remove once chemOrc is the standard (see docs/developer-guide.md, "Removing the chemCLI takeover").
+	// ChemCLI takeover only: remove once chemOrc is the standard (see docs/development/removing-the-takeover.md, "Removing the chemCLI takeover").
 	ChemCLIPullinFolder = "shared/pullin"
 	// ChemCLIBackupFolder: where the image's backup script wrote for chemCLI
 	// 0.2; the takeover moves those files into the instance's backup folder.
@@ -128,13 +155,13 @@ const (
 	// chemCLI 0.2 read the compose file of an ELN release
 	// (ChemCLIComposeCommits).
 	//
-	// ChemCLI takeover only: remove once chemOrc is the standard (see docs/developer-guide.md, "Removing the chemCLI takeover").
+	// ChemCLI takeover only: remove once chemOrc is the standard (see docs/development/removing-the-takeover.md, "Removing the chemCLI takeover").
 	ChemCLIComposeURLPrefix = "https://raw.githubusercontent.com/Chemotion/ChemOrc/"
 	ChemCLIComposeURLSuffix = "/payload/docker-compose.yml"
 	// ChemCLIReleaseComposeURLPrefix + tag + ChemCLIReleaseComposeURLSuffix
 	// is the docker-compose.yml asset of a chemCLI release.
 	//
-	// ChemCLI takeover only: remove once chemOrc is the standard (see docs/developer-guide.md, "Removing the chemCLI takeover").
+	// ChemCLI takeover only: remove once chemOrc is the standard (see docs/development/removing-the-takeover.md, "Removing the chemCLI takeover").
 	ChemCLIReleaseComposeURLPrefix = "https://github.com/Chemotion/ChemCLI/releases/download/"
 	ChemCLIReleaseComposeURLSuffix = "/docker-compose.yml"
 	// ChemCLIConfigVersions are the versions of chem_cli.yml (its top-level
@@ -142,7 +169,7 @@ const (
 	// cli_state.latest_eln and later first_port), 2.2 (0.2.13–0.2.33, adds
 	// cli_state.patches). Every one is taken over the same way.
 	//
-	// ChemCLI takeover only: remove once chemOrc is the standard (see docs/developer-guide.md, "Removing the chemCLI takeover").
+	// ChemCLI takeover only: remove once chemOrc is the standard (see docs/development/removing-the-takeover.md, "Removing the chemCLI takeover").
 	ChemCLIConfigVersions = "2.0 2.1 2.2"
 
 	ComposeFilename = "compose.yml"
@@ -188,6 +215,9 @@ const (
 	InstancesWord    = "instances" // the folder/key in which chemotion expects to find all the instances
 	Virtualizer      = "docker"
 	AddressDefault   = "http://localhost"
+	// AddressPrefill is what a prompt for a web address starts with; the
+	// user may delete or change it.
+	AddressPrefill = "https://"
 	// MinimumVirtualizer is the oldest Docker Engine chemOrc runs on
 	// (ConfirmVirtualizer). An instance behind a proxy publishes its port on
 	// 127.0.0.1 only. Engine 28.0.0 stopped hosts on the same network from
@@ -197,14 +227,27 @@ const (
 	MinimumVirtualizer = "28.3.3"
 	MinimumCompose     = "2.24.0" // the override's !reset and !override tags need Docker Compose 2.24
 	RepositoryGH       = "https://github.com/Chemotion/chemOrc"
-	AirgapGuideURL     = RepositoryGH + "/blob/main/docs/airgapped.md"
-	ChemotionApiURL    = "https://github.com/Chemotion/ChemotionApi"
+	DocsSiteURL        = "https://chemotion.github.io/ChemOrc" // the docs folder of main, as web pages
+	AirgapGuideURL     = RepositoryGH + "/blob/main/docs/computer/isolated-installations.md"
+	// RootlessGuideURL is Docker's guide to running the engine without root.
+	RootlessGuideURL = "https://docs.docker.com/engine/security/rootless/"
+	ChemotionApiURL  = "https://github.com/Chemotion/ChemotionApi"
+	// Where the dashboard's Help page leads besides DocsSiteURL: the ELN's
+	// documentation, the page for first steps with chemOrc on the same site,
+	// and the Chemotion helpdesk.
+	ElnDocsURL        = "https://chemotion.net/docs"
+	GettingStartedURL = ElnDocsURL + "/eln/install-configure/ChemOrc"
+	HelpdeskURL       = "https://chemotion.net/helpdesk"
+	// LatestReleaseFiles is where a repository on GitHub has the files of its
+	// latest full release. To a pre-release that can be an older chemOrc,
+	// which doesn't have every file asked for.
+	LatestReleaseFiles = "/releases/latest/download/"
 	// LatestReleaseComposeURL is the compose file of chemOrc's latest
 	// release. Only the release check reads it, to learn which ELN version
 	// the latest release ships; it is never a source for creating or
 	// upgrading an instance: chemOrc installs only the ELN versions it
 	// ships itself (ComposeEmbedded, ElnComposeURLs).
-	LatestReleaseComposeURL = RepositoryGH + "/releases/latest/download/compose.yml"
+	LatestReleaseComposeURL = RepositoryGH + LatestReleaseFiles + "compose.yml"
 	// ComposeEmbedded is the "use" value of the compose file built into
 	// chemOrc (payload/compose.yml, ELN LatestForThisCLIRelease): the
 	// default source everywhere, and the one that needs no network.
@@ -217,7 +260,7 @@ const (
 	// release's. chemOrc never reads anything of the ELN repository.
 	MatrixFilename         = "matrix.yml"
 	MatrixPayloadPath      = "payload/" + MatrixFilename
-	MatrixURL              = RepositoryGH + "/releases/latest/download/" + MatrixFilename
+	MatrixURL              = RepositoryGH + LatestReleaseFiles + MatrixFilename
 	MatrixReleaseURLPrefix = RepositoryGH + "/releases/download/"
 	// The image history list (payload/image-history.yml,
 	// engine/system-cleanup-images.go): every image chemCLI 0.2 and chemOrc
@@ -227,7 +270,7 @@ const (
 	// fallback. ImageHistorySchema is the schema this chemOrc reads.
 	ImageHistoryFilename    = "image-history.yml"
 	ImageHistoryPayloadPath = "payload/" + ImageHistoryFilename
-	ImageHistoryURL         = RepositoryGH + "/releases/latest/download/" + ImageHistoryFilename
+	ImageHistoryURL         = RepositoryGH + LatestReleaseFiles + ImageHistoryFilename
 	ImageHistorySchema      = 1
 	RollNum                 = 1 // the default index number assigned by virtualizer to every container
 	PrimaryService          = "eln"
@@ -257,10 +300,29 @@ const (
 	MarkerUpgrade             = "++"
 	MarkerChanges             = "??"
 	MarkerAttention           = "!!"
+	// Text styles for Paint: ANSI colours 2, 1 and 3 of the terminal palette,
+	// and the bold and dim attributes.
+	TextGreen  = "green"
+	TextRed    = "red"
+	TextYellow = "yellow"
+	TextBold   = "bold"
+	TextDim    = "dim"
 	// How a terminal without colour is recognised (NoColorTerminal).
 	EnvNoColor = "NO_COLOR" // https://no-color.org: set and not empty
 	EnvTerm    = "TERM"
-	TermDumb   = "dumb"
+
+	// Starting chemOrc without a command opens the dashboard where a display
+	// exists, else the text menu. A Linux desktop session sets one of these
+	// variables; WSL does not count as a display even when it sets them
+	// (WSLDistroEnv is set inside a WSL distribution).
+	EnvDisplay    = "DISPLAY"
+	EnvWayland    = "WAYLAND_DISPLAY"
+	WSLDistroEnv  = "WSL_DISTRO_NAME"
+	WSLInteropEnv = "WSL_INTEROP"
+	// StartTextMenuKey (below cli_state) stores the start choice: true is the
+	// text menu, false the dashboard; absent until the first plain start.
+	StartTextMenuKey = "text_menu"
+	TermDumb         = "dumb"
 	// LabelProject marks every container, volume and network of an instance
 	// with its internal name; LabelComposeService is the label Docker Compose
 	// puts on a container with its service's name.
@@ -335,7 +397,11 @@ const (
 	// repository commit, which chemOrc records but does not check against
 	// the feed's. LocalPatchSourceFound marks one chemOrc found in
 	// `chemotion patch list` without having added it.
-	LocalPatchesKey       = "local_patches"
+	LocalPatchesKey = "local_patches"
+	// ShibbolethEnabledKey is the key in an instance's section of
+	// chem_orc.yml that records the ELN's Shibboleth sign-in as switched on,
+	// which a stopped instance can't be asked.
+	ShibbolethEnabledKey  = "shibboleth_enabled"
 	LocalPatchSourceFound = "found"
 
 	// RdkitRebuildCommand is the eln image's `chemotion` command that rebuilds
@@ -345,6 +411,8 @@ const (
 	// supported) answer RdkitRebuildUnsupportedMarker.
 	RdkitRebuildCommand           = "rdkit-rebuild"
 	RdkitRebuildUnsupportedMarker = "Unknown command: " + RdkitRebuildCommand
+	// RdkitRebuildSince is the first ELN release whose image has it.
+	RdkitRebuildSince = "4.0.2"
 
 	// What a snapshot holds: PortionFull (the default) is everything a
 	// restore needs (see SnapshotSet); PortionDB only the database dump with
@@ -363,10 +431,38 @@ const (
 	// dump where the set lives. InstanceArchiveFolder holds the instance's
 	// restic repository. Neither is ever backed up itself: snapshots, archives
 	// and duplicates leave both out (BackupExcludedFolders).
+	//
+	// BackupFoldersKey records, in an instance's section of chem_orc.yml,
+	// another folder on this computer chosen for a kind of its backups
+	// (keyed by BackupKindSnapshot, BackupKindArchive), as an absolute path;
+	// compose.orc.yml then mounts the snapshot folder at BackupMountTarget.
+	// A kind without one is kept in the instance's folder.
 	InstanceBackupFolder  = "backup"
 	InstanceArchiveFolder = "archive"
 	BackupMountTarget     = "/backup"
 	BackupMountSource     = "./" + InstanceBackupFolder
+	BackupFoldersKey      = "backup_folders"
+	// NoProxyKey, in an instance's section of chem_orc.yml, true: chemOrc's
+	// reverse proxy leaves the instance out, and it is reached at its own
+	// port even with a public host name. Absent (or false): routed as any
+	// instance with a public host name.
+	NoProxyKey = "no_proxy"
+	// BackupFolderCheckFile is the file the check of a chosen backup folder
+	// writes and removes again, as the user and from a container.
+	BackupFolderCheckFile = ".chemorc-write-check"
+	// PartialFilePrefix, CopyingFilePrefix, MovingPathPrefix and
+	// ArchiveComposeScratchPrefix start the hidden names chemOrc writes a
+	// file or folder under until it is complete (a backup folder may hold
+	// one an interrupted run left); FinderInfoFilename is the file macOS
+	// leaves in a folder it shows. They are the only hidden names that
+	// belong in a backup folder besides BackupFolderCheckFile.
+	PartialFilePrefix           = ".partial-"
+	CopyingFilePrefix           = ".copying-"
+	MovingPathPrefix            = ".moving-"
+	ArchiveComposeScratchPrefix = ".archive-compose-"
+	FinderInfoFilename          = ".DS_Store"
+	// BackupFolderExample is the example of a full path a message gives.
+	BackupFolderExample = "/mnt/backups/eln"
 	// RemovedFolderInfix: `instance maintain remove` keeps the backups of an
 	// instance, moved aside to instances/<internal-name>.removed-<date>/
 	// (FileStampLayout), unless told to delete them.
@@ -395,13 +491,9 @@ const (
 	// and the ELN's logs (shared/log).
 	SnapshotFolderSuffix = ".folder.tar.gz"
 	// SnapshotSettingsSuffix: the instance's section of chem_orc.yml
-	// (address, service model and pins, networks, config keys), without the
-	// archive password, which has its own file (SnapshotResticPasswordSuffix).
+	// (address, service model and pins, networks, config keys); what opens
+	// backups is only in the credentials file (CredentialsFilename).
 	SnapshotSettingsSuffix = ".settings.yml"
-	// SnapshotResticPasswordSuffix: a private copy of the instance's archive
-	// password (ResticPasswordFilename) in every set of an instance that has
-	// an archive.
-	SnapshotResticPasswordSuffix = ".restic-password.txt"
 	// SnapshotSecretsSuffix: the keys the set's database dump depends on
 	// (OTP_SECRET_KEY, SECRET_KEY_BASE, the converter's SECRET_KEY), as
 	// KEY=value lines; written with every snapshot that holds a dump.
@@ -435,9 +527,21 @@ const (
 	// SnapshotFileMode: snapshot files hold the whole database; only the
 	// user running chemOrc may read them.
 	SnapshotFileMode = 0600
+	// DefaultFileMode and DefaultDirMode: the modes for files and folders
+	// created without a more specific one.
+	DefaultFileMode = 0o644
+	DefaultDirMode  = 0o755
+	// SharedLogDirMode: an instance's shared/log is written by containers
+	// running as other users, so everyone may write there; the sticky bit
+	// keeps them from deleting each other's files.
+	SharedLogDirMode = os.ModeSticky | 0o777
 	// SupportBundlePrefix starts the name of the archive `system maintain
-	// support-bundle` writes (support-bundle-<time>.tar.gz).
+	// support-bundle` writes
+	// (support-bundle-<installation id>-<time>.zip).
 	SupportBundlePrefix = "support-bundle"
+	// SupportBundleSuffix ends the name of a support bundle: a zip archive
+	// opens on every system without extra tools.
+	SupportBundleSuffix = ".zip"
 	// ContainerLogTail: how many of the last lines of each container's log
 	// the support bundle and every backup (SnapshotLogsSuffix,
 	// ResticArchiveLogs) hold.
@@ -446,8 +550,11 @@ const (
 	// of each of the ELN's own log files (shared/log) the support bundle
 	// holds.
 	SupportBundleELNLogTail = 5000
+	// SupportBundleELNLogMaxBytes bounds what is read of one such file, so a
+	// log without newlines can't fill the memory.
+	SupportBundleELNLogMaxBytes = 16 << 20
 	// SupportBundlePIIInfix marks the name of a bundle made with --with-pii
-	// (support-bundle-with-pii-<time>.tar.gz).
+	// (support-bundle-with-pii-<installation id>-<time>.zip).
 	SupportBundlePIIInfix = "-with-pii"
 	// OpsLockFilename: the operation lock next to chem_orc.yml (see
 	// AcquireOpsLock), separate from the configuration lock ConfigLockFilename.
@@ -460,6 +567,9 @@ const (
 	ConfigLockFilename = LockFilePrefix + "chem_orc" + LockFileSuffix
 	// MaxPort: the highest TCP port number.
 	MaxPort = 65535
+	// SSHDMaxIncludeDepth: how deep Include lines of the SSH server's
+	// configuration are followed (the server's own limit).
+	SSHDMaxIncludeDepth = 16
 	// PortProbeDialTimeout bounds the connection attempt with which Windows
 	// checks that nothing answers on a port (CheckPortAvailable).
 	PortProbeDialTimeout = 300 * time.Millisecond
@@ -479,8 +589,13 @@ const (
 	// the header near the top and the trailer as its very last words, so a
 	// dump without the trailer was cut short.
 	ElnDatabaseName = "chemotion"
-	PgDumpHeader    = "PostgreSQL database dump"
-	PgDumpTrailer   = "PostgreSQL database dump complete"
+	// ELNDefaultAdminEmail and ELNDefaultAdminAbbreviation are the admin
+	// account every new ELN comes with, whose password is publicly known:
+	// the dashboard offers to secure it (UserStat.DefaultAdmin).
+	ELNDefaultAdminEmail        = "eln-admin@kit.edu"
+	ELNDefaultAdminAbbreviation = "ADM"
+	PgDumpHeader                = "PostgreSQL database dump"
+	PgDumpTrailer               = "PostgreSQL database dump complete"
 
 	// Container images chemOrc runs itself (helper containers and the
 	// services in the compose files it generates). Every reference is
@@ -511,10 +626,10 @@ const (
 	PostgresDataDir       = "/var/lib/postgresql/data" // where the db service mounts its volume
 	ImageBusybox          = "busybox:1.38.0"           // throwaway helper for file operations inside instance folders
 	ImageRestic           = "restic/restic:0.20.0"     // backup engine for restic-based backups
-	ImageHttpd            = "httpd:2.4.71-alpine"      // Apache reverse proxy (non-Shibboleth)
-	ImageNginx            = "nginx:1.30.8-alpine"      // nginx reverse proxy
-	ImageTraefik          = "traefik:v3.8.1"           // Traefik reverse proxy; v3.6.1+ negotiates the Docker API version (Docker 29 refuses the 1.24 that v2.10 spoke)
-	ImageCertbot          = "certbot/certbot:v5.11.0"  // Let's Encrypt certificate renewal sidecar
+	ImageHttpd            = "httpd:2.4.72-alpine"      // Apache reverse proxy (non-Shibboleth)
+	ImageNginx            = "nginx:1.30.9-alpine"      // nginx reverse proxy
+	ImageTraefik          = "traefik:v3.8.3"           // Traefik reverse proxy; v3.6.1+ negotiates the Docker API version (Docker 29 refuses the 1.24 that v2.10 spoke)
+	ImageCertbot          = "certbot/certbot:v5.12.1"  // Let's Encrypt certificate renewal sidecar
 	ImageGoAccess         = "allinurl/goaccess:1.13.1" // the Network Dashboard
 	ImageGlances          = "nicolargo/glances:4.5.10" // the System Dashboard
 	// Base of the Apache+Shibboleth proxy image chemOrc builds locally
@@ -524,7 +639,7 @@ const (
 	ImageShibbolethBase = "debian:trixie-slim"
 	// Dozzle log viewer; payload/compose/dozzle.yml carries the same tag
 	// and ConfigureDozzle rewrites the image line to this value.
-	ImageDozzle = "amir20/dozzle:v11.6.1"
+	ImageDozzle = "amir20/dozzle:v11.6.6"
 	// DozzleDefaultPort: the host port Dozzle is offered on unless the user
 	// picks another (payload/compose/dozzle.yml carries the same): the one
 	// after DashboardPort, where few other programs listen and below the
@@ -540,6 +655,9 @@ const (
 	GoAccessDefaultPort = DashboardPort + 2
 	GoAccessBasePath    = "/goaccess"
 	GoAccessTitle       = "Network Dashboard"
+	// GoAccessNeedsProxy is why the Network Dashboard can't be set up while
+	// there is no reverse proxy.
+	GoAccessNeedsProxy = "The " + GoAccessTitle + " needs a reverse proxy, as it reads the proxy's log: set one up first"
 	// Glances, the System Dashboard, likewise.
 	GlancesDefaultPort = DashboardPort + 3
 	GlancesBasePath    = "/glances"
@@ -557,6 +675,10 @@ const (
 	// ToolPortTries: how many ports, from its default on, are tried to find
 	// a free one for a web tool (engine/webtool).
 	ToolPortTries = 10
+	// ImageQueryBatch: how many images or containers one `docker inspect`
+	// of the image cleanup names, so that no command line grows past what
+	// the system allows.
+	ImageQueryBatch = 100
 	// ToolSettleTime: how long a web tool that was started is given before
 	// it is checked to be running (a container that can't bind its port
 	// starts and ends at once).
@@ -578,7 +700,6 @@ const (
 	OnboardingSkipped     = "skipped"
 	OnboardingPending     = "pending"     // not answered yet: offered
 	OnboardingUnavailable = "unavailable" // can't be done here now (an image missing while air-gapped): not offered
-	OnboardingBlocked     = "blocked"     // waits for another step (the Network Dashboard for a reverse proxy): shown, not offered
 
 	// Air-gap parcels (engine/parcel). A parcel is a tar of two entries: the
 	// manifest (JSON) and the `docker save` archive of its images.
@@ -599,6 +720,30 @@ const (
 	ParcelFormatGzip    = "tar.gz"
 	ParcelFormatTar     = "tar"
 	ParcelManifestLimit = 1 << 20
+	// ParcelTailLimit is the most a parcel may hold after its archive's end
+	// marker (padding): more is not read.
+	ParcelTailLimit = 1 << 20
+	// ParcelRequestMaxBytes is more than any parcel request holds: the
+	// most the dashboard may send of one.
+	ParcelRequestMaxBytes = 64 << 10
+	// ResticPasswordScratchPrefix, PlaceScratchPrefix (then the kind: env or
+	// key) and BackupKeyScratchPrefix name the short-lived owner-only files
+	// in the work folder that hand a secret to a container or to another
+	// computer. A run that is killed leaves its own behind; one older than
+	// SecretScratchAge is such a leftover.
+	ResticPasswordScratchPrefix = ".restic-password-"
+	PlaceScratchPrefix          = ".archive-"
+	BackupKeyScratchPrefix      = ".backup-key-"
+	SecretScratchAge            = 24 * time.Hour
+	// ParcelDownloadPrefix and ParcelDownloadSuffix name the temporary
+	// images archive of a parcel prepared for download; whatever has both in
+	// the work folder when the dashboard's server starts is a leftover.
+	ParcelDownloadPrefix = "chemorc-parcel-download-"
+	ParcelDownloadSuffix = ".images.tar"
+	// ParcelDownloadIDBytes is the randomness of a download's id, and
+	// ParcelDownloadIDShown how much of the id the log gets.
+	ParcelDownloadIDBytes = 16
+	ParcelDownloadIDShown = 6
 	// ParcelOperationName keys the lock and the output stream of a parcel
 	// operation that names no instance (the dashboard's export, image and
 	// load of a parcel).
@@ -615,33 +760,59 @@ const (
 	EnginePlatformFormat = "{{.Server.Os}}/{{.Server.Arch}}"
 	ImagePlatformFormat  = "{{.Os}}/{{.Architecture}}"
 
-	// ResticPasswordFilename: the private copy of an instance's archive
-	// password, in its archive folder (InstanceArchiveFolder) and in every
-	// snapshot set (as <set prefix>.restic-password.txt). The archive can't be
-	// opened without it: it travels with every copy of the archive.
-	ResticPasswordFilename = "restic-password.txt"
-	// ArchiveLocationFilename: where an instance's archives are when that is
-	// not its archive folder (backup.ArchiveLocation, with the credentials),
-	// as a private file in that folder: it travels with the password.
-	ArchiveLocationFilename = "archive-location.json"
-	// ArchiveKnownHostsFilename: the SSH host keys of an SFTP location, kept
-	// from its first use on.
+	// ArchiveKnownHostsFilename: the SSH host keys of an SFTP place, kept
+	// from its first use on, in the folder of its kind on this computer (the
+	// backup folder for snapshots, the archive folder for archives), not in
+	// the credentials file: they are the server's public keys, no secret,
+	// and ssh adds a new key itself, so restic's container gets them as a
+	// file it can write to. They go wherever the folder goes; where they are
+	// missing (a recovery on another machine) the server's key is learnt
+	// again on first use. The remote places themselves, with their logins,
+	// are in the credentials file (CredentialsFilename), and their sets and
+	// archives in restic repositories opened with the instance's archive
+	// password.
 	ArchiveKnownHostsFilename = "archive-known-hosts"
+	// RemoteSnapshotTag marks the restic snapshots of a remote snapshot place
+	// that hold a snapshot set; the set's stamp is another tag. An archive
+	// place holds none, and a snapshot place no untagged archive.
+	RemoteSnapshotTag = "chemorc-snapshot"
+	// RemoteSnapshotMount is where a restic container sees the backup folder
+	// whose set it sends; RemoteFromRepoMount where it sees the archive
+	// repository of this computer that `restic copy` reads from.
+	RemoteSnapshotMount = "/snapshot"
+	RemoteFromRepoMount = "/from-repo"
+	// The kinds of backup, and the places a kind can be kept: this computer
+	// (local) and one remote place per kind.
+	BackupKindSnapshot = "snapshot"
+	BackupKindArchive  = "archive"
+	BackupPlaceLocal   = "local"
+	BackupPlaceRemote  = "remote"
+	// Where a listed backup is (its "where"): only on this computer, only at
+	// the remote place of its kind, at both, or on this computer and not
+	// sent there yet although its kind has a remote place.
+	BackupWhereHere   = "here"
+	BackupWhereThere  = "there"
+	BackupWhereBoth   = "both"
+	BackupWhereUnsent = "unsent"
+	// BackupWhereTimeout bounds the look at a remote place that a list of
+	// the backups here makes to tell where each one is: a place that doesn't
+	// answer must not hold up the list.
+	BackupWhereTimeout = 30 * time.Second
+	// BackupSharedListingFor is how long the dashboard's lists use one look
+	// at a remote place: long enough for the requests of one page.
+	BackupSharedListingFor = 10 * time.Second
 	// Where a restic container finds the key file of a location and those
 	// host keys.
-	ArchiveKeyMount        = "/run/secrets/archive-key"
+	PlaceKeyMount          = "/run/secrets/archive-key"
 	ArchiveKnownHostsMount = "/run/archive/known_hosts"
-	// ArchiveReachSeconds is how long a location may take to let restic in
+	// PlaceReachSeconds is how long a location may take to let restic in
 	// (which tries again and again, also after a refusal); the list of its
 	// archives, or a new repository, then has ArchiveListSeconds.
-	ArchiveReachSeconds = 20
-	ArchiveListSeconds  = 300
+	PlaceReachSeconds  = 20
+	ArchiveListSeconds = 300
 	// ArchiveHostPrefix starts the host name that archives carry in restic;
 	// the instance's internal name follows.
 	ArchiveHostPrefix = "chemorc-"
-	// ResticPasswordKey: the instance's key in chem_orc.yml that holds the
-	// same password.
-	ResticPasswordKey = "resticPassword"
 	// BackupScheduleKey records a backup schedule in chem_orc.yml, beside
 	// the crontab that runs it: an instance's own under its section (so
 	// every snapshot's settings file carries it and a recovery can offer to
@@ -649,12 +820,19 @@ const (
 	// cron expression of each job that is on, keyed by ScheduleJob*.
 	BackupScheduleKey   = "backup_schedule"
 	ScheduleJobSnapshot = "snapshot"
-	ScheduleJobPrune    = "prune"
 	ScheduleJobArchive  = "archive"
+	// The prune jobs, one per place of the backups (SchedulePruneJobs):
+	// ScheduleJobPrune prunes the snapshots on this computer.
+	ScheduleJobPrune               = "prune"
+	ScheduleJobPruneSnapshotRemote = "prune_snapshot_remote"
+	ScheduleJobPruneArchiveLocal   = "prune_archive_local"
+	ScheduleJobPruneArchiveRemote  = "prune_archive_remote"
 	// ScheduleSnapshotVerify is the record's flag (true) that the scheduled
 	// snapshot runs with ScheduleVerifyFlag (`snapshot --verify`).
 	ScheduleSnapshotVerify = "snapshot_verify"
 	ScheduleVerifyFlag     = "verify"
+	// RemoteFlag makes a backup command act on the remote place of its kind.
+	RemoteFlag = "remote"
 	// BackupRetentionKey records what a prune of an instance keeps, in its
 	// section of chem_orc.yml; a value not set there is the default below.
 	// Snapshots: all younger than keep_days; up to RetentionWeeklyUntilDays,
@@ -673,11 +851,20 @@ const (
 	RetentionMaxKeepDays     = 3650
 	RetentionMaxKeepWeekly   = 7
 	RetentionMaxKeepMonthly  = 1200
+	// BackupRetentionPlacesKey records, in the instance's section, what a
+	// prune keeps at each place other than its snapshots on this computer
+	// (BackupRetentionKey): keyed by the place (BackupPlaces, "-" as "_").
+	// A place without its own record follows BackupRetentionKey.
+	BackupRetentionPlacesKey = "backup_retention_places"
 	// ArchiveStampFilename: the time of an instance's newest archive, written
 	// by chemOrc into the archive folder after each successful archive, so
 	// that its age is known without opening the repository (restic, running
 	// as root in its container, keeps its own files private).
 	ArchiveStampFilename = "last-archive.txt"
+	// SnapshotStampFilename: the time of the newest full snapshot sent to a
+	// remote place that keeps the snapshots only there, written into the
+	// snapshot folder, which then holds no set to tell it.
+	SnapshotStampFilename = "last-snapshot.txt"
 	// BackupVerifyFilename: the results of `instance backup verify`, kept in
 	// the instance's backup folder beside the sets they are about.
 	BackupVerifyFilename = "verify-results.json"
@@ -718,6 +905,11 @@ const (
 	// a file from the eln image, whether the image has the file.
 	PullinFolder      = "shared/pullin"
 	ConfigImageMarker = "chemorc-image-file:"
+	// PulledInFileMode: a file there holds passwords and keys. The eln
+	// container reads it as root (tar in configure.sh), which needs no more
+	// than the owner's bit under rootless Docker and the DAC_OVERRIDE
+	// capability otherwise.
+	PulledInFileMode = 0600
 
 	// FirstInstancePort is the first host port an instance is offered, unless
 	// the configuration names another (cli_state.first_port).
@@ -755,6 +947,13 @@ const (
 	// LoopbackAddress is where an instance behind chemOrc's proxy publishes
 	// its port (compose.orc.yml): an IP, which Compose needs, not "localhost".
 	LoopbackAddress = "127.0.0.1"
+	// AllAddresses is the bind host that listens on every address of the
+	// machine (IPv4 and IPv6 alike, where both exist): `gui --insecure`.
+	AllAddresses = ""
+	// ProxyCertificatesFolderPrefix starts the name (+ FileStampLayout) of the
+	// folder in the work folder that the uninstall copies the user's own
+	// proxy certificate and key to before it deletes the proxy's folder.
+	ProxyCertificatesFolderPrefix = "proxy-certificates-"
 	// ProxyPublicKey is the top-level compose extension (Docker ignores x-*
 	// keys) recording where the proxy serves the instances: the scheme and
 	// port of their public address, which ProxyPublicURL turns into PUBLIC_URL.
@@ -772,8 +971,8 @@ const (
 	ToolProjectPrefix = "chemorc-"
 	// Dozzle's compose project also runs a small log container (busybox,
 	// ImageBusybox) that follows chemOrc's own log file, so that chemOrc's log
-	// shows in Dozzle beside the services' logs. It mounts the work folder
-	// (not the file) read-only at DozzleLogMountDir, so that `tail -F` follows
+	// shows in Dozzle beside the services' logs. It mounts the log folder
+	// (LogFolder of the work folder, not the file) read-only at DozzleLogMountDir, so that `tail -F` follows
 	// the name across the log's rotation. Its
 	// service and container name start with DozzleLogService (the container
 	// name adds the start of the installation id), its ComponentLabel value
@@ -788,6 +987,15 @@ const (
 	// it can't reach an ELN; ProxyPagesComponent is the helper container that
 	// serves it behind Traefik.
 	ProxyPagesFolder = "pages"
+	// What the proxy answers while no instance is routed, and to an address
+	// that no instance has: a page in its own folder under ProxyPagesFolder.
+	// The documents are chemOrc's, on GitHub with the rest of them.
+	ProxyDefaultPageFolder    = "_default"
+	ProxyDefaultPageTitle     = "chemOrc"
+	ProxyDefaultPageText      = "Create an ELN instance to continue."
+	ProxyDefaultPageHint      = "Open the chemOrc dashboard, or run `chemOrc instance new`, to create one."
+	ProxyDocsFirstInstanceURL = DocsSiteURL + "/start/install.html#creating-your-first-instance"
+	ProxyDocsReverseProxyURL  = DocsSiteURL + "/computer/reverse-proxy.html"
 	// ProxyLoadedFile, in the proxy's folder, holds the fingerprint of the
 	// configuration its web server last started with.
 	ProxyLoadedFile     = ".loaded"
@@ -827,7 +1035,11 @@ const (
 	// connect-src also has what the ELN's pages fetch themselves: the TIB
 	// terminology service (ontologies of devices) and NMRium's databases and
 	// prediction.
-	ProxyContentSecurityPolicy = "default-src 'self' 'unsafe-inline' 'unsafe-eval' ; worker-src 'self' blob: ; connect-src 'self' ws: blob: commonchemistry.cas.org dx.doi.org doi.org api.crossref.org service.tib.eu data.cheminfo.org nmr-prediction.service.zakodium.com; font-src 'self' data: ; frame-src 'self' ; img-src 'self' data: ; upgrade-insecure-requests;"
+	// A browser enforces this policy on top of the ELN's own, so it must not
+	// take away what the ELN's pages need: img-src allows data: and blob:
+	// (structures and reaction schemes shown as <img> from data: URLs) and
+	// https: (the ELN itself doesn't restrict images).
+	ProxyContentSecurityPolicy = "default-src 'self' 'unsafe-inline' 'unsafe-eval' ; worker-src 'self' blob: ; connect-src 'self' ws: blob: commonchemistry.cas.org dx.doi.org doi.org api.crossref.org service.tib.eu data.cheminfo.org nmr-prediction.service.zakodium.com; font-src 'self' data: ; frame-src 'self' ; img-src 'self' data: blob: https: ; upgrade-insecure-requests;"
 
 	// External services and built-in defaults (next to RepositoryGH and
 	// LatestReleaseComposeURL above): one named constant each, never inline literals.
@@ -875,12 +1087,23 @@ const (
 	PortProbeTimeout           = 2 * time.Second         // the one request `on` sends to an instance's published port before starting it
 	GUIProbeTimeout            = 2 * time.Second         // one request from `gui connect` to the dashboard it tunnels to, to find or stop it
 	GUIConnectLimit            = 10 * time.Second        // how long `gui connect` waits for the remote dashboard to answer
+	UpdateCheckCacheTTL        = 10 * time.Minute        // how long the dashboard keeps the answer to "is a newer chemOrc released" before asking GitHub again
+	UpdateRestartDelay         = 500 * time.Millisecond  // after the update is answered, the pause before the dashboard hands over to the new program: the answer reaches the page first
+	GUIReconnectFirstPause     = time.Second             // `gui connect`: the pause before the first attempt to reconnect the tunnel; it doubles after each failed one
+	GUIReconnectPollInterval   = 100 * time.Millisecond  // `gui connect`: how often a new tunnel's local port is tried while it comes up
+	GUIReconnectLimit          = 20 * time.Second        // `gui connect`: how long a new tunnel gets to come up before it is ended and tried again
+	GUIReconnectMaxPause       = 30 * time.Second        // the longest pause between two attempts to reconnect
+	GUIDeadLinkGrace           = 40 * time.Second        // how long the remote dashboard may stay silent through a tunnel that has not been seen to end (a dead link is found within SSHKeepAliveInterval x SSHKeepAliveMisses) before `gui connect` gives up
+	SSHKeepAliveInterval       = 10                      // seconds between the keep-alive messages of the tunnel
+	SSHKeepAliveMisses         = 3                       // unanswered keep-alive messages after which ssh ends the tunnel: a dead link is found within about 30 seconds
 	NetMaxJSONBytes            = 1 << 20                 // the most a small API answer may be
 	GitHubDomain               = "github.com"            // this and its subdomains count as GitHub
 	GitHubUserContentDomain    = "githubusercontent.com" // raw.githubusercontent.com and friends
+	ReleaseDigestPrefix        = "sha256:"               // how GitHub's release API starts the digest of an asset
 	NetPartialSuffix           = ".part"                 // a download's temporary file, renamed when complete
+	CorruptStateSuffix         = ".corrupt"              // the state file kept aside when it cannot be parsed
 
-	// Cryptography (user-facing docs/security.md, developer guide
+	// Cryptography (user-facing docs/reference/security.md, developer guide
 	// "Cryptography"). Every algorithm chemOrc chooses is named here, once,
 	// so that switching one is a change of a constant (crypto agility). The
 	// rule: hybrid post-quantum where it exists (key exchange: that is what
@@ -940,14 +1163,13 @@ const (
 	// recipient and its key id. New keys get BackupEncryptionAlg, age's
 	// hybrid post-quantum recipient (ML-KEM-768 + X25519, "age1pq1…"), which
 	// `age` reads from BackupAgeMinVersion on (age's classical X25519 keys,
-	// which are not post-quantum, are never made). A key is an age identity file (as age-keygen writes it)
-	// in BackupKeysFolder of the work folder (BackupKeysFolderMode), outside
-	// every backup/ so that a copy of the backups alone can't be decrypted,
-	// named <internal name>.<key id>BackupKeyFileSuffix. The folder is
-	// visible (no dot: users must see it, and a dot means nothing on
-	// Windows). Key files are BackupKeyFileMode, read-only,
-	// so that removing one needs `rm -f` (`del /F` on Windows); chemOrc makes
-	// a key file writable before it removes it. A key
+	// which are not post-quantum, are never made). A key is the content of an
+	// age identity file (as age-keygen writes it), kept in the credentials
+	// file (CredentialsFilename), outside every backup/ so that a copy of
+	// the backups alone can't be decrypted. An exported copy of a key
+	// (`key export --output`) is a new file, BackupKeyFileMode (read-only);
+	// a key file shipped for a restore elsewhere is named with
+	// BackupKeyFileSuffix. A key
 	// id is the first BackupKeyIDLength hex digits of the SHA-256 of the
 	// recipient. An instance's record is BackupEncryptionKey in its section
 	// of chem_orc.yml (enabled, algorithm, recipient, key_id).
@@ -956,8 +1178,6 @@ const (
 	BackupAgeMinVersion    = "1.3.0"
 	BackupEncryptedSuffix  = ".age"
 	BackupManifestSuffix   = ".manifest.yml"
-	BackupKeysFolder       = "backup-keys"
-	BackupKeysFolderMode   = 0700
 	BackupKeyFileMode      = 0400
 	BackupKeyFileSuffix    = ".age-key"
 	BackupKeyIDLength      = 12
@@ -965,13 +1185,36 @@ const (
 	// BackupKeyLossWarning is shown when
 	// encryption is switched on, when an archive is first set up, in
 	// `backup list` for encrypted sets, in the dashboard and in the docs.
-	BackupKeyLossWarning = "Encrypted backups can only be restored with their key. If the key is lost, the backups are lost — nobody, including the chemOrc developers, can recover them. Keep a copy of the key somewhere safe, apart from the backups."
-	// BackupKeysReadmeFilename: a note in BackupKeysFolder saying what the
-	// files are, that they are deliberately read-only, and the warning.
-	BackupKeysReadmeFilename = "README.txt"
+	BackupKeyLossWarning = "Encrypted backups can only be restored with their key, which is kept in " + CredentialsFilename + ". If the key is lost, the backups are lost — nobody, including the chemOrc developers, can recover them. Keep a copy of " + CredentialsFilename + " somewhere safe, apart from the backups."
+
+	// CredentialsFilename: the one file of an installation that holds what
+	// opens its backups (core/credentials.go): per instance folder, the
+	// archive password (one for every restic repository of the instance),
+	// the remote place of each kind (location, logins, key file) and the
+	// backup keys of encrypted snapshots. It is in the work folder, beside
+	// chem_orc.yml, CredentialsFileMode, YAML (CredentialsFileVersion);
+	// nothing else keeps a copy of these secrets, and no snapshot, archive,
+	// duplicate, parcel, support bundle, history or log holds it. The secrets
+	// the ELN runs on (the OTP key, SECRET_KEY_BASE) stay with the instance.
+	CredentialsFilename    = "chem_orc.credentials"
+	CredentialsFileMode    = 0600
+	CredentialsFileVersion = 1
+	// CredentialsSavedFilename records the version (CredentialsVersion) of
+	// the credentials file a copy was last saved of: while the file is
+	// another version, the user is told to save a copy. A hash only, never
+	// a secret; a private file in the work folder with its own lock, not
+	// chem_orc.yml (recording it never writes that), removed by uninstall.
+	CredentialsSavedFilename = ".chemorc-credentials-saved"
+	// CredentialsVersionLength: the hex digits of a version as it is shown.
+	CredentialsVersionLength = 12
+	// CredentialsLossWarning is shown wherever the credentials file is
+	// offered for safekeeping, and in the docs.
+	CredentialsLossWarning = "Keep a copy of " + CredentialsFilename + " somewhere safe, apart from the backups, and a new copy whenever it changes. " +
+		"Without it the remote places, the archives and the encrypted snapshots cannot be opened: it holds their passwords, logins and keys, " +
+		"and nobody, including the chemOrc developers, can recover them."
 
 	// Telemetry (engine/telemetry.go; the contract is the receiver's CONTRACT.md,
-	// the user-facing text docs/privacy-telemetry.md). TelemetryURL is the base
+	// the user-facing text docs/reference/privacy-telemetry.md). TelemetryURL is the base
 	// address of the receiver, with no trailing path. Nothing is asked or
 	// sent while the receiver doesn't answer TelemetryHealthPath within
 	// TelemetryProbeTimeout (checked once per run). CHEMORC_TELEMETRY_URL
@@ -980,6 +1223,9 @@ const (
 	TelemetryURLEnv       = "CHEMORC_TELEMETRY_URL"
 	TelemetryHealthPath   = "/healthz"
 	TelemetryProbeTimeout = 3 * time.Second
+	// TelemetryProbeTTL: how long the receiver's answer is trusted before it
+	// is asked again (a dashboard runs for days).
+	TelemetryProbeTTL = 15 * time.Minute
 	// A test installation marks its reports with test_install, so the
 	// receiver keeps them out of its statistics: set by
 	// cli_state.telemetry.test_install in chem_orc.yml (TelemetryTestInstallKey),
@@ -987,7 +1233,7 @@ const (
 	// (strconv.ParseBool).
 	TelemetryTestInstallKey = "test_install"
 	TelemetryTestInstallEnv = "CHEMORC_TEST_INSTALL"
-	TelemetryPrivacyURL     = RepositoryGH + "/blob/main/docs/privacy-telemetry.md"
+	TelemetryPrivacyURL     = RepositoryGH + "/blob/main/docs/reference/privacy-telemetry.md"
 	TelemetryWord           = "telemetry" // chem_orc.yml section below cli_state
 	TelemetryReportPath     = "/v1/report"
 	TelemetryWithdrawPath   = "/v1/withdraw"
@@ -1015,7 +1261,7 @@ const (
 	TelemetryCronJob      = "TELEMETRY"
 
 	// Registering for the mailing list (engine/register.go; the user-facing
-	// text docs/privacy-telemetry.md): an e-mail address alone, POSTed to the
+	// text docs/reference/privacy-telemetry.md): an e-mail address alone, POSTed to the
 	// receiver telemetry uses (TelemetryURL or CHEMORC_TELEMETRY_URL) at
 	// RegisterPath. chemOrc never stores or logs the address; RegisterCommand
 	// names the command whose RegisterEmailFlag is kept out of the log.
@@ -1024,6 +1270,11 @@ const (
 	RegisterEmailMaxLength = 254
 	RegisterCommand        = "register"
 	RegisterEmailFlag      = "email"
+	// AdminEmailFlag, AdminFirstNameFlag and AdminLastNameFlag name the admin
+	// account of a new instance; their values are kept out of the log.
+	AdminEmailFlag     = "admin-email"
+	AdminFirstNameFlag = "admin-first-name"
+	AdminLastNameFlag  = "admin-last-name"
 
 	// The installation's identity (core/installation-key.go,
 	// engine/installation-check.go): one Ed25519 key per work folder, made on the
@@ -1093,6 +1344,43 @@ var SchedulePeriods = map[string]map[string]string{
 	ScheduleJobSnapshot: {"hourly": "0 * * * *", "daily": "0 2 * * *", "weekly": "0 2 * * 0", "monthly": "0 2 1 * *"},
 	ScheduleJobArchive:  {"hourly": "30 * * * *", "daily": "0 3 * * *", "weekly": "0 3 * * 0", "monthly": "0 3 1 * *"},
 	ScheduleJobPrune:    {"hourly": "45 * * * *", "daily": "0 4 * * *", "weekly": "0 4 * * 0", "monthly": "0 4 1 * *"},
+	// the remote place and the archives after the snapshots here
+	ScheduleJobPruneSnapshotRemote: {"hourly": "50 * * * *", "daily": "15 4 * * *", "weekly": "15 4 * * 0", "monthly": "15 4 1 * *"},
+	ScheduleJobPruneArchiveLocal:   {"hourly": "55 * * * *", "daily": "30 4 * * *", "weekly": "30 4 * * 0", "monthly": "30 4 1 * *"},
+	ScheduleJobPruneArchiveRemote:  {"hourly": "58 * * * *", "daily": "45 4 * * *", "weekly": "45 4 * * 0", "monthly": "45 4 1 * *"},
+}
+
+// SchedulePruneJobs is the prune job (ScheduleJob*) of each place of the
+// backups (BackupPlaces): each place is pruned on a schedule of its own.
+var SchedulePruneJobs = map[string]string{
+	PlaceName(BackupKindSnapshot, BackupPlaceLocal):  ScheduleJobPrune,
+	PlaceName(BackupKindSnapshot, BackupPlaceRemote): ScheduleJobPruneSnapshotRemote,
+	PlaceName(BackupKindArchive, BackupPlaceLocal):   ScheduleJobPruneArchiveLocal,
+	PlaceName(BackupKindArchive, BackupPlaceRemote):  ScheduleJobPruneArchiveRemote,
+}
+
+// SchedulePruneDefaults is the period a prune of each place starts with when
+// it is turned on without one: the snapshots daily; the archives weekly,
+// since a prune of a restic repository (`restic forget --prune`) rewrites
+// its packs and is heavy, while an archive past its retention costs little.
+var SchedulePruneDefaults = map[string]string{
+	PlaceName(BackupKindSnapshot, BackupPlaceLocal):  "daily",
+	PlaceName(BackupKindSnapshot, BackupPlaceRemote): "daily",
+	PlaceName(BackupKindArchive, BackupPlaceLocal):   "weekly",
+	PlaceName(BackupKindArchive, BackupPlaceRemote):  "weekly",
+}
+
+// ScheduleJobName is the name the scheduler gives the job of a schedule
+// record key (ScheduleJob*): "prune_archive_local" is PRUNE-ARCHIVE-LOCAL.
+func ScheduleJobName(key string) string {
+	return strings.ToUpper(strings.ReplaceAll(key, "_", "-"))
+}
+
+// BackupPlaces are the places of an instance's backups, by kind and place:
+// what has its own schedule and its own retention.
+var BackupPlaces = []string{
+	PlaceName(BackupKindSnapshot, BackupPlaceLocal), PlaceName(BackupKindSnapshot, BackupPlaceRemote),
+	PlaceName(BackupKindArchive, BackupPlaceLocal), PlaceName(BackupKindArchive, BackupPlaceRemote),
 }
 
 // ChemotionImageRepos are the repositories of Chemotion's own images (and
@@ -1152,6 +1440,12 @@ var (
 	// copy of an instance folder (the folder part of a snapshot, a restic
 	// archive, a duplicate) leaves them out.
 	BackupExcludedFolders = []string{InstanceBackupFolder, InstanceArchiveFolder}
+	// NetworkFileSystems words the network file systems a backup folder can
+	// be on, by the type the system gives them (core.FolderFileSystem).
+	NetworkFileSystems = map[string]string{
+		"nfs": "NFS", "nfs4": "NFS", "fuse.sshfs": "sshfs", "sshfs": "sshfs", "osxfuse": "a FUSE mount (sshfs?)", "macfuse": "a FUSE mount (sshfs?)",
+		"cifs": "SMB", "smb3": "SMB", "smbfs": "SMB",
+	}
 	// InstanceHostFolders are the folders of an instance chemOrc makes as
 	// the user before any container starts: otherwise Docker makes a bind
 	// mount's missing source as root.
@@ -1182,13 +1476,16 @@ var (
 	// off-screen + on-screen logger
 	ZBoth zerolog.Logger
 	// path of the working directory
-	WorkDir pathlib.Path = *pathlib.NewPath(".")
+	WorkDir = "."
 	// how the executable was called
 	CommandForCLI string
 	// to have exit where required
 	ColoredExit string
 	// PingInterval is the delay between ping attempts, here to allow override in tests
 	PingInterval = 1 * time.Second
+	// ParcelDownloadKept is how long a parcel prepared for download stays
+	// after the last attempt to download it; here to allow override in tests
+	ParcelDownloadKept = time.Hour
 	// PingTimeoutExited is the timeout duration when starting an exited instance, here to allow override in tests
 	PingTimeoutExited = 60 * time.Second
 	// PingTimeoutDefault is the timeout duration when starting a new instance, here to allow override in tests
@@ -1216,6 +1513,18 @@ var (
 	ELNPreparePoll  = 10 * time.Second
 	// ELNBootLimit is how long its program may then take until it answers.
 	ELNBootLimit = 5 * time.Minute
+	// ELNUnhealthyLimit bounds the wait for an ELN container that still runs
+	// and that Docker calls unhealthy after the services waiting for it gave
+	// up (a first start can be slower than its health check allows, with
+	// nothing chemOrc can name it by). Variable for tests.
+	ELNUnhealthyLimit = 45 * time.Minute
+	// StartRetryPause is the pause before `instance on` runs compose up
+	// again after the ELN got healthy (StartUnhealthyRetries). Variable for
+	// tests.
+	StartRetryPause = 5 * time.Second
+	// ELNLogsHintAfter is how long a start has waited for the ELN before
+	// the user is told once to look at its log. Variable for tests.
+	ELNLogsHintAfter = 25 * time.Minute
 	// OpsLockWait is how long a CLI command waits for another chemOrc
 	// operation in the same folder (a dashboard action, a scheduled backup)
 	// to finish before giving up.
@@ -1267,8 +1576,13 @@ var (
 	// file an admin kept (docker-compose.cli.yml.<suffix>). The takeover's preview
 	// names them and its archive holds them; nothing removes them.
 	//
-	// ChemCLI takeover only: remove once chemOrc is the standard (see docs/developer-guide.md, "Removing the chemCLI takeover").
-	ChemCLILeftovers = []string{
+	// ChemCLI takeover only: remove once chemOrc is the standard (see docs/development/removing-the-takeover.md, "Removing the chemCLI takeover").
+	// ChemCLIProgramNames are chemCLI's program files, which the takeover
+	// sets aside.
+	//
+	// ChemCLI takeover only: remove once chemOrc is the standard (see docs/development/removing-the-takeover.md, "Removing the chemCLI takeover").
+	ChemCLIProgramNames = []string{"chemCLI", "chemCLI.exe"}
+	ChemCLILeftovers    = []string{
 		ChemCLILogFilename,
 		"chem_cli.debug.yml",
 		"backup.sh",
@@ -1284,7 +1598,7 @@ var (
 	// version-0.2 of github.com/Chemotion/ChemCLI); the takeover reads an
 	// instance's upstream compose file from it, nothing else does.
 	//
-	// ChemCLI takeover only: remove once chemOrc is the standard (see docs/developer-guide.md, "Removing the chemCLI takeover").
+	// ChemCLI takeover only: remove once chemOrc is the standard (see docs/development/removing-the-takeover.md, "Removing the chemCLI takeover").
 	ChemCLIComposeCommits = map[string]string{
 		"4.0.2":  "5b60739c50ef2742b518615ac57ccec4bc7dc1cc",
 		"4.0.1":  "d2f3dc95f76e24e346a8a86f72d9de772bac77c1",
@@ -1311,7 +1625,7 @@ var (
 	// several did): ChemCLIReleaseComposeURLPrefix + tag +
 	// ChemCLIReleaseComposeURLSuffix.
 	//
-	// ChemCLI takeover only: remove once chemOrc is the standard (see docs/developer-guide.md, "Removing the chemCLI takeover").
+	// ChemCLI takeover only: remove once chemOrc is the standard (see docs/development/removing-the-takeover.md, "Removing the chemCLI takeover").
 	ChemCLIReleaseComposeTags = map[string]string{
 		"1.5.1": "0.2.2",
 		"1.5.2": "0.2.3",
@@ -1328,12 +1642,12 @@ var (
 	// own 4.0.2 file; payload/chemcli/compose-3.1.5.yml is there for the
 	// takeover only, never for an install, upgrade or rollback.
 	//
-	// ChemCLI takeover only: remove once chemOrc is the standard (see docs/developer-guide.md, "Removing the chemCLI takeover").
+	// ChemCLI takeover only: remove once chemOrc is the standard (see docs/development/removing-the-takeover.md, "Removing the chemCLI takeover").
 	ChemCLIEmbeddedCompose = map[string]EmbeddedFile{
 		"4.0.2": {Path: "payload/compose.yml", SHA256: "9f676bb9f1e5993db51194dfdc3a7f6d3361dde52581dee764a6c77fd71ff620"},
 		"3.1.5": {Path: "payload/chemcli/compose-3.1.5.yml", SHA256: "25958655f19dda5492a65ac6674f0b66d2e8ca66fb6c87d02ed6484c9dd9b20f"},
 	}
-	// ChemCLI takeover only: remove once chemOrc is the standard (see docs/developer-guide.md, "Removing the chemCLI takeover").
+	// ChemCLI takeover only: remove once chemOrc is the standard (see docs/development/removing-the-takeover.md, "Removing the chemCLI takeover").
 	ChemCLIInstanceLeftovers = []string{"old.*." + ChemCLIComposeFilename, ChemCLIOverrideFilename + ".*"}
 	// ConsoleTypes are the `chemotion <type>` consoles that `instance maintain console`
 	// and the dashboard's console may open in the eln container; nothing
@@ -1356,15 +1670,19 @@ var (
 		// and every companion's files (Companion.FilePatterns; HistoryPatterns)
 	}
 	// HistoryNeverTrack wins over the allowlist (matched against the file
-	// name): private keys and certificates must not live on in the history.
-	HistoryNeverTrack = []string{"*.key", "*.pem", "*.crt", "*.p12", "*.pfx", "acme.json", "*.lock"}
+	// name): private keys, certificates and what opens the backups must not
+	// live on in the history.
+	HistoryNeverTrack = []string{"*.key", "*.pem", "*.crt", "*.p12", "*.pfx", "acme.json", "*.lock", CredentialsFilename}
 	// SecretFlags are the command-line flags whose values never reach the
 	// log (the command line is logged at every start).
-	SecretFlags = []string{"password", "server-token", "token", "value"}
+	SecretFlags = []string{"password", "token", "value"}
 	// SecretCommandFlags are flags whose values never reach the log when the
 	// command line holds the command word they are listed under (the same
 	// flag elsewhere, e.g. a user's --email, is logged).
 	SecretCommandFlags = map[string][]string{RegisterCommand: {RegisterEmailFlag}}
+	// PersonalFlags are flags whose values name a person: they are left out
+	// of the logged command line, but an error may repeat them.
+	PersonalFlags = []string{AdminEmailFlag, AdminFirstNameFlag, AdminLastNameFlag}
 )
 
 // Privileges of an instance (engine/compose/privileges.go), recorded in
@@ -1389,7 +1707,7 @@ const (
 
 // PrivilegeSet is what one service needs under minimal privileges, as found
 // on real Docker for the image Image with the digest Digest (tools/privileges,
-// docs/developer-guide.md "Determining privileges"): after `cap_drop: [ALL]`
+// docs/development/eln-releases.md "Determining privileges"): after `cap_drop: [ALL]`
 // and `no-new-privileges`, the capabilities CapAdd. Why says why a capability
 // is there; Missing what happens without them (often nothing visible).
 // InPayload marks a service whose compose.yml already drops everything: it
@@ -1489,7 +1807,7 @@ var toLower = strings.ToLower
 // EmbeddedFile is a file of chemOrc's embedded payload (its path in the
 // repository) and the SHA-256 it must have.
 //
-// ChemCLI takeover only: remove once chemOrc is the standard (see docs/developer-guide.md, "Removing the chemCLI takeover").
+// ChemCLI takeover only: remove once chemOrc is the standard (see docs/development/removing-the-takeover.md, "Removing the chemCLI takeover").
 type EmbeddedFile struct {
 	Path   string
 	SHA256 string
@@ -1525,7 +1843,7 @@ type ServiceLink struct {
 
 // ServiceLinks is who calls whom among the services of payload/compose.yml,
 // one network per callee with its callers. Update it when the call graph
-// changes (docs/developer-guide.md, "Per-link networks"):
+// changes (docs/development/compose-and-services.md, "Per-link networks"):
 // TestServiceLinksCoverThePayload fails for a service of payload/compose.yml
 // that is in no link and not in NoNetworkServices. A missing link fails
 // silently at run time (the ELN rescues the errors), so every path is
@@ -1555,45 +1873,107 @@ var ServiceLinks = []ServiceLink{
 		Why: "MSC_HOST=msconvert, MSC_PORT=4000 (the files go through their shared volume)"},
 }
 
+// Where the ELN gets a service: from the container of this instance, from
+// another server (its address is in the ELN's file), or not at all.
+const (
+	ServiceHere      = "here"
+	ServiceElsewhere = "elsewhere"
+	ServiceOff       = "off"
+)
+
+// ConfigNoValue as the value of a key of a YAML file is YAML's null: the key
+// has no value. An empty text is a value to some of the ELN's code.
+const ConfigNoValue = "~"
+
 // ServiceElnLink is what an ELN file has to say about one service: where the
 // ELN is told the service's address (File, Key: the file of the app folder
 // and the key in it, "" where there is none), what chemOrc writes there when
-// the service goes off (WritesOff, OffValue: only for a service the ELN has
-// a fallback for, which a file switches on), and Stops, what stops working
-// without the service, the end of "<service> is off: ...". The ELN has no
-// fallback for the others: the feature just stops. ConfigureService reads
-// this table and nothing else, so a new service (a module of ELN 5) adds a
-// row here and no code. TestServiceElnLinksCoverThePayload fails for an
-// optional service of payload/compose.yml without a row.
+// the service goes off (OffValue), and Stops, what stops working without the
+// service, the end of "<service> is off: ...". Fallback: the ELN does the
+// work itself then. A new service (a module of ELN 5) adds a row here and no
+// code. TestServiceElnLinksCoverThePayload fails for an optional service of
+// payload/compose.yml without a row.
 type ServiceElnLink struct {
-	Service   string
-	File      string
-	Key       string
-	WritesOff bool
-	OffValue  string
-	Stops     string
+	Service string
+	// Purpose is one line on what the service is for, shown where a new
+	// instance's optional services are chosen.
+	Purpose  string
+	File     string
+	Key      string
+	OffValue string
+	// AddressPath is what the address of another server needs as its path,
+	// as the ELN appends to it: a "/" at its end, or the whole path when the
+	// ELN appends nothing. "" leaves the address as it is given.
+	AddressPath string
+	// OldKeys are former keys of the address the ELN still reads.
+	OldKeys  []string
+	Fallback bool
+	Stops    string
+	Probe    ServiceProbe
 }
+
+// ServiceProbe is how to see that an address is the service, and works: what
+// is asked (Path after the address; Body: a POST of it, else a GET) and what
+// a good answer (HTTP 200) contains. Each is what the service's own image
+// takes for its health check, or the nearest that changes nothing.
+type ServiceProbe struct {
+	Path     string
+	Body     string
+	Contains string
+}
+
+// ServiceProbeRedirects is how many redirects such a question follows.
+const ServiceProbeRedirects = 5
+
+// ServiceProbeSeconds bounds one such question.
+const ServiceProbeSeconds = 10
+
+// probeMolecule is ethane, for a service that draws structures.
+const probeMolecule = `{"molfile":"\n  chemOrc\n\n  2  1  0  0  0  0  0  0  0  0999 V2000\n    0.0000    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0\n    1.2990    0.7500    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0\n  1  2  1  0\nM  END"}`
 
 // ServiceElnLinks has a row for every optional service of payload/compose.yml
 // (eln, worker, db and dbupgrade can't be turned off). pdftext is the only
 // one with an ELN fallback (measured on the 4.x images): with `:url:` of
 // sds_text_service.yml set the ELN never runs Ghostscript and answers 503
 // when pdftext is gone; an empty `:url:` makes it use Ghostscript in its own
-// container.
+// container. The converter takes an empty text for an address, so off is no
+// value at all.
 var ServiceElnLinks = []ServiceElnLink{
-	{Service: "spectra", File: "config/spectra.yml", Key: "chemspectra.url",
-		Stops: "spectra viewing, NMR prediction and raw MS files (msconvert goes with it) stop working"},
-	{Service: "msconvert",
+	{Service: "spectra", Purpose: "Shows spectra and predicts NMR spectra", File: "config/spectra.yml", Key: "chemspectra.url", OffValue: ConfigNoValue,
+		OldKeys: []string{"url", "port"},
+		Stops:   "spectra viewing, NMR prediction and raw MS files (msconvert goes with it) stop working",
+		Probe:   ServiceProbe{Path: "/ping", Contains: "pong"}},
+	{Service: "msconvert", Purpose: "Converts raw mass-spectrometry files for the spectra viewer",
 		Stops: "raw MS files can no longer be converted for spectra"},
-	{Service: "converter", File: "config/converter.yml",
-		Stops: "file conversion stops working"},
-	{Service: "ketchersvc", File: "config/ketcher_service.yml", Key: "url",
-		Stops: "structure rendering with Ketcher stops working (Indigo and OpenBabel draw the images)"},
-	{Service: "indigo_service", File: "config/indigo_service.yml", Key: "url",
-		Stops: "structure rendering with Indigo stops working (OpenBabel draws the images)"},
-	{Service: "pdftext", File: "config/sds_text_service.yml", Key: "url", WritesOff: true, OffValue: "",
-		Stops: "nothing stops working: the ELN reads safety data sheets with Ghostscript in its own container instead"},
+	{Service: "converter", Purpose: "Converts uploaded files to other formats", File: "config/converter.yml", Key: "url", OffValue: ConfigNoValue,
+		AddressPath: "/",
+		Stops:       "file conversion stops working",
+		Probe:       ServiceProbe{Path: "/", Contains: `"status"`}},
+	{Service: "ketchersvc", Purpose: "Draws structures with the Ketcher editor", File: "config/ketcher_service.yml", Key: "url", OffValue: ConfigNoValue,
+		AddressPath: "/render",
+		Stops:       "structure rendering with Ketcher stops working (Indigo and OpenBabel draw the images)",
+		Probe:       ServiceProbe{Body: probeMolecule, Contains: "<svg"}},
+	{Service: "indigo_service", Purpose: "Draws and searches structures with Indigo", File: "config/indigo_service.yml", Key: "indigo_service_url", OffValue: ConfigNoValue,
+		AddressPath: "/",
+		Stops:       "structure rendering with Indigo stops working (OpenBabel draws the images)",
+		Probe:       ServiceProbe{Path: "/v2/indigo/info", Contains: `"Indigo"`}},
+	{Service: "pdftext", Purpose: "Reads the text of safety data sheets (PDF)", File: "config/sds_text_service.yml", Key: "url", OffValue: "", Fallback: true,
+		Stops: "nothing stops working: the ELN reads safety data sheets with Ghostscript in its own container instead",
+		Probe: ServiceProbe{Path: "/health", Contains: "ok"}},
 }
+
+// ServicePurposes is one line on what each service without a row in
+// ServiceElnLinks is for (those with one carry their Purpose there).
+var ServicePurposes = map[string]string{
+	PrimaryService:   "The ELN itself: the web application",
+	ServiceWorker:    "Runs the ELN's background jobs: imports, exports and mails",
+	ServiceDB:        "The PostgreSQL database with the ELN's data",
+	ServiceDBUpgrade: "Upgrades the database files during an ELN upgrade",
+}
+
+// EnvFilePurpose is one line on what the instance's .env, the editable file
+// that belongs to no service, holds.
+const EnvFilePurpose = "Environment settings of the ELN, such as e-mail delivery"
 
 // NoNetworkServices get no network at all in per-link mode
 // (`network_mode: none`): dbupgrade upgrades the database files in its own
@@ -1610,10 +1990,10 @@ const (
 	UserSpaceNoQuota  = "no limit"
 )
 
-// ArchiveBackend is a kind of storage that can hold archives instead of the
+// RemoteBackend is a kind of storage that can hold archives instead of the
 // instance's folder: what restic's location starts with (Scheme), and what it
 // needs to get in, as restic's environment variables and perhaps a key file.
-type ArchiveBackend struct {
+type RemoteBackend struct {
 	Scheme  string            `json:"scheme"`
 	Title   string            `json:"title"`
 	Example string            `json:"example"`
@@ -1625,20 +2005,24 @@ type ArchiveBackend struct {
 	Prefixes []string `json:"prefixes"`
 }
 
-// ArchiveVariable is one environment variable of an ArchiveBackend.
+// ArchiveVariable is one environment variable of a RemoteBackend.
 type ArchiveVariable struct {
 	Name     string `json:"name"`
 	Label    string `json:"label"`
 	Secret   bool   `json:"secret"`
 	Required bool   `json:"required"`
+	// Hint says in a line where to find the value; "" when there is none.
+	Hint string `json:"hint,omitempty"`
 }
 
-// ArchiveBackends are the storages restic reaches with a location,
+// RemoteBackends are the storages restic reaches with a location,
 // environment variables and at most one key file.
-var ArchiveBackends = []ArchiveBackend{
+var RemoteBackends = []RemoteBackend{
 	{Scheme: "s3", Title: "S3 (AWS or your institute's S3 storage)", Example: "s3:https://s3.example.org/my-bucket/my-eln", Prefixes: []string{"AWS_"}, Vars: []ArchiveVariable{
-		{Name: "AWS_ACCESS_KEY_ID", Label: "Access key", Required: true},
-		{Name: "AWS_SECRET_ACCESS_KEY", Label: "Secret key", Secret: true, Required: true},
+		{Name: "AWS_ACCESS_KEY_ID", Label: "Access Key ID", Required: true,
+			Hint: "AWS: IAM > Users > Security credentials > Access keys. MinIO: Access Keys in its console. Wasabi: Access Keys in its console. Backblaze B2 (S3 API): the keyID of an application key."},
+		{Name: "AWS_SECRET_ACCESS_KEY", Label: "Secret Access Key", Secret: true, Required: true,
+			Hint: "Shown once, when the access key is created (AWS, MinIO, Wasabi); for Backblaze B2 the applicationKey, shown once when the key is created."},
 		{Name: "AWS_DEFAULT_REGION", Label: "Region (if your storage needs one)"},
 	}},
 	{Scheme: "sftp", Title: "SFTP (any server you reach with SSH)", Example: "sftp://backup@server.example.org:22//backups/my-eln",
@@ -1823,3 +2207,34 @@ const (
 // WorkspaceFileMaxBytes is the largest file the dashboard's file view shows
 // and edits; a larger one is downloaded.
 const WorkspaceFileMaxBytes = 8 << 20
+
+// GivenFileMaxBytes is the largest credentials or key file chemOrc reads from
+// a path the user gives.
+const GivenFileMaxBytes = 1 << 20
+
+// WorkspaceLogReadOnly is why the explorers do not save a log.
+const WorkspaceLogReadOnly = "a log is read-only here: chemOrc appends to it and it records what happened"
+
+// CopyInMaxBytes is the most a file uploaded into an instance (the
+// dashboard's copy in) may hold, a form's own fields included.
+const CopyInMaxBytes = 4 << 30
+
+// StartUnhealthyRetries is how many times `instance on` runs compose up
+// again after it failed on an unhealthy ELN that then got healthy; a
+// failure on another unhealthy service is never retried.
+const StartUnhealthyRetries = 3
+
+// TimeoutExitCode is the exit status of `timeout` when the command it ran
+// was over its time; SIGTERMExitCode that of a program ended by SIGTERM
+// without handling it (128 + 15).
+const (
+	TimeoutExitCode = 124
+	SIGTERMExitCode = 143
+)
+
+// AllInstancesUpkeep offers one schedule, and the prune, for every instance
+// at once: `--all-instances` of `instance backup schedule` and `prune`, and
+// their API routes. It is off: both act on, and delete from, every instance,
+// so they are set for each one. What is scheduled already can still be read
+// and turned off. A variable only for the tests of what it keeps back.
+var AllInstancesUpkeep = false

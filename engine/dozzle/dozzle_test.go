@@ -10,7 +10,6 @@ import (
 
 	"github.com/Chemotion/chemOrc/core"
 	"github.com/Chemotion/chemOrc/engine/config"
-	"github.com/chigopher/pathlib"
 )
 
 // dozzleComposeTestTemplate mirrors payload/compose/dozzle.yml's shape for
@@ -34,17 +33,13 @@ const dozzleComposeTestTemplate = `services:
 
 func TestConfigureDozzle(t *testing.T) {
 	tempDir := t.TempDir()
-	origPwd, _ := os.Getwd()
-	_ = os.Chdir(tempDir)
-	defer func() {
-		_ = os.Chdir(origPwd)
-	}()
+	t.Chdir(tempDir)
 
 	// Mock global state
 	origWorkDir := core.WorkDir
 	origConf := core.Conf
 	origDefaultConfigsFS := config.DefaultConfigsFS
-	core.WorkDir = *pathlib.NewPath(".")
+	core.WorkDir = "."
 	core.Conf = core.NewSafeViper()
 	config.DefaultConfigsFS = fstest.MapFS{
 		"payload/compose/dozzle.yml": &fstest.MapFile{Data: []byte(dozzleComposeTestTemplate)},
@@ -133,16 +128,12 @@ func TestConfigureDozzle(t *testing.T) {
 
 func TestDozzleURL(t *testing.T) {
 	tempDir := t.TempDir()
-	origPwd, _ := os.Getwd()
-	_ = os.Chdir(tempDir)
-	defer func() {
-		_ = os.Chdir(origPwd)
-	}()
+	t.Chdir(tempDir)
 
 	origWorkDir := core.WorkDir
 	origConf := core.Conf
 	origDefaultConfigsFS := config.DefaultConfigsFS
-	core.WorkDir = *pathlib.NewPath(".")
+	core.WorkDir = "."
 	core.Conf = core.NewSafeViper()
 	config.DefaultConfigsFS = fstest.MapFS{
 		"payload/compose/dozzle.yml": &fstest.MapFile{Data: []byte(dozzleComposeTestTemplate)},

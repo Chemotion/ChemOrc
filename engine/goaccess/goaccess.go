@@ -35,6 +35,10 @@ const SocketPath = core.GoAccessBasePath + "/ws"
 // Report puts the one of the browser's own address in its place.
 const placeholderURL = "ws://" + core.ToolHost + SocketPath
 
+// connectionSetting is GoAccess's connection setting in its page:
+// "url": followed by the quoted placeholderURL.
+var connectionSetting = regexp.MustCompile(`("url"\s*:\s*)"` + regexp.QuoteMeta(placeholderURL) + `"`)
+
 // browserURL is a JavaScript expression: SocketPath at the address the page
 // was opened at. The port is always written out, as GoAccess's script adds
 // its own to an address without one.
@@ -49,6 +53,10 @@ const (
 	anonymizeFlag = " --anonymize-ip"
 )
 
+// ErrNeedsProxy refuses a first setup while there is no reverse proxy, whose
+// log the dashboard reads. One set up already can still be changed.
+var ErrNeedsProxy = fmt.Errorf("%s", core.GoAccessNeedsProxy) // a sentence for the user, so capitalised
+
 // Configure writes the Network Dashboard's compose file. anonymize: store
 // and show the visitors' addresses without their last part.
 //
@@ -58,16 +66,19 @@ const (
 func Configure(port int, anonymize bool) (err error) {
 	done := core.ActionStart(Tool.Companion.Name+" configure", "")
 	defer func() { done(err, recover()) }()
+	if !Tool.Configured() && !core.ProxyCompanion.IsConfigured() {
+		return ErrNeedsProxy
+	}
 	if core.DryRun() {
 		core.LogInfo("[DRY-RUN] Would configure the %s (port=%d anonymize=%t) - no files written, nothing started.", Tool.Title, port, anonymize)
 		return nil
 	}
 	// made here, as Docker would make a missing folder as root
-	if err = os.MkdirAll(core.ProxyCompanion.Dir().Join(core.ProxyLogFolder).String(), 0755); err != nil {
+	if err = os.MkdirAll(core.JoinPath(core.ProxyCompanion.Dir(), core.ProxyLogFolder), 0755); err != nil {
 		return err
 	}
 	for _, folder := range []string{reportFolder, dataFolder} { // they name visitors
-		if err = os.MkdirAll(filepath.Join(Tool.Companion.Dir().String(), folder), 0700); err != nil {
+		if err = os.MkdirAll(filepath.Join(Tool.Companion.Dir(), folder), 0700); err != nil {
 			return err
 		}
 	}
@@ -120,7 +131,7 @@ const reportFile = "index.html"
 // HasVisits reports whether the proxy has logged a visit: until then
 // there is nothing to show.
 func HasVisits() bool {
-	info, err := os.Stat(core.ProxyCompanion.Dir().Join(core.ProxyLogFolder, core.ProxyAccessLog).String())
+	info, err := os.Stat(core.JoinPath(core.ProxyCompanion.Dir(), core.ProxyLogFolder, core.ProxyAccessLog))
 	return err == nil && info.Size() > 0
 }
 
@@ -128,13 +139,21 @@ func HasVisits() bool {
 // the address it was opened at, with socketKey as its key (the page runs
 // sandboxed, without the dashboard's session: see the dashboard's server).
 func Report(socketKey string) ([]byte, error) {
-	page, err := os.ReadFile(filepath.Join(Tool.Companion.Dir().String(), reportFolder, reportFile))
+	page, err := os.ReadFile(filepath.Join(Tool.Companion.Dir(), reportFolder, reportFile))
 	if err != nil {
 		return nil, err
 	}
-	quoted := `"` + placeholderURL + `"`
-	if !strings.Contains(string(page), quoted) {
+	// Only GoAccess's own connection setting: the log data in the page can
+	// hold the same address (a visitor's request), but always inside an
+	// escaped string, never right after an unescaped "url" key.
+	loc := connectionSetting.FindAllIndex(page, -1)
+	if len(loc) == 0 {
 		return nil, core.ToError("the page of the %s names no WebSocket address; configure it again", Tool.Title)
 	}
-	return []byte(strings.Replace(string(page), quoted, browserURL+`+"?key=`+socketKey+`"`, 1)), nil
+	last := loc[len(loc)-1]
+	prefix := connectionSetting.FindSubmatch(page[last[0]:last[1]])[1]
+	out := append([]byte{}, page[:last[0]]...)
+	out = append(out, prefix...)
+	out = append(out, browserURL+`+"?key=`+socketKey+`"`...)
+	return append(out, page[last[1]:]...), nil
 }

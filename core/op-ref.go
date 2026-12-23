@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"slices"
 	"sync"
 
 	"github.com/rs/zerolog"
@@ -28,8 +29,9 @@ var (
 
 // opFailure is an action that ended with err.
 type opFailure struct {
-	op  string
-	err error
+	op     string
+	parent string // the action it ran inside, "" for none
+	err    error
 }
 
 // opFailuresKept bounds opFailures in a long-running process (the dashboard).
@@ -53,8 +55,8 @@ func PushOp(id string) func() {
 	return func() {
 		opMu.Lock()
 		defer opMu.Unlock()
-		for i := len(opStack) - 1; i >= 0; i-- {
-			if opStack[i] == id {
+		for i, o := range slices.Backward(opStack) {
+			if o == id {
 				opStack = append(opStack[:i], opStack[i+1:]...)
 				return
 			}
@@ -84,18 +86,18 @@ func CurrentOpID() string {
 
 // recordOpFailure remembers that the action op failed with err, for
 // ReferenceFor.
-func recordOpFailure(op string, err error) {
+func recordOpFailure(op, parent string, err error) {
 	opMu.Lock()
 	defer opMu.Unlock()
-	opFailures = append(opFailures, opFailure{op: op, err: err})
+	opFailures = append(opFailures, opFailure{op: op, parent: parent, err: err})
 	if len(opFailures) > opFailuresKept {
 		opFailures = opFailures[len(opFailures)-opFailuresKept:]
 	}
 }
 
 // ReferenceFor is the reference a user quotes for err: "<run>/<op>", where op
-// is the operation err comes from — the OpError's own op, else the first
-// (innermost) failed action whose error err carries, else the last action
+// is the operation err comes from — the OpError's own op, else the innermost
+// of the latest failed actions whose error err carries, else the last action
 // that failed — or just "<run>" when no action failed.
 func ReferenceFor(err error) string {
 	if op := opFor(err); op != "" {
@@ -105,17 +107,29 @@ func ReferenceFor(err error) string {
 }
 
 func opFor(err error) string {
-	var opErr *OpError
-	if errors.As(err, &opErr) && opErr.OpID != "" {
+	if opErr, ok := errors.AsType[*OpError](err); ok && opErr.OpID != "" {
 		return opErr.OpID
 	}
 	opMu.Lock()
 	defer opMu.Unlock()
 	if err != nil {
-		for _, failure := range opFailures {
-			if errors.Is(err, failure.err) {
-				return failure.op
+		// the latest failure err carries, then down to the innermost
+		// failed action of that one that err carries too
+		for i := len(opFailures) - 1; i >= 0; i-- {
+			if !errors.Is(err, opFailures[i].err) {
+				continue
 			}
+			op := opFailures[i].op
+			for descended := true; descended; {
+				descended = false
+				for _, inner := range opFailures {
+					if inner.parent == op && errors.Is(err, inner.err) {
+						op, descended = inner.op, true
+						break
+					}
+				}
+			}
+			return op
 		}
 	}
 	if n := len(opFailures); n > 0 {

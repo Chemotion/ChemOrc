@@ -21,12 +21,12 @@ import (
 	"time"
 
 	"github.com/Chemotion/chemOrc/core"
+	"github.com/Chemotion/chemOrc/core/coretest"
 	"github.com/Chemotion/chemOrc/engine"
 	"github.com/Chemotion/chemOrc/engine/backup"
 	"github.com/Chemotion/chemOrc/engine/compose"
 	"github.com/Chemotion/chemOrc/engine/config"
 	"github.com/Chemotion/chemOrc/engine/proxy"
-	"github.com/chigopher/pathlib"
 	"github.com/rs/zerolog"
 )
 
@@ -64,9 +64,9 @@ func apiTestSetup(t *testing.T) func() {
 	apiTestRunningState = false
 	apiTestUserExists = false
 
-	core.WorkDir = *pathlib.NewPath(t.TempDir())
+	core.WorkDir = t.TempDir()
 	core.Conf = core.NewSafeViper()
-	core.Conf.SetConfigFile(core.WorkDir.Join(core.DefaultConfigFilepath).String())
+	core.Conf.SetConfigFile(core.WorkPath(core.DefaultConfigFilepath))
 	core.CurrentInstance = "testinst"
 
 	if err := core.WriteConfig(true); err != nil {
@@ -92,8 +92,8 @@ func apiTestSetup(t *testing.T) func() {
 	core.PingTimeoutDefault = 10 * time.Millisecond
 
 	// Mock logic functions
-	core.DownloadFile = func(fileURL string, downloadLocation string) (pathlib.Path, error) {
-		return *pathlib.NewPath(downloadLocation), nil
+	core.DownloadFile = func(fileURL string, downloadLocation string) (string, error) {
+		return downloadLocation, nil
 	}
 	engine.InstancePing = func(givenName string) string {
 		return "200 OK"
@@ -114,7 +114,7 @@ func apiTestSetup(t *testing.T) func() {
 			// the busybox external tar: write its archive into the /out mount
 			for i, a := range args {
 				if i > 0 && args[i-1] == "-v" && strings.HasSuffix(a, ":/out") {
-					file := strings.SplitN(strings.SplitN(argsStr, "-czf /out/", 2)[1], " ", 2)[0]
+					file, _, _ := strings.Cut(strings.SplitN(argsStr, "-czf /out/", 2)[1], " ")
 					_ = os.MkdirAll(strings.TrimSuffix(a, ":/out"), 0755)
 					_ = os.WriteFile(filepath.Join(strings.TrimSuffix(a, ":/out"), strings.Trim(file, "'")), []byte("dummy archive"), 0644)
 				}
@@ -232,12 +232,12 @@ var (
 // the ExecCommandDir stub. It is called directly by the ExecCommandDir stub's fallback branch.
 func apiTestFakeShellOutput(command string) ([]byte, error) {
 	if strings.Contains(command, "rails c") {
-		startIdx := strings.Index(command, "echo ")
-		if startIdx != -1 {
-			cmdPart := command[startIdx+5:]
-			endIdx := strings.Index(cmdPart, " |")
-			if endIdx != -1 {
-				railsCmd := cmdPart[:endIdx]
+		_, after, ok := strings.Cut(command, "echo ")
+		if ok {
+			cmdPart := after
+			before, _, ok := strings.Cut(cmdPart, " |")
+			if ok {
+				railsCmd := before
 				railsCmd = strings.Trim(railsCmd, "\\\"'`")
 
 				if strings.Contains(railsCmd, "User.create") {
@@ -515,7 +515,7 @@ func TestAPIHostGuard(t *testing.T) {
 		}
 	}
 
-	// bound to all interfaces (explicit --server-token): any Host
+	// bound to all interfaces (explicit --token): any Host
 	bindHost = "0.0.0.0"
 	if code := do("server.example:24366"); code != http.StatusOK {
 		t.Errorf("non-loopback bind, Host server.example: status %d, want 200", code)
@@ -548,6 +548,15 @@ func TestAPICSRFHeaderGuard(t *testing.T) {
 		r.AddCookie(&http.Cookie{Name: "chemorc_session", Value: "session-id-for-test"})
 	}
 
+	if code := post("/api/system/credentials/download", cookie); code != http.StatusForbidden {
+		t.Errorf("the credentials file with the cookie alone: %d", code)
+	}
+	get := httptest.NewRequest("GET", "/api/system/credentials/download", nil)
+	cookie(get)
+	answer := httptest.NewRecorder()
+	if server.ServeHTTP(answer, get); strings.HasPrefix(answer.Header().Get("Content-Disposition"), "attachment") {
+		t.Errorf("a GET answers the credentials file: %d", answer.Code)
+	}
 	if code := post("/api/instances/testinst/switch", cookie); code != http.StatusForbidden {
 		t.Errorf("cookie-only POST: status %d, want 403", code)
 	}
@@ -586,7 +595,7 @@ func TestAPINewEndpoints(t *testing.T) {
 	defer teardown()
 
 	// Ensure the config file exists on disk so WriteConfig(false) succeeds
-	core.Conf.SetConfigFile(core.WorkDir.Join(core.DefaultConfigFilepath).String())
+	core.Conf.SetConfigFile(core.WorkPath(core.DefaultConfigFilepath))
 	_ = core.Conf.WriteConfig()
 
 	server := NewServer()
@@ -636,6 +645,13 @@ func TestAPINewEndpoints(t *testing.T) {
 		t.Errorf("Expected an empty cronFailures list, got %v", systemInfo["cronFailures"])
 	}
 
+	if systemInfo["localAddress"] != core.AddressDefault {
+		t.Errorf("Expected localAddress %s for the new-instance form, got %v", core.AddressDefault, systemInfo["localAddress"])
+	}
+	if admin, _ := systemInfo["defaultAdmin"].(map[string]any); admin["email"] != core.ELNDefaultAdminEmail {
+		t.Errorf("Expected the default admin account for the new-instance form, got %v", systemInfo["defaultAdmin"])
+	}
+
 	if warnings, ok := systemInfo["certificateWarnings"].([]any); !ok || len(warnings) != 0 {
 		t.Errorf("Expected an empty certificateWarnings list (not null), got %v", systemInfo["certificateWarnings"])
 	}
@@ -664,8 +680,8 @@ func TestServicesAPI(t *testing.T) {
 	teardown := apiTestSetup(t)
 	defer teardown()
 
-	instDir := core.WorkDir.Join(core.InstancesWord, "testinst-12345")
-	if err := instDir.MkdirAll(); err != nil {
+	instDir := core.JoinPath(core.WorkDir, core.InstancesWord, "testinst-12345")
+	if err := core.MkdirAllDefault(instDir); err != nil {
 		t.Fatalf("failed to create instDir: %v", err)
 	}
 	mockCompose := []byte(`version: '3.9'
@@ -676,8 +692,12 @@ services:
     image: complat/chemotion:eln-4.0.2
   ketchersvc:
     image: complat/chemotion:ketchersvc-4.0.2
+  spectra:
+    image: complat/chemotion:spectra-4.0.2
+  msconvert:
+    image: complat/chemotion:msconvert-4.0.2
 `)
-	if err := instDir.Join(core.ComposeFilename).WriteFile(mockCompose); err != nil {
+	if err := core.WriteFileDefault(core.JoinPath(instDir, core.ComposeFilename), mockCompose); err != nil {
 		t.Fatalf("failed to write compose.yml: %v", err)
 	}
 
@@ -762,14 +782,44 @@ services:
 	if rec.Code != http.StatusBadRequest {
 		t.Errorf("Expected 400 Bad Request when disabling db, got %d. Body: %s", rec.Code, rec.Body.String())
 	}
+
+	// 5. Say where a service comes from: only the optional ones, and only
+	// from what can be another server.
+	post := func(path, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("POST", "/api/instances/testinst/services/"+path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		server.ServeHTTP(rec, req)
+		return rec
+	}
+	for _, c := range []struct {
+		path, body string
+		status     int
+		answer     string
+	}{
+		{"ketchersvc/source", `{"source":"here"}`, http.StatusOK, `"source":"here"`},
+		{"ketchersvc/source", `{"source":"off"}`, http.StatusOK, `"source":"off"`},
+		{"ketchersvc/source", `{"source":"on"}`, http.StatusBadRequest, "source must be here, elsewhere or off"},
+		{"ketchersvc/source", `{"source":"elsewhere","address":"somewhere"}`, http.StatusBadRequest, "full web address"},
+		{"msconvert/source", `{"source":"off"}`, http.StatusBadRequest, "change spectra instead"},
+		{"eln/source", `{"source":"off"}`, http.StatusBadRequest, "no service that can be turned off"},
+		{"ketchersvc/check", `{"address":"ftp://k.example.org"}`, http.StatusBadRequest, "full web address"},
+		{"eln/check", `{"address":"https://k.example.org"}`, http.StatusBadRequest, "takes no address"},
+		// the address as the ELN needs it; nothing runs here that could ask it
+		{"ketchersvc/check", `{"address":"https://k.example.org"}`, http.StatusOK, `"address":"https://k.example.org/render"`},
+	} {
+		if rec := post(c.path, c.body); rec.Code != c.status || !strings.Contains(rec.Body.String(), c.answer) {
+			t.Errorf("%s %s: %d %s", c.path, c.body, rec.Code, rec.Body.String())
+		}
+	}
 }
 
 func TestBackupsAPI(t *testing.T) {
 	teardown := apiTestSetup(t)
 	defer teardown()
 
-	backupDir := core.WorkDir.Join(core.InstancesWord, "testinst-12345", core.InstanceBackupFolder)
-	if err := backupDir.MkdirAll(); err != nil {
+	backupDir := core.JoinPath(core.WorkDir, core.InstancesWord, "testinst-12345", core.InstanceBackupFolder)
+	if err := core.MkdirAllDefault(backupDir); err != nil {
 		t.Fatalf("failed to create backupDir: %v", err)
 	}
 
@@ -780,7 +830,7 @@ func TestBackupsAPI(t *testing.T) {
 
 	// Create a backup from 2 days ago (keep)
 	stamp2d := formatStamp(now.AddDate(0, 0, -2))
-	_ = backupDir.Join("testinst-12345-" + stamp2d + ".sql.gz").WriteFile([]byte("db 2d"))
+	_ = core.WriteFileDefault(core.JoinPath(backupDir, "testinst-12345-"+stamp2d+".sql.gz"), []byte("db 2d"))
 
 	// Create 3 backups from 10 days ago (keep 2, prune 1)
 	t10_0 := time.Date(now.Year(), now.Month(), now.Day()-10, 12, 0, 0, 0, time.Local) // at noon: the three lie in one calendar week
@@ -789,9 +839,9 @@ func TestBackupsAPI(t *testing.T) {
 	stamp10_0 := formatStamp(t10_0)
 	stamp10_1 := formatStamp(t10_1)
 	stamp10_2 := formatStamp(t10_2)
-	_ = backupDir.Join("testinst-12345-" + stamp10_0 + ".sql.gz").WriteFile([]byte("db 10-0"))
-	_ = backupDir.Join("testinst-12345-" + stamp10_1 + ".sql.gz").WriteFile([]byte("db 10-1"))
-	_ = backupDir.Join("testinst-12345-" + stamp10_2 + ".sql.gz").WriteFile([]byte("db 10-2"))
+	_ = core.WriteFileDefault(core.JoinPath(backupDir, "testinst-12345-"+stamp10_0+".sql.gz"), []byte("db 10-0"))
+	_ = core.WriteFileDefault(core.JoinPath(backupDir, "testinst-12345-"+stamp10_1+".sql.gz"), []byte("db 10-1"))
+	_ = core.WriteFileDefault(core.JoinPath(backupDir, "testinst-12345-"+stamp10_2+".sql.gz"), []byte("db 10-2"))
 
 	server := NewServer()
 
@@ -841,7 +891,7 @@ func TestBackupsAPI(t *testing.T) {
 	}
 
 	// Verify file is gone
-	exists, _ := backupDir.Join("testinst-12345-" + stamp10_2 + ".sql.gz").Exists()
+	exists, _ := core.PathExists(core.JoinPath(backupDir, "testinst-12345-"+stamp10_2+".sql.gz"))
 	if exists {
 		t.Errorf("Expected testinst-12345-%s.sql.gz to be deleted", stamp10_2)
 	}
@@ -870,12 +920,12 @@ func TestBackupsAPI(t *testing.T) {
 		if !sched.Supported {
 			t.Errorf("Expected supported to be true on non-Windows")
 		}
-		if sched.SnapshotEnabled || sched.PruneEnabled {
+		if sched.SnapshotEnabled || sched.Prunes.SnapshotLocal.Enabled {
 			t.Errorf("Expected schedule to be disabled initially")
 		}
 
 		// 4. POST /api/instances/testinst/backups/schedule
-		payload := `{"supported":true,"snapshotEnabled":true,"snapshotCron":"0 2 * * *","pruneEnabled":true,"pruneCron":"0 4 * * *"}`
+		payload := `{"supported":true,"snapshotEnabled":true,"snapshotCron":"0 2 * * *","prunes":{"snapshot-local":{"enabled":true,"cron":"0 4 * * *"}}}`
 		req = httptest.NewRequest("POST", "/api/instances/testinst/backups/schedule", strings.NewReader(payload))
 		req.Header.Set("Content-Type", "application/json")
 		rec = httptest.NewRecorder()
@@ -894,8 +944,16 @@ func TestBackupsAPI(t *testing.T) {
 		if !sched.SnapshotEnabled || sched.SnapshotCron != "0 2 * * *" {
 			t.Errorf("Expected snapshot enabled with '0 2 * * *', got enabled=%t cron=%q", sched.SnapshotEnabled, sched.SnapshotCron)
 		}
-		if !sched.PruneEnabled || sched.PruneCron != "0 4 * * *" {
-			t.Errorf("Expected prune enabled with '0 4 * * *', got enabled=%t cron=%q", sched.PruneEnabled, sched.PruneCron)
+		if !sched.Prunes.SnapshotLocal.Enabled || sched.Prunes.SnapshotLocal.Cron != "0 4 * * *" {
+			t.Errorf("Expected prune enabled with '0 4 * * *', got enabled=%t cron=%q", sched.Prunes.SnapshotLocal.Enabled, sched.Prunes.SnapshotLocal.Cron)
+		}
+		// the tables of the prunes come with it
+		var tables struct {
+			PruneJobs     map[string]string `json:"pruneJobs"`
+			PruneDefaults map[string]string `json:"pruneDefaults"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &tables); err != nil || tables.PruneJobs["archive-remote"] != core.ScheduleJobPruneArchiveRemote || tables.PruneDefaults["archive-local"] != "weekly" {
+			t.Errorf("the prune tables: %+v, %v", tables, err)
 		}
 	}
 }
@@ -907,8 +965,8 @@ func TestAPIConfigs(t *testing.T) {
 	server := NewServer()
 
 	// Ensure instance folder exists
-	instDir := core.WorkDir.Join(core.InstancesWord, "testinst-12345")
-	if err := instDir.MkdirAll(); err != nil {
+	instDir := core.JoinPath(core.WorkDir, core.InstancesWord, "testinst-12345")
+	if err := core.MkdirAllDefault(instDir); err != nil {
 		t.Fatalf("failed to create instDir: %v", err)
 	}
 
@@ -1004,8 +1062,8 @@ func TestFileCopy(t *testing.T) {
 	server := NewServer()
 
 	// Create instances directory and instance directory structure
-	instDir := core.WorkDir.Join(core.InstancesWord, "testinst-12345")
-	if err := instDir.MkdirAll(); err != nil {
+	instDir := core.JoinPath(core.WorkDir, core.InstancesWord, "testinst-12345")
+	if err := core.MkdirAllDefault(instDir); err != nil {
 		t.Fatalf("failed to create instance dir: %v", err)
 	}
 
@@ -1042,8 +1100,8 @@ func TestFileCopy(t *testing.T) {
 		t.Logf("CallVirtualizer called with: %s", argsStr)
 		if strings.Contains(argsStr, ":/dest") {
 			for _, part := range args {
-				if strings.HasSuffix(part, ":/dest") {
-					hostPath := strings.TrimSuffix(part, ":/dest")
+				if before, ok := strings.CutSuffix(part, ":/dest"); ok {
+					hostPath := before
 					destFile := filepath.Join(hostPath, copyTarget(args))
 					t.Logf("Mocking copy out: writing to %s", destFile)
 					_ = os.WriteFile(destFile, []byte("hello world inside container"), 0644)
@@ -1079,10 +1137,10 @@ func TestLogs(t *testing.T) {
 			return []byte("eln\te1\nworker\tw1\n"), nil
 		}
 		if strings.Contains(command, "logs") {
-			if strings.Contains(command, "eln") {
+			if strings.HasSuffix(command, " e1") {
 				return []byte("eln container log content"), nil
 			}
-			if strings.Contains(command, "worker") {
+			if strings.HasSuffix(command, " w1") {
 				return []byte("worker container log content"), nil
 			}
 		}
@@ -1090,8 +1148,8 @@ func TestLogs(t *testing.T) {
 	}
 
 	// Create instances directory and instance directory structure
-	instDir := core.WorkDir.Join(core.InstancesWord, "testinst-12345")
-	if err := instDir.MkdirAll(); err != nil {
+	instDir := core.JoinPath(core.WorkDir, core.InstancesWord, "testinst-12345")
+	if err := core.MkdirAllDefault(instDir); err != nil {
 		t.Fatalf("failed to create instance dir: %v", err)
 	}
 
@@ -1111,11 +1169,11 @@ func TestLogs(t *testing.T) {
 	}
 
 	// 2. Test GET /api/instances/testinst/logs/dump
-	logDir := instDir.Join("shared", "log")
-	if err := logDir.MkdirAll(); err != nil {
+	logDir := core.JoinPath(instDir, "shared", "log")
+	if err := core.MkdirAllDefault(logDir); err != nil {
 		t.Fatalf("failed to create shared/log dir: %v", err)
 	}
-	if err := logDir.Join("init.log").WriteFile([]byte("init log content")); err != nil {
+	if err := core.WriteFileDefault(core.JoinPath(logDir, "init.log"), []byte("init log content")); err != nil {
 		t.Fatalf("failed to write init.log: %v", err)
 	}
 
@@ -1136,7 +1194,7 @@ func TestLogs(t *testing.T) {
 func TestLogsDumpUnderDryRun(t *testing.T) {
 	teardown := apiTestSetup(t)
 	defer teardown()
-	if err := core.WorkDir.Join(core.InstancesWord, "testinst-12345").MkdirAll(); err != nil {
+	if err := core.MkdirAllDefault(core.JoinPath(core.WorkDir, core.InstancesWord, "testinst-12345")); err != nil {
 		t.Fatal(err)
 	}
 	rec := httptest.NewRecorder()
@@ -1171,19 +1229,19 @@ func TestAPIRestic(t *testing.T) {
 		return origResticExecCommandDir(dir, stdin, name, args...)
 	}
 
-	instDir := core.WorkDir.Join(core.InstancesWord, "testinst-12345")
-	if err := instDir.MkdirAll(); err != nil {
+	instDir := core.JoinPath(core.WorkDir, core.InstancesWord, "testinst-12345")
+	if err := core.MkdirAllDefault(instDir); err != nil {
 		t.Fatalf("failed to create instance dir: %v", err)
 	}
 	// an existing restic repository (listing never creates one) and its password
-	repoDir := core.WorkDir.Join(core.InstancesWord, "testinst-12345", core.InstanceArchiveFolder)
-	if err := repoDir.MkdirAll(); err != nil {
+	repoDir := core.JoinPath(core.WorkDir, core.InstancesWord, "testinst-12345", core.InstanceArchiveFolder)
+	if err := core.MkdirAllDefault(repoDir); err != nil {
 		t.Fatalf("failed to create repo dir: %v", err)
 	}
-	if err := repoDir.Join("config").WriteFile([]byte("{}")); err != nil {
+	if err := core.WriteFileDefault(core.JoinPath(repoDir, "config"), []byte("{}")); err != nil {
 		t.Fatalf("failed to write repo config marker: %v", err)
 	}
-	core.Conf.Set(core.JoinKey(core.InstancesWord, "testinst", "resticPassword"), "test-password")
+	coretest.SetArchivePassword(t, "testinst-12345", "test-password")
 
 	// Test GET /api/instances/testinst/backups?type=archive
 	req := httptest.NewRequest("GET", "/api/instances/testinst/backups?type=archive", nil)
@@ -1199,19 +1257,23 @@ func TestAPIRestic(t *testing.T) {
 	if len(snapshots) != 1 || snapshots[0].ID != "12345678" {
 		t.Errorf("Expected one snapshot with ID 12345678, got %v", snapshots)
 	}
+	// the key joins an archive with its copy elsewhere
+	if len(snapshots) == 1 && !strings.Contains(rec.Body.String(), `"key":"`+snapshots[0].Hostname+"@") {
+		t.Errorf("the archive is listed without its key: %s", rec.Body.String())
+	}
 
 	// Test POST /api/instances/testinst/backup with type=archive: an eln with
 	// a data volume, and an executor that writes the database dump
-	if err := instDir.Join("backup").MkdirAll(); err != nil {
+	if err := core.MkdirAllDefault(core.JoinPath(instDir, "backup")); err != nil {
 		t.Fatal(err)
 	}
-	if err := instDir.Join(core.ComposeFilename).WriteFile([]byte("services:\n  eln:\n    volumes:\n      - chemotion_data:/chemotion/data/\n")); err != nil {
+	if err := core.WriteFileDefault(core.JoinPath(instDir, core.ComposeFilename), []byte("services:\n  eln:\n    volumes:\n      - chemotion_data:/chemotion/data/\n")); err != nil {
 		t.Fatal(err)
 	}
 	origArchiveCallVirtualizerDir := core.CallVirtualizerDir
 	core.CallVirtualizerDir = func(dir string, args []string) error {
 		if strings.Contains(strings.Join(args, " "), "chemotion backup") {
-			_ = instDir.Join("backup", "backup-2026-12-03T10-00.sql.gz").WriteFile(archiveTestDump())
+			_ = core.WriteFileDefault(core.JoinPath(instDir, "backup", "backup-2026-12-03T10-00.sql.gz"), archiveTestDump())
 		}
 		return origArchiveCallVirtualizerDir(dir, args)
 	}
@@ -1275,6 +1337,9 @@ func TestAPITokenAuth(t *testing.T) {
 	server.ServeHTTP(rec, req)
 	if rec.Code != http.StatusUnauthorized {
 		t.Errorf("Expected status 401 Unauthorized on missing token, got %d", rec.Code)
+	}
+	if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
+		t.Errorf("a refusal that is JSON must say so, Content-Type is %q", ct)
 	}
 
 	// 2. Request WITH CORRECT Bearer token -> Expect 200 OK
@@ -1498,24 +1563,19 @@ func TestShutdownAcceptsSessionCookie(t *testing.T) {
 func TestWorkspaceContainment(t *testing.T) {
 	teardown := apiTestSetup(t)
 	defer teardown()
-
-	origPwd, _ := os.Getwd()
-	if err := os.Chdir(core.WorkDir.String()); err != nil {
-		t.Fatalf("failed to change working directory: %v", err)
-	}
-	defer func() { _ = os.Chdir(origPwd) }()
+	t.Chdir(core.WorkDir)
 
 	server := NewServer()
 
 	// 1. Create instances/testinst directory
-	instDir := core.WorkDir.Join("instances", "testinst")
-	if err := instDir.MkdirAll(); err != nil {
+	instDir := core.JoinPath(core.WorkDir, "instances", "testinst")
+	if err := core.MkdirAllDefault(instDir); err != nil {
 		t.Fatalf("failed to create inst dir: %v", err)
 	}
 
 	// Write a valid file inside instances/
-	validFile := instDir.Join("config.yml")
-	if err := validFile.WriteFile([]byte("hello content")); err != nil {
+	validFile := core.JoinPath(instDir, "config.yml")
+	if err := core.WriteFileDefault(validFile, []byte("hello content")); err != nil {
 		t.Fatalf("failed to write test file: %v", err)
 	}
 
@@ -1554,18 +1614,18 @@ func TestWorkspaceContainment(t *testing.T) {
 	}
 
 	// Verify content was written
-	writtenContent, _ := validFile.ReadFile()
+	writtenContent, _ := os.ReadFile(validFile)
 	if string(writtenContent) != "new hello content" {
 		t.Errorf("Expected content 'new hello content', got %q", string(writtenContent))
 	}
 
 	// 6. Test symlink escape
-	outsideFile := core.WorkDir.Join("outside.txt")
-	_ = outsideFile.WriteFile([]byte("secret stuff"))
+	outsideFile := core.JoinPath(core.WorkDir, "outside.txt")
+	_ = core.WriteFileDefault(outsideFile, []byte("secret stuff"))
 
-	symlinkPath := instDir.Join("escapelnk")
-	if err := os.Symlink(outsideFile.String(), symlinkPath.String()); err == nil {
-		defer os.Remove(symlinkPath.String())
+	symlinkPath := core.JoinPath(instDir, "escapelnk")
+	if err := os.Symlink(outsideFile, symlinkPath); err == nil {
+		defer os.Remove(symlinkPath)
 		// Try to GET via symlink path
 		req = httptest.NewRequest("GET", "/api/workspace/file?path=instances/testinst/escapelnk", nil)
 		rec = httptest.NewRecorder()
@@ -1582,11 +1642,7 @@ func TestWorkspaceContainment(t *testing.T) {
 func TestWorkspaceRefusesToSaveConfigFile(t *testing.T) {
 	teardown := apiTestSetup(t)
 	defer teardown()
-	origPwd, _ := os.Getwd()
-	if err := os.Chdir(core.WorkDir.String()); err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = os.Chdir(origPwd) }()
+	t.Chdir(core.WorkDir)
 	if err := os.WriteFile(core.DefaultConfigFilepath, []byte("version: \"3.0\"\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -1691,6 +1747,7 @@ func TestAPIUpgradeRefusesUnknownStatus(t *testing.T) {
 func TestParityAPI(t *testing.T) {
 	teardown := apiTestSetup(t)
 	defer teardown()
+	coretest.AllPortsFree(t) // the proxy's ports are named; the machine may use them
 
 	server := NewServer()
 
@@ -1802,7 +1859,7 @@ func TestFailedGUILoginIsAWarning(t *testing.T) {
 		server.ServeHTTP(httptest.NewRecorder(), req)
 	}
 	var failed, lockouts int
-	for _, line := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(buf.String()), "\n") {
 		if strings.Contains(line, `"security":"login-failed"`) {
 			failed++
 			if !strings.Contains(line, `"level":"warn"`) || !strings.Contains(line, `"remote":"203.0.113.5"`) {
@@ -1833,7 +1890,7 @@ func TestGUIRequestsAreLoggedAtTraceWithoutTheQuery(t *testing.T) {
 	server.ServeHTTP(httptest.NewRecorder(), req)
 
 	var line string
-	for _, l := range strings.Split(buf.String(), "\n") {
+	for l := range strings.SplitSeq(buf.String(), "\n") {
 		if strings.Contains(l, `"message":"GUI request"`) {
 			line = l
 		}
@@ -1863,7 +1920,7 @@ func copyTarget(args []string) string {
 func TestFileCopyNamesStayInTheirPlace(t *testing.T) {
 	defer apiTestSetup(t)()
 	server := NewServer()
-	if err := core.WorkDir.Join(core.InstancesWord, "testinst-12345").MkdirAll(); err != nil {
+	if err := core.MkdirAllDefault(core.JoinPath(core.WorkDir, core.InstancesWord, "testinst-12345")); err != nil {
 		t.Fatal(err)
 	}
 	const name = `we"ird; filename=evil.txt`
@@ -1910,7 +1967,7 @@ func TestFileCopyNamesStayInTheirPlace(t *testing.T) {
 func TestFileDownloadRefusesLinksFoldersAndCredentials(t *testing.T) {
 	defer apiTestSetup(t)()
 	server := NewServer()
-	if err := core.WorkDir.Join(core.InstancesWord, "testinst-12345").MkdirAll(); err != nil {
+	if err := core.MkdirAllDefault(core.JoinPath(core.WorkDir, core.InstancesWord, "testinst-12345")); err != nil {
 		t.Fatal(err)
 	}
 	secret := filepath.Join(t.TempDir(), "host-secret")
@@ -1949,7 +2006,7 @@ func TestFileDownloadRefusesLinksFoldersAndCredentials(t *testing.T) {
 		t.Errorf("folder: %d %s", rec.Code, rec.Body.String())
 	}
 	before := calls
-	for _, p := range []string{"archive/" + core.ArchiveLocationFilename, "archive/../archive//" + core.ArchiveLocationFilename, "shared/link/" + strings.ToUpper(core.ArchiveLocationFilename)} {
+	for _, p := range []string{"archive/" + ("x" + core.SnapshotSecretsSuffix), "archive/../archive//" + ("x" + core.SnapshotSecretsSuffix), "shared/link/" + strings.ToUpper(("x" + core.SnapshotSecretsSuffix))} {
 		if rec := get(p); rec.Code != http.StatusBadRequest {
 			t.Errorf("%s: %d %s", p, rec.Code, rec.Body.String())
 		}
@@ -1965,5 +2022,27 @@ func TestFileDownloadRefusesLinksFoldersAndCredentials(t *testing.T) {
 	}
 	if calls != before {
 		t.Error("the helper was run for a path outside the instance folder")
+	}
+}
+
+// An upload into an instance has a limit: past it the answer is 413 and
+// nothing is copied.
+func TestUploadIntoInstanceIsLimited(t *testing.T) {
+	defer apiTestSetup(t)()
+	was := copyInLimit
+	copyInLimit = 1 << 10
+	t.Cleanup(func() { copyInLimit = was })
+	var b bytes.Buffer
+	w := multipart.NewWriter(&b)
+	_ = w.WriteField("destPath", "shared/pullin/big.bin")
+	fw, _ := w.CreateFormFile("file", "big.bin")
+	_, _ = fw.Write(bytes.Repeat([]byte("x"), 8<<10))
+	w.Close()
+	req := httptest.NewRequest("POST", "/api/instances/testinst/copy/in", &b)
+	req.Header.Set("Content-Type", w.FormDataContentType())
+	rec := httptest.NewRecorder()
+	NewServer().ServeHTTP(rec, req)
+	if rec.Code != http.StatusRequestEntityTooLarge {
+		t.Errorf("an upload past the limit: %d %s", rec.Code, rec.Body.String())
 	}
 }

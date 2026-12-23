@@ -6,8 +6,9 @@ import (
 	"strings"
 	"testing"
 
+	"errors"
+
 	"github.com/Chemotion/chemOrc/core"
-	"github.com/chigopher/pathlib"
 )
 
 func workDir(t *testing.T) string {
@@ -15,21 +16,57 @@ func workDir(t *testing.T) string {
 	origDir, origConf := core.WorkDir, core.Conf
 	t.Cleanup(func() { core.WorkDir, core.Conf = origDir, origConf })
 	dir := t.TempDir()
-	core.WorkDir = *pathlib.NewPath(dir)
+	core.WorkDir = dir
 	core.Conf = core.NewSafeViper()
 	return dir
 }
 
-// It can be set up before there is a reverse proxy, has no rights beyond
-// reading the proxy's log and writing its own folders, and answers on this
-// machine only, to the dashboard's server only.
-func TestConfigureWithoutAProxy(t *testing.T) {
+// withProxy makes the reverse proxy count as set up.
+func withProxy(t *testing.T) {
+	t.Helper()
+	path := core.ProxyCompanion.ComposePath()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("services: {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A first setup needs a reverse proxy, whose log it reads; one that is set
+// up already can still be changed after the proxy is gone.
+func TestConfigureNeedsAProxyTheFirstTime(t *testing.T) {
 	dir := workDir(t)
+	if err := Configure(24400, true); !errors.Is(err, ErrNeedsProxy) {
+		t.Fatalf("err = %v, want ErrNeedsProxy", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "goaccess")); !os.IsNotExist(err) {
+		t.Errorf("the refused setup made its folder: %v", err)
+	}
+	core.Conf.Set(core.JoinKey(core.StateWord, "dry-run"), true)
+	if err := Configure(24400, true); !errors.Is(err, ErrNeedsProxy) {
+		t.Errorf("a dry run: err = %v, want ErrNeedsProxy", err)
+	}
+	core.Conf.Set(core.JoinKey(core.StateWord, "dry-run"), false)
+	withProxy(t)
 	if err := Configure(24400, true); err != nil {
 		t.Fatal(err)
 	}
-	if core.ProxyCompanion.IsConfigured() {
-		t.Error("the proxy counts as configured")
+	if err := os.Remove(core.ProxyCompanion.ComposePath()); err != nil {
+		t.Fatal(err)
+	}
+	if err := Configure(24401, false); err != nil {
+		t.Errorf("changing the set-up dashboard without a proxy: %v", err)
+	}
+}
+
+// It has no rights beyond reading the proxy's log and writing its own
+// folders, and answers on this machine only, to the dashboard's server only.
+func TestConfigure(t *testing.T) {
+	dir := workDir(t)
+	withProxy(t)
+	if err := Configure(24400, true); err != nil {
+		t.Fatal(err)
 	}
 	for _, folder := range []string{"proxy/logs", "goaccess/report", "goaccess/data"} {
 		if info, err := os.Stat(filepath.Join(dir, folder)); err != nil || !info.IsDir() {
@@ -57,6 +94,7 @@ func TestConfigureWithoutAProxy(t *testing.T) {
 
 func TestAnonymizes(t *testing.T) {
 	workDir(t)
+	withProxy(t)
 	if !Anonymizes() {
 		t.Error("the default is to shorten the addresses")
 	}
@@ -73,6 +111,7 @@ func TestAnonymizes(t *testing.T) {
 // The page gets its figures from the address it was opened at.
 func TestReportUsesTheBrowsersAddress(t *testing.T) {
 	dir := workDir(t)
+	withProxy(t)
 	if err := Configure(24400, true); err != nil {
 		t.Fatal(err)
 	}
@@ -109,11 +148,38 @@ func TestReportUsesTheBrowsersAddress(t *testing.T) {
 
 func TestDryRunWritesNothing(t *testing.T) {
 	dir := workDir(t)
+	withProxy(t)
 	core.Conf.Set(core.JoinKey(core.StateWord, "dry-run"), true)
 	if err := Configure(24400, true); err != nil {
 		t.Fatal(err)
 	}
-	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+	if entries, _ := os.ReadDir(dir); len(entries) != 1 {
 		t.Errorf("wrote %v", entries)
+	}
+}
+
+// A visitor's request can put the placeholder address into the page's log
+// data, before GoAccess's own connection setting: only the setting is
+// replaced.
+func TestReportReplacesOnlyTheConnectionSetting(t *testing.T) {
+	dir := workDir(t)
+	withProxy(t)
+	if err := Configure(24400, true); err != nil {
+		t.Fatal(err)
+	}
+	page := filepath.Join(dir, "goaccess", "report", "index.html")
+	content := `<script>var json_data={"requests":{"data":[{"data":"\"ws://chemorc.invalid/goaccess/ws\""}, {"data":"ws://chemorc.invalid/goaccess/ws"}]}};var connection = {"url": "ws://chemorc.invalid/goaccess/ws","port": 7890}</script>`
+	if err := os.WriteFile(page, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Report("k9")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `var connection = {"url": ` + browserURL + `+"?key=k9","port": 7890}`; !strings.Contains(string(got), want) {
+		t.Errorf("the connection setting was not replaced:\n%s", got)
+	}
+	if !strings.Contains(string(got), `{"data":"\"ws://chemorc.invalid/goaccess/ws\""}`) {
+		t.Errorf("the log data was changed:\n%s", got)
 	}
 }

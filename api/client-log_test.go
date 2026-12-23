@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -36,13 +37,13 @@ func clientLogSetup(t *testing.T) (http.Handler, *bytes.Buffer) {
 func lastLogLine(t *testing.T, buf *bytes.Buffer) map[string]any {
 	t.Helper()
 	lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
-	for i := len(lines) - 1; i >= 0; i-- {
-		if !strings.Contains(lines[i], `"iface":"dashboard"`) {
+	for _, text := range slices.Backward(lines) {
+		if !strings.Contains(text, `"iface":"dashboard"`) {
 			continue
 		}
 		var line map[string]any
-		if err := json.Unmarshal([]byte(lines[i]), &line); err != nil {
-			t.Fatalf("a dashboard log line is not JSON: %v\n%s", err, lines[i])
+		if err := json.Unmarshal([]byte(text), &line); err != nil {
+			t.Fatalf("a dashboard log line is not JSON: %v\n%s", err, text)
 		}
 		return line
 	}

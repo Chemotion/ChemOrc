@@ -24,7 +24,7 @@ func InstancePingTarget(givenName string) (url string, published bool) {
 	} else {
 		accessAddress = Conf.GetString(JoinKey(InstancesWord, givenName, "accessAddress"))
 	}
-	composePath := WorkDir.Join(InstancesWord, GetInternalName(givenName), ComposeFilename).String()
+	composePath := WorkPath(InstancesWord, GetInternalName(givenName), ComposeFilename)
 	if !ExistingFile(composePath) {
 		return accessAddress, false
 	}

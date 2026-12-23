@@ -10,7 +10,6 @@ import (
 
 	"github.com/Chemotion/chemOrc/core"
 	"github.com/Chemotion/chemOrc/engine/proxy"
-	"github.com/chigopher/pathlib"
 	"github.com/shirou/gopsutil/v4/disk"
 	"github.com/shirou/gopsutil/v4/mem"
 )
@@ -42,9 +41,20 @@ type SystemStats struct {
 	Memory        MemoryInfo `json:"memory"`
 }
 
+// diskStatsPath is the folder whose disk is measured: the one the instances
+// live on, or the root when no work folder is known.
+func diskStatsPath() string {
+	if dir := core.WorkDir; dir != "" && dir != "." {
+		if core.ExistingDir(dir) {
+			return dir
+		}
+	}
+	return "/"
+}
+
 // GetDiskSpaceStats retrieves local host disk statistics object.
 func GetDiskSpaceStats() (ds DiskSpace, err error) {
-	diskStat, err := disk.Usage(pathlib.NewPath("/").String())
+	diskStat, err := disk.Usage(diskStatsPath())
 	if err != nil {
 		core.LogWarn(err, "Failed to retrieve information about disk space.")
 		return DiskSpace{Total: -1, Free: -1}, err
@@ -74,7 +84,7 @@ func GetSystemStats() (stats SystemStats, err error) {
 	stats.Arch = runtime.GOARCH
 
 	dockerVersion := "Unknown"
-	if res, err := core.ExecCommand(nil, "docker", "--version"); err == nil {
+	if res, err := core.ExecCommand(nil, core.Virtualizer, "--version"); err == nil {
 		dockerVersion = strings.TrimSpace(string(res))
 		// `docker --version` prints e.g. "Docker version 29.5.3, build d1c06ef".
 		// Extract just the x.y.z token here, once, at the source — every caller

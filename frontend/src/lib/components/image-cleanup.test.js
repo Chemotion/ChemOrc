@@ -15,13 +15,25 @@ const reply = (data, ok = true, status = 200) => Promise.resolve({ ok, status, j
 describe('image cleanup panel', () => {
   let state;
   let posts;
+  let prunes;
+  let gets;
   let notify;
 
   beforeEach(() => {
     posts = [];
+    prunes = [];
+    gets = [];
     notify = { setLoading: vi.fn(), setError: vi.fn(), setSuccess: vi.fn() };
     ask.mockReset().mockResolvedValue(true);
     globalThis.fetch = vi.fn((url, options = {}) => {
+      if (!options.method) gets.push(url);
+      if (url.endsWith('/api/system/cleanup/prune')) {
+        prunes.push(JSON.parse(options.body));
+        return reply({ message: 'pruned' });
+      }
+      if (url.endsWith('/api/system/cleanup/stale')) {
+        return reply([{ Type: 'volume', ID: 'v1', Name: 'stale_vol', Instance: 'gone', LabelKey: 'k' }]);
+      }
       if (url.endsWith('/api/system/cleanup/images/remove')) {
         const body = JSON.parse(options.body);
         posts.push(body);
@@ -42,7 +54,6 @@ describe('image cleanup panel', () => {
 
   it('selects this installation\'s images only, warns for the others, removes the IDs selected', async () => {
     render(CleanupPanel, { settings: state });
-    await fireEvent.click(screen.getByRole('button', { name: 'Scan Images' }));
     const ours = await screen.findByRole('checkbox', { name: 'ptrxyz/chemotion:eln-3.1.2' });
     const theirs = screen.getByRole('checkbox', { name: 'complat/chemotion:eln-3.1.5' });
     expect(ours).toBeChecked();
@@ -63,9 +74,43 @@ describe('image cleanup panel', () => {
   it('sends nothing when the final question is declined', async () => {
     ask.mockResolvedValue(false);
     render(CleanupPanel, { settings: state });
-    await fireEvent.click(screen.getByRole('button', { name: 'Scan Images' }));
     await screen.findByRole('checkbox', { name: 'ptrxyz/chemotion:eln-3.1.2' });
     await fireEvent.click(screen.getByRole('button', { name: /Remove Selected Images \(1\)/ }));
     expect(posts).toHaveLength(0);
+  });
+
+  it('has one Scan, which reads the stale resources and the images', async () => {
+    render(CleanupPanel, { settings: state });
+    await screen.findByRole('checkbox', { name: 'ptrxyz/chemotion:eln-3.1.2' });
+    await screen.findByText('stale_vol');
+    gets.length = 0;
+    const scan = await screen.findByRole('button', { name: 'Scan Stale Resources' });
+    await waitFor(() => expect(scan).not.toBeDisabled());
+    await fireEvent.click(scan);
+    expect(scan).toBeDisabled();
+    expect(scan).toHaveTextContent('Scanning Stale Resources');
+    await waitFor(() => expect(scan).toHaveTextContent('Scan Stale Resources'));
+    await waitFor(() => expect(gets.sort()).toEqual(['/api/system/cleanup/images', '/api/system/cleanup/stale']));
+    expect(screen.queryByRole('button', { name: 'Scan Images' })).toBeNull();
+    expect(posts).toHaveLength(0);
+    expect(prunes).toHaveLength(0);
+  });
+
+  it('prunes and removes images separately, each after its own question', async () => {
+    render(CleanupPanel, { settings: state });
+    const ours = await screen.findByRole('checkbox', { name: 'ptrxyz/chemotion:eln-3.1.2' });
+    await fireEvent.click(ours);
+    await fireEvent.click(await screen.findByRole('button', { name: 'Prune Containers, Volumes and Networks' }));
+    await waitFor(() => expect(notify.setSuccess).toHaveBeenCalledWith('pruned'));
+    expect(prunes).toEqual([{ ids: ['v1'] }]);
+    expect(posts).toHaveLength(0);
+    // pruning reads the resources again only: the ticks stay as they are
+    expect(screen.getByRole('checkbox', { name: 'ptrxyz/chemotion:eln-3.1.2' })).not.toBeChecked();
+
+    await fireEvent.click(screen.getByRole('checkbox', { name: 'ptrxyz/chemotion:eln-3.1.2' }));
+    await fireEvent.click(screen.getByRole('button', { name: /Remove Selected Images \(1\)/ }));
+    await waitFor(() => expect(posts).toEqual([{ ids: ['sha256:ours'] }]));
+    expect(prunes).toHaveLength(1);
+    expect(ask).toHaveBeenCalledTimes(2);
   });
 });

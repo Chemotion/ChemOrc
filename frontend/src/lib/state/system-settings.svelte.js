@@ -2,9 +2,9 @@
 // Docker resource cleanup) extracted out of App.svelte's monolithic script.
 // Owns its own reactive state via runes; toast/loading feedback is still
 // routed back through the caller's `notify` callbacks since that messaging
-// infra is shared across every domain and stays owned by App.svelte for now.
+// infra is shared across every domain and is owned by feedback.svelte.js.
 import { ask } from "./ask.svelte.js";
-import { reportError, errorText, streamResult } from "../util/http-error.js";
+import { reportError, errorText, streamResult, readJSON } from "../util/http-error.js";
 import { restartInstance } from "../util/restart-instance.js";
 import { createLoad, getJSON } from "./load-state.svelte.js";
 import { createWebTool } from "./web-tool.svelte.js";
@@ -73,7 +73,7 @@ export function createSettingsState({ backendUrl, notify, onInstancesChanged, is
   let staleLoaded = $state(false);
 
   // Image cleanup (the CLI's `system maintain cleanup`): the
-  // candidates from /api/system/cleanup/images, scanned on request; this
+  // candidates from /api/system/cleanup/images; this
   // installation's are selected at first, the others not. Removal sends the
   // IDs selected, never "all".
   let imageCleanup = $state(null);
@@ -155,7 +155,7 @@ export function createSettingsState({ backendUrl, notify, onInstancesChanged, is
         notify.setSuccess("Proxy started successfully");
         await fetchProxyStatus();
       } else {
-        const data = await res.json();
+        const data = await readJSON(res);
         reportError(res, data, notify.setError, "Failed to start proxy");
       }
     } catch (e) {
@@ -178,7 +178,7 @@ export function createSettingsState({ backendUrl, notify, onInstancesChanged, is
         notify.setSuccess("Proxy stopped successfully");
         await fetchProxyStatus();
       } else {
-        const data = await res.json();
+        const data = await readJSON(res);
         if (!askOtherContainers("stop", res, data)) reportError(res, data, notify.setError, "Failed to stop proxy");
       }
     } catch (e) {
@@ -225,7 +225,7 @@ export function createSettingsState({ backendUrl, notify, onInstancesChanged, is
     notify.setSuccess("");
     try {
       const res = await fetch(`${backendUrl}/api/system/proxy/remove`, force ? forceRequest : { method: "POST" });
-      const data = await res.json().catch(() => ({}));
+      const data = await readJSON(res);
       if (res.ok) {
         proxiedInstances = [];
         proxyWarnings = [];
@@ -233,6 +233,8 @@ export function createSettingsState({ backendUrl, notify, onInstancesChanged, is
         proxyRemovedRestart = restartInstances.length > 0;
         notify.setSuccess("The reverse proxy is gone; its folder is kept aside, with its certificates");
         await fetchProxyStatus();
+        // the Network Dashboard stops with the proxy
+        goaccess.fetchStatus();
       } else if (!askOtherContainers("remove", res, data)) {
         reportError(res, data, notify.setError, "Failed to remove the proxy");
       }
@@ -267,7 +269,7 @@ export function createSettingsState({ backendUrl, notify, onInstancesChanged, is
         })
       });
       if (res.ok) {
-        const data = await res.json();
+        const data = await readJSON(res);
         proxyCertificate.clear();
         proxiedInstances = Array.isArray(data.proxiedInstances) ? data.proxiedInstances : [];
         restartInstances = Array.isArray(data.restartInstances) ? data.restartInstances : [];
@@ -276,7 +278,7 @@ export function createSettingsState({ backendUrl, notify, onInstancesChanged, is
         notify.setSuccess(data.restarted ? "Proxy configuration saved, and the proxy restarted with it" : "Proxy configuration saved successfully");
         await fetchProxyStatus();
       } else {
-        const data = await res.json();
+        const data = await readJSON(res);
         reportError(res, data, notify.setError, "Failed to configure proxy");
       }
     } catch (e) {
@@ -331,6 +333,13 @@ export function createSettingsState({ backendUrl, notify, onInstancesChanged, is
     );
   }
 
+  // scanStale: the one Scan of the cleanup's stale Docker resources, which
+  // reads the containers, volumes and networks and the unused images. Each
+  // reports its own failure.
+  function scanStale() {
+    return Promise.all([fetchStaleResources(), fetchImageCandidates()]);
+  }
+
   // staleSummary: what a prune removes, named for the confirmation.
   function staleSummary(list) {
     const count = (type) => list.filter((r) => r.Type === type).length;
@@ -357,7 +366,7 @@ export function createSettingsState({ backendUrl, notify, onInstancesChanged, is
         // only what was shown: a resource that became stale since is not removed
         body: JSON.stringify({ ids: shown.map((r) => r.ID) })
       });
-      const data = await res.json();
+      const data = await readJSON(res);
       if (res.ok) {
         notify.setSuccess(data.message || "Stale resources pruned successfully");
         await fetchStaleResources();
@@ -409,7 +418,7 @@ export function createSettingsState({ backendUrl, notify, onInstancesChanged, is
           );
         }
       } else {
-        reportError(res, await res.json().catch(() => ({})), notify.setError, `Failed to remove ${givenName}`);
+        reportError(res, await readJSON(res), notify.setError, `Failed to remove ${givenName}`);
       }
     } catch (e) {
       notify.setError(e.message);
@@ -452,7 +461,7 @@ export function createSettingsState({ backendUrl, notify, onInstancesChanged, is
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ids })
       });
-      const data = await res.json();
+      const data = await readJSON(res);
       if (res.ok) {
         const failed = (data.removed || []).filter((r) => r.error).length;
         const done = (data.removed || []).length - failed;
@@ -487,7 +496,7 @@ export function createSettingsState({ backendUrl, notify, onInstancesChanged, is
     notify.setSuccess("");
     try {
       const res = await fetch(`${backendUrl}/api/system/telemetry/${action}`, { method: "POST" });
-      const data = await res.json();
+      const data = await readJSON(res);
       if (res.ok) {
         notify.setSuccess(success(data));
         await fetchTelemetry();
@@ -528,7 +537,7 @@ export function createSettingsState({ backendUrl, notify, onInstancesChanged, is
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email: registerEmail.trim() })
       });
-      const data = await res.json();
+      const data = await readJSON(res);
       if (!res.ok) {
         reportError(res, data, notify.setError, "Failed to register for the mailing list");
       } else if (data.sent) {
@@ -564,7 +573,20 @@ export function createSettingsState({ backendUrl, notify, onInstancesChanged, is
     fetchTelemetry();
   }
 
+  // reset drops what the signed-in session typed or read that is private:
+  // the certificate and its key, the sign-in guides' secrets and drafts. The
+  // next login reads the rest again.
+  function reset() {
+    proxyCertificate.clear();
+    shibbolethGuide.forget();
+    oidcGuide.forget();
+    proxyFormLoaded = false;
+    otherContainersAsk = null;
+    registerEmail = "";
+  }
+
   return {
+    reset,
     get proxyStatus() {
       return proxyStatus;
     },
@@ -640,6 +662,10 @@ export function createSettingsState({ backendUrl, notify, onInstancesChanged, is
     },
     get proxyConfigured() {
       return proxyConfiguredType !== "";
+    },
+    // the type of the configured proxy, "" when none is
+    get proxyConfiguredType() {
+      return proxyConfiguredType;
     },
     // the types the form may switch to from the configured one: no proxy
     // yet, any; nginx, any (Traefik and Apache replace it); Traefik and
@@ -750,6 +776,7 @@ export function createSettingsState({ backendUrl, notify, onInstancesChanged, is
     fetchStaleResources,
     pruneStaleResources,
     fetchImageCandidates,
+    scanStale,
     toggleImage,
     imageWarning,
     removeSelectedImages,

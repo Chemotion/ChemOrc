@@ -1,11 +1,11 @@
 package takeover
 
 // This file is part of the chemCLI 0.2 takeover, which is deprecated: remove
-// it once chemOrc is the standard (docs/developer-guide.md, "Removing the
+// it once chemOrc is the standard (docs/development/removing-the-takeover.md, "Removing the
 // chemCLI takeover").
 
 import (
-	"sort"
+	"slices"
 
 	"github.com/Chemotion/chemOrc/core"
 	"github.com/Chemotion/chemOrc/engine/compose"
@@ -20,7 +20,7 @@ import (
 // command that writes the file tries again.
 func FinishTakeover() {
 	instances := core.AllInstances()
-	sort.Strings(instances)
+	slices.Sort(instances)
 	for _, given := range instances {
 		inst, err := core.GetInstance(given)
 		if err != nil {

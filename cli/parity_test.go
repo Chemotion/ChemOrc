@@ -8,25 +8,14 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// parityMatrix is the "CLI, dashboard and API parity" section of the
-// developer guide.
+// parityMatrix is the page with the rows of every feature.
 func parityMatrix(t *testing.T) string {
 	t.Helper()
-	raw, err := os.ReadFile("../docs/developer-guide.md")
+	raw, err := os.ReadFile("../docs/development/parity.md")
 	if err != nil {
 		t.Fatal(err)
 	}
-	const heading = "## CLI, dashboard and API parity"
-	text := string(raw)
-	start := strings.Index(text, heading)
-	if start < 0 {
-		t.Fatalf("the developer guide has no %q section", heading)
-	}
-	section := text[start:]
-	if end := strings.Index(section, "\n---\n"); end > 0 {
-		section = section[:end]
-	}
-	return section
+	return string(raw)
 }
 
 // Every command of the tree appears in the parity matrix, by its own path or
@@ -42,6 +31,6 @@ func TestParityMatrixNamesEveryCommand(t *testing.T) {
 		if strings.Contains(section, "`"+path) || strings.Contains(section, "`"+strings.Join(strings.Fields(path)[:max(1, len(strings.Fields(path))-1)], " ")+" ...") {
 			return
 		}
-		t.Errorf("command %q is not in the parity matrix of docs/developer-guide.md", path)
+		t.Errorf("command %q is not in the parity matrix of docs/development/parity.md", path)
 	})
 }

@@ -3,7 +3,7 @@
 // and the air-gap parcels (`system maintain parcel`). Runes state like system-settings.svelte.js; toast/loading
 // feedback goes back through the caller's `notify` callbacks.
 import { ask } from "./ask.svelte.js";
-import { reportError, streamResult } from "../util/http-error.js";
+import { reportError, streamResult, readJSON } from "../util/http-error.js";
 import { createLoad, getJSON } from "./load-state.svelte.js";
 
 // supportBundleUrl is the download of the support bundle; withPII adds the
@@ -12,7 +12,8 @@ export function supportBundleUrl(backendUrl, withPII) {
   return `${backendUrl}/api/system/support-bundle${withPII ? "?with-pii=true" : ""}`;
 }
 
-export function createSystemToolsState({ backendUrl, notify }) {
+// onInstancesChanged: a parcel made or upgraded an instance.
+export function createSystemToolsState({ backendUrl, notify, onInstancesChanged }) {
   let history = $state(null); // {enabled, repoExists, entries: [{id, date, subject}]}, null until read
   const historyLoad = createLoad();
   // the record or diff being looked at: {title, text}, null when none
@@ -20,6 +21,10 @@ export function createSystemToolsState({ backendUrl, notify }) {
   let diffFrom = $state("");
   let diffTo = $state("");
   let supportBundlePII = $state(false);
+  // the entries of the credentials file that belong to no instance
+  // ([{key, stamp, places, backupKeys, hasPassword, backupsKept}]), null until read
+  let keptLogins = $state(null);
+  const keptLoginsLoad = createLoad();
 
   async function call(path, options, failure) {
     notify.setLoading(true);
@@ -27,7 +32,7 @@ export function createSystemToolsState({ backendUrl, notify }) {
     notify.setSuccess("");
     try {
       const res = await fetch(`${backendUrl}/api/system/history${path}`, options);
-      const data = await res.json();
+      const data = await readJSON(res);
       if (!res.ok) {
         reportError(res, data, notify.setError, failure);
         return null;
@@ -142,7 +147,7 @@ export function createSystemToolsState({ backendUrl, notify }) {
   // runParcel runs one parcel operation (POST path with body) and waits for
   // its streamed answer: the lines of the work, then {"status": ..., "message":
   // ...}. A parcel is large, so it can take minutes; progress is in the log.
-  // It returns true when the operation succeeded.
+  // It returns the status line when the operation succeeded, else null.
   async function runParcel(path, body, failure) {
     notify.setLoading(true);
     notify.setError("");
@@ -162,40 +167,98 @@ export function createSystemToolsState({ backendUrl, notify }) {
           data = { error: text };
         }
         reportError(res, data, notify.setError, failure);
-        return false;
+        return null;
       }
       // no status line: the stream broke off
       const result = streamResult(text);
       if (result && result.status === "success") {
+        if (/\/parcel\/(import|upgrade)$/.test(path)) await onInstancesChanged?.();
         notify.setSuccess(result.message);
-        return true;
+        return result;
       }
       notify.setError((result && result.message) || failure);
-      return false;
+      return null;
     } catch (e) {
       notify.setError(`${failure}: ${e.message}`);
-      return false;
+      return null;
     } finally {
       notify.setLoading(false);
     }
   }
 
-  // suggestParcel asks core for the file name to offer for a parcel (query:
-  // {request} or {instance}): {name, path}, or null when none can be made
-  // (the request file can't be read); the user just types the path then.
-  async function suggestParcel(query) {
+  const parcelDownloadHref = (id) => `${backendUrl}/api/system/parcel/download?id=${encodeURIComponent(id)}`;
+
+  // checkParcelDownload says whether the server still keeps a built parcel,
+  // and shows why not.
+  async function checkParcelDownload(id) {
+    notify.setError("");
     try {
-      const res = await fetch(`${backendUrl}/api/system/parcel/suggest?${new URLSearchParams(query)}`);
-      if (!res.ok) return null;
-      return await res.json();
-    } catch {
-      return null;
+      const res = await fetch(`${backendUrl}/api/system/parcel/download?id=${encodeURIComponent(id)}&check=true`);
+      if (res.ok) return true;
+      reportError(res, await readJSON(res), notify.setError, "Failed to download the parcel");
+    } catch (e) {
+      notify.setError(`Failed to download the parcel: ${e.message}`);
+    }
+    return false;
+  }
+
+  function fetchKeptLogins() {
+    return keptLoginsLoad.load(
+      () => getJSON(`${backendUrl}/api/system/credentials/kept`),
+      (data) => {
+        keptLogins = data.kept;
+      }
+    );
+  }
+
+  // forgetKeptLogin drops the entry of a removed instance from the credentials
+  // file after the user was told what that costs. The answer carries the file's
+  // new status: a copy of it is needed again (notify.setCredentials).
+  async function forgetKeptLogin(key) {
+    const question = `Forget the logins and passwords kept under ${key}? chemOrc can then no longer open its backups at the remote places, nor its archives. Nothing is deleted at the remote places; without the logins nobody can read them. Keep a copy of the credentials file first.`;
+    if (!(await ask(question, { action: "Forget", role: "delete", title: "Forget Kept Logins" }))) return;
+    notify.setLoading(true);
+    notify.setError("");
+    notify.setSuccess("");
+    try {
+      const res = await fetch(`${backendUrl}/api/system/credentials/forget`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ key })
+      });
+      const data = await readJSON(res);
+      if (!res.ok) {
+        reportError(res, data, notify.setError, "Failed to forget the kept logins");
+        return;
+      }
+      keptLogins = data.kept;
+      if (notify.setCredentials) notify.setCredentials(data.credentials);
+      notify.setSuccess(`Forgot the logins kept under ${key}.`);
+    } catch (e) {
+      notify.setError(`Failed to forget the kept logins: ${e.message}`);
+    } finally {
+      notify.setLoading(false);
     }
   }
 
+  // reset drops what was read, when the session ends.
+  function reset() {
+    history = null;
+    historyLoad.reset();
+    historyDetail = null;
+    diffFrom = "";
+    diffTo = "";
+    supportBundlePII = false;
+    keptLogins = null;
+    keptLoginsLoad.reset();
+  }
+
   return {
+    reset,
     runParcel,
-    suggestParcel,
+    parcelDownloadHref,
+    checkParcelDownload,
+    reportParcelError: (message) => notify.setError(message),
     get history() {
       return history;
     },
@@ -233,6 +296,11 @@ export function createSystemToolsState({ backendUrl, notify }) {
     supportBundleHref() {
       return supportBundleUrl(backendUrl, supportBundlePII);
     },
+    get keptLogins() {
+      return keptLogins;
+    },
+    fetchKeptLogins,
+    forgetKeptLogin,
     fetchHistory,
     enableHistory,
     disableHistory,

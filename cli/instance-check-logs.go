@@ -66,8 +66,8 @@ var logDumpCmd = &cobra.Command{
 	Use:   "log-dump",
 	Short: "Dump all logs of an instance into a timestamped archive file",
 	Long: "Dump all logs of an instance into a timestamped archive file (logs-<instance>-<time>.tar.gz) in the current folder: " +
-		"the containers' output, the ELN's own log files, and " + core.NameCLI + "'s log " + core.LogFilename + " with its rotated files. " +
-		core.LogFilename + " covers every instance of this work folder, not only the dumped one, so the archive is readable only by you: " +
+		"the containers' output, the ELN's own log files, and " + core.NameCLI + "'s log " + core.LogDisplayName + " with its rotated files. " +
+		core.LogDisplayName + " covers every instance of this work folder, not only the dumped one, so the archive is readable only by you: " +
 		"check it before you share it.",
 	Args: cobra.NoArgs,
 	RunE: func(_ *cobra.Command, _ []string) error {

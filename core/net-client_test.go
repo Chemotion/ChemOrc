@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -8,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/rs/zerolog"
 )
 
 // shortNetTimeouts shortens the limits for one test.
@@ -104,7 +107,7 @@ func TestDownloadFileSlowButWorkingFinishes(t *testing.T) {
 	// detector stretches them), the whole well above it
 	NetTimeouts.Stall = 500 * time.Millisecond
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		for i := 0; i < 6; i++ {
+		for range 6 {
 			_, _ = w.Write([]byte("0123456789"))
 			w.(http.Flusher).Flush()
 			time.Sleep(150 * time.Millisecond)
@@ -243,11 +246,11 @@ func TestNetClientHonoursProxyEnvironment(t *testing.T) {
 
 // githubFixture makes the test server count as GitHub, with a config file
 // and a clock the test moves.
-func githubFixture(t *testing.T, srvURL string) *time.Time {
+func githubFixture(t *testing.T) *time.Time {
 	t.Helper()
 	coreTestFixture(t)
 	shortNetTimeouts(t)
-	Conf.SetConfigFile(WorkDir.Join(DefaultConfigFilepath).String())
+	Conf.SetConfigFile(WorkPath(DefaultConfigFilepath))
 	if err := os.WriteFile(Conf.ConfigFileUsed(), []byte("cli_state: {}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -274,7 +277,7 @@ func okServer(t *testing.T) *httptest.Server {
 
 func TestGitHubSuccessIsRecordedAndRewrittenOnlyAfterAnHour(t *testing.T) {
 	srv := okServer(t)
-	now := githubFixture(t, srv.URL)
+	now := githubFixture(t)
 	reachedKey := JoinKey(StateWord, GitHubReachedKey)
 	if _, _, err := NetGetBytes(srv.URL, nil, 10); err != nil {
 		t.Fatal(err)
@@ -304,7 +307,7 @@ func TestGitHubSuccessIsRecordedAndRewrittenOnlyAfterAnHour(t *testing.T) {
 // schema: the next run validates the file before anything else.
 func TestGitHubReachRecordPassesTheSchema(t *testing.T) {
 	ok, failing := okServer(t), failingServer(t)
-	now := githubFixture(t, ok.URL)
+	now := githubFixture(t)
 	valid := "version: \"3.0\"\ncli_state:\n  debug: false\n  quiet: true\n  selected: \"\"\n  version: 3.0.0\n"
 	if err := os.WriteFile(Conf.ConfigFileUsed(), []byte(valid), 0o600); err != nil {
 		t.Fatal(err)
@@ -330,7 +333,7 @@ func TestGitHubReachRecordPassesTheSchema(t *testing.T) {
 
 func TestGitHubUnreachableWarnsAfterAWeek(t *testing.T) {
 	bad, good := failingServer(t), okServer(t)
-	now := githubFixture(t, bad.URL)
+	now := githubFixture(t)
 	buf, notified := captureLog(t)
 	_, _, _ = NetGetBytes(good.URL, nil, 10) // reached on 2026-12-01
 	*now = now.Add(3 * 24 * time.Hour)
@@ -363,7 +366,7 @@ func TestGitHubUnreachableWarnsAfterAWeek(t *testing.T) {
 
 func TestGitHubNeverReachedCountsFromFirstFailure(t *testing.T) {
 	bad := failingServer(t)
-	now := githubFixture(t, bad.URL)
+	now := githubFixture(t)
 	captureLog(t)
 	_, _, _ = NetGetBytes(bad.URL, nil, 10) // first failure on 2026-12-01
 	*now = now.Add(6 * 24 * time.Hour)
@@ -378,7 +381,7 @@ func TestGitHubNeverReachedCountsFromFirstFailure(t *testing.T) {
 
 func TestGitHubNoticeNeverOnAirgappedOrDisabledCheck(t *testing.T) {
 	bad := failingServer(t)
-	now := githubFixture(t, bad.URL)
+	now := githubFixture(t)
 	captureLog(t)
 	_, _, _ = NetGetBytes(bad.URL, nil, 10)
 	later := now.Add(10 * 24 * time.Hour)
@@ -398,7 +401,7 @@ func TestGitHubNoticeNeverOnAirgappedOrDisabledCheck(t *testing.T) {
 
 func TestGitHubWarningInQuietModeOnlyGoesToTheLog(t *testing.T) {
 	bad, good := failingServer(t), okServer(t)
-	now := githubFixture(t, bad.URL)
+	now := githubFixture(t)
 	buf, notified := captureLog(t)
 	_, _, _ = NetGetBytes(good.URL, nil, 10)
 	*now = now.Add(9 * 24 * time.Hour)
@@ -416,7 +419,7 @@ func TestGitHubWarningInQuietModeOnlyGoesToTheLog(t *testing.T) {
 
 func TestFailureWithoutConfigFileIsNotWritten(t *testing.T) {
 	bad := failingServer(t)
-	githubFixture(t, bad.URL)
+	githubFixture(t)
 	_ = os.Remove(Conf.ConfigFileUsed())
 	captureLog(t)
 	_, _, _ = NetGetBytes(bad.URL, nil, 10)
@@ -460,6 +463,37 @@ func TestDownloadFileRefusesWhatIsNoWebAddress(t *testing.T) {
 		_, err := DownloadFile(name, filepath.Join(t.TempDir(), "f"))
 		if err == nil || !strings.Contains(err.Error(), name+" is neither an existing file nor a web address") {
 			t.Errorf("%s: err = %v", name, err)
+		}
+	}
+}
+
+// A file the latest release doesn't have (an older release than this
+// chemOrc) is no failure to warn about; the caller still gets the error. A
+// file missing elsewhere, or a failing server, is.
+func TestDownloadFileMissingInLatestReleaseIsNoWarning(t *testing.T) {
+	status := http.StatusNotFound
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) }))
+	defer srv.Close()
+	for _, c := range []struct {
+		path   string
+		status int
+		warns  bool
+	}{
+		{LatestReleaseFiles + "compose.yml", http.StatusNotFound, false},
+		{LatestReleaseFiles + "matrix.yml", http.StatusForbidden, true},
+		{"/releases/download/3.0.0/compose.yml", http.StatusNotFound, true},
+	} {
+		status = c.status
+		var buf bytes.Buffer
+		orig := ZLog
+		ZLog = zerolog.New(&buf)
+		_, err := DownloadFile(srv.URL+c.path, filepath.Join(t.TempDir(), "f"))
+		ZLog = orig
+		if err == nil || !AlreadyLogged(err) {
+			t.Errorf("%s %d: %v", c.path, c.status, err)
+		}
+		if warned := strings.Contains(buf.String(), `"level":"warn"`); warned != c.warns || !strings.Contains(buf.String(), srv.URL+c.path) {
+			t.Errorf("%s %d: warned %t, want %t: %s", c.path, c.status, warned, c.warns, buf.String())
 		}
 	}
 }

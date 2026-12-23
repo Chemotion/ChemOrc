@@ -4,7 +4,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 // ChemOrcStateFilename is the well-known per-user state file that headless
@@ -23,7 +23,7 @@ func ChemOrcStateFilePath() string {
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
 		return filepath.Join(home, ChemOrcStateFilename)
 	}
-	return WorkDir.Join(ChemOrcStateFilename).String()
+	return WorkPath(ChemOrcStateFilename)
 }
 
 // ReadStateSections loads the shared state file as a generic section map; a
@@ -74,8 +74,20 @@ func WriteStateSection(section string, value any) error {
 	}
 	defer lock.Unlock()
 
-	if _, errRead := os.ReadFile(ChemOrcStateFilePath()); errRead != nil && !os.IsNotExist(errRead) {
+	existing, errRead := os.ReadFile(ChemOrcStateFilePath())
+	if errRead != nil && !os.IsNotExist(errRead) {
 		return ToError("failed to read the state file before changing it: %w", errRead) // writing now would drop the other sections
+	}
+	if len(existing) > 0 {
+		var probe map[string]any
+		if errParse := yaml.Unmarshal(existing, &probe); errParse != nil {
+			// Rewriting would silently drop whatever the file held; keep it.
+			corrupt := ChemOrcStateFilePath() + CorruptStateSuffix
+			if errKeep := WriteFileAtomic(corrupt, existing, PrivateFileMode); errKeep != nil {
+				return ToError("the state file is unreadable and could not be kept as %s: %w", corrupt, errKeep)
+			}
+			LogWarn(errParse, "State file %s is unreadable; kept a copy as %s and starting a new one", ChemOrcStateFilePath(), corrupt)
+		}
 	}
 	sections := ReadStateSections()
 	sections[section] = value

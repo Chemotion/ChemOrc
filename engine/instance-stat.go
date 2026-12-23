@@ -82,7 +82,7 @@ func InstanceStat(givenName string) error {
 	}
 	core.LogInfo("%10s %10s %10s %10s %10s", "Name", "ID", " Memory", "Mem %", "CPU %")
 	core.LogInfo("---------- ---------- ---------- ---------- ----------")
-	for _, line := range strings.Split(string(res), "\n") {
+	for line := range strings.SplitSeq(string(res), "\n") {
 		f := strings.Split(strings.TrimSpace(line), "|")
 		if len(f) != 4 {
 			continue

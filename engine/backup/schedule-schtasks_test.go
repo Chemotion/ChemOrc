@@ -20,7 +20,7 @@ func TestBackupScheduleOnTheTaskScheduler(t *testing.T) {
 
 	if err := SetBackupSchedule(instName, BackupSchedule{
 		SnapshotEnabled: true, SnapshotCron: "0 2 * * *",
-		PruneEnabled: true, PruneCron: "0 4 * * 0",
+		Prunes:         PruneSchedule{SnapshotLocal: JobTime{Enabled: true, Cron: "0 4 * * 0"}},
 		ArchiveEnabled: true, ArchiveCron: "0 3 1 * *",
 	}); err != nil {
 		t.Fatal(err)
@@ -38,9 +38,9 @@ func TestBackupScheduleOnTheTaskScheduler(t *testing.T) {
 			t.Errorf("%s: %s, want %s", name, got, when)
 		}
 	}
-	// the prune task runs both prunes, one after the other
+	// the prune task prunes the snapshots on this computer, and only them
 	prune := f.Action(want[1])
-	if !strings.Contains(prune, `"--type" "snapshot" "--force" && "`) || !strings.Contains(prune, `"--type" "archive"`) {
+	if !strings.HasSuffix(prune, `"--type" "snapshot" "--force""`) || strings.Contains(prune, `"--type" "archive"`) {
 		t.Errorf("prune action: %s", prune)
 	}
 	if snap := f.Action(want[2]); !strings.Contains(snap, `"instance" "backup" "snapshot" "-q" "-i" "testschedule"`) {
@@ -51,11 +51,11 @@ func TestBackupScheduleOnTheTaskScheduler(t *testing.T) {
 	f.XML[want[1]] = "<Task></Task>" // the Task Scheduler answered something unreadable
 	f.XML[want[0]] = "<Task></Task>"
 	got, err := GetBackupSchedule(instName)
-	if err != nil || !got.Supported || !got.SnapshotEnabled || got.SnapshotCron != "0 2 * * *" || !got.PruneEnabled || !got.ArchiveEnabled {
+	if err != nil || !got.Supported || !got.SnapshotEnabled || got.SnapshotCron != "0 2 * * *" || !got.Prunes.SnapshotLocal.Enabled || !got.ArchiveEnabled {
 		t.Errorf("GetBackupSchedule = %+v, %v", got, err)
 	}
-	if got.PruneCron != "0 4 * * 0" || got.ArchiveCron != "0 3 1 * *" {
-		t.Errorf("times from the record: prune %q archive %q", got.PruneCron, got.ArchiveCron)
+	if got.Prunes.SnapshotLocal.Cron != "0 4 * * 0" || got.ArchiveCron != "0 3 1 * *" {
+		t.Errorf("times from the record: prune %q archive %q", got.Prunes.SnapshotLocal.Cron, got.ArchiveCron)
 	}
 
 	// changing the schedule drops the tasks that are off now

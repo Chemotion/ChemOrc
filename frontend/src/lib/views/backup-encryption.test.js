@@ -24,7 +24,7 @@ describe("snapshot encryption card", () => {
     recipient: "",
     keyId: enabled ? "0123456789ab" : "",
     keyStored: enabled,
-    keyPath: enabled ? "/work/backup-keys/inst.0123456789ab.age-key" : "",
+    keyFile: enabled ? "/work/chem_orc.credentials" : "",
     format: "age",
     warning: WARNING
   });

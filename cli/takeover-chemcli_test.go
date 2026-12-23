@@ -1,7 +1,7 @@
 package cli
 
 // This file is part of the chemCLI 0.2 takeover, which is deprecated: remove
-// it once chemOrc is the standard (docs/developer-guide.md, "Removing the
+// it once chemOrc is the standard (docs/development/removing-the-takeover.md, "Removing the
 // chemCLI takeover").
 
 import (
@@ -9,7 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 	"testing"
 
@@ -74,7 +74,7 @@ func (ct *chemCLITest) snapshot(t *testing.T) map[string]string {
 			return err
 		}
 		rel, _ := filepath.Rel(ct.dir, path)
-		if rel == "." || strings.HasPrefix(rel, core.LogFilename) || strings.HasPrefix(rel, core.LogWarnFilename) || strings.HasSuffix(rel, ".lock") {
+		if rel == "." || rel == core.LogFolder || strings.HasPrefix(rel, core.LogFolder+"/") || strings.HasSuffix(rel, ".lock") {
 			return nil
 		}
 		info, err := os.Lstat(path)
@@ -115,7 +115,7 @@ func (ct *chemCLITest) unchanged(t *testing.T, before map[string]string) {
 			diffs = append(diffs, "created: "+path)
 		}
 	}
-	sort.Strings(diffs)
+	slices.Sort(diffs)
 	if len(diffs) > 0 {
 		t.Errorf("the folder changed:\n%s", strings.Join(diffs, "\n"))
 	}
@@ -146,7 +146,7 @@ func TestTakeoverQuietRefuses(t *testing.T) {
 	if len(ct.calls) != 0 {
 		t.Errorf("quiet mode asked Docker: %v", ct.calls)
 	}
-	log, _ := os.ReadFile(filepath.Join(ct.dir, core.LogFilename))
+	log, _ := os.ReadFile(filepath.Join(ct.dir, core.LogFolder, core.LogFilename))
 	if !strings.Contains(string(log), "taking it over needs your confirmation") {
 		t.Errorf("the refusal is not in the log:\n%s", log)
 	}

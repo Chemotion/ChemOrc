@@ -81,12 +81,7 @@ func sharesHost() bool {
 	if runtime.GOOS != "linux" {
 		return false
 	}
-	out, err := core.ExecCommand(nil, core.Virtualizer, "info", "--format", "{{.OperatingSystem}} {{.SecurityOptions}}")
-	if err != nil {
-		core.LogDebug("The %s can't tell what Docker runs on: %s", Tool.Title, err.Error())
-		return false
-	}
-	return !strings.Contains(string(out), "Docker Desktop") && !strings.Contains(string(out), "rootless")
+	return core.EngineKind() == core.DockerRootful
 }
 
 // Limited reports whether it can't show everything of this machine, because
@@ -117,12 +112,12 @@ func Configure(port int) (err error) {
 		return nil
 	}
 	for _, folder := range []string{confFolder, diskFolder} {
-		if err = os.MkdirAll(filepath.Join(Tool.Companion.Dir().String(), folder), 0755); err != nil {
+		if err = os.MkdirAll(filepath.Join(Tool.Companion.Dir(), folder), 0755); err != nil {
 			return err
 		}
 	}
 	host := sharesHost()
-	if err = os.WriteFile(filepath.Join(Tool.Companion.Dir().String(), confFolder, confFile), []byte(settings(host)), 0644); err != nil {
+	if err = os.WriteFile(filepath.Join(Tool.Companion.Dir(), confFolder, confFile), []byte(settings(host)), 0644); err != nil {
 		return err
 	}
 	name, errName := os.Hostname()

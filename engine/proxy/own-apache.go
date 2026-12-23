@@ -43,7 +43,7 @@ type OwnApache struct {
 
 // OwnApacheFolder is where the files are, as a full path for the commands.
 func OwnApacheFolder() string {
-	folder := core.WorkDir.Join(core.ShibbolethWord).String()
+	folder := core.WorkPath(core.ShibbolethWord)
 	if abs, err := filepath.Abs(folder); err == nil {
 		return abs
 	}
@@ -254,7 +254,7 @@ func WriteOwnApacheFiles() error {
 	entries, _ := os.ReadDir(own.Folder)
 	for _, entry := range entries {
 		name := entry.Name()
-		made := strings.HasSuffix(name, ".conf") || name == core.ShibbolethSPFilename || name == core.ShibbolethMapFilename || name == core.ShibbolethInstallFilename
+		made := strings.HasSuffix(name, ".conf") || name == core.ShibbolethSPFilename || name == core.ShibbolethMapFilename || name == core.ShibbolethInstallFilename || name == core.IdpMetadataFilename
 		if _, ok := wanted[name]; ok || !made || entry.IsDir() {
 			continue
 		}

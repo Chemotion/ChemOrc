@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -12,7 +13,6 @@ import (
 
 	"github.com/Chemotion/chemOrc/core"
 	"github.com/Chemotion/chemOrc/core/coretest"
-	"github.com/chigopher/pathlib"
 )
 
 // Duplicated from engine/parcel-import_test.go (engine tests of ImportParcel, the air-gap and
@@ -75,13 +75,13 @@ func TestExportParcelBuildsManifestAndDedupsImages(t *testing.T) {
 	coretest.CoreTestFixture(t)
 	parcelTestStubDocker(t)
 
-	composePath := pathlib.NewPath(t.TempDir()).Join("compose.yml")
-	if err := composePath.WriteFile([]byte(parcelTestComposeBody)); err != nil {
+	composePath := filepath.Join(t.TempDir(), "compose.yml")
+	if err := core.WriteFileDefault(composePath, []byte(parcelTestComposeBody)); err != nil {
 		t.Fatalf("failed to write fixture compose file: %v", err)
 	}
 
-	outPath := pathlib.NewPath(t.TempDir()).Join("test.parcel.tar").String()
-	if err := ExportParcel(composePath.String(), outPath, "", ""); err != nil {
+	outPath := filepath.Join(t.TempDir(), "test.parcel.tar")
+	if err := ExportParcel(composePath, outPath, "", ""); err != nil {
 		t.Fatalf("ExportParcel failed: %v", err)
 	}
 
@@ -122,16 +122,16 @@ func TestExportParcelKeepsLocalComposeAndWritesChecksumFile(t *testing.T) {
 	coretest.CoreTestFixture(t)
 	parcelTestStubDocker(t)
 
-	composePath := pathlib.NewPath(t.TempDir()).Join("user-compose.yml")
-	if err := composePath.WriteFile([]byte(parcelTestComposeBody)); err != nil {
+	composePath := filepath.Join(t.TempDir(), "user-compose.yml")
+	if err := core.WriteFileDefault(composePath, []byte(parcelTestComposeBody)); err != nil {
 		t.Fatalf("failed to write fixture compose file: %v", err)
 	}
-	outPath := pathlib.NewPath(t.TempDir()).Join("p.tar").String()
-	if err := ExportParcel(composePath.String(), outPath, "", ""); err != nil {
+	outPath := filepath.Join(t.TempDir(), "p.tar")
+	if err := ExportParcel(composePath, outPath, "", ""); err != nil {
 		t.Fatalf("ExportParcel failed: %v", err)
 	}
 
-	if b, err := os.ReadFile(composePath.String()); err != nil || string(b) != parcelTestComposeBody {
+	if b, err := os.ReadFile(composePath); err != nil || string(b) != parcelTestComposeBody {
 		t.Fatalf("the user's --use file must survive the export unchanged (err=%v)", err)
 	}
 	sumFile, err := os.ReadFile(outPath + core.ParcelChecksumSuffix)
@@ -171,11 +171,11 @@ func TestExportParcelPullsAndSavesHelperImages(t *testing.T) {
 		return stubExec(stdin, name, args...)
 	}
 
-	composePath := pathlib.NewPath(t.TempDir()).Join("compose.yml")
-	if err := composePath.WriteFile([]byte(parcelTestComposeBody)); err != nil {
+	composePath := filepath.Join(t.TempDir(), "compose.yml")
+	if err := core.WriteFileDefault(composePath, []byte(parcelTestComposeBody)); err != nil {
 		t.Fatal(err)
 	}
-	if err := ExportParcel(composePath.String(), pathlib.NewPath(t.TempDir()).Join("p.tar").String(), "", ""); err != nil {
+	if err := ExportParcel(composePath, filepath.Join(t.TempDir(), "p.tar"), "", ""); err != nil {
 		t.Fatalf("ExportParcel failed: %v", err)
 	}
 	for _, helper := range core.HelperImages {
@@ -193,14 +193,14 @@ func TestExportParcelRefusalKeepsLocalCompose(t *testing.T) {
 	coretest.CoreTestFixture(t)
 	parcelTestStubDocker(t)
 
-	composePath := pathlib.NewPath(t.TempDir()).Join("user-compose.yml")
-	if err := composePath.WriteFile([]byte("services:\n  eln:\n    build: .\n")); err != nil {
+	composePath := filepath.Join(t.TempDir(), "user-compose.yml")
+	if err := core.WriteFileDefault(composePath, []byte("services:\n  eln:\n    build: .\n")); err != nil {
 		t.Fatal(err)
 	}
-	if err := ExportParcel(composePath.String(), pathlib.NewPath(t.TempDir()).Join("p.tar").String(), "", ""); err == nil {
+	if err := ExportParcel(composePath, filepath.Join(t.TempDir(), "p.tar"), "", ""); err == nil {
 		t.Fatal("expected a refusal for a compose file without images")
 	}
-	if !core.ExistingFile(composePath.String()) {
+	if !core.ExistingFile(composePath) {
 		t.Error("the user's --use file was removed by a refused export")
 	}
 }
@@ -209,7 +209,7 @@ func TestExportParcelRefusesExistingOutput(t *testing.T) {
 	coretest.CoreTestFixture(t)
 	parcelTestStubDocker(t)
 
-	outPath := pathlib.NewPath(t.TempDir()).Join("p.tar").String()
+	outPath := filepath.Join(t.TempDir(), "p.tar")
 	if err := os.WriteFile(outPath, []byte("not ours"), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -228,14 +228,14 @@ func TestExportParcelDryRunWritesNothing(t *testing.T) {
 	t.Cleanup(func() { core.Conf.Set(core.JoinKey(core.StateWord, "dry-run"), false) })
 
 	dir := t.TempDir()
-	outPath := pathlib.NewPath(dir).Join("p.tar").String()
+	outPath := filepath.Join(dir, "p.tar")
 	if err := ExportParcel("embedded", outPath, "", ""); err != nil {
 		t.Fatalf("dry-run export failed: %v", err)
 	}
 	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
 		t.Errorf("dry-run export wrote %d file(s) to the output folder", len(entries))
 	}
-	if entries, _ := os.ReadDir(core.WorkDir.String()); len(entries) != 0 {
+	if entries, _ := os.ReadDir(core.WorkDir); len(entries) != 0 {
 		var names []string
 		for _, e := range entries {
 			names = append(names, e.Name())
@@ -250,7 +250,7 @@ func TestVerifyParcelRejectsDetachedChecksumMismatch(t *testing.T) {
 
 	images := []byte("images content")
 	sum, err := func() (string, error) {
-		p := pathlib.NewPath(t.TempDir()).Join("i").String()
+		p := filepath.Join(t.TempDir(), "i")
 		if err := os.WriteFile(p, images, 0644); err != nil {
 			return "", err
 		}
@@ -274,7 +274,7 @@ func TestVerifyParcelRejectsDetachedChecksumMismatch(t *testing.T) {
 	if *loadCalled {
 		t.Error("docker load must never run before verification passes")
 	}
-	if entries, _ := os.ReadDir(core.WorkDir.String()); len(entries) != 0 {
+	if entries, _ := os.ReadDir(core.WorkDir); len(entries) != 0 {
 		t.Errorf("the extracted images archive was left behind: %v", entries)
 	}
 }
@@ -332,7 +332,7 @@ func TestVerifyParcelRejectsChecksumMismatch(t *testing.T) {
 func TestVerifyParcelRejectsMissingManifest(t *testing.T) {
 	coretest.CoreTestFixture(t)
 
-	parcelPath := core.WorkDir.Join("no-manifest.parcel.tar").String()
+	parcelPath := core.WorkPath("no-manifest.parcel.tar")
 	f, err := os.Create(parcelPath)
 	if err != nil {
 		t.Fatalf("failed to create test parcel: %v", err)
@@ -358,11 +358,11 @@ func buildRawParcelForTest(t *testing.T, manifest ParcelManifest, imagesBody []b
 	if err != nil {
 		t.Fatalf("failed to marshal test manifest: %v", err)
 	}
-	imagesTarPath := pathlib.NewPath(t.TempDir()).Join("images.tar").String()
+	imagesTarPath := filepath.Join(t.TempDir(), "images.tar")
 	if err := os.WriteFile(imagesTarPath, imagesBody, 0644); err != nil {
 		t.Fatalf("failed to write test images tar: %v", err)
 	}
-	parcelPath := pathlib.NewPath(t.TempDir()).Join("test.parcel.tar").String()
+	parcelPath := filepath.Join(t.TempDir(), "test.parcel.tar")
 	if _, err := WriteParcelArchive(parcelPath, core.ParcelFormatTar, manifestBytes, imagesTarPath); err != nil {
 		t.Fatalf("failed to build test parcel archive: %v", err)
 	}
@@ -376,7 +376,7 @@ func TestExportImageParcel(t *testing.T) {
 	parcelTestStubDocker(t)
 	var pulled []string
 	core.CallVirtualizer = func(args []string) error { pulled = append(pulled, strings.Join(args, " ")); return nil }
-	outPath := pathlib.NewPath(t.TempDir()).Join("spectra.parcel").String()
+	outPath := filepath.Join(t.TempDir(), "spectra.parcel")
 	if err := ExportImageParcel("c:spectra-4.1.0", outPath, "", ""); err != nil {
 		t.Fatal(err)
 	}
@@ -393,5 +393,58 @@ func TestExportImageParcel(t *testing.T) {
 	}
 	if err := ExportImageParcel("-x", outPath+"2", "", ""); err == nil {
 		t.Error("a flag was taken as an image")
+	}
+}
+
+// rawParcelEntries writes a plain tar parcel of the given entries, to make
+// parcels no export would.
+func rawParcelEntries(t *testing.T, entries []tar.Header, bodies [][]byte, tail int) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "odd.parcel.tar")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tw := tar.NewWriter(f)
+	for i := range entries {
+		entries[i].Size = int64(len(bodies[i]))
+		if entries[i].Mode == 0 {
+			entries[i].Mode = 0644
+		}
+		_ = tw.WriteHeader(&entries[i])
+		_, _ = tw.Write(bodies[i])
+	}
+	_ = tw.Close()
+	_, _ = f.Write(make([]byte, tail))
+	_ = f.Close()
+	return path
+}
+
+func TestVerifyParcelRefusesOddEntries(t *testing.T) {
+	coretest.CoreTestFixture(t)
+	manifest, _ := json.Marshal(ParcelManifest{ChemOrcVersion: core.VersionCLI, Platform: core.PlatformLinuxAmd64})
+	cases := map[string]struct {
+		entries []tar.Header
+		bodies  [][]byte
+		tail    int
+		want    string
+	}{
+		"duplicate images": {
+			[]tar.Header{{Name: core.ParcelManifestEntry}, {Name: core.ParcelImagesEntry}, {Name: core.ParcelImagesEntry}},
+			[][]byte{manifest, []byte("a"), []byte("b")}, 0, "twice"},
+		"link as manifest": {
+			[]tar.Header{{Name: core.ParcelManifestEntry, Typeflag: tar.TypeSymlink, Linkname: "/etc/passwd"}},
+			[][]byte{nil}, 0, "not a regular file"},
+		"data after the archive": {
+			[]tar.Header{{Name: core.ParcelManifestEntry}},
+			[][]byte{manifest}, core.ParcelTailLimit + 4096, "after its archive"},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			path := rawParcelEntries(t, c.entries, c.bodies, c.tail)
+			if _, _, err := VerifyParcel(path, ""); err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("want an error with %q, got %v", c.want, err)
+			}
+		})
 	}
 }

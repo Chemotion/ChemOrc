@@ -2,8 +2,11 @@ package cli
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/Chemotion/chemOrc/core"
 )
 
 // TestIsAllowedWorkspacePath locks in the path-traversal/allow-list guard
@@ -29,6 +32,7 @@ func TestIsAllowedWorkspacePath(t *testing.T) {
 		{"/etc/passwd", false},
 		{"secret.txt", false},
 		{"chem_orc.yml.lock", false},
+		{"chem_orc.credentials", false},
 		{"instances/../../../etc/passwd", false},
 	}
 	for _, c := range cases {
@@ -85,6 +89,20 @@ func TestWorkspaceEditCLIGuardedPaths(t *testing.T) {
 	}
 }
 
+// A log is read, never edited: the logger appends to it.
+func TestWorkspaceEditCLIRefusesALog(t *testing.T) {
+	teardown := testSetup(t)
+	defer teardown()
+	t.Chdir(core.WorkDir)
+	if err := os.WriteFile("old.log", []byte("kept\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rootCmd.SetArgs([]string{"system", "maintain", "files", "edit", "old.log"})
+	if err := rootCmd.Execute(); err == nil || !strings.Contains(err.Error(), "read-only") {
+		t.Errorf("edit of a log: %v, want a refusal", err)
+	}
+}
+
 func TestWorkspaceListCLI(t *testing.T) {
 	teardown := testSetup(t)
 	defer teardown()
@@ -124,7 +142,7 @@ func TestWorkspaceViewCLI(t *testing.T) {
 }
 
 func TestWorkspacePathRefusesCredentialFiles(t *testing.T) {
-	if isAllowedWorkspacePath("instances/a/backup/x.secrets.env") || isAllowedWorkspacePath("instances/a/archive/restic-password.txt") {
+	if isAllowedWorkspacePath("instances/a/backup/x.secrets.env") || isAllowedWorkspacePath("instances/a/archive/x.secrets.env") {
 		t.Error("a credential file is allowed")
 	}
 	if !isAllowedWorkspacePath("instances/a/compose.yml") {
@@ -135,12 +153,72 @@ func TestWorkspacePathRefusesCredentialFiles(t *testing.T) {
 // A credential file says how to see it in a terminal instead of opening.
 func TestWorkspaceViewOfACredentialFileSaysHowToSeeIt(t *testing.T) {
 	defer testSetup(t)()
+	if err := core.MkdirAllDefault("instances/a/archive"); err != nil {
+		t.Fatal(err)
+	}
+	if err := core.WriteFileDefault("instances/a/archive/x.secrets.env", []byte("x")); err != nil {
+		t.Fatal(err)
+	}
 	var err error
 	captureOutput(func() {
-		rootCmd.SetArgs([]string{"system", "maintain", "files", "view", "instances/a/archive/restic-password.txt"})
+		rootCmd.SetArgs([]string{"system", "maintain", "files", "view", "instances/a/archive/x.secrets.env"})
 		err = rootCmd.Execute()
 	})
-	if err == nil || !strings.Contains(err.Error(), "cat '") || !strings.Contains(err.Error(), "restic-password.txt") {
+	if err == nil || !strings.Contains(err.Error(), "cat '") || !strings.Contains(err.Error(), "x.secrets.env") {
 		t.Errorf("view of a credential file: %v", err)
+	}
+}
+
+// A folder inside instances/ that is a link out of the work folder doesn't
+// open a way out: the file behind it is refused, as the dashboard refuses it.
+func TestWorkspaceViewRefusesALinkedFolderOutside(t *testing.T) {
+	teardown := testSetup(t)
+	defer teardown()
+	outside := t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, "notes.txt"), []byte("OUTSIDE"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(core.InstancesWord, "linked")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(dir, "out")); err != nil {
+		t.Skip("no symlinks here:", err)
+	}
+	rootCmd.SetArgs([]string{"system", "maintain", "files", "view", filepath.Join(dir, "out", "notes.txt")})
+	err := rootCmd.Execute()
+	if err == nil || !strings.Contains(err.Error(), "access denied") {
+		t.Errorf("a file behind a linked folder: %v, want access denied", err)
+	}
+	// the hint for a credential file comes only for a path that is allowed
+	rootCmd.SetArgs([]string{"system", "maintain", "files", "view", "../../etc/backup.key"})
+	if err := rootCmd.Execute(); err == nil || !strings.Contains(err.Error(), "access denied") {
+		t.Errorf("a key file outside the work folder: %v, want access denied", err)
+	}
+}
+
+// A folder of an instance that is a link back to the work folder opens no way
+// to create a file at its top, for `view` and `edit` alike.
+func TestWorkspaceCLIRefusesALinkToTheWorkFolder(t *testing.T) {
+	defer testSetup(t)()
+	if err := os.MkdirAll("instances/a", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join("..", ".."), "instances/a/link"); err != nil {
+		t.Skip("no symlinks here:", err)
+	}
+	t.Setenv("EDITOR", "true")
+	for _, sub := range []string{"view", "edit"} {
+		var err error
+		captureOutput(func() {
+			rootCmd.SetArgs([]string{"system", "maintain", "files", sub, "instances/a/link/evil.txt"})
+			err = rootCmd.Execute()
+		})
+		if err == nil {
+			t.Errorf("%s of a file at the top of the work folder through a link was not refused", sub)
+		}
+	}
+	if _, err := os.Lstat("evil.txt"); !os.IsNotExist(err) {
+		t.Errorf("evil.txt exists: %v", err)
 	}
 }

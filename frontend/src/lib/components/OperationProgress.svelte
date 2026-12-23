@@ -3,18 +3,29 @@
   // one line where its output is shown anyway; else with a bar for a count
   // and the end of the output.
   import { elapsedText } from "../state/operation-progress.svelte.js";
+  import { logsHash } from "../util/logs-link.js";
 
-  let { progress, line = false, fallback = "" } = $props();
+  // limit: the seconds a place may take to answer; shown against the time
+  let { progress, line = false, fallback = "", limit = 0 } = $props();
 
   const counted = $derived(progress.total > 1);
   const what = $derived(progress.step || (line && progress.title) || (line && fallback) || "");
 </script>
 
 {#snippet time()}
-  {#if progress.elapsed > 0}<span class="op-time">{elapsedText(progress.elapsed)}</span>{/if}
+  {#if limit > 0}
+    <span class="op-time">{Math.min(progress.elapsed, limit)} s of up to {limit} s</span>
+  {:else if progress.elapsed > 0}<span class="op-time">{elapsedText(progress.elapsed)}</span>{/if}
 {/snippet}
 
 {#snippet pull()}
+  {#if progress.logsHint}
+    <span class="op-notice" role="status" data-testid="logs-hint">
+      The ELN has been starting for {progress.logsHint.minutes} minutes. Have a look at its log:
+      <a href={logsHash(progress.logsHint.instance, progress.logsHint.service)}>its Logs page</a>{#if progress.logsHint.dozzle}
+        or <a href={progress.logsHint.dozzle} target="_blank" rel="noopener noreferrer">Dozzle</a>{/if}.
+    </span>
+  {/if}
   {#if progress.notice}<span class="op-notice" role="status">{progress.notice}</span>{/if}
   {#if progress.pulling}
     <button type="button" class="btn btn-sm btn-neutral op-cancel" disabled={progress.cancelling} onclick={progress.cancelPull}>

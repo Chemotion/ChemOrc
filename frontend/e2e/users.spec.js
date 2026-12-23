@@ -242,3 +242,58 @@ test("the delete question names the user by address, name and abbreviation", asy
   await expect(confirm.getByText("user1@example.com")).toBeVisible();
   await expect(confirm).toContainText("Max Mustermann, abbreviation MM");
 });
+
+const ADMIN_PATH = "/api/instances/testinst/users/eln-admin@kit.edu";
+const WITH_DEFAULT_ADMIN = [{ email: "eln-admin@kit.edu", abbreviation: "ADM", name: "ELN Admin", days_since_login: null, used_space: "n/a", allocated_space: "n/a", defaultAdmin: true }, ...USERS];
+
+test("the default admin account gets a card that changes it with the user update request and then goes away", async ({ app }) => {
+  const { page } = app;
+  let secured = false;
+  app.on("GET /api/instances/testinst/users", () => (secured ? [{ ...WITH_DEFAULT_ADMIN[0], email: "sam@example.org", defaultAdmin: false }, ...USERS] : WITH_DEFAULT_ADMIN));
+  app.on("PUT " + ADMIN_PATH, () => {
+    secured = true;
+    return { message: "User updated successfully" };
+  });
+  await app.open("Users");
+  const card = page.getByTestId("secure-admin");
+  await expect(card.getByRole("heading", { name: "Secure the admin account" })).toBeVisible();
+  await expect(card.getByRole("button", { name: "About Secure the admin account" })).toBeVisible();
+  const go = card.getByRole("button", { name: "Secure the account" });
+  await expect(go).toBeDisabled();
+  await card.getByLabel("E-mail address").fill("sam@example.org");
+  await card.getByLabel("First name").fill("Sam");
+  await card.getByLabel("Last name").fill("Harper");
+  await expect(go).toBeDisabled();
+  // the abbreviation is not asked for: the account keeps the ELN's own
+  await expect(card.getByLabel("Abbreviation")).toHaveCount(0);
+  await card.getByLabel("New password").fill("a-new-long-password");
+  await go.click();
+  await expect(toasts(page).getByText("The admin account is secured")).toBeVisible();
+  expect(app.sent("PUT", ADMIN_PATH)[0].body).toEqual({ newEmail: "sam@example.org", firstname: "Sam", lastname: "Harper", password: "a-new-long-password" });
+  await expect(page.getByTestId("secure-admin")).toHaveCount(0);
+});
+
+test("a refused change of the default admin shows the error and keeps the card", async ({ app }) => {
+  const { page } = app;
+  app.on("GET /api/instances/testinst/users", WITH_DEFAULT_ADMIN);
+  app.on("PUT " + ADMIN_PATH, apiError(400, "password is invalid: too short"));
+  await app.open("Users");
+  const card = page.getByTestId("secure-admin");
+  await card.getByLabel("E-mail address").fill("sam@example.org");
+  await card.getByLabel("First name").fill("Sam");
+  await card.getByLabel("Last name").fill("Harper");
+  await card.getByLabel("New password").fill("short");
+  await card.getByRole("button", { name: "Secure the account" }).click();
+  await expect(toasts(page).getByText("password is invalid: too short")).toBeVisible();
+  await expect(card).toBeVisible();
+  await expect(card.getByLabel("New password")).toHaveValue("");
+});
+
+test("no card once the admin account has its own abbreviation", async ({ app }) => {
+  const { page } = app;
+  app.on("GET /api/instances/testinst/users", [{ ...WITH_DEFAULT_ADMIN[0], abbreviation: "SH", defaultAdmin: false }, ...USERS]);
+  await app.open("Users");
+  await expect(page.getByRole("heading", { name: "Statistics" })).toBeVisible();
+  await expect(page.getByTestId("users-statistics").getByText("eln-admin@kit.edu")).toBeVisible();
+  await expect(page.getByTestId("secure-admin")).toHaveCount(0);
+});

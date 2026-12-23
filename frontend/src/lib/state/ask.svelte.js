@@ -29,6 +29,13 @@ export async function ask(text, { action = "Continue", role = "apply", title = "
   return (await open({ text, action, role, title, label: "" })) === true;
 }
 
+// askChoice offers several ways on ({value, label, role} each) beside the
+// button that leaves everything as it is (`cancel`). It resolves to the value
+// chosen, and to "" when there is none.
+export async function askChoice(text, { choices, cancel = "Cancel", title = "Please Confirm" }) {
+  return (await open({ text, choices, cancel, title, label: "" })) ?? "";
+}
+
 // askText resolves to what the user typed, without the spaces around it, and
 // to "" when they cancel.
 export async function askText(text, { label, action = "Continue", role = "apply", title = "Please Enter" }) {

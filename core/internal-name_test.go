@@ -24,8 +24,7 @@ func TestInternalNameUnknownInstanceIsAnError(t *testing.T) {
 	}
 	// some instances, but not this one
 	name, err = InternalName("ghost")
-	var notFound *InstanceNotFoundError
-	if !errors.As(err, &notFound) || name != "" || notFound.InstanceName != "ghost" {
+	if notFound, ok := errors.AsType[*InstanceNotFoundError](err); !ok || name != "" || notFound.InstanceName != "ghost" {
 		t.Errorf("unknown instance: %q, %v", name, err)
 	}
 	if got := InternalNameOrEmpty("ghost"); got != "" {

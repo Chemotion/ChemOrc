@@ -3,7 +3,7 @@ package cli
 import (
 	"encoding/json"
 	"fmt"
-	"sort"
+	"slices"
 	"strings"
 
 	"github.com/Chemotion/chemOrc/core"
@@ -132,7 +132,7 @@ func printSection(m map[string]any, overridden map[string]bool) {
 		}
 		lines = append(lines, line)
 	}
-	sort.Strings(lines)
+	slices.Sort(lines)
 	for _, line := range lines {
 		consoleln(line)
 	}
@@ -147,7 +147,7 @@ func flattenStructuredConfig(m map[string]any) []string {
 	for _, line := range flattenStructuredPairs(m) {
 		lines = append(lines, line)
 	}
-	sort.Strings(lines)
+	slices.Sort(lines)
 	return lines
 }
 
@@ -195,7 +195,7 @@ func flattenStructuredPairs(m map[string]any) map[string]string {
 // was running before the change AND the change actually altered the
 // rendered file's content. Auto-confirmed in --quiet mode via resolveConfirm.
 func offerConfigRestart(instanceName string, wasRunning, changed bool) error {
-	if !wasRunning || !changed {
+	if !wasRunning || !changed || core.DryRun() {
 		return nil
 	}
 	restart, err := resolveConfirm(fmt.Sprintf("Instance %s is running and its configuration changed — restart it now to apply the changes?", instanceName), true)
@@ -355,7 +355,7 @@ var configDeleteCmd = &cobra.Command{
 		if err := config.DeleteInstanceConfig(instanceName, filename); err != nil {
 			return toError("failed to restore config file %s: %w", filename, err)
 		}
-		core.ZBoth.Info().Msgf("Instance %s has the eln image's own %s again.", instanceName, filename)
+		core.ShowDone(toSprintf("Instance %s has the eln image's own %s again.", instanceName, filename), "")
 		return offerConfigRestart(instanceName, wasRunning, true)
 	},
 }

@@ -2,6 +2,7 @@ package coretest
 
 import (
 	"encoding/xml"
+	"fmt"
 	"io"
 	"os"
 	"slices"
@@ -63,7 +64,7 @@ func UseFakeSchtasks(t *testing.T) *FakeSchtasks {
 			var out strings.Builder
 			out.WriteString("\"\\Microsoft\\Windows\\Defrag\\ScheduledDefrag\",\"N/A\",\"Ready\"\r\n")
 			for _, name := range f.Names() {
-				out.WriteString("\"" + name + "\",\"2026-12-10 02:00:00\",\"Ready\"\r\n")
+				fmt.Fprintf(&out, "\"%s\",\"2026-12-10 02:00:00\",\"Ready\"\r\n", name)
 			}
 			return []byte(out.String()), nil
 		}

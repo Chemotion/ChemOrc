@@ -52,7 +52,7 @@ func InstanceDuplicate(sourceGivenName, duplicateGivenName string, includeExtern
 	details["accessAddress"] = core.AddressDefault // always on localhost
 	// The source's compose files, as the snapshot stored them: its
 	// compose.yml (else the source's current one) and its admin file.
-	details["use"] = core.WorkDir.Join(core.InstancesWord, sourceInternalName, core.ComposeFilename).String()
+	details["use"] = core.WorkPath(core.InstancesWord, sourceInternalName, core.ComposeFilename)
 	details[DetailComposeArchive] = set.Compose
 	details[DetailCopiedFrom] = sourceGivenName
 	details[DetailComposeOrigin] = originSource

@@ -1,12 +1,12 @@
 package engine
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/Chemotion/chemOrc/core"
 	"github.com/Chemotion/chemOrc/core/coretest"
-	"github.com/chigopher/pathlib"
 )
 
 // --- shared fixture helpers (prefixed fileTest to avoid collisions with
@@ -71,7 +71,7 @@ func TestCopyIntoInstance_LegitPathSucceeds(t *testing.T) {
 	calls := fileTestStubCallVirtualizer(t, true)
 
 	hostSrc := t.TempDir()
-	if err := pathlibWriteHelper(hostSrc, "myfile.txt", "hello"); err != nil {
+	if err := writeTestFile(hostSrc, "myfile.txt", "hello"); err != nil {
 		t.Fatalf("failed to write source file: %v", err)
 	}
 
@@ -92,7 +92,7 @@ func TestCopyIntoInstance_LegitPathSucceeds(t *testing.T) {
 	if !strings.Contains(joined, "-v "+hostSrc+":/src") {
 		t.Errorf("expected argv to bind-mount host source dir, got %v", argv)
 	}
-	instanceDir := core.WorkDir.Join(core.InstancesWord, "inst1-123").String()
+	instanceDir := core.WorkPath(core.InstancesWord, "inst1-123")
 	if !strings.Contains(joined, "-v "+instanceDir+":/dest") {
 		t.Errorf("expected argv to bind-mount instance dir, got %v", argv)
 	}
@@ -181,7 +181,7 @@ func TestCopyOutInstance_LegitPathSucceeds(t *testing.T) {
 		t.Errorf("expected argv to start with [run --rm], got %v", argv)
 	}
 	joined := strings.Join(argv, " ")
-	instanceDir := core.WorkDir.Join(core.InstancesWord, "inst1-123").String()
+	instanceDir := core.WorkPath(core.InstancesWord, "inst1-123")
 	if !strings.Contains(joined, "-v "+instanceDir+":/src") {
 		t.Errorf("expected argv to bind-mount instance dir as source, got %v", argv)
 	}
@@ -222,8 +222,8 @@ func TestCopyOutInstance_InvalidInstanceName(t *testing.T) {
 	}
 }
 
-// pathlibWriteHelper is a tiny local convenience for writing a file inside an
+// writeTestFile is a tiny local convenience for writing a file inside an
 // already-existing directory in tests above.
-func pathlibWriteHelper(dir, name, content string) error {
-	return pathlib.NewPath(dir).Join(name).WriteFile([]byte(content))
+func writeTestFile(dir, name, content string) error {
+	return core.WriteFileDefault(filepath.Join(dir, name), []byte(content))
 }

@@ -6,9 +6,11 @@ import (
 	"crypto/subtle"
 	"embed"
 	"encoding/json"
+	"fmt"
 	"io/fs"
 	"net"
 	"net/http"
+	"runtime/debug"
 	"strings"
 	"time"
 
@@ -67,6 +69,31 @@ func requestLog(next marten.Handler) marten.Handler {
 		core.ZLog.WithLevel(level).Err(err).Str("req", id).Str("method", c.Request.Method).Str("path", c.Request.URL.Path).
 			Int("status", status).Int64("duration_ms", time.Since(start).Milliseconds()).Msg("GUI request")
 		return err
+	}
+}
+
+// recoverRequest turns a panic of a handler (an engine failure included) into
+// a 500 JSON answer. It logs through chemOrc's own logger, which keeps the
+// log file's mode and drops secrets, and it never puts a secret in the answer.
+func recoverRequest(next marten.Handler) marten.Handler {
+	return func(c *marten.Ctx) (err error) {
+		defer func() {
+			r := recover()
+			if r == nil {
+				return
+			}
+			if r == http.ErrAbortHandler {
+				panic(r) // the server cuts the answer off
+			}
+			text := core.RedactSecrets(fmt.Sprint(r))
+			if fatal := core.FatalToError(r); fatal != nil {
+				text = core.RedactSecrets(fatal.Error())
+			}
+			core.ZLog.Error().Str("method", c.Request.Method).Str("path", c.Request.URL.Path).Str("panic", text).
+				Bytes("stack", debug.Stack()).Msg("A request panicked")
+			err = c.JSON(http.StatusInternalServerError, marten.M{"error": "internal server error", "message": text})
+		}()
+		return next(c)
 	}
 }
 
@@ -129,6 +156,12 @@ func (w *refWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	return nil, nil, http.ErrNotSupported
 }
 
+// FlushError is Flush for http.ResponseController, which then learns of a
+// client that is gone.
+func (w *refWriter) FlushError() error {
+	return http.NewResponseController(w.ResponseWriter).Flush()
+}
+
 // Unwrap lets http.ResponseController reach the server's writer.
 func (w *refWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
@@ -179,6 +212,17 @@ func bodyLimitFor(r *http.Request) int64 {
 	return core.APIBodyMaxBytes
 }
 
+// historyBeforeAction and historyRecord are the history's steps around a
+// dashboard operation; variables for tests.
+var (
+	historyBeforeAction = history.HistoryBeforeAction
+	historyRecord       = history.HistoryRecord
+)
+
+// streamFailedKey marks a streamed operation that failed (its answer is
+// still 200).
+const streamFailedKey = "streamFailed"
+
 // isUploadPath: /api/instances/<name>/copy/in or …/patches/add.
 func isUploadPath(path string) bool {
 	parts := strings.Split(strings.Trim(path, "/"), "/")
@@ -203,7 +247,7 @@ func NewServer() *marten.App {
 	app := marten.New()
 
 	app.Use(requestLog)
-	app.Use(middleware.RecoverJSON)
+	app.Use(recoverRequest)
 	app.Use(middleware.SecureDefault)
 	// every check below asks for a path's prefix: only plain paths get there
 	app.Use(plainPathOnly)
@@ -212,108 +256,7 @@ func NewServer() *marten.App {
 	app.Use(limitBody)
 
 	// API Token Authentication middleware to protect endpoints from CSRF and CSWSH
-	app.Use(func(next marten.Handler) marten.Handler {
-		return func(c *marten.Ctx) error {
-			if APIToken == "" || c.Request.Method == "OPTIONS" {
-				return next(c)
-			}
-
-			path := c.Request.URL.Path
-			// the proxied tools (tool-proxy.go) need the session too
-			tool := proxiedToolFor(path)
-			if (!strings.HasPrefix(path, "/api") && tool == nil) || path == "/api/auth/exchange" || isGoAccessSocket(c.Request) {
-				// static assets are public; the exchange handler does its own
-				// lockout/expiry checks
-				return next(c)
-			}
-
-			// Lockout and expiry come first for every /api path, shutdown
-			// included: checking a token before them let /api/shutdown answer
-			// a correct guess during a lockout, an unlimited-rate oracle.
-			ip := clientIP(c.Request.RemoteAddr)
-			if authLocked(ip) {
-				if tool != nil {
-					return toolPlain(c, http.StatusTooManyRequests, "Too many failed authentication attempts; try again later.")
-				}
-				c.Status(http.StatusTooManyRequests)
-				_, _ = c.Writer.Write([]byte(`{"error":"Too many failed authentication attempts; try again later"}`))
-				return nil
-			}
-			if tokenExpired() {
-				if tool != nil {
-					return toolUnauthorized(c, tool, "The dashboard's session token has expired; restart the GUI server.")
-				}
-				c.Status(401)
-				_, _ = c.Writer.Write([]byte(`{"error":"Unauthorized: session token expired; restart the GUI server"}`))
-				return nil
-			}
-
-			// bearer/query carry the pairing token; the cookie carries the
-			// distinct session id issued at /api/auth/exchange (a client that
-			// only exchanged the pairing token has nothing else after a
-			// reload, and Logout relies on /api/shutdown)
-			token := ""
-			authHeader := c.Request.Header.Get("Authorization")
-			if strings.HasPrefix(authHeader, "Bearer ") {
-				token = strings.TrimPrefix(authHeader, "Bearer ")
-			}
-			if token == "" {
-				token = c.Request.URL.Query().Get("token")
-			}
-			authorized := token != "" && subtle.ConstantTimeCompare([]byte(token), []byte(APIToken)) == 1
-			if session := currentSessionCookieToken(); !authorized && session != "" {
-				// the page that just signed in sends the session id as a
-				// bearer too: some browsers keep no Secure cookie of a local
-				// http address
-				authorized = token != "" && subtle.ConstantTimeCompare([]byte(token), []byte(session)) == 1
-				if cookie, err := c.Request.Cookie("chemorc_session"); !authorized && err == nil {
-					authorized = subtle.ConstantTimeCompare([]byte(cookie.Value), []byte(session)) == 1
-				}
-			}
-			if !authorized {
-				if tool != nil {
-					// A tool's page (a log stream reconnecting, say) keeps
-					// asking with a stale cookie after the dashboard
-					// restarted: counted as failures, it would lock its own
-					// user out. Only a token guess counts; the session id is
-					// 128 random bits.
-					if token != "" {
-						recordAuthFailure(ip)
-					}
-					return toolUnauthorized(c, tool, "You are not signed in to the dashboard.")
-				}
-				// Only a presented token is a guess. A page that loads
-				// before its user signs in asks several things at once
-				// with no token at all; counting those locked the user
-				// out before they could type the token.
-				if token != "" {
-					recordAuthFailure(ip)
-				}
-				c.Status(401)
-				_, _ = c.Writer.Write([]byte(`{"error":"Unauthorized: Invalid API Token"}`))
-				return nil
-			}
-			resetAuthFailures(ip)
-
-			if path == "/api/shutdown" {
-				// only the dashboard's own POST: a link or an image on
-				// another local page can't end the dashboard
-				if c.Request.Method != http.MethodPost {
-					return c.JSON(http.StatusMethodNotAllowed, marten.M{"error": "shutdown needs a POST"})
-				}
-				core.ZBoth.Warn().Msg("Shutdown requested via API. Shutting down chemOrc server gracefully...")
-				go func() {
-					time.Sleep(100 * time.Millisecond)
-					// Shutdown makes ListenAndServe return ErrServerClosed, so
-					// Start() returns nil and the caller's deferred cleanups run
-					// (no os.Exit — that would skip them).
-					Shutdown()
-				}()
-				return c.JSON(http.StatusOK, marten.M{"status": "shutting down"})
-			}
-			return next(c)
-		}
-	})
+	app.Use(requireToken)
 
 	// Dozzle and Traefik's dashboard under the dashboard's origin
 	// (tool-proxy.go), once authenticated.
@@ -323,18 +266,12 @@ func NewServer() *marten.App {
 	// removed (eln-guard.go); refused before the operation gate.
 	app.Use(elnGuard)
 
-	// Middleware to track user activity
-	app.Use(func(next marten.Handler) marten.Handler {
-		return func(c *marten.Ctx) error {
-			path := c.Request.URL.Path
+	// A rootful Docker whose acceptance was taken back refuses what changes
+	// something (rootful-docker.go).
+	app.Use(rootfulGuard)
 
-			// Exclude reconnect ping (/api/instances)
-			if path != "/api/instances" {
-				recordActivity()
-			}
-			return next(c)
-		}
-	})
+	// Middleware to track user activity
+	app.Use(trackActivity)
 
 	// ?dry-run=true: this request runs dry, the gate's bookkeeping included;
 	// requests answered meanwhile don't (handlers.go).
@@ -350,66 +287,214 @@ func NewServer() *marten.App {
 	// whole-request duration, so a slow read does not block unrelated
 	// requests; gating GETs too would make the dashboard report "connection
 	// lost" while one slow read runs).
-	app.Use(func(next marten.Handler) marten.Handler {
-		return func(c *marten.Ctx) error {
-			method := c.Request.Method
-			path := c.Request.URL.Path
-			if !strings.HasPrefix(path, "/api") || method == "GET" || method == "OPTIONS" ||
-				path == "/api/auth/exchange" || path == LoginCodePath || path == "/api/shutdown" || path == "/api/system/cron-failures/clear" || path == "/api/system/known-bad-images/clear" ||
-				path == "/api/system/client-log" || path == cancelPullPath { // only a private file or memory, or one log line, under their own locks
-				return next(c)
-			}
-			release, ok := beginTitledOperation(method+" "+path, operationTitle(method, path))
-			if !ok {
-				label, _, _ := currentOperation()
-				title := currentOperationTitle()
-				if label == "" {
-					// The gate was free; a chemOrc command outside the
-					// dashboard holds the operation lock.
-					label, title = externalOperationLabel, externalOperationLabel
-				}
-				core.ZBoth.Debug().Msgf("Operation gate busy: %s %s rejected while %q is running", method, path, label)
-				return c.JSON(http.StatusConflict, marten.M{
-					"status":    "busy",
-					"error":     "another operation is in progress",
-					"operation": label,
-					"title":     title,
-				})
-			}
-			label := method + " " + path
-			// The request is the operation: every line written while it
-			// runs carries its id as `op` (actions inside: `parent_op`).
-			// A concurrent GET's lines can carry it too (a known limit).
-			popOp := core.PushOp(c.GetString(reqIDKey))
-			defer popOp()
-			// History of chemOrc's files (no-op while it is off): hand
-			// edits first, then this operation's own changes, recorded
-			// before the operation releases the gate.
-			history.HistoryBeforeAction(historyIfaceGUI)
-			// The gate and the lock are released even when what follows
-			// panics: deferred first, released last.
-			defer release()
-			var errNext error
-			defer func() {
-				// A panic is recorded as a failure, then goes on to the
-				// server's recovery, which answers the request.
-				r := recover()
-				// The proxy follows changed instances (see proxy.RefreshProxy).
-				proxy.RefreshProxy()
-				failed := r != nil || errNext != nil || c.StatusCode() >= 400
-				history.HistoryRecord(label, historyIfaceGUI, failed)
-				if r != nil {
-					panic(r)
-				}
-			}()
-			errNext = next(c)
-			return errNext
-		}
-	})
+	app.Use(operationGate)
 
 	// API router/group
 	api := app.Group("/api")
 
+	registerBasicRoutes(api)
+	registerSystemRoutes(api)
+	registerSignInRoutes(api)
+	registerCompanionRoutes(api)
+	registerMaintenanceRoutes(api)
+	registerAllInstancesRoutes(api)
+	registerInstanceRoutes(api)
+	registerSiteRoutes(api)
+	registerInstanceSettingsRoutes(api)
+	registerBackupRoutes(api)
+	registerConfigRoutes(api)
+	registerWorkspaceRoutes(api)
+	registerUserRoutes(api)
+
+	// If FrontendDistFS is set and contains files, register fallback handler for static files
+	subFS, err := fs.Sub(FrontendDistFS, "frontend/dist")
+	if err == nil {
+		if _, errOpen := subFS.Open("index.html"); errOpen == nil {
+			app.NotFound(staticOrIndex(subFS))
+		}
+	}
+
+	return app
+}
+
+// requireToken lets a request to /api or a proxied tool through only with the dashboard's
+// token or session (after the lockout and the expiry), and answers /api/shutdown.
+func requireToken(next marten.Handler) marten.Handler {
+	return func(c *marten.Ctx) error {
+		if APIToken == "" || c.Request.Method == "OPTIONS" {
+			return next(c)
+		}
+
+		path := c.Request.URL.Path
+		// the proxied tools (tool-proxy.go) need the session too
+		tool := proxiedToolFor(path)
+		if (!strings.HasPrefix(path, "/api") && tool == nil) || path == "/api/auth/exchange" {
+			// static assets are public; the exchange handler does its own
+			// lockout/expiry checks
+			return next(c)
+		}
+
+		// Lockout and expiry come first for every /api path, shutdown
+		// included: checking a token before them let /api/shutdown answer
+		// a correct guess during a lockout, an unlimited-rate oracle.
+		ip := clientIP(c.Request.RemoteAddr)
+		if authLocked(ip) {
+			if tool != nil {
+				return toolPlain(c, http.StatusTooManyRequests, "Too many failed authentication attempts; try again later.")
+			}
+			rawJSONError(c, http.StatusTooManyRequests, `{"error":"Too many failed authentication attempts; try again later"}`)
+			return nil
+		}
+		if tokenExpired() {
+			if tool != nil {
+				return toolUnauthorized(c, tool, "The dashboard's session token has expired; restart the GUI server.")
+			}
+			rawJSONError(c, 401, `{"error":"Unauthorized: session token expired; restart the GUI server"}`)
+			return nil
+		}
+		// the sandboxed Network Dashboard's socket has its own key
+		// (after the lockout and the expiry, like everything else)
+		if isGoAccessSocket(c.Request) {
+			return next(c)
+		}
+
+		token, authorized := presentedToken(c)
+		if !authorized {
+			if tool != nil {
+				// A tool's page (a log stream reconnecting, say) keeps
+				// asking with a stale cookie after the dashboard
+				// restarted: counted as failures, it would lock its own
+				// user out. Only a token guess counts; the session id is
+				// 128 random bits.
+				if token != "" {
+					recordAuthFailure(ip)
+				}
+				return toolUnauthorized(c, tool, "You are not signed in to the dashboard.")
+			}
+			// Only a presented token is a guess. A page that loads
+			// before its user signs in asks several things at once
+			// with no token at all; counting those locked the user
+			// out before they could type the token.
+			if token != "" {
+				recordAuthFailure(ip)
+			}
+			rawJSONError(c, 401, `{"error":"Unauthorized: Invalid API Token"}`)
+			return nil
+		}
+		resetAuthFailures(ip)
+
+		if path == "/api/shutdown" {
+			return answerShutdown(c)
+		}
+		return next(c)
+	}
+}
+
+// presentedToken is the token a request presents, and whether it is the
+// pairing token or the session id. Bearer and query carry the pairing token;
+// the cookie carries the distinct session id issued at /api/auth/exchange (a
+// client that only exchanged the pairing token has nothing else after a
+// reload, and Logout relies on /api/shutdown).
+func presentedToken(c *marten.Ctx) (token string, authorized bool) {
+	authHeader := c.Request.Header.Get("Authorization")
+	if after, ok := strings.CutPrefix(authHeader, "Bearer "); ok {
+		token = after
+	}
+	if token == "" {
+		token = c.Request.URL.Query().Get("token")
+	}
+	authorized = token != "" && subtle.ConstantTimeCompare([]byte(token), []byte(APIToken)) == 1
+	if session := currentSessionCookieToken(); !authorized && session != "" {
+		// the page that just signed in sends the session id as a
+		// bearer too: some browsers keep no Secure cookie of a local
+		// http address
+		authorized = token != "" && subtle.ConstantTimeCompare([]byte(token), []byte(session)) == 1
+		if cookie, err := c.Request.Cookie("chemorc_session"); !authorized && err == nil {
+			authorized = subtle.ConstantTimeCompare([]byte(cookie.Value), []byte(session)) == 1
+		}
+	}
+	return token, authorized
+}
+
+// answerShutdown ends the dashboard on its own POST to /api/shutdown.
+func answerShutdown(c *marten.Ctx) error {
+	// only the dashboard's own POST: a link or an image on
+	// another local page can't end the dashboard
+	if c.Request.Method != http.MethodPost {
+		return c.JSON(http.StatusMethodNotAllowed, marten.M{"error": "shutdown needs a POST"})
+	}
+	core.ZBoth.Warn().Msg("Shutdown requested via API. Shutting down chemOrc server gracefully...")
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		// Shutdown makes ListenAndServe return ErrServerClosed, so
+		// Start() returns nil and the caller's deferred cleanups run
+		// (no os.Exit — that would skip them).
+		Shutdown()
+	}()
+	return c.JSON(http.StatusOK, marten.M{"status": "shutting down"})
+}
+
+// trackActivity records user activity for every request but the reconnect ping.
+func trackActivity(next marten.Handler) marten.Handler {
+	return func(c *marten.Ctx) error {
+		path := c.Request.URL.Path
+
+		// Exclude reconnect ping (/api/instances)
+		if path != "/api/instances" {
+			recordActivity()
+		}
+		return next(c)
+	}
+}
+
+// operationGate lets one mutating request run at a time (see NewServer and operations.go).
+func operationGate(next marten.Handler) marten.Handler {
+	return func(c *marten.Ctx) error {
+		method := c.Request.Method
+		path := c.Request.URL.Path
+		if !strings.HasPrefix(path, "/api") || method == "GET" || method == "OPTIONS" || gateExempt(path) {
+			return next(c)
+		}
+		release, ok := beginTitledOperation(method+" "+path, operationTitle(method, path))
+		if !ok {
+			return busyAnswer(c, method, path)
+		}
+		label := method + " " + path
+		// The request is the operation: every line written while it
+		// runs carries its id as `op` (actions inside: `parent_op`).
+		// A concurrent GET's lines can carry it too (a known limit).
+		popOp := core.PushOp(c.GetString(reqIDKey))
+		defer popOp()
+		// History of chemOrc's files (no-op while it is off): hand
+		// edits first, then this operation's own changes, recorded
+		// before the operation releases the gate.
+		// The gate and the lock are released even when what follows
+		// panics, the history's own step included: deferred first,
+		// released last.
+		defer release()
+		historyBeforeAction(historyIfaceGUI)
+		var errNext error
+		defer func() {
+			// A panic is recorded as a failure, then goes on to the
+			// server's recovery, which answers the request.
+			r := recover()
+			// The proxy follows changed instances (see proxy.RefreshProxy).
+			proxy.RefreshProxy()
+			// a streamed operation answers 200 and says in its last
+			// line whether it worked (markStreamFailed)
+			failed := r != nil || errNext != nil || c.StatusCode() >= 400 || c.GetBool(streamFailedKey)
+			historyRecord(label, historyIfaceGUI, failed)
+			if r != nil {
+				panic(r)
+			}
+		}()
+		errNext = next(c)
+		return errNext
+	}
+}
+
+// registerBasicRoutes registers the operation, sign-in exchange and instance list routes.
+func registerBasicRoutes(api *marten.Group) {
 	// GET /api/operations/current -> the operation currently holding the gate, if any
 	api.GET("/operations/current", handleCurrentOperation)
 
@@ -432,11 +517,28 @@ func NewServer() *marten.App {
 	// POST /api/instances -> create new instance
 	api.POST("/instances", handleCreateInstance)
 
+	// GET|POST /api/instances/:name/setup -> the download of the images of a created instance: its state; run it again
+	api.GET("/instances/:name/setup", handleSetupState)
+	api.POST("/instances/:name/setup", handleSetupRetry)
+
+	// GET /api/system/help-links -> where the dashboard's Help page leads (no Docker needed)
+	api.GET("/system/help-links", handleHelpLinks)
+
+	// GET /api/system/optional-services -> the services a new instance can be made without, with what they are for
+	api.GET("/system/optional-services", handleOptionalServices)
+
 	// DELETE /api/instances/:name -> remove instance (the selected one may go: another is selected after it succeeded)
 	api.DELETE("/instances/:name", handleDeleteInstance)
+}
 
+// registerSystemRoutes registers the routes of the host, chemOrc itself, its log, credentials and proxy.
+func registerSystemRoutes(api *marten.Group) {
 	// GET /api/system/info -> host statistics
 	api.GET("/system/info", handleGetSystemInfo)
+	// GET /api/system/chemorc-update -> is a newer chemOrc released
+	api.GET("/system/chemorc-update", handleChemOrcUpdateCheck)
+	// POST /api/system/chemorc-update -> replace chemOrc with it, restart
+	api.POST("/system/chemorc-update", handleChemOrcUpdate)
 
 	// GET /api/system/compose-sources?for=new|upgrade&instance= -> the compose files an instance can be created or upgraded with
 	api.GET("/system/compose-sources", handleGetComposeSources)
@@ -453,6 +555,17 @@ func NewServer() *marten.App {
 	// GET /api/system/log -> the filtered log (run, op, instance, level, since, limit)
 	api.GET("/system/log", handleGetLog)
 
+	// GET /api/system/credentials -> whether a copy of the credentials file is kept (no secret)
+	api.GET("/system/credentials", handleGetCredentialsStatus)
+	// POST /api/system/credentials/download -> the credentials file as a download; never logged. Not a GET: a page of
+	// another local program could make the browser download it, with the session's cookie.
+	api.POST("/system/credentials/download", handleDownloadCredentials)
+	// GET /api/system/credentials/kept -> {kept: [{key, stamp, places, backupKeys, hasPassword, backupsKept}]}: entries of removed instances, no secret
+	api.GET("/system/credentials/kept", handleGetKeptCredentials)
+	// POST /api/system/credentials/forget {key} -> drops that entry (404 none, 400 an instance's, 409 backups kept here need it)
+	api.POST("/system/credentials/forget", handleForgetCredentials)
+	// POST /api/system/credentials/acknowledge {version} -> a copy of that version is kept elsewhere
+	api.POST("/system/credentials/acknowledge", handleAcknowledgeCredentials)
 	// POST /api/system/cron-failures/clear -> forget the failed scheduled jobs shown
 	api.POST("/system/cron-failures/clear", handleClearCronFailures)
 	// POST /api/system/known-bad-images/clear -> forget the known-bad image notices shown
@@ -476,11 +589,19 @@ func NewServer() *marten.App {
 	// POST /api/system/proxy/configure -> configure proxy
 	api.POST("/system/proxy/configure", handleConfigureProxy)
 
+	// POST /api/system/address-check {address} -> {ok, reason, publicHost}: whether the web
+	// address is one an instance may have (core.AddressValidate); for a form
+	// that checks as the address is typed. Stores nothing.
+	api.POST("/system/address-check", handleCheckAddress)
+
 	// POST /api/system/proxy/certificate/check {certificate, key, chain} -> what
 	// the certificate is and what browsers will complain about; 400 when the
 	// proxy can't use it. Stores nothing.
 	api.POST("/system/proxy/certificate/check", handleCheckProxyCertificate)
+}
 
+// registerSignInRoutes registers the routes of the guided Shibboleth and OpenID Connect sign-in.
+func registerSignInRoutes(api *marten.Group) {
 	// The guided Shibboleth setup (engine/signin/shibboleth-setup.go).
 	// GET /api/system/sign-in/shibboleth -> its steps, and those of each instance
 	api.GET("/system/sign-in/shibboleth", handleGetShibboleth)
@@ -519,30 +640,42 @@ func NewServer() *marten.App {
 	api.POST("/instances/:name/sign-in/oidc/disable", handleOIDCDisable)
 	// POST /api/instances/:name/sign-in/oidc/test -> {checks: [{title, ok, text}]}
 	api.POST("/instances/:name/sign-in/oidc/test", handleOIDCTest)
+}
 
+// registerCompanionRoutes registers the routes of Dozzle, the Network Dashboard and the System Dashboard.
+func registerCompanionRoutes(api *marten.Group) {
 	// GET /api/system/dozzle/status -> dozzle status
 	api.GET("/system/dozzle/status", handleWebToolStatus(dozzle.Tool, nil))
 
 	// POST /api/system/dozzle/start -> start dozzle
-	api.POST("/system/dozzle/start", handleWebToolAction(dozzle.Tool, dozzle.Tool.Start))
+	api.POST("/system/dozzle/start", handleWebToolAction(dozzle.Tool.Start))
 
 	// POST /api/system/dozzle/stop -> stop dozzle
-	api.POST("/system/dozzle/stop", handleWebToolAction(dozzle.Tool, dozzle.Tool.Stop))
+	api.POST("/system/dozzle/stop", handleWebToolAction(dozzle.Tool.Stop))
 
 	// POST /api/system/dozzle/configure -> configure dozzle
 	api.POST("/system/dozzle/configure", handleConfigureDozzle)
 
 	// The Network Dashboard (GoAccess), with the same four endpoints
 	api.GET("/system/goaccess/status", handleWebToolStatus(goaccess.Tool, func() marten.M { return marten.M{"anonymize": goaccess.Anonymizes()} }))
-	api.POST("/system/goaccess/start", handleWebToolAction(goaccess.Tool, goaccess.Tool.Start))
-	api.POST("/system/goaccess/stop", handleWebToolAction(goaccess.Tool, goaccess.Tool.Stop))
+	api.POST("/system/goaccess/start", handleWebToolAction(goaccess.Tool.Start))
+	api.POST("/system/goaccess/stop", handleWebToolAction(goaccess.Tool.Stop))
 	api.POST("/system/goaccess/configure", handleConfigureGoAccess)
 
 	// The System Dashboard (Glances), likewise
 	api.GET("/system/glances/status", handleWebToolStatus(glances.Tool, func() marten.M { return marten.M{"limited": glances.Limited()} }))
-	api.POST("/system/glances/start", handleWebToolAction(glances.Tool, glances.Tool.Start))
-	api.POST("/system/glances/stop", handleWebToolAction(glances.Tool, glances.Tool.Stop))
+	api.POST("/system/glances/start", handleWebToolAction(glances.Tool.Start))
+	api.POST("/system/glances/stop", handleWebToolAction(glances.Tool.Stop))
 	api.POST("/system/glances/configure", handleConfigureGlances)
+}
+
+// registerMaintenanceRoutes registers the routes of rootful Docker, telemetry and cleanup.
+func registerMaintenanceRoutes(api *marten.Group) {
+	// GET /api/system/rootful-docker -> whether Docker runs as root, and the acceptance of the risk
+	api.GET("/system/rootful-docker", handleGetRootfulDocker)
+
+	// POST /api/system/rootful-docker -> accept the risk, or take it back
+	api.POST("/system/rootful-docker", handleSetRootfulDocker)
 
 	// GET /api/system/telemetry -> state and the report that would be sent
 	api.GET("/system/telemetry", handleGetTelemetry)
@@ -570,7 +703,10 @@ func NewServer() *marten.App {
 
 	// POST /api/system/cleanup/images/remove -> remove the images named by ID ({"ids": [...]})
 	api.POST("/system/cleanup/images/remove", handleRemoveImages)
+}
 
+// registerAllInstancesRoutes registers restore by replacement and the backups of all instances.
+func registerAllInstancesRoutes(api *marten.Group) {
 	// POST /api/instances/:name/replace -> restore by replacement:
 	// a full snapshot (stamp) or an archive (archiveId) becomes a new
 	// instance in place of this one, which is retired
@@ -579,12 +715,15 @@ func NewServer() *marten.App {
 	// GET /api/system/backups/schedule -> the "all instances" backup schedule
 	api.GET("/system/backups/schedule", handleGetAllInstancesSchedule)
 
-	// POST /api/system/backups/schedule -> set the "all instances" backup schedule
+	// POST /api/system/backups/schedule -> turn jobs of the "all instances" backup schedule off
 	api.POST("/system/backups/schedule", handleSetAllInstancesSchedule)
 
-	// POST /api/system/backups/run -> snapshot, archive or prune every instance ({"job": ...})
+	// POST /api/system/backups/run -> snapshot or archive every instance ({"job": ...})
 	api.POST("/system/backups/run", handleRunAllInstances)
+}
 
+// registerInstanceRoutes registers the routes that run, patch, back up, copy and inspect an instance.
+func registerInstanceRoutes(api *marten.Group) {
 	// GET /api/instances/:name -> get instance status
 	api.GET("/instances/:name", handleGetInstance)
 
@@ -624,11 +763,12 @@ func NewServer() *marten.App {
 	// POST /api/instances/:name/patches/restart -> restart eln and worker to apply patch changes
 	api.POST("/instances/:name/patches/restart", handleRestartAfterPatch)
 
-	// POST /api/instances/:name/backup -> backup instance
+	// POST /api/instances/:name/backup -> take a snapshot or make an archive
+	// ({type, portion, verify}); it goes to the remote place of its kind too
 	api.POST("/instances/:name/backup", handleBackupInstance)
 
-	// POST /api/instances/:name/restore -> a new instance named :name from backup files (`instance new from-backup`)
-	api.POST("/instances/:name/restore", handleRestoreInstance)
+	// POST /api/instances/from-backup -> a new instance from backup files (`instance new from-backup`), named by givenName in the body
+	api.POST("/instances/from-backup", handleRestoreInstance)
 
 	// POST /api/instances/:name/duplicate -> duplicate instance
 	api.POST("/instances/:name/duplicate", handleDuplicateInstance)
@@ -661,14 +801,21 @@ func NewServer() *marten.App {
 
 	// POST /api/instances/:name/services/:service/toggle -> toggle (enable/disable) an instance service
 	api.POST("/instances/:name/services/:service/toggle", handleToggleService)
+	// POST /api/instances/:name/services/:service/source -> {source: here|elsewhere|off, address}: where the ELN gets a service
+	api.POST("/instances/:name/services/:service/source", handleServiceSource)
+	// POST /api/instances/:name/services/:service/check -> {address}: asks a server whether it is the service; changes nothing
+	api.POST("/instances/:name/services/:service/check", handleServiceCheck)
 	// POST /api/instances/:name/services/:service/version -> {target, unsupported}: another image for one service
 	api.POST("/instances/:name/services/:service/version", handleServiceVersion)
 	// POST /api/instances/:name/services/:service/rollback -> back to previous_image
 	api.POST("/instances/:name/services/:service/rollback", handleServiceRollback)
+}
 
+// registerSiteRoutes registers the routes of parcels, onboarding, the support bundle, recovery and history.
+func registerSiteRoutes(api *marten.Group) {
 	// Air-gap parcels (`system maintain parcel`; the request is under /instances/:name/parcel-request).
 	// The files are paths on this machine: a parcel is too big to upload.
-	api.GET("/system/parcel/suggest", handleSuggestParcel)
+	api.GET("/system/parcel/download", handleDownloadParcel)
 	api.POST("/system/parcel/load", handleLoadParcel)
 	api.POST("/system/parcel/import", handleImportParcel)
 	api.POST("/system/parcel/export", handleExportParcel)
@@ -687,7 +834,7 @@ func NewServer() *marten.App {
 	// Whole-site recovery (`instance new from-backup --scan`, `--archive-location`):
 	// GET /api/system/recovery/storages -> the storages an archive location can be at, for the form
 	api.GET("/system/recovery/storages", handleRecoveryStorages)
-	// POST /api/system/recovery/scan -> {folder} or {location, variables, keyFile, password}: the instances found, nothing changed
+	// POST /api/system/recovery/scan -> {folder} or {kind, location, variables, keyFile, password}: the instances found, nothing changed
 	api.POST("/system/recovery/scan", handleRecoveryScan)
 	// POST /api/system/recovery/run -> the same place again, with {instances, stamps, recreateSchedules, copyBackups, keyPaths, adoptInstallation}
 	api.POST("/system/recovery/run", handleRecoveryRun)
@@ -700,12 +847,19 @@ func NewServer() *marten.App {
 	api.POST("/system/history/disable", handleDisableHistory)
 	api.POST("/system/history/prune", handlePruneHistory)
 	api.POST("/system/history/restore", handleRestoreHistory)
+}
 
+// registerInstanceSettingsRoutes registers the routes of an instance's address, health, privileges and networks.
+func registerInstanceSettingsRoutes(api *marten.Group) {
 	// GET /api/instances/:name/address -> the address the instance is reached at
 	api.GET("/instances/:name/address", handleGetAddress)
 
 	// POST /api/instances/:name/address -> {address}: change it (`instance settings address`)
 	api.POST("/instances/:name/address", handleSetAddress)
+	// POST /api/instances/:name/proxy-routing {routed} -> the address answer:
+	// route the instance through chemOrc's reverse proxy, or keep it out
+	// (`instance settings address --route`, `--no-route`); a running instance needs a restart
+	api.POST("/instances/:name/proxy-routing", handleSetProxyRouting)
 
 	// GET /api/instances/:name/health -> services, background jobs, disk, and the problems found (`instance check status`)
 	api.GET("/instances/:name/health", handleGetHealth)
@@ -721,10 +875,14 @@ func NewServer() *marten.App {
 
 	// POST /api/instances/:name/networks -> {mode: shared|per-link}: switch and write compose.orc.yml
 	api.POST("/instances/:name/networks", handleSetNetworks)
+}
 
+// registerBackupRoutes registers the routes of an instance's backups and their places.
+func registerBackupRoutes(api *marten.Group) {
 	// GET /api/instances/:name/backups -> get list of backups with retention info
 	// (?type=archive: the restic snapshots; ?type=restorable: the complete
-	// snapshots a rollback can restore, newest first)
+	// snapshots a rollback can restore, newest first; ?type=remote-snapshot,
+	// remote-archive: what is at the remote place of the kind)
 	api.GET("/instances/:name/backups", handleGetBackups)
 
 	// GET /api/instances/:name/backups/verify -> the recorded results of the last verifications, by key
@@ -742,10 +900,10 @@ func NewServer() *marten.App {
 	// POST /api/instances/:name/backups/schedule -> set backup schedule configuration
 	api.POST("/instances/:name/backups/schedule", handleSetBackupSchedule)
 
-	// GET /api/instances/:name/backups/retention -> what a prune keeps, and the defaults
+	// GET /api/instances/:name/backups/retention?place= -> what a prune of the place keeps (default snapshot-local), whether it is its own, and the defaults
 	api.GET("/instances/:name/backups/retention", handleGetBackupRetention)
 
-	// POST /api/instances/:name/backups/retention -> {keepDays, keepWeekly, keepMonthly}
+	// POST /api/instances/:name/backups/retention?place= -> {keepDays, keepWeekly, keepMonthly}
 	api.POST("/instances/:name/backups/retention", handleSetBackupRetention)
 
 	// GET /api/instances/:name/backups/encryption -> on or off, the key id, whether the key is here, the key-loss warning
@@ -754,18 +912,33 @@ func NewServer() *marten.App {
 	// POST /api/instances/:name/backups/encryption -> {enabled, newKey, iUnderstandKeyLoss}: switch it on or off
 	api.POST("/instances/:name/backups/encryption", handleSetBackupEncryption)
 
-	// GET /api/instances/:name/backups/location -> where the archives are, and the storages to choose from
-	api.GET("/instances/:name/backups/location", handleGetArchiveLocation)
+	// GET /api/instances/:name/backups/location?kind= -> where the snapshots or archives (the default) are, and the storages to choose from
+	api.GET("/instances/:name/backups/location", handleGetPlace)
 
-	// POST /api/instances/:name/backups/location/test -> {location, variables, keyFile, password}: try it, change nothing
-	api.POST("/instances/:name/backups/location/test", handleTestArchiveLocation)
+	// POST /api/instances/:name/backups/location/test -> {kind, location, variables, keyFile, password}: try it, change nothing
+	api.POST("/instances/:name/backups/location/test", handleTestPlace)
 
-	// POST /api/instances/:name/backups/location -> the same, with takeOver: keep the archives there; 409 + confirm when they are another instance's
-	api.POST("/instances/:name/backups/location", handleSetArchiveLocation)
+	// POST /api/instances/:name/backups/location -> the same, with takeOver and local: keep the snapshots or archives there; 409 + confirm when they are another instance's
+	api.POST("/instances/:name/backups/location", handleSetPlace)
 
-	// DELETE /api/instances/:name/backups/location -> keep the archives in the instance's folder again
-	api.DELETE("/instances/:name/backups/location", handleArchiveLocationLocal)
+	// DELETE /api/instances/:name/backups/location?kind= -> keep the snapshots or archives in the instance's folder only again
+	api.DELETE("/instances/:name/backups/location", handleRemovePlace)
 
+	// POST /api/instances/:name/backups/location/local -> {kind, local}: keep them here and at the remote place, or only there
+	api.POST("/instances/:name/backups/location/local", handleSetPlaceKeepLocal)
+
+	// GET /api/instances/:name/backups/folder?kind= -> the folder on this computer of the snapshots or archives (the default), whether it is chosen, what it holds
+	api.GET("/instances/:name/backups/folder", handleGetLocalFolder)
+
+	// POST /api/instances/:name/backups/folder/check -> {kind, path}: try the folder, say what moves and the warnings; change nothing
+	api.POST("/instances/:name/backups/folder/check", handleCheckLocalFolder)
+
+	// POST /api/instances/:name/backups/folder -> {kind, path ("" for the instance's own), move}: keep them there, moving them; 409 + confirm "move" with the change when move is not set
+	api.POST("/instances/:name/backups/folder", handleSetLocalFolder)
+}
+
+// registerConfigRoutes registers the routes of an instance's configuration files and settings.
+func registerConfigRoutes(api *marten.Group) {
 	// GET /api/instances/:name/configs -> list the editable configuration files (the files of the optional services, and .env) and their status
 	api.GET("/instances/:name/configs", handleListConfigs)
 
@@ -815,7 +988,10 @@ func NewServer() *marten.App {
 	// -> give one key of a structured config kind the image's value back, in
 	// all sections or only the one named
 	api.DELETE("/instances/:name/config/:kind", handleDeleteStructuredConfig)
+}
 
+// registerWorkspaceRoutes registers the routes of the files in the work folder.
+func registerWorkspaceRoutes(api *marten.Group) {
 	// GET /api/workspace/files -> list all files in workspace (an instance folder's entries carry "instance", the name the copy routes take)
 	api.GET("/workspace/files", handleListWorkspaceFiles)
 
@@ -824,7 +1000,10 @@ func NewServer() *marten.App {
 
 	// POST /api/workspace/file -> save a workspace file
 	api.POST("/workspace/file", handleSaveWorkspaceFile)
+}
 
+// registerUserRoutes registers the routes of an instance's users.
+func registerUserRoutes(api *marten.Group) {
 	// GET /api/instances/:name/users -> list users
 	api.GET("/instances/:name/users", handleListUsers)
 
@@ -848,32 +1027,36 @@ func NewServer() *marten.App {
 
 	// DELETE /api/instances/:name/users/:user -> delete user
 	api.DELETE("/instances/:name/users/:user", handleDeleteUser)
+}
 
-	// If FrontendDistFS is set and contains files, register fallback handler for static files
-	subFS, err := fs.Sub(FrontendDistFS, "frontend/dist")
-	if err == nil {
-		if _, errOpen := subFS.Open("index.html"); errOpen == nil {
-			fileServer := http.FileServer(http.FS(subFS))
-			app.NotFound(func(c *marten.Ctx) error {
-				if strings.HasPrefix(c.Request.URL.Path, "/api") {
-					return c.NotFound("API endpoint not found")
-				}
-				path := strings.TrimPrefix(c.Request.URL.Path, "/")
-				if path == "" {
-					path = "index.html"
-				}
-				f, errFile := subFS.Open(path)
-				if errFile != nil {
-					// Fallback to index.html for SPA client-side routing
-					c.Request.URL.Path = "/"
-				} else {
-					f.Close()
-				}
-				fileServer.ServeHTTP(c.Writer, c.Request)
-				return nil
-			})
+// staticOrIndex serves a file of the dashboard, and the start page for any
+// other address (the page's own routes): never a folder's listing, and the
+// request it was given is left as it was.
+func staticOrIndex(site fs.FS) func(c *marten.Ctx) error {
+	fileServer := http.FileServer(http.FS(site))
+	return func(c *marten.Ctx) error {
+		if strings.HasPrefix(c.Request.URL.Path, "/api") {
+			return c.NotFound("API endpoint not found")
 		}
+		name := strings.TrimPrefix(c.Request.URL.Path, "/")
+		if name == "" {
+			name = "index.html"
+		}
+		req := c.Request
+		if info, err := fs.Stat(site, name); err != nil || info.IsDir() {
+			// the page's own routes, and a folder: the start page
+			req = c.Request.Clone(c.Request.Context())
+			req.URL.Path = "/"
+		}
+		fileServer.ServeHTTP(c.Writer, req)
+		return nil
 	}
+}
 
-	return app
+// rawJSONError answers status with a JSON body written as it is, for the
+// places that answer before any handler (the guards of the server).
+func rawJSONError(c *marten.Ctx, status int, body string) {
+	c.Writer.Header().Set("Content-Type", "application/json")
+	c.Status(status)
+	_, _ = c.Writer.Write([]byte(body))
 }

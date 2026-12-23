@@ -51,7 +51,7 @@ func TestEveryResponseCarriesTheRequestReference(t *testing.T) {
 	}
 	// the failed request is logged at info with its id
 	var logged bool
-	for _, line := range strings.Split(buf.String(), "\n") {
+	for line := range strings.SplitSeq(buf.String(), "\n") {
 		if strings.Contains(line, `"message":"GUI request"`) && strings.Contains(line, `"req":"`+reqID+`"`) {
 			logged = strings.Contains(line, `"level":"info"`) && strings.Contains(line, `"status":500`)
 		}

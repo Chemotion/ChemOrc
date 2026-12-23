@@ -25,7 +25,7 @@ import (
 func installationFixture(t *testing.T, withConfig bool, labels map[string]int, archives []core.InstallationKey) (labelCalls, archiveCalls *int) {
 	t.Helper()
 	coretest.CoreTestFixture(t)
-	core.Conf.SetConfigFile(core.WorkDir.Join(core.DefaultConfigFilepath).String())
+	core.Conf.SetConfigFile(core.WorkPath(core.DefaultConfigFilepath))
 	if withConfig {
 		core.Conf.Set("version", core.VersionConfig)
 		core.Conf.Set(core.JoinKey(core.InstancesWord, "alpha", "name"), "alpha-1")
@@ -232,7 +232,7 @@ func TestInstallationBothLostRestoredFromSnapshotOrArchive(t *testing.T) {
 
 	// a snapshot set's copy whose id the labels carry wins over a newer foreign one
 	_, archiveCalls := installationFixture(t, true, map[string]int{ourID: 4}, nil)
-	dir := core.WorkDir.Join(core.InstancesWord, "alpha-1", core.InstanceBackupFolder).String()
+	dir := core.WorkPath(core.InstancesWord, "alpha-1", core.InstanceBackupFolder)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -259,6 +259,25 @@ func TestInstallationBothLostRestoredFromSnapshotOrArchive(t *testing.T) {
 	res, err = CheckInstallation(InstallationAtStart)
 	if err != nil || res.ID != ourID || res.Created || *archiveCalls != 1 {
 		t.Fatalf("from an archive: %+v, %v", res, err)
+	}
+}
+
+// The copy in a snapshot folder chosen outside the instance's folder is
+// found as well.
+func TestInstallationRestoredFromAChosenSnapshotFolder(t *testing.T) {
+	ours, ourID := newSeed(t)
+	installationFixture(t, true, map[string]int{ourID: 4}, nil)
+	dir := filepath.Join(t.TempDir(), "eln-snapshots")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	core.Conf.Set(core.BackupFolderKey("alpha", core.BackupKindSnapshot), dir)
+	if err := core.WriteInstallationFile(filepath.Join(dir, "alpha-1-4.0.2-20260101-000000"+core.SnapshotInstallationSuffix), ours, true); err != nil {
+		t.Fatal(err)
+	}
+	res, err := CheckInstallation(InstallationDaily)
+	if err != nil || res.ID != ourID || res.Created {
+		t.Fatalf("from the chosen snapshot folder: %+v, %v", res, err)
 	}
 }
 
@@ -301,7 +320,7 @@ func TestInstallationEd25519OnlyKeyBesideAValidCopy(t *testing.T) {
 func TestInstallationIgnoresAnEd25519OnlySnapshotCopy(t *testing.T) {
 	key, id := newEd25519Key(t)
 	installationFixture(t, true, map[string]int{id: 3}, nil)
-	dir := core.WorkDir.Join(core.InstancesWord, "alpha-1", core.InstanceBackupFolder).String()
+	dir := core.WorkPath(core.InstancesWord, "alpha-1", core.InstanceBackupFolder)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -318,7 +337,7 @@ func TestInstallationIgnoresAnEd25519OnlySnapshotCopy(t *testing.T) {
 // A backup's Ed25519-only key is not adopted.
 func TestAdoptInstallationRefusesAnEd25519OnlyKey(t *testing.T) {
 	coretest.CoreTestFixture(t)
-	core.Conf.SetConfigFile(core.WorkDir.Join(core.DefaultConfigFilepath).String())
+	core.Conf.SetConfigFile(core.WorkPath(core.DefaultConfigFilepath))
 	core.Conf.Set("version", core.VersionConfig)
 	theirs, _ := newEd25519Key(t)
 	if err := AdoptInstallation(theirs); err == nil {

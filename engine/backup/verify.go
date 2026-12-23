@@ -2,8 +2,11 @@ package backup
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -168,6 +171,11 @@ func VerifyBackup(givenName, target string) (res VerifyResult, err error) {
 			}
 		}
 	}
+	// a remote place that can't be read says nothing of the target
+	var refused *RemotePlaceError
+	if errors.As(errArchives, &refused) {
+		return res, core.ToError("%q is no snapshot stamp of %s, and its archives can't be read to look for it: %w", target, givenName, errArchives)
+	}
 	return res, core.ToError("%q is neither a snapshot stamp nor an archive ID of %s (see `%s instance backup list`)", target, givenName, core.CommandForCLI)
 }
 
@@ -256,21 +264,31 @@ func VerifyArchive(givenName, id string) (res VerifyResult, err error) {
 	if err != nil {
 		return res, err
 	}
-	if id != "" {
-		list, err := repo.Snapshots()
-		if err != nil {
-			return res, err
-		}
-		match := false
-		for _, a := range list {
-			match = match || strings.HasPrefix(a.ID, id)
-		}
-		if !match {
-			return res, core.ToError("%s has no archive %s (see `%s instance backup list`)", givenName, id, core.CommandForCLI)
-		}
-	}
 	res = VerifyResult{Kind: VerifyKindArchive}
+	var list []ResticSnapshotInfo
+	var errOpen error
+	if id != "" {
+		list, errOpen = repo.Snapshots() // asks a place elsewhere first, too
+	} else {
+		errOpen = repo.answers()
+	}
+	if errOpen != nil {
+		if res.Reason = archiveLost(errOpen); res.Reason != "" {
+			return finishVerify(givenName, res, started), nil
+		}
+		// a place that is away or refuses the login says nothing about the archive
+		return res, core.ToError("the archive of %s was not checked: %w", givenName, errOpen)
+	}
+	if id != "" && !slices.ContainsFunc(list, func(a ResticSnapshotInfo) bool { return strings.HasPrefix(a.ID, id) }) {
+		return res, core.ToError("%s has no archive %s (see `%s instance backup list`)", givenName, id, core.CommandForCLI)
+	}
 	out, errCheck := repo.Run([]string{"check"}, nil)
+	switch {
+	case repo.Location == nil && endedByTimeout(errCheck): // ended from outside, as at a shutdown
+		return res, core.ToError("the archive of %s was not checked to its end: %w", givenName, errCheck)
+	case repo.Location != nil && placeAway(out, errCheck):
+		return res, &RemotePlaceError{core.ToError("the archive of %s was not checked to its end: %w", givenName, locationError(*repo.Location, out, errCheck))}
+	}
 	if errCheck != nil {
 		res.Reason = core.ToSprintf("restic check failed: %v", errCheck)
 		if tail := lastLines(out, 5); tail != "" {
@@ -282,10 +300,34 @@ func VerifyArchive(givenName, id string) (res VerifyResult, err error) {
 	return finishVerify(givenName, res, started), nil
 }
 
+// damagedRepository matches what restic says of a repository whose own files
+// it could read, but which make no sense.
+var damagedRepository = regexp.MustCompile(`config cannot be loaded: [^\n]*|config file has zero size|config or key [0-9a-f]+ is damaged[^\n]*|LoadRaw\([^\n]*invalid data returned`)
+
+// archiveLost says what is wrong with an archive whose repository could not
+// be opened with err: it is gone, damaged, or has another password. "" when
+// err is about the way there (the network, the login), which says nothing
+// about the archive.
+func archiveLost(err error) string {
+	switch core.ExitCodeOf(err) {
+	case resticNoRepository:
+		return "there is no archive at its place any more"
+	case resticWrongPassword:
+		return "the archive's password does not open it, or its keys are gone"
+	}
+	if strings.Contains(err.Error(), s3NoBucket) {
+		return "there is no archive at its place any more: the bucket is gone"
+	}
+	if what := damagedRepository.FindString(err.Error()); what != "" {
+		return "the archive is damaged: " + strings.TrimSuffix(what, ")") // of "(output: …)"
+	}
+	return ""
+}
+
 // lastLines are the last n non-empty lines of out, on one line.
 func lastLines(out string, n int) string {
 	var lines []string
-	for _, l := range strings.Split(out, "\n") {
+	for l := range strings.SplitSeq(out, "\n") {
 		if l = strings.TrimSpace(l); l != "" {
 			lines = append(lines, l)
 		}

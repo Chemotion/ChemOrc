@@ -9,7 +9,7 @@ import (
 	"github.com/Chemotion/chemOrc/core/coretest"
 	"github.com/Chemotion/chemOrc/engine/backup"
 	composepkg "github.com/Chemotion/chemOrc/engine/compose"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 // The one-off commands run in the eln service, so the override has
@@ -20,8 +20,8 @@ func TestWriteOverrideCompose_NoExecutorService(t *testing.T) {
 	coretest.CoreTestFixture(t)
 	core.Conf.Set(core.JoinKey(core.InstancesWord, "fresh", "name"), "fresh-123")
 	core.Conf.Set(core.JoinKey(core.InstancesWord, "fresh", "accessAddress"), "http://localhost:4000")
-	instDir := core.WorkDir.Join(core.InstancesWord, "fresh-123")
-	if err := os.MkdirAll(instDir.String(), 0755); err != nil {
+	instDir := core.JoinPath(core.WorkDir, core.InstancesWord, "fresh-123")
+	if err := os.MkdirAll(instDir, 0755); err != nil {
 		t.Fatal(err)
 	}
 	compose := `services:
@@ -38,10 +38,10 @@ func TestWriteOverrideCompose_NoExecutorService(t *testing.T) {
   worker:
     image: complat/chemotion:eln-4.0.2
 `
-	if err := os.WriteFile(instDir.Join(core.ComposeFilename).String(), []byte(compose), 0644); err != nil {
+	if err := os.WriteFile(core.JoinPath(instDir, core.ComposeFilename), []byte(compose), 0644); err != nil {
 		t.Fatal(err)
 	}
-	overridePath := instDir.Join(core.OrcComposeFilename).String()
+	overridePath := core.JoinPath(instDir, core.OrcComposeFilename)
 	details := map[string]string{"name": "fresh-123", "accessAddress": "http://localhost:4000"}
 
 	type override struct {
@@ -147,18 +147,18 @@ func TestWriteOverrideCompose_DryRunWritesNothing(t *testing.T) {
 	coretest.CoreTestFixture(t)
 	core.Conf.Set(core.JoinKey(core.InstancesWord, "dry", "name"), "dry-123")
 	core.Conf.Set(core.JoinKey(core.StateWord, "dry-run"), true)
-	instDir := core.WorkDir.Join(core.InstancesWord, "dry-123")
-	if err := os.MkdirAll(instDir.String(), 0755); err != nil {
+	instDir := core.JoinPath(core.WorkDir, core.InstancesWord, "dry-123")
+	if err := os.MkdirAll(instDir, 0755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(instDir.Join(core.ComposeFilename).String(), []byte("services:\n  eln:\n    image: x\n"), 0644); err != nil {
+	if err := os.WriteFile(core.JoinPath(instDir, core.ComposeFilename), []byte("services:\n  eln:\n    image: x\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
 	if err := composepkg.WriteOverrideCompose("dry", map[string]string{"name": "dry-123"}); err != nil {
 		t.Fatalf("dry-run WriteOverrideCompose: %v", err)
 	}
 	for _, p := range []string{core.OrcComposeFilename, "shared"} {
-		if exists, _ := instDir.Join(p).Exists(); exists {
+		if exists, _ := core.PathExists(core.JoinPath(instDir, p)); exists {
 			t.Errorf("dry-run wrote %s", p)
 		}
 	}

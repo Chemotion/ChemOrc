@@ -8,6 +8,7 @@
   // right after days of waiting for the IdP's people. See
   // shibboleth-guide.svelte.js.
   import DataState from "./DataState.svelte";
+  import Lede from "./Lede.svelte";
   import FileField from "./FileField.svelte";
   import { STATE_SIGNS, STATE_WORDS, describeChange, isOwnApache, mailtoLink } from "../state/shibboleth-guide.svelte.js";
 
@@ -26,7 +27,8 @@
   // the proxy form is on the same page: close the guide and go to it, with
   // Apache chosen
   function toProxyForm() {
-    settings.proxyType = "apache";
+    // a Traefik proxy is not turned into an Apache: leave the choice as it is
+    if (!guide.proxy.type || guide.proxy.type === "nginx" || guide.proxy.type === "apache") settings.proxyType = "apache";
     onClose();
     queueMicrotask(() => document.getElementById("proxy-type")?.focus());
   }
@@ -257,7 +259,8 @@
       {#if guide.ownsProxy()}
         <p class="hint">
           Using this IdP builds a new image of the proxy. This takes some minutes, and the proxy restarts.
-          {#if guide.proxy.type && guide.proxy.type !== "apache"}The proxy is {guide.proxy.type} now: it becomes an Apache, because only Apache can do Shibboleth.{/if}
+          {#if guide.changesToApache()}The proxy is {guide.proxy.type} now: it becomes an Apache, because only Apache can do Shibboleth.
+          {:else if guide.proxy.type && guide.proxy.type !== "apache"}The proxy is {guide.proxy.type} now, and only Apache can do Shibboleth. A {guide.proxy.type} proxy does not become an Apache: remove the proxy first (Plugins → Reverse Proxy Settings → Remove), then set it up as an Apache.{/if}
         </p>
       {:else}
         <p class="hint">This makes the files for your Apache. You put them in place in the next step.</p>
@@ -439,13 +442,15 @@
 
 <section class="guide panel" aria-labelledby="shibboleth-guide-title">
   <div class="guide-head">
-    <h3 id="shibboleth-guide-title" tabindex="-1" bind:this={heading}>Set up Shibboleth sign-in</h3>
+    <h5 id="shibboleth-guide-title" tabindex="-1" bind:this={heading}>Set up Shibboleth sign-in</h5>
     <button type="button" class="btn btn-neutral" onclick={() => onClose()}>Close</button>
   </div>
-  <p class="intro">
-    With Shibboleth your users sign in to the ELN with their account at your institution. The people who run your institution's sign-in service (the IdP) have to register each instance, and
-    that can take days. This list shows where you are. You can close it and come back at any time.
-  </p>
+  <Lede
+    short="Let users sign in with their institution's account. The list shows where you are."
+    full="With Shibboleth your users sign in to the ELN with their account at your institution. The people who run your institution's sign-in service (the IdP) have to register each instance, and that can take days. This list shows where you are. You can close it and come back at any time."
+    label="Shibboleth sign-in"
+    style="margin: 0; color: var(--text-secondary); font-size: 14px; max-width: 70ch;"
+  />
   <p class="live" role="status" aria-live="polite">{guide.announcement}</p>
 
   <DataState
@@ -457,7 +462,7 @@
   >
     {#if guide.guide}
       {@const g = guide.guide}
-      <h4 class="group">The Apache</h4>
+      <h6 class="group">The Apache</h6>
       {#each guide.stillOn as name (name)}
         <div class="alert alert-warning" role="alert">The ELN of {name} still shows the button, which leads nowhere now. Switch it off in its step.</div>
       {/each}
@@ -467,7 +472,7 @@
         {/each}
       </div>
       {#each g.instances as inst (inst.name)}
-        <h4 class="group">Instance <span class="instance-name">{inst.name}</span> <span class="address">{inst.address}</span></h4>
+        <h6 class="group">Instance <span class="instance-name">{inst.name}</span> <span class="address">{inst.address}</span></h6>
         <div class="steps">
           {#each inst.steps as step, i (step.key)}
             {@render stepCard(g.steps.length + i + 1, step, inst.name, inst.steps, step.key === "register" ? registerStep : step.key === "sign-in" ? signInStep : testStep, inst)}
@@ -483,7 +488,7 @@
 <style>
   .guide { padding: 20px; display: flex; flex-direction: column; gap: 12px; }
   .guide-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
-  .guide-head h3 { margin: 0; font-size: 20px; font-weight: 600; }
+  .guide-head h5 { margin: 0; font-size: 20px; font-weight: 600; }
   .intro { margin: 0; color: var(--text-secondary); font-size: 14px; max-width: 70ch; }
   .live { margin: 0; min-height: 1.4em; font-size: 13px; color: var(--text-secondary); }
   .group { margin: 12px 0 0; font-size: 15px; font-weight: 600; }

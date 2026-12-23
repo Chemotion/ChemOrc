@@ -2,28 +2,24 @@ package config
 
 import (
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"testing/fstest"
 
 	"github.com/Chemotion/chemOrc/core"
 	"github.com/Chemotion/chemOrc/core/coretest"
-	"github.com/chigopher/pathlib"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 func TestInstanceConfigsCore(t *testing.T) {
 	tempDir := t.TempDir()
-	origPwd, _ := os.Getwd()
-	_ = os.Chdir(tempDir)
-	defer func() {
-		_ = os.Chdir(origPwd)
-	}()
+	t.Chdir(tempDir)
 
 	// Mock global state
 	origWorkDir := core.WorkDir
 	origConf := core.Conf
-	core.WorkDir = *pathlib.NewPath(".")
+	core.WorkDir = "."
 	core.Conf = core.NewSafeViper()
 	defer func() {
 		core.WorkDir = origWorkDir
@@ -32,8 +28,8 @@ func TestInstanceConfigsCore(t *testing.T) {
 
 	instName := "testcfg"
 	core.Conf.Set(core.JoinKey(core.InstancesWord, instName, "name"), "testcfg-123")
-	instDir := core.WorkDir.Join(core.InstancesWord, "testcfg-123")
-	if err := instDir.MkdirAll(); err != nil {
+	instDir := core.WorkPath(core.InstancesWord, "testcfg-123")
+	if err := core.MkdirAllDefault(instDir); err != nil {
 		t.Fatalf("failed to create temp instDir: %v", err)
 	}
 
@@ -197,10 +193,10 @@ func TestGetEmbeddedCompose(t *testing.T) {
 func TestStructuredEnvKeepsVariableNameCase(t *testing.T) {
 	origWorkDir, origConf := core.WorkDir, core.Conf
 	t.Cleanup(func() { core.WorkDir, core.Conf = origWorkDir, origConf })
-	core.WorkDir = *pathlib.NewPath(t.TempDir())
+	core.WorkDir = t.TempDir()
 	core.Conf = core.NewSafeViper()
 
-	cfgPath := core.WorkDir.Join(core.DefaultConfigFilepath).String()
+	cfgPath := core.WorkPath(core.DefaultConfigFilepath)
 	yml := `version: "3.0"
 cli_state:
   selected: alpha
@@ -218,11 +214,11 @@ instances:
 	if err := os.WriteFile(cfgPath, []byte(yml), 0600); err != nil {
 		t.Fatal(err)
 	}
-	envDir := core.WorkDir.Join(core.InstancesWord, "alpha-a1b2c3", "shared", "pullin")
-	if err := envDir.MkdirAll(); err != nil {
+	envDir := core.WorkPath(core.InstancesWord, "alpha-a1b2c3", "shared", "pullin")
+	if err := core.MkdirAllDefault(envDir); err != nil {
 		t.Fatal(err)
 	}
-	if err := envDir.Join(".env").WriteFile([]byte("SECRET_KEY_BASE='abc'\n")); err != nil {
+	if err := core.WriteFileDefault(core.JoinPath(envDir, ".env"), []byte("SECRET_KEY_BASE='abc'\n")); err != nil {
 		t.Fatal(err)
 	}
 	core.Conf.SetConfigFile(cfgPath)
@@ -242,7 +238,7 @@ instances:
 		t.Errorf("GetStructuredConfig(env) = %v, want PUBLIC_URL and SECRET_KEY_BASE with their case", cfg)
 	}
 
-	rendered, err := envDir.Join(".env").ReadFile()
+	rendered, err := os.ReadFile(core.JoinPath(envDir, ".env"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -284,4 +280,39 @@ func toStrings(v any) []string {
 		}
 	}
 	return out
+}
+
+// A dry run leaves the held configuration as it was: what a set or a delete
+// would record is not kept in memory, where a long-running dashboard would
+// go on to write it.
+func TestDryRunKeepsTheRecordedConfig(t *testing.T) {
+	origWorkDir, origConf := core.WorkDir, core.Conf
+	t.Cleanup(func() { core.WorkDir, core.Conf = origWorkDir, origConf })
+	core.WorkDir = t.TempDir()
+	core.Conf = core.NewSafeViper()
+	cfgPath := core.WorkPath(core.DefaultConfigFilepath)
+	yml := "version: \"3.0\"\ncli_state:\n  selected: alpha\n  quiet: false\n  debug: false\n  version: 3.0.0\n  first_port: 4000\ninstances:\n  alpha:\n    name: alpha-a1b2c3\n    image: complat/chemotion:eln-4.0.2\n    port: 4000\n    accessaddress: http://localhost:4000\n"
+	if err := os.WriteFile(cfgPath, []byte(yml), 0600); err != nil {
+		t.Fatal(err)
+	}
+	envDir := core.WorkPath(core.InstancesWord, "alpha-a1b2c3", "shared", "pullin")
+	if err := core.MkdirAllDefault(envDir); err != nil {
+		t.Fatal(err)
+	}
+	if err := core.WriteFileDefault(core.JoinPath(envDir, ".env"), []byte("SECRET_KEY_BASE='abc'\n")); err != nil {
+		t.Fatal(err)
+	}
+	core.Conf.SetConfigFile(cfgPath)
+	if err := core.Conf.ReadInConfig(); err != nil {
+		t.Fatal(err)
+	}
+	before := core.Conf.Get(recordKey("alpha", "env"))
+	core.Conf.Set(core.JoinKey(core.StateWord, "dry-run"), true)
+	defer core.Conf.Set(core.JoinKey(core.StateWord, "dry-run"), false)
+	if _, err := SetStructuredConfigValue("alpha", "env", "PUBLIC_URL", "https://eln.example.org", ""); err != nil {
+		t.Fatal(err)
+	}
+	if after := core.Conf.Get(recordKey("alpha", "env")); !reflect.DeepEqual(before, after) {
+		t.Errorf("a dry run recorded %v (was %v)", after, before)
+	}
 }

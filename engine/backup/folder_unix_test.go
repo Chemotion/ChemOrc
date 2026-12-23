@@ -44,7 +44,6 @@ func TestFolderArchiveAndRestoreScripts_RoundTrip(t *testing.T) {
 		"services/converter/profiles/p.txt":          "profile",
 		"backup/main-1-4.0.2-20261201-020000.sql.gz": "a snapshot",
 		"archive/config":                             "the restic repository",
-		"archive/" + core.ResticPasswordFilename:     "secret",
 	} {
 		write(src, rel, content)
 	}

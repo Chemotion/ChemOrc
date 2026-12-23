@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"io"
 	"strings"
 	"testing"
 
@@ -124,5 +125,39 @@ func TestManageUserQuietModeCreateRequiresPassword(t *testing.T) {
 		t.Errorf("expected quiet-mode `manage user create` without --password to fail")
 	} else if !strings.Contains(err.Error(), "--password is required in quiet mode") {
 		t.Errorf("unexpected error: %v", err)
+	}
+}
+
+// Changing several details of a user is one update in the ELN, so a refusal
+// leaves the user as it was.
+func TestUserUpdateIsOneCall(t *testing.T) {
+	teardown := testSetup(t)
+	defer teardown()
+	testRunningState = true
+	testUserExists = true
+
+	inner := core.ExecCommandDir
+	var updates []string
+	core.ExecCommandDir = func(dir string, stdin io.Reader, name string, args ...string) ([]byte, error) {
+		var body []byte
+		if stdin != nil {
+			body, _ = io.ReadAll(stdin)
+		}
+		if strings.Contains(strings.Join(args, " "), "user.update(") {
+			updates = append(updates, string(body))
+		}
+		return inner(dir, strings.NewReader(string(body)), name, args...)
+	}
+	rootCmd.SetArgs([]string{"instance", "users", "update", "--email", "test@example.com", "--new-email", "new@example.com", "--firstname", "Fn", "--lastname", "Ln"})
+	if err := rootCmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if len(updates) != 1 {
+		t.Fatalf("%d updates, want one: %v", len(updates), updates)
+	}
+	for _, want := range []string{`"email":"new@example.com"`, `"first_name":"Fn"`, `"last_name":"Ln"`} {
+		if !strings.Contains(updates[0], want) {
+			t.Errorf("the update lacks %s: %s", want, updates[0])
+		}
 	}
 }

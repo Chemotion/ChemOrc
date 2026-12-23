@@ -2,15 +2,15 @@
 // fail, and with what. A newer run (or a reset, e.g. when another instance is
 // selected) makes any answer still on its way stale: it is dropped, so data of
 // a former selection never shows up as the current one's.
-import { errorText } from "../util/http-error.js";
+import { errorText, readJSON } from "../util/http-error.js";
 
 // getJSON: the parsed body of a GET, or an Error carrying the server's error.
 export async function getJSON(url) {
   const res = await fetch(url);
-  if (res.ok) return res.json();
+  if (res.ok) return readJSON(res);
   let data = null;
   try {
-    data = await res.json();
+    data = await readJSON(res);
   } catch (e) {
     data = null;
   }
@@ -57,7 +57,8 @@ export function createLoad() {
   };
 }
 
-// createAreaFetcher: for the plain controllers, whose data lives in App.svelte.
+// createAreaFetcher: for the plain controllers, whose data lives in
+// instance-areas.svelte.js.
 // fetchArea(area, fetcher, apply) reports {loading, error} of that area through
 // bindings.setFetchState(area, state) (when given), keeps only the newest run
 // per area, and reset() drops every answer still on its way. Resolves true

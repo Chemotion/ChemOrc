@@ -58,6 +58,9 @@ func TestNetFeedGet(t *testing.T) {
 	if got, err := netFeedGet(srv.URL+"/CP-2026-0001/v1.patch", 1<<20); err != nil || string(got) != string(feedPatchFile("CP-2026-0001", 1)) {
 		t.Errorf("patch file: %q, %v", got, err)
 	}
+	if _, err := netFeedGet(srv.URL+"/CP-2026-0001/v1.patch", 4); err == nil || !strings.Contains(err.Error(), "larger than") {
+		t.Errorf("oversized patch file: %v", err)
+	}
 	if _, err := netFeedGet(srv.URL+"/missing.patch", 1<<20); err == nil {
 		t.Error("a missing patch file was not an error")
 	}

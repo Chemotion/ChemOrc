@@ -14,7 +14,6 @@ import (
 	"github.com/Chemotion/chemOrc/engine/config"
 	"github.com/Chemotion/chemOrc/engine/patch"
 	"github.com/Chemotion/chemOrc/engine/proxy"
-	"github.com/chigopher/pathlib"
 	"github.com/spf13/viper"
 )
 
@@ -177,16 +176,16 @@ const callsiteCompose = `services:
 
 // instanceFolder creates instances/<internal>/ with a compose file and the
 // pulled-in config folder.
-func instanceFolder(t *testing.T, internal string) pathlib.Path {
+func instanceFolder(t *testing.T, internal string) string {
 	t.Helper()
-	dir := core.WorkDir.Join(core.InstancesWord, internal)
-	if err := dir.Join("shared", "pullin", "config").MkdirAll(); err != nil {
+	dir := core.JoinPath(core.WorkDir, core.InstancesWord, internal)
+	if err := core.MkdirAllDefault(core.JoinPath(dir, "shared", "pullin", "config")); err != nil {
 		t.Fatal(err)
 	}
-	if err := dir.Join(core.ComposeFilename).WriteFile([]byte(callsiteCompose)); err != nil {
+	if err := core.WriteFileDefault(core.JoinPath(dir, core.ComposeFilename), []byte(callsiteCompose)); err != nil {
 		t.Fatal(err)
 	}
-	return *dir
+	return dir
 }
 
 func TestConfigRoundTrip_StructuredConfigSetDelete(t *testing.T) {
@@ -258,11 +257,11 @@ func TestConfigRoundTrip_ConfigureServiceAndOverride(t *testing.T) {
 func TestConfigRoundTrip_InstanceCreate(t *testing.T) {
 	coretest.StubDockerOK(t)
 	configRoundTrip(t, func() error {
-		compose := core.WorkDir.Join("new-compose.yml")
-		if err := compose.WriteFile([]byte(callsiteCompose)); err != nil {
+		compose := core.JoinPath(core.WorkDir, "new-compose.yml")
+		if err := core.WriteFileDefault(compose, []byte(callsiteCompose)); err != nil {
 			return err
 		}
-		return InstanceCreate(map[string]string{"givenName": "gamma", "name": "gamma-0a0b0c", "accessAddress": "http://localhost", "use": compose.String()})
+		return InstanceCreate(map[string]string{"givenName": "gamma", "name": "gamma-0a0b0c", "accessAddress": "http://localhost", "use": compose})
 	}, func(t *testing.T, onDisk *viper.Viper) {
 		if onDisk.GetString("instances.gamma.name") != "gamma-0a0b0c" || onDisk.GetString("instances.gamma.image") == "" {
 			t.Errorf("new instance not stored: %v", onDisk.Get("instances.gamma"))
@@ -281,11 +280,11 @@ func TestConfigRoundTrip_InstanceUpgrade(t *testing.T) {
 	}
 	configRoundTrip(t, func() error {
 		instanceFolder(t, "alpha-a1b2c3")
-		newCompose := core.WorkDir.Join("upgrade-compose.yml")
-		if err := newCompose.WriteFile([]byte(strings.ReplaceAll(callsiteCompose, "4.0.2", "4.0.3"))); err != nil {
+		newCompose := core.JoinPath(core.WorkDir, "upgrade-compose.yml")
+		if err := core.WriteFileDefault(newCompose, []byte(strings.ReplaceAll(callsiteCompose, "4.0.2", "4.0.3"))); err != nil {
 			return err
 		}
-		return InstanceUpgrade("alpha", newCompose.String(), false)
+		return InstanceUpgrade("alpha", newCompose, false)
 	}, func(t *testing.T, onDisk *viper.Viper) {
 		if got := onDisk.GetString("instances.alpha.image"); got != "complat/chemotion:eln-4.0.3" {
 			t.Errorf("instances.alpha.image = %q after upgrade", got)
@@ -302,8 +301,9 @@ func TestConfigRoundTrip_ShibbolethAppIDAndResticPassword(t *testing.T) {
 		}, assertBaselineInstancesIntact)
 	configRoundTrip(t, func() error { _, err := backup.GetResticPassword("alpha", true); return err },
 		func(t *testing.T, onDisk *viper.Viper) {
-			if onDisk.GetString("instances.alpha.resticpassword") == "" {
-				t.Errorf("restic password not stored: %v", onDisk.Get("instances.alpha"))
+			// the password goes into the credentials file, never chem_orc.yml
+			if onDisk.GetString("instances.alpha.resticpassword") != "" || coretest.ArchivePasswordOf(t, "alpha-a1b2c3") == "" {
+				t.Errorf("restic password not stored in the credentials file only: %v", onDisk.Get("instances.alpha"))
 			}
 		}, assertBaselineInstancesIntact)
 }
@@ -335,22 +335,23 @@ func TestConfigRoundTrip_UpdateBookkeepingAndSelfUpdate(t *testing.T) {
 
 	// SelfUpdate swaps the running executable; point it at a scratch file
 	// in the work dir.
-	origDownload, origExe := core.DownloadFile, currentExecutable
-	t.Cleanup(func() { core.DownloadFile, currentExecutable = origDownload, origExe })
-	core.DownloadFile = func(fileURL, downloadLocation string) (pathlib.Path, error) {
-		path := pathlib.NewPath(downloadLocation)
+	origDownload, origExe := core.DownloadFile, CurrentExecutable
+	t.Cleanup(func() { core.DownloadFile, CurrentExecutable = origDownload, origExe })
+	stubDigest(t, "new binary")
+	core.DownloadFile = func(fileURL, downloadLocation string) (string, error) {
+		path := downloadLocation
 		content := []byte("new binary")
 		if strings.HasSuffix(fileURL, core.ComposeFilename) {
 			content = []byte(callsiteCompose)
 		}
-		return *path, path.WriteFile(content)
+		return path, core.WriteFileDefault(path, content)
 	}
 	configRoundTrip(t, func() error {
-		exe := core.WorkDir.Join("chemOrc").String()
+		exe := core.WorkPath("chemOrc")
 		if err := os.WriteFile(exe, []byte("old"), 0755); err != nil {
 			return err
 		}
-		currentExecutable = func() (string, error) { return exe, nil }
+		CurrentExecutable = func() (string, error) { return exe, nil }
 		SelfUpdate("3.0.1")
 		return nil
 	}, func(t *testing.T, onDisk *viper.Viper) {
@@ -380,6 +381,7 @@ func TestConfigRoundTrip_VersionCheckedOnTime(t *testing.T) {
 // cli_state; turning every job off removes the record, also when
 // chem_orc.yml was read from the file (Viper can't delete by Set).
 func TestConfigRoundTrip_BackupScheduleRecord(t *testing.T) {
+	coretest.OfferAllInstancesUpkeep(t)
 	crontab := ""
 	t.Cleanup(core.SetCrontabMocksForTest(func() (string, error) { return crontab, nil }, func(c string) error { crontab = c; return nil }))
 	daily := backup.BackupSchedule{SnapshotEnabled: true, SnapshotCron: "0 2 * * *", ArchiveEnabled: true, ArchiveCron: "0 3 * * 0"}
@@ -387,7 +389,7 @@ func TestConfigRoundTrip_BackupScheduleRecord(t *testing.T) {
 		if err := backup.SetBackupSchedule("alpha", daily); err != nil {
 			return err
 		}
-		return backup.SetAllInstancesSchedule(backup.BackupSchedule{PruneEnabled: true, PruneCron: "0 4 * * *"})
+		return backup.SetAllInstancesSchedule(backup.BackupSchedule{Prunes: backup.PruneSchedule{SnapshotLocal: backup.JobTime{Enabled: true, Cron: "0 4 * * *"}}})
 	}, func(t *testing.T, onDisk *viper.Viper) {
 		if onDisk.GetString("instances.alpha.backup_schedule.snapshot") != "0 2 * * *" || onDisk.GetString("instances.alpha.backup_schedule.archive") != "0 3 * * 0" ||
 			onDisk.IsSet("instances.alpha.backup_schedule.prune") {
@@ -397,7 +399,7 @@ func TestConfigRoundTrip_BackupScheduleRecord(t *testing.T) {
 			t.Errorf("the all-instances schedule: %v", onDisk.Get("cli_state.backup_schedule"))
 		}
 	}, assertBaselineInstancesIntact)
-	if got := backup.RecordedSchedule("alpha"); got.SnapshotCron != "0 2 * * *" || !got.ArchiveEnabled || got.PruneEnabled {
+	if got := backup.RecordedSchedule("alpha"); got.SnapshotCron != "0 2 * * *" || !got.ArchiveEnabled || got.Prunes.SnapshotLocal.Enabled {
 		t.Errorf("RecordedSchedule = %+v", got)
 	}
 

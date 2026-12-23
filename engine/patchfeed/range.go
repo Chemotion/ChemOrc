@@ -34,7 +34,7 @@ func ParseRange(s string) (Range, error) {
 		return Range{}, fmt.Errorf("an empty range")
 	}
 	r := Range{raw: s}
-	for _, part := range strings.Split(s, ",") {
+	for part := range strings.SplitSeq(s, ",") {
 		part = strings.TrimSpace(part)
 		op := ""
 		for _, o := range comparisonOps {

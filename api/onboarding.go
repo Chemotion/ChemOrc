@@ -19,7 +19,7 @@ const (
 // onboardingAnswer is the state the dashboard shows: the steps with their
 // explanations, and whether to show the page.
 func onboardingAnswer(c *marten.Ctx, message string) error {
-	return c.OK(marten.M{"status": "success", "message": message, "onboarding": engine.OnboardingStatus()})
+	return c.OK(marten.M{"status": "success", "message": message, "onboarding": engine.OnboardingStatus(), "toolJobs": toolJobs.all()})
 }
 
 // handleGetOnboarding: GET /api/system/onboarding.
@@ -29,7 +29,9 @@ func handleGetOnboarding(c *marten.Ctx) error {
 
 // handleOnboardingStep: POST /api/system/onboarding/:step {"choice": "do"|"skip"}.
 // "do" of the telemetry step also takes what is agreed to: {"telemetry":
-// bool, "email": string}. The proxy is set up with the Plugins page's own
+// bool, "email": string}. "do" of a plugin may take {"background": true}: it
+// is then set up by a job that follows the setup of an instance
+// (onboarding-tool-jobs.go), and the answer lists the jobs (toolJobs). The proxy is set up with the Plugins page's own
 // form (it counts as done once configured), so it takes "skip" only.
 func handleOnboardingStep(c *marten.Ctx) error {
 	step := c.Param("step")
@@ -37,6 +39,8 @@ func handleOnboardingStep(c *marten.Ctx) error {
 		Choice    string `json:"choice"`
 		Telemetry bool   `json:"telemetry"`
 		Email     string `json:"email"`
+		// Background sets a plugin up after the answer (see startToolJob).
+		Background bool `json:"background"`
 	}
 	if err := c.Bind(&req); err != nil {
 		return c.BadRequest("invalid request body: " + err.Error())
@@ -46,6 +50,9 @@ func handleOnboardingStep(c *marten.Ctx) error {
 	}
 	current := engine.OnboardingStatus().Step(step)
 	if current == nil {
+		if engine.OnboardingTool(step) != nil {
+			return c.BadRequest("the onboarding does not offer that step now (the Network Dashboard needs a reverse proxy first)")
+		}
 		return c.BadRequest("unknown onboarding step: " + step)
 	}
 	if req.Choice == onboardingChoiceSkip {
@@ -60,7 +67,7 @@ func handleOnboardingStep(c *marten.Ctx) error {
 		}
 		return onboardingAnswer(c, "Skipped.")
 	}
-	if current.State == core.OnboardingUnavailable || current.State == core.OnboardingBlocked {
+	if current.State == core.OnboardingUnavailable {
 		return c.BadRequest(current.Reason)
 	}
 	switch step {
@@ -78,6 +85,21 @@ func handleOnboardingStep(c *marten.Ctx) error {
 		return onboardingAnswer(c, "Thank you for helping.")
 	}
 	tool := engine.OnboardingTool(step)
+	if req.Background {
+		if st := toolJobs.get(step).State; st != setupNone && st != setupFailed {
+			return c.BadRequest(tool.Title + " is already being set up")
+		}
+		if core.DryRun() {
+			return onboardingAnswer(c, "[DRY-RUN] would download and start "+tool.Title)
+		}
+		startToolJob(step)
+		return onboardingAnswer(c, "Setting up "+tool.Title)
+	}
+	release, ok := beginTitledOperation(c.Request.Method+" "+c.Request.URL.Path, "Setting up "+tool.Title)
+	if !ok {
+		return busyAnswer(c, c.Request.Method, c.Request.URL.Path)
+	}
+	defer release()
 	if _, err := engine.OnboardingStartTool(step); err != nil {
 		return c.ServerError(err.Error())
 	}

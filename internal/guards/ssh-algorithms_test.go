@@ -18,7 +18,7 @@ import (
 var sshAlgorithmOption = regexp.MustCompile(`(?i)\b(KexAlgorithms|HostKeyAlgorithms|PubkeyAcceptedAlgorithms|PubkeyAcceptedKeyTypes|HostbasedAcceptedAlgorithms|CASignatureAlgorithms|Ciphers|MACs)(\s*=|\s+[+^-]?[a-z0-9][\w@.+-]*[,@-])`)
 
 // TestNoPinnedSSHAlgorithms guards the rule that chemOrc never names SSH
-// algorithms (docs/security.md): the tunnels and the remote
+// algorithms (docs/reference/security.md): the tunnels and the remote
 // duplicate run the system's ssh/scp with OpenSSH's own defaults, which
 // move to hybrid post-quantum key exchange and signatures by themselves.
 // A pinned list would freeze today's choice. No string literal in engine,

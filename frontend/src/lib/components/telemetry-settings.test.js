@@ -1,4 +1,4 @@
-import { render, screen, fireEvent, waitFor } from '@testing-library/svelte';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/svelte';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import TelemetryPanel from './TelemetryPanel.svelte';
 import { createSettingsState } from '../state/system-settings.svelte.js';
@@ -73,9 +73,17 @@ describe('telemetry card', () => {
     render(TelemetryPanel, { settings: state });
     await state.fetchTelemetry();
     await waitFor(() => expect(screen.getByText('Off')).toBeInTheDocument());
+    // the report is a table; the exact JSON is behind a toggle
+    const table = screen.getByTestId('telemetry-table');
+    expect(within(table).getByText('install_id').closest('tr').textContent).toContain('abc');
+    expect(within(table).getByText('public_key').closest('tr').textContent).toMatch(/<redacted here>.*signature/);
+    expect(screen.queryByTestId('telemetry-preview')).toBeNull();
+    await fireEvent.click(screen.getByRole('button', { name: 'Show the exact report' }));
     expect(screen.getByTestId('telemetry-preview').textContent).toContain('"install_id":"abc"');
-    expect(screen.getByText(/an example, made now/)).toBeInTheDocument();
     expect(screen.getByTestId('telemetry-preview').textContent).toContain('"public_key":"<redacted here>"');
+    await fireEvent.click(screen.getByRole('button', { name: 'Hide the exact report' }));
+    expect(screen.queryByTestId('telemetry-preview')).toBeNull();
+    expect(screen.getByText(/an example, made now/)).toBeInTheDocument();
     expect(screen.getByTestId('telemetry-preview-note').textContent).toContain('added when the report is sent');
     expect(screen.queryByText(/X-Telemetry/)).toBeNull();
     expect(screen.getByRole('link', { name: 'Privacy notice' })).toHaveAttribute('href', 'https://example.org/privacy-telemetry.md');
