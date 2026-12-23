@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -41,12 +42,7 @@ func isOwnSelfSigned(cert *x509.Certificate) bool {
 	if !selfSigned(cert) {
 		return false
 	}
-	for _, org := range cert.Issuer.Organization {
-		if org == core.ProxyCertOrganization {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(cert.Issuer.Organization, core.ProxyCertOrganization)
 }
 
 // daysLeft is the whole days from now to the certificate's end (negative
@@ -152,7 +148,7 @@ func CertificateWarnings(now time.Time) (warnings []CertificateWarning) {
 	if !ok {
 		return nil
 	}
-	dir := core.ProxyCompanion.Dir().String()
+	dir := core.ProxyCompanion.Dir()
 	switch settings.SSL {
 	case core.SSLSelfSigned, core.SSLCustom:
 		certPath := filepath.Join(dir, "ssl", "cert.pem")
@@ -196,7 +192,7 @@ func letsEncryptWarnings(settings ProxySettings, now time.Time) (warnings []Cert
 		if settings.Type == "traefik" {
 			cert, err = certificateServedFor(host, settings.HTTPSPort)
 		} else {
-			cert, err = readCertificate(core.ProxyCompanion.Dir().Join("certbot", "served", host, "fullchain.pem").String())
+			cert, err = readCertificate(core.JoinPath(core.ProxyCompanion.Dir(), "certbot", "served", host, "fullchain.pem"))
 		}
 		if err != nil {
 			continue // the proxy is off, or has just been configured
@@ -225,5 +221,9 @@ var certificateServedFor = func(host string, port int) (*x509.Certificate, error
 		return nil, err
 	}
 	defer conn.Close()
-	return conn.ConnectionState().PeerCertificates[0], nil
+	certs := conn.ConnectionState().PeerCertificates
+	if len(certs) == 0 {
+		return nil, core.ToError("%s:%d sent no certificate", host, port)
+	}
+	return certs[0], nil
 }

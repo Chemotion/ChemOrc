@@ -81,7 +81,7 @@ func GenerateApacheConf(sslType string, httpsPort int, shibboleth bool) string {
 		// not left to the image (`all -SSLv3` allowed TLS 1.0/1.1). Both
 		// images (httpd:alpine, Debian trixie for Shibboleth) run OpenSSL
 		// 3.5, whose Groups command knows the hybrid post-quantum group.
-		sb.WriteString("# TLS policy (chemOrc, see docs/security.md)\n")
+		sb.WriteString("# TLS policy (chemOrc, see docs/reference/security.md)\n")
 		sb.WriteString(fmt.Sprintf("SSLProtocol %s\n", core.ApacheTLSProtocols()))
 		sb.WriteString(fmt.Sprintf("SSLOpenSSLConfCmd Groups %s\n\n", core.TLSGroupList()))
 	}
@@ -107,10 +107,12 @@ func GenerateApacheConf(sslType string, httpsPort int, shibboleth bool) string {
 	if sslType == core.SSLLetsEncrypt {
 		sb.WriteString("    Alias /.well-known/acme-challenge/ /var/www/certbot/.well-known/acme-challenge/\n")
 	}
+	sb.WriteString(apacheDefaultPage())
 	sb.WriteString("    RewriteEngine On\n")
 	if sslType == core.SSLLetsEncrypt {
 		sb.WriteString("    RewriteCond %{REQUEST_URI} !^/\\.well-known/acme-challenge/\n")
 	}
+	sb.WriteString("    RewriteCond %{REQUEST_URI} !^/\\.chemorc/\n")
 	sb.WriteString("    RewriteRule ^ - [R=404,L]\n")
 	sb.WriteString("</VirtualHost>\n\n")
 	if sslEnabled {
@@ -131,7 +133,9 @@ func GenerateApacheConf(sslType string, httpsPort int, shibboleth bool) string {
 		sb.WriteString(fmt.Sprintf("    SSLCertificateKeyFile %s\n", keyFile))
 		sb.WriteString("    ErrorLog /usr/local/apache2/logs/error.log\n")
 		sb.WriteString("    CustomLog /usr/local/apache2/logs/access.log combined\n")
+		sb.WriteString(apacheDefaultPage())
 		sb.WriteString("    RewriteEngine On\n")
+		sb.WriteString("    RewriteCond %{REQUEST_URI} !^/\\.chemorc/\n")
 		sb.WriteString("    RewriteRule ^ - [R=404,L]\n")
 		sb.WriteString("</VirtualHost>\n\n")
 	}
@@ -249,6 +253,13 @@ func GenerateApacheConf(sslType string, httpsPort int, shibboleth bool) string {
 	return sb.String()
 }
 
+// apacheDefaultPage makes a default virtual host answer 404 with the default
+// page.
+func apacheDefaultPage() string {
+	return fmt.Sprintf("    Alias %s %s/%s/\n    ErrorDocument 404 %sstate.html\n",
+		statePagesPath, statePagesMount, core.ProxyDefaultPageFolder, statePagesPath)
+}
+
 // generateApacheCompose mirrors generateNginxCompose's shape. When shibboleth
 // is true, the apache service is built from a generated Dockerfile
 // (proxy/apache-shib/) instead of a plain upstream image, since Shibboleth
@@ -293,7 +304,11 @@ func GenerateApacheCompose(httpPort, httpsPort int, sslType, sslEmail string, sh
 		sb.WriteString("      - ./sp-cert.pem:/etc/shibboleth/sp-cert.pem:ro\n")
 		sb.WriteString("      - ./sp-key.pem:/etc/shibboleth/sp-key.pem:ro\n")
 		if idpMetadata != "" && !strings.HasPrefix(idpMetadata, "http://") && !strings.HasPrefix(idpMetadata, "https://") {
-			sb.WriteString(fmt.Sprintf("      - %s:/etc/shibboleth/idp-metadata.xml:ro\n", idpMetadata))
+			// the long form, quoted: a path may hold spaces, a colon or a #
+			sb.WriteString("      - type: bind\n")
+			sb.WriteString("        source: '" + strings.ReplaceAll(idpMetadata, "'", "''") + "'\n")
+			sb.WriteString("        target: /etc/shibboleth/idp-metadata.xml\n")
+			sb.WriteString("        read_only: true\n")
 		}
 	}
 	sb.WriteString(proxyServiceNetworks(false))

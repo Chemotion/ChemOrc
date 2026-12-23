@@ -35,7 +35,7 @@ func GenerateNginxConf(sslType string, httpPort, httpsPort int) string {
 		// out, not left to the image's defaults: an image update must not
 		// change it quietly. nginx 1.30 with OpenSSL 3.5 knows the hybrid
 		// post-quantum group; ssl_ecdh_curve takes OpenSSL's group list.
-		sb.WriteString("# TLS policy (chemOrc, see docs/security.md)\n")
+		sb.WriteString("# TLS policy (chemOrc, see docs/reference/security.md)\n")
 		sb.WriteString(fmt.Sprintf("ssl_protocols %s;\n", core.NginxTLSProtocols()))
 		sb.WriteString(fmt.Sprintf("ssl_ecdh_curve %s;\n\n", core.TLSGroupList()))
 	}
@@ -53,6 +53,7 @@ func GenerateNginxConf(sslType string, httpPort, httpsPort int) string {
 	sb.WriteString("    location / {\n")
 	sb.WriteString("        return 404;\n")
 	sb.WriteString("    }\n")
+	sb.WriteString(nginxDefaultPage())
 	sb.WriteString("}\n\n")
 
 	instances, err := core.GetInstances()
@@ -70,13 +71,16 @@ func GenerateNginxConf(sslType string, httpPort, httpsPort int) string {
 		if sslType == core.SSLLetsEncrypt {
 			certFile, keyFile = servedCertFiles(servedDefault)
 		}
-		sb.WriteString("# Default HTTPS server: unknown host names get 404\n")
+		sb.WriteString("# Default HTTPS server: unknown host names get 404 and the default page\n")
 		sb.WriteString("server {\n")
 		sb.WriteString("    listen 443 ssl default_server;\n")
 		sb.WriteString("    server_name _;\n")
 		sb.WriteString(fmt.Sprintf("    ssl_certificate %s;\n", certFile))
 		sb.WriteString(fmt.Sprintf("    ssl_certificate_key %s;\n", keyFile))
-		sb.WriteString("    return 404;\n")
+		sb.WriteString("    location / {\n")
+		sb.WriteString("        return 404;\n")
+		sb.WriteString("    }\n")
+		sb.WriteString(nginxDefaultPage())
 		sb.WriteString("}\n\n")
 	}
 	if proxied := proxiedInstances(instances); len(proxied) > 0 {

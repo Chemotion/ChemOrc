@@ -157,11 +157,11 @@ func rewritePortBindings() (changed []string) {
 		return nil
 	}
 	for name, inst := range instances {
-		dir := core.WorkDir.Join(core.InstancesWord, inst.Name)
-		if exists, _ := dir.Join(core.ComposeFilename).Exists(); !exists {
+		dir := core.WorkPath(core.InstancesWord, inst.Name)
+		if exists, _ := core.PathExists(core.JoinPath(dir, core.ComposeFilename)); !exists {
 			continue
 		}
-		path := dir.Join(core.OrcComposeFilename).String()
+		path := core.JoinPath(dir, core.OrcComposeFilename)
 		before, _ := os.ReadFile(path)
 		if err := compose.WriteOverrideCompose(name, map[string]string{"name": inst.Name, "accessAddress": inst.AccessAddress}); err != nil {
 			core.LogWarn(err, "Could not update the port of %s", name)
@@ -247,21 +247,30 @@ func DisableShibboleth() (stillOn []string, err error) {
 	return stillOn, proxy.StartProxy()
 }
 
-// ShownButtons are the running instances whose ELN shows the Shibboleth
-// button: their Shibboleth address must stay behind a proxy that guards it.
+// ShownButtons are the routed instances whose ELN shows, or may show, the
+// Shibboleth button: their Shibboleth address must stay behind a proxy that
+// guards it. It fails closed: a running instance that can't be asked counts,
+// and so does a stopped one that was set up for Shibboleth, since the ELN
+// reads its setting only when it starts.
 func ShownButtons() []string { return shownButtons() }
 
-// shownButtons are the running instances whose ELN shows the button.
+// instanceUp reports whether an instance runs; a variable for tests.
+var instanceUp = func(name string) bool { return core.InstanceStatus(name) == core.StatusUp }
+
 func shownButtons() (names []string) {
 	instances, err := core.GetInstances()
 	if err != nil {
 		return nil
 	}
 	for _, name := range proxy.RoutedInstances(instances) {
-		if core.InstanceStatus(name) == core.StatusUp {
-			if button, err := elnButton(name); err == nil && button != "" {
+		if !instanceUp(name) {
+			if inst := instances[name]; inst.ShibbolethEnabled || inst.ShibbolethAppID != "" || inst.ShibbolethRegistration != nil {
 				names = append(names, name)
 			}
+			continue
+		}
+		if button, err := elnButton(name); err != nil || button != "" {
+			names = append(names, name)
 		}
 	}
 	return names

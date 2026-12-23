@@ -1,6 +1,6 @@
 services:
   dozzle:
-    image: amir20/dozzle:v11.6.1
+    image: amir20/dozzle:v11.6.6
     restart: always
     ports:
       - "127.0.0.1:24367:8080"

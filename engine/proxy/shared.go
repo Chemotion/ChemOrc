@@ -153,8 +153,16 @@ func RemoveProxy() (restart []string, err error) {
 	if err := StopProxy(); err != nil {
 		return nil, err
 	}
-	dir := core.ProxyCompanion.Dir().String()
-	aside := dir + core.RemovedFolderInfix + time.Now().Format(core.FileStampLayout)
+	dir := core.ProxyCompanion.Dir()
+	// a second removal within the same second must not meet the first's folder
+	base := dir + core.RemovedFolderInfix + time.Now().Format(core.FileStampLayout)
+	aside := base
+	for n := 2; ; n++ {
+		if _, errStat := os.Lstat(aside); os.IsNotExist(errStat) {
+			break
+		}
+		aside = core.ToSprintf("%s-%d", base, n)
+	}
 	if err := os.Rename(dir, aside); err != nil {
 		return nil, fmt.Errorf("could not move the proxy's folder aside: %w", err)
 	}
@@ -170,8 +178,7 @@ func RemoveProxy() (restart []string, err error) {
 				Msg("Stopped the Network Dashboard: it reads the proxy's log, and there is no proxy now.")
 		}
 	}
-	err = refreshPublicURLs()
-	syncProxyRouting()
+	err = refreshPublicURLs() // rewrites each compose.orc.yml, its proxy routing too
 	pruneProxyNetworks()
 	return restart, err
 }

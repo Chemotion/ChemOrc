@@ -52,6 +52,16 @@ func TraefikDashboardPort() int {
 	return settings.dashboardPort()
 }
 
+// PortOwner names the web tool or the instance, running or not, that the
+// port belongs to; "" when it belongs to neither. The proxy's own ports are
+// not asked for: it is the one configured.
+func PortOwner(port int) string {
+	if owner := webtool.ToolOwner(port, nil); owner != "" {
+		return owner
+	}
+	return webtool.InstanceOwner(port)
+}
+
 // CheckPorts says whether the proxy may be configured for these ports (the
 // HTTPS one only counts with an SSL type that has HTTPS, the dashboard's
 // only with Traefik, and when one is asked for): numbers in range, all different, none that belongs to
@@ -80,7 +90,7 @@ func CheckPorts(proxyType string, httpPort, httpsPort, dashboardPort int, sslTyp
 				return fmt.Errorf("the %s and the %s port are both %d; they must differ", before.name, n.name, n.port)
 			}
 		}
-		if owner := webtool.ToolOwner(n.port, nil); owner != "" {
+		if owner := PortOwner(n.port); owner != "" {
 			return fmt.Errorf("the %s port %d belongs to %s; choose another port", n.name, n.port, owner)
 		}
 		if slices.Contains(own, n.port) {
@@ -100,7 +110,7 @@ func FreeDashboardPort(avoid ...int) (int, error) {
 	own := OwnPorts()
 	last := core.TraefikDashboardDefaultPort + core.ToolPortTries - 1
 	for port := core.TraefikDashboardDefaultPort; port <= last; port++ {
-		if slices.Contains(avoid, port) || webtool.ToolOwner(port, nil) != "" {
+		if slices.Contains(avoid, port) || PortOwner(port) != "" {
 			continue
 		}
 		if slices.Contains(own, port) || core.CheckPortAvailable(port) == nil {

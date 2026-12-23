@@ -56,15 +56,14 @@ const dozzleScopeEnvironmentLine = "      - DOZZLE_FILTER=label=" + core.Managed
 const dozzleManagedLabelLine = "      - " + core.ManagedLabel + "\n"
 
 // dozzleLogService is the compose service that tails chemOrc's log: busybox
-// (ImageBusybox) following chem_orc.log in workDir, which is mounted
-// read-only as a folder: `tail -F` follows the file's name, so a rotation
+// (ImageBusybox) following chem_orc.log in the log folder of workDir,
+// which is mounted read-only as a folder: `tail -F` follows the file's name, so a rotation
 // (rename and a new file) is followed, which a mount of the single file
 // would not (it stays on the old inode). The container has no network, a
 // read-only root, no capabilities, and on Unix the user and group that own
-// the log (it is 0600), so it can read the file and nothing else. (The work
-// folder also holds chem_orc.yml with the installation key; anyone who can
-// run Docker is root-equivalent on the host already, so the mount adds no
-// exposure.) It carries the managed labels of Dozzle's own container, and
+// the log (it is 0600), so it can read the logs and nothing else: the rest of
+// the work folder (chem_orc.yml with the installation key, the backup
+// credentials) is not mounted. It carries the managed labels of Dozzle's own container, and
 // the installation's label when there is one. It is one more entry at the
 // end of the services of the Dozzle template.
 func dozzleLogService(workDir string) string {
@@ -89,7 +88,7 @@ func dozzleLogService(workDir string) string {
 	sb.WriteString(fmt.Sprintf("    command: [\"tail\", \"-n\", \"%d\", \"-F\", \"%s\"]\n", core.DozzleLogTailLines, core.DozzleLogMountPath))
 	sb.WriteString("    volumes:\n")
 	sb.WriteString("      - type: bind\n")
-	sb.WriteString("        source: '" + strings.ReplaceAll(workDir, "'", "''") + "'\n")
+	sb.WriteString("        source: '" + strings.ReplaceAll(filepath.Join(workDir, core.LogFolder), "'", "''") + "'\n")
 	sb.WriteString("        target: " + core.DozzleLogMountDir + "\n")
 	sb.WriteString("        read_only: true\n")
 	sb.WriteString("    labels:\n")
@@ -129,7 +128,7 @@ func ConfigureDozzle(port int, scopeChemOrc bool) (err error) {
 		composeContent = strings.Replace(composeContent, dozzleManagedLabelLine, dozzleManagedLabelLine+"      - "+label+"\n", 1)
 	}
 	// the container that shows chemOrc's own log
-	workDir, err := filepath.Abs(core.WorkDir.String())
+	workDir, err := filepath.Abs(core.WorkDir)
 	if err != nil {
 		return err
 	}

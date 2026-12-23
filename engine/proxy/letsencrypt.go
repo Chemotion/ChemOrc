@@ -230,7 +230,7 @@ func ProxyWarnings(settings ProxySettings) (warnings []string) {
 		warnings = append(warnings, "The Shibboleth error pages name no contact: give an address of your institution (--shibboleth-contact)")
 	}
 	if settings.SSL == core.SSLCustom {
-		if w := uncoveredWarning(core.ProxyCompanion.Dir().Join("ssl", "cert.pem").String()); w != "" {
+		if w := uncoveredWarning(core.JoinPath(core.ProxyCompanion.Dir(), "ssl", "cert.pem")); w != "" {
 			warnings = append(warnings, w)
 		}
 	}
