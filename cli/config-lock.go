@@ -165,14 +165,14 @@ func lockConfigFor(cmd *cobra.Command) error {
 }
 
 // refreshConfig takes over what another chemOrc process wrote to
-// chem_orc.yml before this one got the locks. --airgap, --accessible and --accept-rootful-docker keep
+// chem_orc.yml before this one got the locks. --airgap and --accessible keep
 // what this run was started with. The selected instance stays too: the user
 // saw its name in the menu or gave it. When it is gone, a command from a
 // menu ends here rather than act on another one; any other run goes on with
 // the selection of the file, as if it had been started now.
 func refreshConfig(root *cobra.Command) error {
 	passed := map[string]any{}
-	for _, name := range []string{"airgap", "accessible", "accept-rootful-docker"} {
+	for _, name := range []string{"airgap", "accessible"} {
 		if flag := root.Flag(name); flag != nil && flag.Changed {
 			key := core.JoinKey(core.StateWord, name)
 			passed[key] = core.Conf.GetBool(key)

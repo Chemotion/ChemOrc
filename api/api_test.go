@@ -641,6 +641,9 @@ func TestAPINewEndpoints(t *testing.T) {
 	if systemInfo["cliVersion"] != core.VersionCLI {
 		t.Errorf("Expected CLI version %s, got %v", core.VersionCLI, systemInfo["cliVersion"])
 	}
+	if mode, _ := systemInfo["dockerMode"].(string); mode == "" {
+		t.Error("Expected what Docker runs as")
+	}
 	if failures, ok := systemInfo["cronFailures"].([]any); !ok || len(failures) != 0 {
 		t.Errorf("Expected an empty cronFailures list, got %v", systemInfo["cronFailures"])
 	}

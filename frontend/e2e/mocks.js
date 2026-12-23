@@ -325,9 +325,6 @@ export async function mockApi(page, state) {
       if (method === "POST") return json({ message: "created" });
       return json(["user1@example.com"]);
     }
-    if (path === "/api/system/rootful-docker") {
-      return json({ rootful: false, accepted: false, risk: "", warning: "", guideUrl: "https://docs.docker.com/engine/security/rootless/" });
-    }
     if (path === "/api/system/info") {
       return json({
         cliVersion: "3.1.2",
@@ -335,6 +332,7 @@ export async function mockApi(page, state) {
         os: "linux",
         arch: "amd64",
         dockerVersion: "20.10.12",
+        dockerMode: "root",
         disk: { total: "100.0 GiB", free: "50.0 GiB" },
         memory: { total: "16.0 GiB", free: "8.0 GiB" },
         cronFailures: state.cronFailures || [],

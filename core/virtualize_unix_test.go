@@ -96,6 +96,7 @@ func fakeVirtualizerOnPath(t *testing.T, engine, compose string) (calls string) 
 		"echo \"$*\" >> \"" + calls + "\"\n" +
 		"case \"$*\" in\n" +
 		"  --version) echo '" + engine + "' ;;\n" +
+		"  'info --format {{.OperatingSystem}} {{.SecurityOptions}}') echo 'Ubuntu 24.04 [name=rootless]' ;;\n" +
 		"  'compose version --short') echo '" + compose + "' ;;\n" +
 		"  'version --format {{.Server.Version}}') echo '" + strings.TrimSuffix(strings.Fields(strings.TrimPrefix(engine, "Docker version "))[0], ",") + "' ;;\n" +
 		"esac\n"
@@ -149,5 +150,25 @@ func TestDryRunRunsTheComposeVersionProbe(t *testing.T) {
 	}
 	if got := readCalls(t, calls); len(got) != 1 || got[0] != "compose version --short" {
 		t.Errorf("ran %q under --dry-run, want only the compose version probe", got)
+	}
+}
+
+// A dry run shows the real Docker mode; another `docker info` isn't run.
+func TestDryRunAsksForTheDockerMode(t *testing.T) {
+	coreTestFixture(t)
+	Conf.Set(JoinKey(StateWord, "dry-run"), true)
+	origOS := hostOS
+	t.Cleanup(func() { hostOS = origOS })
+	hostOS = "linux"
+	calls := fakeVirtualizerOnPath(t, "Docker version 28.3.3, build abc123", "2.29.1")
+
+	if got := EngineKind(); got != DockerRootless {
+		t.Errorf("EngineKind under --dry-run = %v, want %v", got, DockerRootless)
+	}
+	if _, err := ExecCommand(nil, Virtualizer, "info", "--format", "{{json .}}"); err != nil {
+		t.Fatal(err)
+	}
+	if got := readCalls(t, calls); len(got) != 1 {
+		t.Errorf("ran %q under --dry-run, want only the question for the mode", got)
 	}
 }

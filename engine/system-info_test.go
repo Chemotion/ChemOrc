@@ -113,3 +113,25 @@ func TestGetSystemStats_DockerVersionStripped(t *testing.T) {
 		}
 	}
 }
+
+// The system details say what Docker runs as; nothing is refused for it.
+func TestSystemDetailsSayTheDockerMode(t *testing.T) {
+	origExecCommand := core.ExecCommand
+	t.Cleanup(func() { core.ExecCommand = origExecCommand })
+	core.ExecCommand = func(stdin io.Reader, name string, args ...string) ([]byte, error) {
+		if len(args) > 0 && args[0] == "info" {
+			return []byte("Docker Desktop [name=seccomp]\n"), nil
+		}
+		return []byte("Docker version 29.5.3, build d1c06ef"), nil
+	}
+	stats, err := GetSystemStats()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stats.DockerMode != "Docker Desktop" {
+		t.Errorf("DockerMode = %q", stats.DockerMode)
+	}
+	if info := GetSystemInfo(); !strings.Contains(info, "\n- Docker mode: Docker Desktop\n") {
+		t.Errorf("GetSystemInfo lacks what Docker runs as:\n%s", info)
+	}
+}

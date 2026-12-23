@@ -239,14 +239,14 @@ describe("the Getting started page", () => {
       await show({ setup: setup(over), onFinish });
       return within(screen.getByTestId("onboarding-finish"));
     };
-    let finish = await phase({ active: true, state: "downloading" });
+    await phase({ active: true, state: "downloading" });
     expect(screen.getByTestId("onboarding-finish").textContent).toContain("Setting up your instance");
     expect(screen.getByTestId("onboarding-finish").textContent).toContain("Downloading the images of first");
-    finish = await phase({ state: "failed", error: "no space left" });
+    let finish = await phase({ state: "failed", error: "no space left" });
     expect(finish.getByRole("alert").textContent).toContain("no space left");
     await fireEvent.click(finish.getByRole("button", { name: "Retry" }));
     expect(retry).toHaveBeenCalled();
-    finish = await phase({});
+    await phase({});
     expect(screen.getByTestId("finish-done").textContent).toBe("first is set up and running.");
     finish = await phase({ start: false });
     expect(screen.getByTestId("finish-done").textContent).toContain("stays off");

@@ -36,7 +36,7 @@ describe("parcel panel", () => {
         return check();
       }
       calls.push({ url, body: JSON.parse(options.body), method: options.method });
-      return answer(url);
+      return answer();
     });
   });
   afterEach(() => {

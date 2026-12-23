@@ -19,6 +19,10 @@ func TestValidateConfigRejectsBadValues(t *testing.T) {
 	if err := ValidateConfig(write("version: \"3\"\ncli_state:\n  debug: true\n  first_port: 4000\n")); err != nil {
 		t.Fatalf("valid config rejected: %v", err)
 	}
+	// The key an earlier release candidate stored: read, and not used.
+	if err := ValidateConfig(write("version: \"3\"\ncli_state:\n  accept-rootful-docker: true\n")); err != nil {
+		t.Fatalf("a file with accept-rootful-docker rejected: %v", err)
+	}
 	err := ValidateConfig(write("cli_state:\n  debug: \"yes\"\n  first_port: 4000.5\n  surprise: 1\n"))
 	if err == nil || !strings.Contains(err.Error(), "validation errors") || !strings.Contains(err.Error(), "cli_state.debug") {
 		t.Fatalf("bad config error = %v, want validation errors naming cli_state.debug", err)
@@ -35,7 +39,6 @@ func TestStoredChoicesPassTheSchema(t *testing.T) {
 	cfgPath := WorkPath(DefaultConfigFilepath)
 	Conf.SetConfigFile(cfgPath)
 	for _, persist := range []func() error{
-		func() error { return PersistRootfulDockerAccepted(true) },
 		func() error { return PersistStartTextMenu(true) },
 		func() error { return PersistAirgap(true) },
 		func() error { return PersistAccessible(true) },

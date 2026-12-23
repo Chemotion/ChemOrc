@@ -11,7 +11,7 @@ const backupRow = (page, name) => block(page).locator(`tr[data-backup="${name}"]
 
 const SNAPSHOTS = [
   { timestampStr: "20261201-020000", time: "2026-12-01T02:00:00Z", full: true, keep: true, reason: "within retention", elnVersion: "4.0.2", encrypted: false, keyPresent: false },
-  { timestampStr: "20261101-020000", time: "2026-11-01T02:00:00Z", full: true, full: false, keep: false, reason: "older than retention", elnVersion: "4.0.1", encrypted: true, keyId: "key1", keyPresent: false }
+  { timestampStr: "20261101-020000", time: "2026-11-01T02:00:00Z", full: false, keep: false, reason: "older than retention", elnVersion: "4.0.1", encrypted: true, keyId: "key1", keyPresent: false }
 ];
 const ARCHIVES = [
   { id: "abcdef0123456789", time: "2026-12-02T03:00:00Z", paths: ["/data"], hostname: "host1", username: "root", keep: true, reason: "newest" },
@@ -140,7 +140,6 @@ test.describe("restore wizard (by replacement)", () => {
   };
 
   test("offers the full snapshots, then the choices, and shows what changed", async ({ app }) => {
-    const { page } = app;
     app.on("POST /api/instances/testinst/replace", {
       status: "success",
       message: "Restored testinst from snapshot 20261201-020000.",
@@ -173,7 +172,6 @@ test.describe("restore wizard (by replacement)", () => {
   });
 
   test("another name warns, needs the name, and the choices are sent", async ({ app }) => {
-    const { page } = app;
     app.on("POST /api/instances/testinst/replace", {
       status: "success",
       message: "ok",

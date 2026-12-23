@@ -566,6 +566,40 @@ func TestConfirmVirtualizer_FallsBackToTheClientVersion(t *testing.T) {
 	}
 }
 
+// An account outside the group `docker` is told how to get in; a daemon that
+// is only stopped gets no such hint, and neither does another platform.
+func TestConfirmVirtualizer_SaysWhatToDoWithoutPermission(t *testing.T) {
+	origExecCommand, origOS := ExecCommand, hostOS
+	t.Cleanup(func() { ExecCommand, hostOS = origExecCommand, origOS })
+	const denied = "permission denied while trying to connect to the Docker daemon socket at unix:///var/run/docker.sock"
+	for _, c := range []struct {
+		name, os, answer string
+		hint             bool
+	}{
+		{"no permission", "linux", denied, true},
+		{"daemon stopped", "linux", "Cannot connect to the Docker daemon", false},
+		{"another platform", "darwin", denied, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			path := initLogIn(t, "on")
+			hostOS = c.os
+			ExecCommand = func(stdin io.Reader, name string, args ...string) ([]byte, error) {
+				if slices.Equal(args, engineServerVersionArgs) {
+					return []byte(c.answer), ToError("exit status 1")
+				}
+				return []byte("Docker version 28.3.3, build abc123\n"), nil
+			}
+			if err := ConfirmVirtualizer(MinimumVirtualizer); err != nil {
+				t.Fatal(err)
+			}
+			ZLog.Info().Msg("end")
+			if got := strings.Contains(strings.Join(writtenLines(t, path), "\n"), DockerPostinstallURL); got != c.hint {
+				t.Errorf("hint given: %v, want %v", got, c.hint)
+			}
+		})
+	}
+}
+
 func TestMinimumVirtualizerIs2833(t *testing.T) {
 	if MinimumVirtualizer != "28.3.3" {
 		t.Errorf("MinimumVirtualizer = %q, want 28.3.3 (CVE-2025-54388)", MinimumVirtualizer)

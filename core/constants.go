@@ -229,9 +229,10 @@ const (
 	RepositoryGH       = "https://github.com/Chemotion/chemOrc"
 	DocsSiteURL        = "https://chemotion.github.io/ChemOrc" // the docs folder of main, as web pages
 	AirgapGuideURL     = RepositoryGH + "/blob/main/docs/computer/isolated-installations.md"
-	// RootlessGuideURL is Docker's guide to running the engine without root.
-	RootlessGuideURL = "https://docs.docker.com/engine/security/rootless/"
-	ChemotionApiURL  = "https://github.com/Chemotion/ChemotionApi"
+	// DockerPostinstallURL is Docker's guide to using it without sudo (the
+	// docker group), the set-up chemOrc recommends on Linux.
+	DockerPostinstallURL = "https://docs.docker.com/engine/install/linux-postinstall/"
+	ChemotionApiURL      = "https://github.com/Chemotion/ChemotionApi"
 	// Where the dashboard's Help page leads besides DocsSiteURL: the ELN's
 	// documentation, the page for first steps with chemOrc on the same site,
 	// and the Chemotion helpdesk.

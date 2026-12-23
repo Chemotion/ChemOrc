@@ -14,8 +14,8 @@ import (
 	vercompare "github.com/hashicorp/go-version"
 )
 
-// versionProbes are the virtualizer's version queries (and the engine's
-// platform, EnginePlatform). ExecCommandDir runs them even under --dry-run:
+// versionProbes are the virtualizer's version queries (and those for the
+// engine's platform, EnginePlatform, and its mode, EngineKind). ExecCommandDir runs them even under --dry-run:
 // they change nothing, and the startup checks must read the real version,
 // not the dry run's placeholder output. Nothing else gets through.
 var (
@@ -24,7 +24,7 @@ var (
 	// `--version` is the client's, which can differ.
 	engineServerVersionArgs = []string{"version", "--format", "{{.Server.Version}}"}
 	composeVersionArgs      = []string{"compose", "version", "--short"}
-	versionProbes           = [][]string{engineVersionArgs, engineServerVersionArgs, composeVersionArgs, enginePlatformArgs}
+	versionProbes           = [][]string{engineVersionArgs, engineServerVersionArgs, composeVersionArgs, enginePlatformArgs, engineKindArgs}
 )
 
 // DryRunQueries are Docker queries that run in a dry run too: the exact
@@ -84,6 +84,9 @@ func ConfirmVirtualizer(minimum string) error {
 		return ToError("failed to understand the output of `%s --version`: cannot read a version in %q: %w", Virtualizer, strings.TrimSpace(string(ver)), errConvert)
 	}
 	if out, errServer := ExecCommand(nil, Virtualizer, engineServerVersionArgs...); errServer != nil {
+		if hostOS == "linux" && strings.Contains(strings.ToLower(string(out)+errServer.Error()), "permission denied") {
+			ZBoth.Warn().Msgf("Your account may not use Docker. Add it to the group `docker`, then log out and in again: %s", DockerPostinstallURL)
+		}
 		LogDebug("Could not ask the Docker daemon for the Engine's version (is it running?), so the client's version %s stands in for it: %v", version.String(), errServer)
 	} else if server, errParse := vercompare.NewVersion(strings.TrimSpace(string(out))); errParse != nil {
 		LogDebug("Could not read the Engine's version in %q, so the client's version %s stands in for it", strings.TrimSpace(string(out)), version.String())
