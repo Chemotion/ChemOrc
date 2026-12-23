@@ -1,7 +1,10 @@
 package core
 
 import (
+	"bytes"
 	_ "embed"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -9,8 +12,8 @@ import (
 	"strings"
 
 	"github.com/rs/zerolog"
-	"github.com/xeipuuv/gojsonschema"
-	"gopkg.in/yaml.v3"
+	"github.com/santhosh-tekuri/jsonschema/v6"
+	"go.yaml.in/yaml/v3"
 )
 
 // ConfigJSONSchema defines the validation schema for chemOrc's configuration
@@ -64,6 +67,20 @@ func initCompletionConf() {
 	}
 }
 
+// quietDebugArgs reports whether the arguments ask for quiet or debug mode,
+// as --quiet, --debug or a bundle of short flags (-q, -dq); what follows a
+// bare "--" is not a flag.
+func quietDebugArgs(args []string) (quiet, debug bool) {
+	for _, arg := range args {
+		if arg == "--" {
+			break
+		}
+		quiet = quiet || arg == "--quiet" || bundleHas(arg, 'q')
+		debug = debug || arg == "--debug" || bundleHas(arg, 'd')
+	}
+	return quiet, debug
+}
+
 // InitLog initializes logging.
 func InitLog() {
 	if CompletionRun() {
@@ -74,12 +91,7 @@ func InitLog() {
 		logMu.Unlock()
 		return
 	}
-	debug := ElementInSlice("--debug", &os.Args) > 0
-	quiet := ElementInSlice("--quiet", &os.Args) > 0
-	for _, arg := range os.Args[1:] {
-		quiet = quiet || bundleHas(arg, 'q')
-		debug = debug || bundleHas(arg, 'd')
-	}
+	quiet, debug := quietDebugArgs(os.Args[1:])
 	quietArgs = quiet
 	// --debug writes debug and trace lines too; trace is dropped when the
 	// log rotates.
@@ -101,15 +113,17 @@ func InitLog() {
 		logMu.Unlock()
 		return
 	}
-	if file, err := openRotatingLog(WorkDir.Join(LogFilename).String(), LogMaxBytes, LogKeepRotated, warnLogTrouble); err == nil {
+	logFolderCreated, _ := ensureLogFolder(WorkPath(LogFolder))
+	if file, err := openRotatingLog(LogPath(LogFilename), LogMaxBytes, LogKeepRotated, warnLogTrouble); err == nil {
 		logMu.Lock()
 		split := splitLogWriter{main: file}
-		if warn, errWarn := openRotatingLog(WorkDir.Join(LogWarnFilename).String(), LogWarnMaxBytes, LogWarnKeepRotated, warnLogTrouble); errWarn == nil {
+		if warn, errWarn := openRotatingLog(LogPath(LogWarnFilename), LogWarnMaxBytes, LogWarnKeepRotated, warnLogTrouble); errWarn == nil {
 			split.warn = warn
 		}
 		logFile, logQuiet, logIface = plainLogWriter{split}, quiet, invokedIface()
 		buildLoggers()
 		logMu.Unlock()
+		logFolderMade = logFolderCreated
 		// the command line and the run's facts follow in LogRunHeader
 	} else {
 		fmt.Printf("Failed to write the log file. The application cannot start. Error details:\n%s\n", err)
@@ -118,6 +132,9 @@ func InitLog() {
 
 // bundleHas reports whether arg is a bundle of short flags (one dash) in
 // which flag is one: not a letter of a value, as in -iquick.
+// logFolderMade tells the run header that this run created the log folder.
+var logFolderMade bool
+
 func bundleHas(arg string, flag rune) bool {
 	if len(arg) < 2 || arg[0] != '-' || arg[1] == '-' {
 		return false
@@ -156,12 +173,38 @@ func bundleAsksHelpOrVersion(arg string) bool {
 	return false
 }
 
+// valueFollows reports whether the flag arg takes its value from the next
+// argument: --selected-instance, or a short flag (alone or last in a bundle)
+// that takes one.
+func valueFollows(arg string) bool {
+	if arg == "--"+SelectedInstanceFlag {
+		return true
+	}
+	if len(arg) < 2 || arg[0] != '-' || arg[1] == '-' {
+		return false
+	}
+	for i, c := range arg[1:] {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z') {
+			return false
+		}
+		if strings.ContainsRune(ValueShorthands, c) {
+			return i == len(arg)-2
+		}
+	}
+	return false
+}
+
 // helpOrVersionArgs reports whether the command line only asks for help or
 // the version: -h or --help or --version or -v (also inside a bundle such as
 // -qh) anywhere before a "--", or "help" as the first word.
 func helpOrVersionArgs(args []string) bool {
 	first := true
+	skip := false
 	for _, arg := range args {
+		if skip { // the value of the flag before, whatever it reads
+			skip = false
+			continue
+		}
 		switch arg {
 		case "--":
 			return false
@@ -172,6 +215,7 @@ func helpOrVersionArgs(args []string) bool {
 			return true
 		}
 		if strings.HasPrefix(arg, "-") {
+			skip = valueFollows(arg)
 			continue
 		}
 		if first && arg == "help" {
@@ -197,8 +241,8 @@ func InitConf() {
 	// chem_cli.yml and only then says it's "safe to remove" the old file, so a
 	// converted folder often keeps it: a leftover next to chem_cli.yml or
 	// chem_orc.yml is ignored.
-	if ExistingFile(WorkDir.Join(ChemCLI01ConfigFilename).String()) {
-		if !ExistingFile(WorkDir.Join(DefaultConfigFilepath).String()) && !ExistingFile(WorkDir.Join(ChemCLI02ConfigFilename).String()) {
+	if ExistingFile(WorkPath(ChemCLI01ConfigFilename)) {
+		if !ExistingFile(WorkPath(DefaultConfigFilepath)) && !ExistingFile(WorkPath(ChemCLI02ConfigFilename)) {
 			LogFatal(ToError("%s found", ChemCLI01ConfigFilename), "%s", ChemCLI01Refusal)
 			return
 		}
@@ -302,21 +346,56 @@ func ValidateConfig(filePath string) error {
 
 	normalized := LowercaseKeys(parsed)
 
-	schemaLoader := gojsonschema.NewStringLoader(ConfigJSONSchema)
-	documentLoader := gojsonschema.NewGoLoader(normalized)
-
-	result, err := gojsonschema.Validate(schemaLoader, documentLoader)
+	schema, err := compiledConfigSchema()
+	if err != nil {
+		return err
+	}
+	// The schema validates JSON values: round-trip the YAML through JSON so
+	// numbers arrive as json.Number.
+	asJSON, err := json.Marshal(normalized)
+	if err != nil {
+		return err
+	}
+	document, err := jsonschema.UnmarshalJSON(bytes.NewReader(asJSON))
 	if err != nil {
 		return err
 	}
 
-	if !result.Valid() {
+	if err := schema.Validate(document); err != nil {
+		verr, ok := errors.AsType[*jsonschema.ValidationError](err)
+		if !ok {
+			return err
+		}
 		var errMsgs []string
-		for _, desc := range result.Errors() {
-			errMsgs = append(errMsgs, desc.String())
+		for _, unit := range verr.BasicOutput().Errors {
+			if unit.Error == nil {
+				continue
+			}
+			where := strings.ReplaceAll(strings.TrimPrefix(unit.InstanceLocation, "/"), "/", ".")
+			if where == "" {
+				where = "(root)"
+			}
+			errMsgs = append(errMsgs, where+": "+unit.Error.String())
 		}
 		return ToError("validation errors:\n- %s", strings.Join(errMsgs, "\n- "))
 	}
 
 	return nil
+}
+
+// compiledConfigSchema compiles ConfigJSONSchema (JSON Schema draft 7).
+func compiledConfigSchema() (*jsonschema.Schema, error) {
+	doc, err := jsonschema.UnmarshalJSON(strings.NewReader(ConfigJSONSchema))
+	if err != nil {
+		return nil, err
+	}
+	compiler := jsonschema.NewCompiler()
+	compiler.DefaultDraft(jsonschema.Draft7)
+	// an address of its own: a bare name would be taken as a file of the
+	// current folder, whose name may hold what an address can't ("%")
+	const resource = "embedded:///chem_orc.schema.json"
+	if err := compiler.AddResource(resource, doc); err != nil {
+		return nil, err
+	}
+	return compiler.Compile(resource)
 }

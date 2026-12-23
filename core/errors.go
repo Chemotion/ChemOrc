@@ -119,7 +119,14 @@ func ExitCodeOf(err error) int {
 
 // secretAssignment matches name=value pairs whose name says they hold a
 // secret, in command lines and command output.
-var secretAssignment = regexp.MustCompile(`(?i)\b([A-Z0-9_.-]*(?:password|passwd|secret|token|api[_-]?key|private[_-]?key|credential)[A-Z0-9_.-]*)(\s*[=:]\s*)("[^"]*"|'[^']*'|\S+)`)
+var secretAssignment = regexp.MustCompile(`(?i)\b(sig|[A-Z0-9_.-]*(?:password|passwd|secret|token|api[_-]?key|private[_-]?key|credential|[_.-]key|(?:[_.-]|\b)sas(?:[_.-]|\b))[A-Z0-9_.-]*)(\s*[=:]\s*)("[^"]*"|'[^']*'|\S+)`)
+
+// authorizationValue matches an Authorization header or assignment, with
+// the scheme (Bearer, Basic, Token) kept apart so it stays in the line.
+var authorizationValue = regexp.MustCompile(`(?i)(\bauthorization["']?\s*[=:]\s*"?(?:(?:bearer|basic|token)\s+)?)[^\s"']+`)
+
+// bearerToken matches a bearer credential outside a header.
+var bearerToken = regexp.MustCompile(`(?i)(\bbearer\s+)[A-Za-z0-9._~+/=-]+`)
 
 // urlPassword matches the password in a URL's user information
 // (postgres://user:password@db/…).
@@ -141,6 +148,8 @@ func RedactSecrets(text string) string {
 	text = ageSecretKey.ReplaceAllLiteralString(text, ageSecretKeyRedacted)
 	text = secretAssignment.ReplaceAllString(text, "$1$2<redacted>")
 	text = secretJSONField.ReplaceAllString(text, `$1"<redacted>"`)
+	text = authorizationValue.ReplaceAllString(text, "$1<redacted>")
+	text = bearerToken.ReplaceAllString(text, "$1<redacted>")
 	return urlPassword.ReplaceAllString(text, "$1<redacted>@")
 }
 
@@ -176,8 +185,7 @@ func (o opErrorLog) MarshalZerologObject(e *zerolog.Event) {
 // marshalError is zerolog.ErrorMarshalFunc: an error carrying an OpError is
 // logged as an object with its fields, any other error as its text.
 func marshalError(err error) any {
-	var opErr *OpError
-	if errors.As(err, &opErr) {
+	if opErr, ok := errors.AsType[*OpError](err); ok {
 		return opErrorLog{err: err, op: opErr}
 	}
 	return err

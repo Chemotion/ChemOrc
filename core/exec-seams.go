@@ -2,6 +2,7 @@ package core
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"os/exec"
 	"strings"
@@ -13,6 +14,22 @@ import (
 // lines). A failed query is logged only at debug — failing is often its
 // answer, and the caller decides whether it matters.
 var ExecCommandDir = func(dir string, stdin io.Reader, name string, args ...string) (result []byte, err error) {
+	return execCommandDir(context.Background(), dir, stdin, name, args...)
+}
+
+// ExecCommandContext is ExecCommand bound to ctx: once ctx is done, the
+// command is killed, and its answer is the error it ended with. Under a
+// test it answers through ExecCommand, which the tests stub; a test of the
+// ending stubs this seam itself.
+var ExecCommandContext = func(ctx context.Context, stdin io.Reader, name string, args ...string) (result []byte, err error) {
+	if testing.Testing() {
+		return ExecCommand(stdin, name, args...)
+	}
+	return execCommandDir(ctx, "", stdin, name, args...)
+}
+
+// execCommandDir runs a command for ExecCommandDir and ExecCommandContext.
+func execCommandDir(ctx context.Context, dir string, stdin io.Reader, name string, args ...string) (result []byte, err error) {
 	if name == Virtualizer {
 		if args, err = InstanceComposeArgs(dir, args); err != nil {
 			LogDebugErr(err, "Refused to run a %s command", Virtualizer) // the caller says whether it matters
@@ -33,7 +50,7 @@ var ExecCommandDir = func(dir string, stdin io.Reader, name string, args ...stri
 		// real Docker network on the developer's machine.
 		panic(ToSprintf("a test ran `%s %s` for real; stub core.ExecCommand", name, strings.Join(args, " ")))
 	}
-	cmd := exec.Command(name, args...)
+	cmd := exec.CommandContext(ctx, name, args...)
 	if name == Virtualizer {
 		cmd.Env = ComposeEnv() // chemOrc names the compose files itself (InstanceComposeArgs)
 	}

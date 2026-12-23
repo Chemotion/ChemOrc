@@ -23,13 +23,13 @@ func PlainHTTPWarningFor(address string) string {
 	return PlainHTTPWarning
 }
 
-// SplitAddress splits address into subcomponents (protocol, domain, port)
+// SplitAddress splits address into subcomponents (protocol, domain, port);
+// an IPv6 host keeps its brackets ([::1]).
 func SplitAddress(address string) (protocol string, domain string, port uint64) {
 	if err := AddressValidate(address); err == nil {
-		var portStr string
-		protocol, address, _ = strings.Cut(address, ":")
-		address = strings.TrimPrefix(address, "//")
-		domain, portStr, _ = strings.Cut(address, ":")
+		var rest, portStr string
+		protocol, rest, _ = strings.Cut(address, "://")
+		domain, portStr, _ = splitHostPort(strings.TrimSuffix(rest, "/"))
 		if port = 0; portStr != "" {
 			p, _ := strconv.Atoi(portStr)
 			port = uint64(p)
@@ -38,6 +38,13 @@ func SplitAddress(address string) (protocol string, domain string, port uint64) 
 		LogFatal(err, "Given address %s is invalid.", address)
 	}
 	return
+}
+
+// AddressWithPort is address with its port set to port (a port in the address
+// is replaced); the address must be valid.
+func AddressWithPort(address string, port int) string {
+	protocol, domain, _ := SplitAddress(address)
+	return fmt.Sprintf("%s://%s:%d", protocol, domain, port)
 }
 
 var emailRegex = regexp.MustCompile(`^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$`)
@@ -151,12 +158,14 @@ func AddressValidate(input string) (err error) {
 	if err = TextValidate(input); err == nil {
 		protocol, address, found := strings.Cut(input, "://")
 		if found && ((protocol == "http") || (protocol == "https")) {
-			host, port, portGiven := splitHostPort(address)
-			if !portGiven {
-				host, _, _ = strings.Cut(host, "/") // GetHost drops a path
+			// scheme, host and port only: a trailing / is fine, a path isn't
+			address = strings.TrimSuffix(address, "/")
+			if strings.Contains(address, "/") {
+				return ToError("the address can't have a path: give the scheme, the host and a port only, e.g. https://eln.example.org")
 			}
+			host, port, portGiven := splitHostPort(address)
 			if err = TextValidate(host); err == nil {
-				if !ValidHost(strings.Trim(host, "[]")) {
+				if !validAddressHost(host) {
 					err = ToError("the address has no valid host name or IP address")
 				} else if portGiven {
 					if p, errConv := strconv.Atoi(port); errConv != nil || p < 1 || p > MaxPort {
@@ -205,6 +214,17 @@ func splitHostPort(address string) (host, port string, portGiven bool) {
 	return strings.Cut(address, ":")
 }
 
+// validAddressHost: a host name or IPv4 address as it is, or an IPv6
+// address in exactly one pair of brackets.
+func validAddressHost(host string) bool {
+	if inner, ok := strings.CutPrefix(host, "["); ok {
+		inner, ok = strings.CutSuffix(inner, "]")
+		ip := net.ParseIP(inner)
+		return ok && ip != nil && ip.To4() == nil && !strings.ContainsAny(inner, "[]")
+	}
+	return !strings.ContainsAny(host, "[]") && ValidHost(host)
+}
+
 // ValidHost reports whether host is an IP address or a host name made of
 // RFC 1123 labels: nothing a configuration file or a shell would read as
 // more than a name.
@@ -215,7 +235,7 @@ func ValidHost(host string) bool {
 	if net.ParseIP(host) != nil {
 		return true
 	}
-	for _, label := range strings.Split(strings.ToLower(strings.TrimSuffix(host, ".")), ".") {
+	for label := range strings.SplitSeq(strings.ToLower(strings.TrimSuffix(host, ".")), ".") {
 		if !hostLabel.MatchString(label) {
 			return false
 		}

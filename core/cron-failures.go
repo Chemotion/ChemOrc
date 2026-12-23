@@ -30,7 +30,7 @@ type CronFailure struct {
 const cronFailureReasonMax = 300
 
 // CronFailuresPath is the file's path in the work folder.
-func CronFailuresPath() string { return WorkDir.Join(CronFailuresFilename).String() }
+func CronFailuresPath() string { return WorkPath(CronFailuresFilename) }
 
 // withCronFailures runs change on the remembered failures under a lock on
 // the file (cron jobs of several instances can end at once) and writes
@@ -143,5 +143,5 @@ func CronFailureMessage(f CronFailure) string {
 	if t, err := time.Parse(time.RFC3339, f.Time); err == nil {
 		when = t.Format("2006-01-02 15:04")
 	}
-	return ToSprintf("%s failed at %s (reference %s): %s. Details in %s.", what, when, f.Ref, f.Reason, LogFilename)
+	return ToSprintf("%s failed at %s (reference %s): %s. Details in %s.", what, when, f.Ref, f.Reason, LogDisplayName)
 }

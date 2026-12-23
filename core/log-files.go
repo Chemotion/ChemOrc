@@ -2,9 +2,11 @@ package core
 
 import (
 	"compress/gzip"
+	"errors"
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/rs/zerolog"
@@ -47,6 +49,38 @@ func logFamilyNames(base string, keep int) []string {
 	return names
 }
 
+// LogPath is the path of a file of the log family (a name from LogFileNames,
+// LogLockFilename) in the log folder of the work folder.
+func LogPath(name string) string { return WorkPath(LogFolder, name) }
+
+// ensureLogFolder creates the log folder (mode LogFolderMode, also tightened
+// when it exists) and reports whether it was not there before.
+//
+// A log folder that is a link is refused: the log would go wherever it
+// leads. When the mode can't be set the folder is still there and usable; the
+// error wraps ErrLogFolderMode for the caller to report.
+func ensureLogFolder(dir string) (created bool, err error) {
+	info, statErr := os.Lstat(dir)
+	if statErr != nil {
+		created = true
+	} else if info.Mode()&os.ModeSymlink != 0 {
+		return false, ToError("the log folder %s is a link; refusing to write the log through it", dir)
+	}
+	if err = os.MkdirAll(dir, LogFolderMode); err != nil {
+		return false, err
+	}
+	if errMode := chmodLogFolder(dir, LogFolderMode); errMode != nil { // an existing folder keeps its old mode
+		return created, ToError("%w: %s: %w", ErrLogFolderMode, dir, errMode)
+	}
+	return created, nil
+}
+
+// ErrLogFolderMode: the log folder is there, but its mode could not be set.
+var ErrLogFolderMode = errors.New("the log folder's mode could not be set to private")
+
+// chmodLogFolder is os.Chmod; a variable so tests can make it fail.
+var chmodLogFolder = os.Chmod
+
 // LogFileNames are every file name the log can have in the work folder
 // (chem_orc.log and the warn file, each with its rotated files, compressed or
 // not), for those that delete or list them.
@@ -77,14 +111,14 @@ func (p LogPart) Reader() (io.Reader, error) {
 	return io.LimitReader(p.File, p.Info.Size()), nil
 }
 
-// OpenLogParts opens the log's files in the work folder, oldest first (each
+// OpenLogParts opens the log's files in the log folder, oldest first (each
 // family from its oldest rotated file to the live one; the full log, then the
 // warn file). It holds chem_orc.log.lock while it opens them, so no process
 // is rotating (renaming, compressing .1) at that moment; once open, each file
 // stays as it was. Nothing is logged under the lock: this process's own log
 // writer waits for it too. The caller closes the files.
 func OpenLogParts() []LogPart {
-	if lock, err := OpenLockFile(WorkDir.Join(LogLockFilename).String(), os.O_CREATE|os.O_RDWR); err == nil {
+	if lock, err := OpenLockFile(LogPath(LogLockFilename), os.O_CREATE|os.O_RDWR); err == nil {
 		defer lock.Close()
 		if LockFileBlocking(lock) == nil {
 			defer func() { _ = UnlockFile(lock) }()
@@ -97,8 +131,8 @@ func OpenLogParts() []LogPart {
 		warn bool
 	}{{LogFilename, LogKeepRotated, false}, {LogWarnFilename, LogWarnKeepRotated, true}} {
 		names := logFamilyNames(family.base, family.keep)
-		for i := len(names) - 1; i >= 0; i-- {
-			file, err := os.Open(WorkDir.Join(names[i]).String())
+		for _, name := range slices.Backward(names) {
+			file, err := os.Open(LogPath(name))
 			if err != nil {
 				continue
 			}
@@ -107,7 +141,7 @@ func OpenLogParts() []LogPart {
 				file.Close()
 				continue
 			}
-			parts = append(parts, LogPart{Name: names[i], File: file, Info: info, Warn: family.warn})
+			parts = append(parts, LogPart{Name: name, File: file, Info: info, Warn: family.warn})
 		}
 	}
 	return parts

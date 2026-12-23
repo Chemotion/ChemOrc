@@ -26,7 +26,7 @@ func ProbeInContainer(dir, service string, targets []string) (map[string]CurlAns
 		return nil, err
 	}
 	found := map[string]CurlAnswer{}
-	for _, line := range strings.Split(string(out), "\n") {
+	for line := range strings.SplitSeq(string(out), "\n") {
 		f := strings.Fields(line)
 		if len(f) == 1 && f[0] == "NOTOOL" {
 			return nil, errors.New("it has neither curl nor python")

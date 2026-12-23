@@ -85,6 +85,15 @@ func ServiceElnLinkFor(service string) (link ServiceElnLink, ok bool) {
 	return ServiceElnLink{}, false
 }
 
+// ServicePurpose is one line on what a service is for ("" for one that
+// neither table names).
+func ServicePurpose(service string) string {
+	if l, ok := ServiceElnLinkFor(service); ok {
+		return l.Purpose
+	}
+	return ServicePurposes[service]
+}
+
 // ServiceStops is what stops working without a service ("" for a service
 // without a row).
 func ServiceStops(service string) string {

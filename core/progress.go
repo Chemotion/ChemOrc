@@ -17,8 +17,30 @@ type Progress struct {
 	Done, Total int
 	// Lines is the end of what its Docker commands printed, without secrets.
 	Lines []string
+	// LogsHint is set once a wait for the ELN has gone on long: where to
+	// look at its log. Nil before that.
+	LogsHint *LogsHint
 	// LastOutput is when they last printed something; zero before that.
 	LastOutput time.Time
+}
+
+// LogsHint says where to look when a start takes long: the instance and the
+// service whose log to read, and the path under the dashboard's own address of that
+// container in Dozzle ("" when Dozzle is not running).
+type LogsHint struct {
+	Instance   string
+	Service    string
+	DozzlePath string
+}
+
+// ProgressLogsHint tells whoever follows the change that the log of a service
+// is worth a look.
+func ProgressLogsHint(hint LogsHint) {
+	progressMu.Lock()
+	defer progressMu.Unlock()
+	if progress != nil {
+		progress.LogsHint = &hint
+	}
 }
 
 var (
@@ -51,6 +73,10 @@ func CurrentProgress() Progress {
 	}
 	p := *progress
 	p.Lines = append([]string{}, progress.Lines...)
+	if progress.LogsHint != nil {
+		hint := *progress.LogsHint
+		p.LogsHint = &hint
+	}
 	return p
 }
 

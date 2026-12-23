@@ -3,7 +3,6 @@ package core
 import (
 	"context"
 	"errors"
-	"github.com/chigopher/pathlib"
 	"io"
 	"net"
 	"net/http"
@@ -126,7 +125,7 @@ func (s *stallReader) Read(p []byte) (int, error) {
 // fetchFile downloads fileURL to dest through a temporary file beside it.
 // dest appears only when every byte has arrived (and the length the server
 // promised matches); on any failure nothing is left behind.
-func fetchFile(fileURL, dest string) (err error) {
+func fetchFile(fileURL, dest string, limit int64) (err error) {
 	ctx, cancel := context.WithCancelCause(context.Background())
 	defer cancel(nil)
 	stall := NetTimeouts.Stall
@@ -150,6 +149,9 @@ func fetchFile(fileURL, dest string) (err error) {
 	if resp.StatusCode != http.StatusOK {
 		return &netStatusError{fileURL, resp.Status, resp.StatusCode}
 	}
+	if limit > 0 && resp.ContentLength > limit {
+		return ToError("%s is larger than %d bytes", fileURL, limit)
+	}
 	part := dest + NetPartialSuffix
 	out, err := os.Create(part)
 	if err != nil {
@@ -161,12 +163,19 @@ func fetchFile(fileURL, dest string) (err error) {
 		}
 	}()
 	timer.Reset(stall)
-	n, err := io.Copy(out, &stallReader{r: resp.Body, timer: timer, stall: stall})
+	var body io.Reader = &stallReader{r: resp.Body, timer: timer, stall: stall}
+	if limit > 0 {
+		body = io.LimitReader(body, limit+1)
+	}
+	n, err := io.Copy(out, body)
 	if closeErr := out.Close(); err == nil {
 		err = closeErr
 	}
 	if err != nil {
 		return err
+	}
+	if limit > 0 && n > limit {
+		return ToError("%s is larger than %d bytes", fileURL, limit)
 	}
 	if resp.ContentLength >= 0 && n != resp.ContentLength {
 		return ToError("the download of %s ended after %d of %d bytes", fileURL, n, resp.ContentLength)
@@ -185,8 +194,7 @@ func downloadFailure(fileURL string, err error) error {
 	if u, errParse := neturl.Parse(fileURL); errParse == nil && u.Host != "" {
 		where = u.Host
 	}
-	var status *netStatusError
-	if errors.As(err, &status) {
+	if status, ok := errors.AsType[*netStatusError](err); ok {
 		if isGitHubURL(fileURL) && status.code >= http.StatusInternalServerError {
 			return ToError("GitHub is not answering properly (%w); retry in a few minutes", err)
 		}
@@ -203,7 +211,17 @@ func downloadFailure(fileURL string, err error) error {
 // working directory, or absolute). It gives up when no byte arrives for
 // NetTimeouts.Stall, and the file appears only when it is complete: a failed
 // download leaves nothing behind, and the error says what to do.
-var DownloadFile = func(fileURL string, downloadLocation string) (filepath pathlib.Path, err error) {
+var DownloadFile = func(fileURL string, downloadLocation string) (filepath string, err error) {
+	return downloadFile(fileURL, downloadLocation, 0)
+}
+
+// DownloadFileLimit is DownloadFile for a file of known bounds: more than
+// limit bytes is an error and nothing is kept.
+func DownloadFileLimit(fileURL, downloadLocation string, limit int64) (string, error) {
+	return downloadFile(fileURL, downloadLocation, limit)
+}
+
+func downloadFile(fileURL string, downloadLocation string, limit int64) (filepath string, err error) {
 	if Airgapped() {
 		err = ToError("this installation is marked air-gapped (cli_state.airgap); refusing to download %s - use `system maintain parcel import`/`upgrade` instead", fileURL)
 		LogWarn(err, "Download blocked: installation is air-gapped")
@@ -216,10 +234,14 @@ var DownloadFile = func(fileURL string, downloadLocation string) (filepath pathl
 	}
 	LogDebug("Trying to download %s to %s", fileURL, downloadLocation)
 	started := time.Now()
-	if err = fetchFile(fileURL, downloadLocation); err != nil {
+	if err = fetchFile(fileURL, downloadLocation, limit); err != nil {
 		noteNetResult(fileURL, err, started)
+		status, answered := errors.AsType[*netStatusError](err)
 		err = downloadFailure(fileURL, err)
-		if firstDownloadWarning(fileURL) {
+		if answered && status.code == http.StatusNotFound && strings.Contains(fileURL, LatestReleaseFiles) {
+			LogDecision("", "latest release").Str("choice", "without the file").Str("url", fileURL).
+				Msg("The latest release does not have this file (it may be older than this version): going on without it")
+		} else if firstDownloadWarning(fileURL) {
 			LogWarn(err, "Download failed from URL: %s", fileURL)
 		} else {
 			LogDebugErr(err, "Download failed again from URL: %s (warned once in this run)", fileURL)
@@ -229,7 +251,7 @@ var DownloadFile = func(fileURL string, downloadLocation string) (filepath pathl
 	}
 	noteNetResult(fileURL, nil, started)
 	LogDebug("Downloaded file saved as: %s", downloadLocation)
-	filepath = *pathlib.NewPath(downloadLocation)
+	filepath = downloadLocation
 	return
 }
 
@@ -242,8 +264,8 @@ func (e *loggedError) Unwrap() error { return e.error }
 // AlreadyLogged reports whether err (or what it wraps) was warned about where
 // it happened, as a failed DownloadFile is.
 func AlreadyLogged(err error) bool {
-	var logged *loggedError
-	return errors.As(err, &logged)
+	_, ok := errors.AsType[*loggedError](err)
+	return ok
 }
 
 var (

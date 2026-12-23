@@ -8,7 +8,7 @@ import (
 // prints without a terminal.
 func CleanPatchOutput(out string) string {
 	var keep []string
-	for _, line := range strings.Split(strings.ReplaceAll(out, "\r\n", "\n"), "\n") {
+	for line := range strings.SplitSeq(strings.ReplaceAll(out, "\r\n", "\n"), "\n") {
 		if strings.HasPrefix(line, "bash: cannot set terminal process group") ||
 			strings.HasPrefix(line, "bash: no job control in this shell") {
 			continue

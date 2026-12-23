@@ -5,7 +5,6 @@ import (
 	"io"
 	"os"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 )
@@ -42,7 +41,7 @@ type ImageRecord struct {
 }
 
 // ImageRecordPath is the record's path in the work folder.
-func ImageRecordPath() string { return WorkDir.Join(ImageRecordFilename).String() }
+func ImageRecordPath() string { return WorkPath(ImageRecordFilename) }
 
 // imageRecordDay is today as the record keeps it; tests replace it.
 var imageRecordDay = func() string { return time.Now().Format(time.DateOnly) }
@@ -101,7 +100,7 @@ func UpdateImageRecord(change func(*ImageRecord) bool) error {
 	if !change(&record) && len(content) > 0 {
 		return nil
 	}
-	sort.Slice(record.Images, func(i, j int) bool { return record.Images[i].Ref < record.Images[j].Ref })
+	slices.SortFunc(record.Images, func(a, b ImageRecordEntry) int { return strings.Compare(a.Ref, b.Ref) })
 	out, err := json.MarshalIndent(record, "", "  ")
 	if err != nil {
 		return err
@@ -145,7 +144,7 @@ func RecordImageRefs(refs map[string][]string, ids map[string]string) error {
 			for _, b := range by {
 				if !slices.Contains(e.By, b) {
 					e.By = append(e.By, b)
-					sort.Strings(e.By)
+					slices.Sort(e.By)
 					changed = true
 				}
 			}

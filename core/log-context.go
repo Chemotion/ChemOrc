@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -154,6 +155,7 @@ func ActionStart(action, givenName string) func(err error, recovered any) {
 	logger := WithInstance(givenName).With().Str("action", action).Logger()
 	op := NewOpID()
 	pop := PushOp(op)
+	_, parent := CurrentOp()
 	logger.Info().Msgf("Started: %s", action)
 	start := time.Now()
 	return func(err error, recovered any) {
@@ -170,7 +172,7 @@ func ActionStart(action, givenName string) func(err error, recovered any) {
 		if errors.Is(err, ErrPullCancelled) {
 			event.Str("outcome", "cancelled").Msgf("Cancelled: %s", action)
 		} else if err != nil {
-			recordOpFailure(op, err)
+			recordOpFailure(op, parent, err)
 			event.Str("outcome", "failed").Err(err).Msgf("Failed: %s", action)
 		} else {
 			event.Str("outcome", "done").Msgf("Done: %s", action)
@@ -212,10 +214,10 @@ func TimeStep(givenName, step string) func(err error) {
 }
 
 // redactedCommandLine is args as one line for the log, with the values of
-// SecretFlags, of the SecretCommandFlags of a command word in args, and of
-// any secret-looking name=value replaced by <redacted>.
+// SecretFlags and PersonalFlags, of the SecretCommandFlags of a command word
+// in args, and of any secret-looking name=value replaced by <redacted>.
 func redactedCommandLine(args []string) string {
-	secret := secretFlagOf(args)
+	secret := flagNamed(append(secretFlags(args), PersonalFlags...))
 	out := make([]string, 0, len(args))
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
@@ -231,34 +233,55 @@ func redactedCommandLine(args []string) string {
 	return strings.Join(out, " ")
 }
 
-// secretFlagOf says which words of args are flags with a secret value:
-// SecretFlags, and the SecretCommandFlags of a command word in args.
-func secretFlagOf(args []string) func(arg string) bool {
-	flags := SecretFlags
+// secretFlags are the flags of args with a secret value: SecretFlags, and
+// the SecretCommandFlags of a command word in args.
+func secretFlags(args []string) []string {
+	flags := slices.Clone(SecretFlags)
 	for _, arg := range args {
-		flags = append(flags[:len(flags):len(flags)], SecretCommandFlags[arg]...)
+		flags = append(flags, SecretCommandFlags[arg]...)
 	}
+	return flags
+}
+
+// flagNamed says whether a word of a command line is one of flags.
+func flagNamed(flags []string) func(arg string) bool {
 	return func(arg string) bool {
 		name, ok := strings.CutPrefix(arg, "--")
 		return ok && slices.Contains(flags, name)
 	}
 }
 
-// WithoutSecretArgs is err, or another error when its text quotes the value
-// of a secret flag. A flag whose value is optional takes one only after an
-// equals sign; after a space the value is an argument of its own, which
-// the command line's parser repeats in its complaint.
+// WithoutSecretArgs is err, or another error when its text repeats the value
+// of a secret flag: quoted or bare, given after an equals sign or after a
+// space. A flag whose value is optional takes one only after an equals sign;
+// after a space the value is an argument of its own, which the command
+// line's parser repeats in its complaint.
 func WithoutSecretArgs(err error, args []string) error {
 	if err == nil {
 		return nil
 	}
-	secret := secretFlagOf(args)
-	for i, arg := range args[:max(len(args)-1, 0)] {
-		if value := args[i+1]; secret(arg) && value != "" && strings.Contains(err.Error(), strconv.Quote(value)) {
-			return ToError("%s needs its value after an equals sign: %s=<value>", arg, arg)
+	secret := flagNamed(secretFlags(args))
+	text := err.Error()
+	for i, arg := range args {
+		if name, value, hasValue := strings.Cut(arg, "="); hasValue && secret(name) {
+			if value != "" && repeatsValue(text, value) {
+				return ToError("%s was given a value that is not shown here", name)
+			}
+		} else if secret(arg) && i+1 < len(args) {
+			if value := args[i+1]; value != "" && repeatsValue(text, value) {
+				return ToError("%s needs its value after an equals sign: %s=<value>", arg, arg)
+			}
 		}
 	}
 	return err
+}
+
+// repeatsValue: text quotes value, or has it as a word of its own.
+func repeatsValue(text, value string) bool {
+	if strings.Contains(text, strconv.Quote(value)) {
+		return true
+	}
+	return regexp.MustCompile(`(^|[\s"'=:])` + regexp.QuoteMeta(value) + `($|[\s"'])`).MatchString(text)
 }
 
 // LogSecurity writes a security event — a failed GUI login, a lockout — as a

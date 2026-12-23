@@ -98,7 +98,7 @@ func (c crontabScheduler) Set(owner, job string, spec *ScheduledJob) error {
 		return err
 	}
 	var block string
-	dir := WorkDir.String()
+	dir := WorkDir
 	if spec != nil {
 		dir = spec.Dir
 		if err := c.Validate(spec.Cron); err != nil {
@@ -143,11 +143,12 @@ func checkCronJobText(spec *ScheduledJob) error {
 func cronJobLine(spec *ScheduledJob) string {
 	execPath := scheduledExecutable()
 	qDir := strings.ReplaceAll(ShellQuoteArg(absWorkFolder(spec.Dir)), "%", `\%`)
-	line := ToSprintf("cd %s && %s", qDir, CronCommand(execPath, spec.Commands[0]))
+	var line strings.Builder
+	line.WriteString(ToSprintf("cd %s && %s", qDir, CronCommand(execPath, spec.Commands[0])))
 	for _, args := range spec.Commands[1:] {
-		line += " && " + CronCommand(execPath, args)
+		line.WriteString(" && " + CronCommand(execPath, args))
 	}
-	return line
+	return line.String()
 }
 
 func (crontabScheduler) RemoveOwner(owner string) error {
@@ -157,7 +158,7 @@ func (crontabScheduler) RemoveOwner(owner string) error {
 	}
 	updated := content
 	for _, job := range InstanceCronJobs {
-		updated = UpdateCrontabContent(updated, owner, job, "", WorkDir.String())
+		updated = UpdateCrontabContent(updated, owner, job, "", WorkDir)
 	}
 	if updated == content {
 		return nil

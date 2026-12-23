@@ -3,6 +3,8 @@ package core
 import (
 	"os"
 
+	"charm.land/lipgloss/v2"
+
 	"github.com/charmbracelet/colorprofile"
 )
 
@@ -45,4 +47,30 @@ func PersistAccessible(on bool) error {
 		return nil // the takeover of the chemCLI folder writes chem_orc.yml with it
 	}
 	return WriteConfig(!ExistingFile(Conf.ConfigFileUsed()))
+}
+
+// Paint renders text in the given styles (TextGreen, TextRed, TextYellow,
+// TextBold, TextDim). On a terminal without colour (NoColorTerminal) the text
+// comes back unchanged, so output to a pipe, a log or a NO_COLOR terminal
+// carries no escape codes.
+func Paint(text string, styles ...string) string {
+	if text == "" || len(styles) == 0 || NoColorTerminal() {
+		return text
+	}
+	st := lipgloss.NewStyle()
+	for _, s := range styles {
+		switch s {
+		case TextGreen:
+			st = st.Foreground(lipgloss.Green)
+		case TextRed:
+			st = st.Foreground(lipgloss.Red)
+		case TextYellow:
+			st = st.Foreground(lipgloss.Yellow)
+		case TextBold:
+			st = st.Bold(true)
+		case TextDim:
+			st = st.Faint(true)
+		}
+	}
+	return st.Render(text)
 }

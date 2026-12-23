@@ -16,7 +16,8 @@ import (
 // it. A goroutine an operation starts runs dry with it only when started
 // with Go.
 var (
-	dryGoroutines     sync.Map // goroutine id -> struct{}
+	dryMu             sync.RWMutex
+	dryGoroutines     = map[uint64]int{} // goroutine id -> how many RunDry are running on it
 	dryGoroutineCount atomic.Int64
 )
 
@@ -25,13 +26,16 @@ var (
 // unchanged everywhere else.
 func RunDry(fn func()) {
 	id := goroutineID()
-	if _, already := dryGoroutines.LoadOrStore(id, struct{}{}); already {
-		fn()
-		return
-	}
+	dryMu.Lock()
+	dryGoroutines[id]++
+	dryMu.Unlock()
 	dryGoroutineCount.Add(1)
 	defer func() {
-		dryGoroutines.Delete(id)
+		dryMu.Lock()
+		if dryGoroutines[id]--; dryGoroutines[id] <= 0 {
+			delete(dryGoroutines, id)
+		}
+		dryMu.Unlock()
 		dryGoroutineCount.Add(-1)
 	}()
 	fn()
@@ -53,16 +57,21 @@ func runsDry() bool {
 	if dryGoroutineCount.Load() == 0 {
 		return false // no operation runs dry: skip reading the stack
 	}
-	_, ok := dryGoroutines.Load(goroutineID())
-	return ok
+	id := goroutineID()
+	dryMu.RLock()
+	defer dryMu.RUnlock()
+	return dryGoroutines[id] > 0
 }
 
-// goroutineID is the calling goroutine's id, read from the first line of
+// goroutineID is readGoroutineID, as a variable so that a test can make the
+// id unreadable. It is the calling goroutine's id, read from the first line of
 // its stack trace ("goroutine 18 [running]:"), which has had that form
 // since Go 1. Go has no other way to name the goroutine that runs. It is 0
 // if the line cannot be read; then every goroutine reads 0, and a RunDry
 // makes all of them dry, as --dry-run would: never fewer than it should.
-func goroutineID() uint64 {
+var goroutineID = readGoroutineID
+
+func readGoroutineID() uint64 {
 	var buf [64]byte
 	line := bytes.TrimPrefix(buf[:runtime.Stack(buf[:], false)], []byte("goroutine "))
 	if end := bytes.IndexByte(line, ' '); end > 0 {

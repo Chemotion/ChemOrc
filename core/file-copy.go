@@ -1,7 +1,6 @@
 package core
 
 import (
-	"github.com/chigopher/pathlib"
 	"github.com/spf13/viper"
 	"io"
 	"os"
@@ -42,6 +41,9 @@ func CopyFileMode(src, dest string, mode os.FileMode) error {
 // local mirrors of it.
 const PrivateFileMode os.FileMode = 0600
 
+// PrivateFolderMode is the mode for folders that hold such files.
+const PrivateFolderMode os.FileMode = 0700
+
 // RestrictToOwner sets path to PrivateFileMode. os.WriteFile and Viper only
 // apply a mode when they create a file, so an existing world-readable
 // chem_orc.yml would otherwise stay that way. A missing file is not an error.
@@ -54,7 +56,7 @@ func RestrictToOwner(path string) error {
 
 // ExistingFile checks if file exists, and is a file
 func ExistingFile(filePath string) (exists bool) {
-	exists, _ = pathlib.NewPath(filePath).IsFile()
+	exists, _ = FileExists(filePath)
 	return
 }
 
@@ -65,11 +67,33 @@ func CopyFile(source, destination string) (err error) {
 		LogInfo("[DRY-RUN] Would copy %s to %s", source, destination)
 		return nil
 	}
-	var read []byte
-	if read, err = pathlib.NewPath(source).ReadFile(); err == nil {
-		err = pathlib.NewPath(destination).WriteFile(read)
+	in, err := os.Open(source)
+	if err != nil {
+		return err
 	}
-	return
+	defer in.Close()
+	info, err := in.Stat()
+	if err != nil {
+		return err
+	}
+	// Stream into a sibling file and rename it over the destination, so a
+	// failed copy never leaves half a file there.
+	tmp, err := os.CreateTemp(filepath.Dir(destination), ".copy-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err = io.Copy(tmp, in); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err = tmp.Close(); err != nil {
+		return err
+	}
+	if err = os.Chmod(tmp.Name(), info.Mode().Perm()); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), destination)
 }
 
 // ReadYAML parses a YAML file

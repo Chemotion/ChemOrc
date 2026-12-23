@@ -72,7 +72,7 @@ func (w *subprocessLogWriter) emit(line []byte) {
 // and where it ends.
 func HeadAndTailLines(out []byte, head, tail int) string {
 	var lines []string
-	for _, l := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+	for l := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
 		if l = strings.TrimRight(l, "\r"); strings.TrimSpace(l) != "" {
 			lines = append(lines, l)
 		}
@@ -95,7 +95,7 @@ func OutputExcerpt(out []byte) string {
 // can carry the command's own explanation (psql's error messages).
 func LastLines(out []byte, n int) string {
 	var lines []string
-	for _, l := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+	for l := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
 		if l = strings.TrimRight(l, "\r"); strings.TrimSpace(l) != "" {
 			lines = append(lines, l)
 		}

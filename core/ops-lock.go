@@ -3,10 +3,9 @@ package core
 import (
 	"errors"
 	"os"
+	"path/filepath"
 	"sync"
 	"time"
-
-	"github.com/chigopher/pathlib"
 )
 
 // The operation lock (OpsLockFilename, next to chem_orc.yml) is held while
@@ -31,7 +30,7 @@ var OpsLockPollInterval = 2 * time.Second
 
 // OpsLockPath is the operation lock file, next to the config file.
 func OpsLockPath() string {
-	return pathlib.NewPath(Conf.ConfigFileUsed()).Parent().Join(OpsLockFilename).String()
+	return JoinPath(filepath.Dir(Conf.ConfigFileUsed()), OpsLockFilename)
 }
 
 // AcquireOpsLock takes the operation lock for this process, waiting up to

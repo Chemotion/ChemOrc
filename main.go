@@ -54,4 +54,9 @@ func main() {
 	if err := cli.Execute(); err != nil {
 		os.Exit(cli.ExitCode(err))
 	}
+	// an update from the dashboard: the new program takes over
+	if err := cli.HandOverToNewProgram(os.Args[1:]); err != nil {
+		os.Stderr.WriteString(err.Error() + "\n")
+		os.Exit(1)
+	}
 }

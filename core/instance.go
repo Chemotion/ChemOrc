@@ -14,6 +14,8 @@ type Instance struct {
 	ShibbolethAppID string                  `mapstructure:"shibboleth_app_id"`
 	// ShibbolethRegistration: nil while the instance isn't registered at an IdP.
 	ShibbolethRegistration *ShibbolethRegistration `mapstructure:"shibboleth_registration,omitempty"`
+	// ShibbolethEnabled: the ELN's Shibboleth sign-in was switched on by chemOrc.
+	ShibbolethEnabled bool `mapstructure:"shibboleth_enabled"`
 	// Networks is NetworksShared ("" too) or NetworksPerLink
 	// (InstanceNetworks reads it).
 	Networks string `mapstructure:"networks"`
@@ -34,6 +36,11 @@ type Instance struct {
 	Config map[string]any `mapstructure:"config,omitempty"`
 	// Retired marks an instance a restore replaced (see Retired).
 	Retired *Retired `mapstructure:"retired,omitempty"`
+	// BackupFolders are the folders of its backups chosen by kind
+	// (BackupFoldersKey); a kind without one is kept in its folder.
+	BackupFolders map[string]string `mapstructure:"backup_folders,omitempty"`
+	// NoProxy keeps the instance out of chemOrc's reverse proxy (NoProxyKey).
+	NoProxy bool `mapstructure:"no_proxy,omitempty"`
 }
 
 // GetInstances returns all configured instances unmarshaled into type-safe

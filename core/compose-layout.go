@@ -87,7 +87,7 @@ func ensureComposeEnv(path string) (bool, error) {
 	}
 	files, separator, named := "", ComposePathSeparator, false
 	if text := strings.TrimRight(string(content), "\n"); text != "" {
-		for _, line := range strings.Split(text, "\n") {
+		for line := range strings.SplitSeq(text, "\n") {
 			switch key, value, _ := EnvLine(line); key {
 			case ComposeFileEnv:
 				files, named = value, true

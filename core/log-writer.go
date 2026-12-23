@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"github.com/rs/zerolog"
 )
@@ -42,16 +43,19 @@ type rotatingLogWriter struct {
 	file     *os.File
 	lock     *os.File // chem_orc.log.lock; nil if it can't be opened
 	// rotateFailed: a rename failed (Windows refuses to rename a file another
-	// process holds open). Keep writing to the big file; the next process to
-	// start retries.
-	rotateFailed bool
-	warned       bool
-	warn         func(error)
+	// process holds open). Keep writing to the big file and try again once
+	// LogRotateRetry has passed (a process that starts retries at once).
+	rotateRetryAfter time.Time
+	warned           bool
+	warn             func(error)
 }
 
 // renameFile is os.Rename; a variable so tests can make it fail as Windows
 // does on a file another process holds open.
 var renameFile = os.Rename
+
+// logNow is the clock of the rotation retry; a variable so tests can move it.
+var logNow = time.Now
 
 // traceMarker is how a trace line shows its level in the JSON log.
 var traceMarker = []byte(fmt.Sprintf(`"%s":"%s"`, zerolog.LevelFieldName, zerolog.LevelTraceValue))
@@ -61,6 +65,11 @@ var traceMarker = []byte(fmt.Sprintf(`"%s":"%s"`, zerolog.LevelFieldName, zerolo
 // limit.
 func openRotatingLog(path string, maxBytes int64, keep int, warn func(error)) (*rotatingLogWriter, error) {
 	w := &rotatingLogWriter{path: path, maxBytes: maxBytes, keep: keep, warn: warn}
+	if _, err := ensureLogFolder(filepath.Dir(path)); errors.Is(err, ErrLogFolderMode) {
+		w.warnOnce(err)
+	} else if err != nil {
+		return nil, err
+	}
 	if err := w.reopen(); err != nil {
 		return nil, err
 	}
@@ -69,13 +78,22 @@ func openRotatingLog(path string, maxBytes int64, keep int, warn func(error)) (*
 	} else {
 		w.warnOnce(err)
 	}
-	if info, err := w.file.Stat(); err == nil && info.Size() >= maxBytes {
-		w.mu.Lock()
-		unlock := w.lockOthers()
-		w.rotate()
-		unlock()
-		w.mu.Unlock()
+	// the size is read under the lock, from the file the path names now: a
+	// writer starting at the same moment may just have rotated it
+	w.mu.Lock()
+	unlock := w.lockOthers()
+	info, err := os.Stat(path)
+	if err == nil && !w.holds(info) {
+		if errOpen := w.reopen(); errOpen != nil {
+			w.warnOnce(errOpen)
+		}
+		info, err = os.Stat(path)
 	}
+	if err == nil && w.file != nil && info.Size() >= maxBytes {
+		w.rotate()
+	}
+	unlock()
+	w.mu.Unlock()
 	return w, nil
 }
 
@@ -108,7 +126,7 @@ func (w *rotatingLogWriter) Write(p []byte) (int, error) {
 	}
 	// A path that is gone was deleted on purpose (uninstall): keep writing to
 	// the file held open rather than create a new log.
-	if info != nil && !w.rotateFailed && info.Size() > 0 && info.Size()+int64(len(p)) > w.maxBytes {
+	if info != nil && !logNow().Before(w.rotateRetryAfter) && info.Size() > 0 && info.Size()+int64(len(p)) > w.maxBytes {
 		w.rotate()
 	}
 	if w.file == nil {
@@ -193,15 +211,16 @@ func (w *rotatingLogWriter) rotate() {
 	}
 	for n := w.keep - 1; n >= 1; n-- {
 		if err := w.shiftRotated(n); err != nil {
-			w.rotateFailed = true
+			w.rotateRetryAfter = logNow().Add(LogRotateRetry)
 			w.warnOnce(err)
 			return
 		}
 	}
 	// Closed first: Windows doesn't rename a file that is open here.
 	_ = w.file.Close()
+	w.file = nil
 	if err := renameFile(w.path, w.rotated(1)); err != nil {
-		w.rotateFailed = true
+		w.rotateRetryAfter = logNow().Add(LogRotateRetry)
 		w.warnOnce(err)
 		if errOpen := w.reopen(); errOpen != nil {
 			w.warnOnce(errOpen)
@@ -283,5 +302,5 @@ func warnLogTrouble(err error) {
 	if QuietRun() {
 		return
 	}
-	fmt.Fprintf(os.Stderr, "%s: could not write the log file %s (logging continues where possible): %v\n", NameCLI, LogFilename, err)
+	fmt.Fprintf(os.Stderr, "%s: could not write the log file %s (logging continues where possible): %v\n", NameCLI, LogDisplayName, err)
 }

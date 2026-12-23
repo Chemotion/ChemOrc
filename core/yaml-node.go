@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"os"
 
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 // ReadYamlNode parses a YAML file into a yaml.Node AST tree
@@ -26,20 +26,39 @@ func ReadYamlNode(filepath string) (*yaml.Node, error) {
 // WriteYamlNode serializes a yaml.Node AST tree back to a file, which is
 // replaced whole and keeps its mode.
 func WriteYamlNode(path string, doc *yaml.Node) error {
-	var buf bytes.Buffer
-	enc := yaml.NewEncoder(&buf)
-	enc.SetIndent(2)
-	if err := enc.Encode(doc); err != nil {
-		return err
-	}
-	if err := enc.Close(); err != nil {
+	content, err := encodeYamlNode(doc)
+	if err != nil {
 		return err
 	}
 	mode := os.FileMode(0644)
 	if old, err := os.Stat(path); err == nil {
 		mode = old.Mode().Perm()
 	}
-	return WriteFileAtomic(path, buf.Bytes(), mode)
+	return WriteFileAtomic(path, content, mode)
+}
+
+// WritePrivateYamlNode is WriteYamlNode for a file that holds secrets: it
+// is its owner's only (PrivateFileMode) from its first byte.
+func WritePrivateYamlNode(path string, doc *yaml.Node) error {
+	content, err := encodeYamlNode(doc)
+	if err != nil {
+		return err
+	}
+	return WriteFileAtomic(path, content, PrivateFileMode)
+}
+
+// encodeYamlNode is the text of a document as chemOrc writes it.
+func encodeYamlNode(doc *yaml.Node) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := yaml.NewEncoder(&buf)
+	enc.SetIndent(2)
+	if err := enc.Encode(doc); err != nil {
+		return nil, err
+	}
+	if err := enc.Close(); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
 }
 
 // NewEmptyYamlDoc creates an empty mapping document
@@ -60,7 +79,7 @@ func FindMapValue(node *yaml.Node, key string) *yaml.Node {
 	if node == nil || node.Kind != yaml.MappingNode {
 		return nil
 	}
-	for i := 0; i < len(node.Content); i += 2 {
+	for i := 0; i+1 < len(node.Content); i += 2 { // a pair at a time: an odd tail is no pair
 		if node.Content[i].Value == key {
 			return node.Content[i+1]
 		}
@@ -73,7 +92,7 @@ func SetMapValue(node *yaml.Node, key string, valNode *yaml.Node) {
 	if node == nil || node.Kind != yaml.MappingNode {
 		return
 	}
-	for i := 0; i < len(node.Content); i += 2 {
+	for i := 0; i+1 < len(node.Content); i += 2 { // a pair at a time: an odd tail is no pair
 		if node.Content[i].Value == key {
 			node.Content[i+1] = valNode
 			return
@@ -125,7 +144,7 @@ func DeleteMapKey(node *yaml.Node, key string) {
 	if node == nil || node.Kind != yaml.MappingNode {
 		return
 	}
-	for i := 0; i < len(node.Content); i += 2 {
+	for i := 0; i+1 < len(node.Content); i += 2 { // a pair at a time: an odd tail is no pair
 		if node.Content[i].Value == key {
 			node.Content = append(node.Content[:i], node.Content[i+2:]...)
 			return

@@ -22,8 +22,8 @@ type ReservedNameGroup struct {
 // new names are refused.
 var ReservedInstanceNames = []ReservedNameGroup{
 	{"a word or folder of chemOrc's own", []string{
-		InstancesWord, "proxy", "dozzle", "backup", "archive", BackupKeysFolder, "logs", "payload", "orc", "chemorc", "system",
-		"all", "default", "latest", "none"}},
+		InstancesWord, "from-backup", "proxy", "dozzle", "backup", "archive", "logs", "payload", "orc", "chemorc", "system",
+		"all", "default", "latest", "none", "selected"}},
 	{"which marks a retired instance", []string{RetiredPrefix}},
 	{"a part of the reverse proxy or the site's infrastructure", []string{
 		"traefik", "nginx", "apache", "certbot", "goaccess", "pgadmin", "webdav", "sftp", "callhome", "telemetry"}},

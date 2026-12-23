@@ -12,7 +12,7 @@ func RunningComposeServices(instanceDir string) (map[string]bool, error) {
 		return nil, ToError("could not list the running services: %w", err)
 	}
 	running := map[string]bool{}
-	for _, line := range strings.Split(string(out), "\n") {
+	for line := range strings.SplitSeq(string(out), "\n") {
 		if s := strings.TrimSpace(line); s != "" {
 			running[s] = true
 		}

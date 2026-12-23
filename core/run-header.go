@@ -44,10 +44,10 @@ func BuildCommit() string {
 
 // absWorkDir is the work folder as an absolute path, as given when that fails.
 func absWorkDir() string {
-	if abs, err := filepath.Abs(WorkDir.String()); err == nil {
+	if abs, err := filepath.Abs(WorkDir); err == nil {
 		return abs
 	}
-	return WorkDir.String()
+	return WorkDir
 }
 
 // LogRunHeader writes, once per run, the line that makes a log excerpt
@@ -67,6 +67,9 @@ func LogRunHeader() {
 			Bool("airgap", Airgapped()).Bool("quiet", QuietRun()).Bool("dry_run", DryRun()).
 			Bool("accessible", AccessibleRun()).Bool("debug", zerolog.GlobalLevel() <= zerolog.DebugLevel).
 			Str("command", redactedCommandLine(os.Args))
+		if logFolderMade {
+			event = event.Str("log_folder_created", WorkPath(LogFolder))
+		}
 		event.Msgf("%s %s started", NameCLI, VersionCLI)
 	})
 }
