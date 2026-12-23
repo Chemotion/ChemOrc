@@ -27,7 +27,7 @@
 // payload/compose.yml and with what chemOrc's generator sets; when they
 // differ it prints the differences and stops (exit 3) until it is run again
 // with -env-reviewed. The checklist above is printed every time.
-// docs/developer-guide.md, "The service matrix", has the release step.
+// docs/development/eln-releases.md, "The service matrix", has the release step.
 package main
 
 import (
@@ -39,11 +39,10 @@ import (
 	"os"
 	"os/exec"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 // eln is the ELN repository; serviceDependencies its file of product pins.
@@ -134,7 +133,7 @@ func main() {
 	for name := range release.Services {
 		names = append(names, name)
 	}
-	sort.Strings(names)
+	slices.Sort(names)
 	row := map[string]service{}
 	for _, name := range names {
 		image := release.Services[name].Image
@@ -219,7 +218,7 @@ func envDifferences(release, ours *composeFile) []string {
 	for n := range names {
 		sorted = append(sorted, n)
 	}
-	sort.Strings(sorted)
+	slices.Sort(sorted)
 	for _, name := range sorted {
 		r, inRelease := release.Services[name]
 		o, inOurs := ours.Services[name]
@@ -267,11 +266,21 @@ func fetchServiceDependencies(tag string) (map[string]*product, error) {
 		}
 		if repo, version, isRepo := strings.Cut(value, "@"); isRepo {
 			pins[key] = &product{Name: repo[strings.LastIndex(repo, "/")+1:], Version: strings.TrimPrefix(version, "v")}
-		} else if image, version, isImage := strings.Cut(value, ":"); isImage {
+		} else if image, version, isImage := cutImageTag(value); isImage {
 			pins[key] = &product{Name: image[strings.LastIndex(image, "/")+1:], Version: version}
 		}
 	}
 	return pins, scanner.Err()
+}
+
+// cutImageTag splits an image reference at its tag: the colon after the last
+// slash, so a registry's port (registry.example.org:5000/app:1.0) is no tag.
+func cutImageTag(ref string) (image, tag string, ok bool) {
+	i := strings.LastIndex(ref, ":")
+	if i < 0 || i < strings.LastIndex(ref, "/") {
+		return ref, "", false
+	}
+	return ref[:i], ref[i+1:], true
 }
 
 // digestOf is the image's sha256 digest on this host, "" when it isn't
@@ -282,7 +291,7 @@ func digestOf(image string) string {
 		fmt.Fprintf(os.Stderr, "warning: %s is not on this host; its digest is left empty\n", image)
 		return ""
 	}
-	for _, line := range strings.Split(string(out), "\n") {
+	for line := range strings.SplitSeq(string(out), "\n") {
 		if _, digest, ok := strings.Cut(strings.TrimSpace(line), "@"); ok {
 			return digest
 		}

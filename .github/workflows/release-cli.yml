@@ -15,10 +15,18 @@ jobs:
   test:
     uses: ./.github/workflows/test.yml
 
+  check-citation:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Check that CITATION.cff fits the tag
+        env:
+          TAG: ${{ github.ref_name }}
+        run: .github/scripts/check-citation.sh "$TAG"
+
   update-docs:
-    needs: test
-    # Full releases only: a pre-release (3.0.0-rc.1) is tagged on its own
-    # branch, and main stays on the last full release until it is merged.
+    needs: [test, check-citation]
+    # Full releases only: the reference of a pre-release is committed with it.
     if: ${{ !contains(github.ref_name, '-') }}
     runs-on: ubuntu-latest
     steps:
@@ -50,7 +58,7 @@ jobs:
           git push origin HEAD:main
 
   build-release-binary:
-    needs: test
+    needs: [test, check-citation]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -102,7 +110,7 @@ jobs:
             echo "::error::binary reports '${reported}', expected 'chemOrc version ${VERSION}'"
             exit 1
           fi
-          rm -f chem_orc.log
+          rm -rf logs
       - name: Release Binaries
         uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3
         if: startsWith(github.ref, 'refs/tags/')

@@ -2,7 +2,7 @@
 # hand for experiments: `source tools/privileges/lib.sh`). Everything uses the
 # compose project "privtest" in $WORK only.
 TOOLS="${${(%):-%x}:A:h}"
-: ${WORK:=${TMPDIR:-/tmp}/chemorc-privtest}
+: ${WORK:=${TMPDIR:-/tmp}/chemorc-privtest-$UID}
 export WORK
 
 # gen_override <file> <svc>=<CAP,CAP,...> ...   (empty cap list = cap_drop ALL and nothing added)

@@ -21,7 +21,7 @@
 //
 // A reference is normalised as Docker lists it (no docker.io/ or library/,
 // ":latest" when untagged); references with an unresolved variable
-// (${…}) are left out. docs/developer-guide.md, "The image history list",
+// (${…}) are left out. docs/development/eln-releases.md, "The image history list",
 // has the release step.
 package main
 
@@ -32,7 +32,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 )
 
@@ -110,12 +110,12 @@ func fileHistoryImages(dir string, paths []string) ([]string, error) {
 		return nil, err
 	}
 	var refs []string
-	for _, commit := range strings.Fields(string(commits)) {
-		files, err := git(dir, append([]string{"ls-tree", "-r", "--name-only", commit, "--"}, paths...)...)
+	for commit := range strings.FieldsSeq(string(commits)) {
+		files, err := git(dir, append([]string{"ls-tree", "-r", "-z", "--name-only", commit, "--"}, paths...)...)
 		if err != nil {
 			return nil, err
 		}
-		for _, file := range strings.Fields(string(files)) {
+		for file := range strings.SplitSeq(string(files), "\x00") {
 			if !strings.HasSuffix(file, ".yml") && !strings.HasSuffix(file, ".yaml") {
 				continue
 			}
@@ -131,7 +131,7 @@ func fileHistoryImages(dir string, paths []string) ([]string, error) {
 
 // ImageLines are the image: values of a YAML file (compose or matrix).
 func ImageLines(content []byte) (refs []string) {
-	for _, line := range strings.Split(string(content), "\n") {
+	for line := range strings.SplitSeq(string(content), "\n") {
 		if m := imageLine.FindStringSubmatch(line); m != nil {
 			refs = append(refs, m[1])
 		}
@@ -169,7 +169,7 @@ func Render(sources map[string]map[string]bool) ([]byte, map[string]int) {
 	for ref := range sources {
 		images = append(images, ref)
 	}
-	sort.Strings(images)
+	slices.Sort(images)
 	counts := map[string]int{}
 	var b strings.Builder
 	b.WriteString(`# Every image an ELN compose file of chemCLI 0.2 or chemOrc ever named
@@ -192,7 +192,7 @@ func Render(sources map[string]map[string]bool) ([]byte, map[string]int) {
 			from = append(from, source)
 			counts[source]++
 		}
-		sort.Strings(from)
+		slices.Sort(from)
 		fmt.Fprintf(&b, "  - {image: %s, from: [%s]}\n", ref, strings.Join(from, ", "))
 	}
 	return []byte(b.String()), counts

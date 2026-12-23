@@ -24,11 +24,11 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
-	"sort"
 	"strings"
 
 	"github.com/Chemotion/chemOrc/engine/config"
@@ -151,9 +151,7 @@ func compare(found map[string][]string) report {
 	for _, n := range config.EnvNoEffectNames() {
 		reasons[n] = "does nothing in this ELN"
 	}
-	for n, why := range ignored {
-		reasons[n] = why
-	}
+	maps.Copy(reasons, ignored)
 	for name := range found {
 		switch {
 		case slices.Contains(catalogue, name):
@@ -174,9 +172,9 @@ func compare(found map[string][]string) report {
 			r.Gone = append(r.Gone, name)
 		}
 	}
-	sort.Strings(r.New)
-	sort.Strings(r.Gone)
-	sort.Strings(r.Ignored)
+	slices.Sort(r.New)
+	slices.Sort(r.Gone)
+	slices.Sort(r.Ignored)
 	return r
 }
 
