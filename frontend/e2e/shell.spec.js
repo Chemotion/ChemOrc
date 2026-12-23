@@ -98,34 +98,12 @@ test.describe("rail", () => {
   });
 });
 
-test.describe("a Docker that runs as root", () => {
-  const ROOTFUL = {
-    rootful: true,
-    accepted: true,
-    risk: "Docker runs as root on this machine, so root inside a container is root on the machine.",
-    warning: "Docker runs as root here, as you accepted: root in a container is root on this machine.",
-    guideUrl: "https://docs.docker.com/engine/security/rootless/"
-  };
-
-  test("the system details warn, with the link, and the box takes the acceptance back", async ({ app }) => {
-    const { page } = app;
-    app.on("GET /api/system/rootful-docker", ROOTFUL);
-    app.on("POST /api/system/rootful-docker", { ...ROOTFUL, accepted: false, warning: "" });
-    await app.open();
-    const notice = page.getByTestId("rootful-docker");
-    await expect(notice.getByText("as you accepted")).toBeVisible();
-    await expect(notice.getByRole("link", { name: /rootless guide/ })).toHaveAttribute("href", ROOTFUL.guideUrl);
-    await notice.getByRole("checkbox", { name: "I understand the risk" }).uncheck();
-    await expect(notice.getByText(ROOTFUL.risk)).toBeVisible();
-    expect(app.sent("POST", "/api/system/rootful-docker")[0].body).toEqual({ accepted: false });
-  });
-
-  test("a rootless Docker or Docker Desktop shows no warning", async ({ app }) => {
-    const { page } = app;
-    await app.open();
-    await expect(page.getByText("linux (amd64)")).toBeVisible();
-    await expect(page.getByTestId("rootful-docker")).toHaveCount(0);
-  });
+test("the system details say what Docker runs as, without a warning", async ({ app }) => {
+  const { page } = app;
+  await app.open();
+  const row = page.locator(".rail-diag-row", { hasText: "Docker Mode" });
+  await expect(row.locator(".v")).toHaveText("root");
+  await expect(row.getByRole("alert")).toHaveCount(0);
 });
 
 test.describe("messages of the shell", () => {

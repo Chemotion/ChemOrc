@@ -37,6 +37,7 @@ type SystemStats struct {
 	OS            string     `json:"os"`
 	Arch          string     `json:"arch"`
 	DockerVersion string     `json:"dockerVersion"`
+	DockerMode    string     `json:"dockerMode"`
 	Disk          DiskSpace  `json:"disk"`
 	Memory        MemoryInfo `json:"memory"`
 }
@@ -95,6 +96,7 @@ func GetSystemStats() (stats SystemStats, err error) {
 		}
 	}
 	stats.DockerVersion = dockerVersion
+	stats.DockerMode = core.EngineKind().String()
 
 	if ds, err := GetDiskSpaceStats(); err == nil {
 		stats.Disk = ds
@@ -126,6 +128,7 @@ func GetSystemInfo() (info string) {
 	info += core.ToSprintf("\n- CPU Cores: %d", runtime.NumCPU())
 	info += GetDiskSpace()
 	info += GetMemory()
+	info += core.ToSprintf("\n- Docker mode: %s", core.EngineKind())
 	info += core.ToSprintf("\n- Docker starts at boot: %s", DockerStartsAtBoot(runtime.GOOS))
 	for _, w := range proxy.CertificateWarnings(time.Now()) {
 		info += "\n- WARNING: " + w.Message

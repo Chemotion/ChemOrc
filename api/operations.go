@@ -200,7 +200,6 @@ var operationTitles = map[string]string{
 	"POST /api/system/glances/start":                            "Starting the " + core.GlancesTitle,
 	"POST /api/system/glances/stop":                             "Stopping the " + core.GlancesTitle,
 	"POST /api/system/glances/configure":                        "Setting up the " + core.GlancesTitle,
-	"POST /api/system/rootful-docker":                           "Saving what you accept about Docker",
 	"POST /api/system/telemetry/enable":                         "Turning telemetry on",
 	"POST /api/system/telemetry/disable":                        "Turning telemetry off",
 	"POST /api/system/telemetry/register":                       "Registering for the mailing list",

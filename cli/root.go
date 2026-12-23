@@ -104,10 +104,6 @@ var rootCmd = &cobra.Command{
 		if err := core.ConfirmCompose(core.MinimumCompose); err != nil {
 			return err
 		}
-		// Before anything acts on Docker, the takeover of a chemCLI folder included.
-		if err := confirmRootfulDocker(); err != nil {
-			return err
-		}
 		core.LogRunHeader() // once per run: version, Docker, modes, the command line
 		// InitConf (OnInitialize) flags but does not run config migrations; confirm
 		// and perform any pending one here before the command proceeds.

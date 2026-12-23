@@ -22,6 +22,7 @@ func handleGetSystemInfo(c *marten.Ctx) error {
 		"os":            stats.OS,
 		"arch":          stats.Arch,
 		"dockerVersion": stats.DockerVersion,
+		"dockerMode":    stats.DockerMode,
 		"disk": marten.M{
 			"total": fmt.Sprintf("%.1f GiB", stats.Disk.Total),
 			"free":  fmt.Sprintf("%.1f GiB", stats.Disk.Free),

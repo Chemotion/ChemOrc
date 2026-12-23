@@ -3,7 +3,6 @@
   // host details, the colour theme and the log-out button.
   import RailTools from "./RailTools.svelte";
   import InstanceSwitcher from "./InstanceSwitcher.svelte";
-  import RootfulDockerNotice from "./RootfulDockerNotice.svelte";
   import ChemOrcUpdate from "./ChemOrcUpdate.svelte";
 
   let {
@@ -146,6 +145,12 @@
           <span class="k">Docker Version</span>
           <span class="v">{systemInfo.dockerVersion}</span>
         </div>
+        {#if systemInfo.dockerMode}
+          <div class="rail-diag-row">
+            <span class="k">Docker Mode</span>
+            <span class="v">{systemInfo.dockerMode}</span>
+          </div>
+        {/if}
         <div class="rail-diag-row">
           <span class="k">Memory</span>
           <span class="v">{systemInfo.memory?.free} / {systemInfo.memory?.total}</span>
@@ -155,9 +160,6 @@
           <span class="v">{systemInfo.disk?.free} / {systemInfo.disk?.total}</span>
         </div>
       </div>
-    {/if}
-    {#if systemInfo}
-      <RootfulDockerNotice />
     {/if}
     {#if systemInfo}
       <span class="rail-meta">v{systemInfo.cliVersion}</span>

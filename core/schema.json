@@ -14,7 +14,7 @@
         "dry-run": { "type": "boolean" },
         "airgap": { "type": "boolean" },
         "accessible": { "type": "boolean" },
-        "accept-rootful-docker": { "type": "boolean" },
+        "accept-rootful-docker": { "type": "boolean", "description": "no longer used; a file that has it is still read" },
         "text_menu": { "type": "boolean" },
         "selected": { "type": "string" },
         "version": { "type": "string" },

@@ -266,10 +266,6 @@ func NewServer() *marten.App {
 	// removed (eln-guard.go); refused before the operation gate.
 	app.Use(elnGuard)
 
-	// A rootful Docker whose acceptance was taken back refuses what changes
-	// something (rootful-docker.go).
-	app.Use(rootfulGuard)
-
 	// Middleware to track user activity
 	app.Use(trackActivity)
 
@@ -669,14 +665,8 @@ func registerCompanionRoutes(api *marten.Group) {
 	api.POST("/system/glances/configure", handleConfigureGlances)
 }
 
-// registerMaintenanceRoutes registers the routes of rootful Docker, telemetry and cleanup.
+// registerMaintenanceRoutes registers the routes of telemetry and cleanup.
 func registerMaintenanceRoutes(api *marten.Group) {
-	// GET /api/system/rootful-docker -> whether Docker runs as root, and the acceptance of the risk
-	api.GET("/system/rootful-docker", handleGetRootfulDocker)
-
-	// POST /api/system/rootful-docker -> accept the risk, or take it back
-	api.POST("/system/rootful-docker", handleSetRootfulDocker)
-
 	// GET /api/system/telemetry -> state and the report that would be sent
 	api.GET("/system/telemetry", handleGetTelemetry)
 
