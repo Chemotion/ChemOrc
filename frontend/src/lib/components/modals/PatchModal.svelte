@@ -13,7 +13,7 @@
   // asked here, and the request is sent again with the answers. Runes
   // component with callback props.
   import { untrack } from "svelte";
-  import { errorText } from "../../util/http-error.js";
+  import { errorText, isBusyAnswer, isQuiet409, readJSON } from "../../util/http-error.js";
   import FileField from "../FileField.svelte";
   import DataState from "../DataState.svelte";
 
@@ -73,7 +73,7 @@
     loadError = "";
     try {
       const res = await fetch(`/api/instances/${name}/patches`);
-      const data = await res.json();
+      const data = await readJSON(res);
       if (mine !== listRun) return;
       if (res.ok) {
         info = data;
@@ -95,7 +95,7 @@
     feedLoading = true;
     try {
       const res = await fetch(`/api/instances/${name}/patches/available`);
-      const data = await res.json();
+      const data = await readJSON(res);
       if (mine !== feedRun) return;
       if (res.ok) {
         feed = data;
@@ -121,7 +121,7 @@
     restartDone = "";
     try {
       const res = await fetch(`/api/instances/${instanceName}/patches/${path}`, { method: "POST", ...init });
-      const data = await res.json();
+      const data = await readJSON(res);
       if (res.ok) {
         output = data.output || data.message || "";
         restartOffered = !!data.running;
@@ -130,7 +130,7 @@
       } else if (res.status === 409 && data.confirm && resend) {
         pending = { confirm: data.confirm, plan: data.plan || [], resend };
       } else {
-        if (!(res.status === 409 && data.status === "busy")) error = errorText(data, `Failed to ${path} patches`);
+        if (!(res.status === 409 && isBusyAnswer(data))) error = errorText(data, `Failed to ${path} patches`);
         if (data.output) output = data.output;
       }
     } catch (e) {
@@ -203,13 +203,13 @@
     error = "";
     try {
       const res = await fetch(`/api/instances/${instanceName}/patches/restart`, { method: "POST" });
-      const data = await res.json();
+      const data = await readJSON(res);
       if (res.ok) {
         restartOffered = false;
         restartDone = data.message || "Restarted.";
         onchanged?.();
       } else {
-        if (res.status !== 409) error = errorText(data, "Restart failed");
+        if (!isQuiet409(res, data)) error = errorText(data, "Restart failed");
       }
     } catch (e) {
       error = e.message;
@@ -245,7 +245,7 @@
           </p>
 
           {#if info.patches.length === 0}
-            <p>No patches: the instance runs the {info.release} release.</p>
+            <p>No patches applied.</p>
           {:else}
             <table class="patch-table">
               <thead>
@@ -317,10 +317,8 @@
                 .replace("T", " ")})`}. A patch is indented under the patches it requires; applying it applies those
               first, after one snapshot.
             </p>
-            {#if feed.notPublished}
-              <p>No patches published yet.</p>
-            {:else if feed.lines.length === 0}
-              <p>No feed patches for this ELN version.</p>
+            {#if feed.notPublished || feed.lines.length === 0}
+              <p>No patches available for ELN {feed.eln}.</p>
             {:else}
               <table class="patch-table" aria-label="Patch feed">
                 <tbody>

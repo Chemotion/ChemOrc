@@ -1,7 +1,7 @@
 <script>
   import TerminalConsole from "../components/TerminalConsole.svelte";
   import NoInstance from "../components/NoInstance.svelte";
-  import { selectedInstance, selectedInstanceStatus, apiToken, loading } from "../state/app-state.js";
+  import { selectedInstance, selectedInstanceStatus, apiToken, loading, instances } from "../state/app-state.js";
 
   // Props. The buttons switch the console embedded below (bound back to
   // App, which starts with the shell).
@@ -21,9 +21,13 @@
   let sessions = [];
   const keyOf = (instance, type) => `${instance}\n${type}`;
   $: if (loggedOut && sessions.length > 0) sessions = [];
-  $: if (!loggedOut && visible && $selectedInstance && $selectedInstanceStatus === "Up" &&
+  $: if (!loggedOut && visible && $selectedInstance && $instances.includes($selectedInstance) && $selectedInstanceStatus === "Up" &&
          !sessions.some((s) => s.key === keyOf($selectedInstance, activeConsoleType))) {
     sessions = [...sessions, { key: keyOf($selectedInstance, activeConsoleType), instance: $selectedInstance, type: activeConsoleType }];
+  }
+  // a removed instance takes its consoles with it
+  $: if (sessions.some((s) => !$instances.includes(s.instance))) {
+    sessions = sessions.filter((s) => $instances.includes(s.instance));
   }
   // a stopped instance takes its consoles with it; "Unknown" is only the
   // moment of a switch or refresh, when nothing is known yet
@@ -38,7 +42,7 @@
     <NoInstance purpose="to open a console in it" {onNewInstance} />
   </div>
 {/if}
-<div class="terminal-tab-layout" style:display={visible && $selectedInstance ? null : "none"} style="display: flex; flex-direction: column; gap: 16px; height: calc(100vh - 200px); min-height: 360px;">
+<div class="terminal-tab-layout" style:display={visible && $selectedInstance ? "flex" : "none"} style="flex-direction: column; gap: 16px; flex: 1 1 0; min-height: 360px;">
   <!-- hidden, the page is only its running consoles -->
   {#if visible && $selectedInstance}
   <div style="display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;">

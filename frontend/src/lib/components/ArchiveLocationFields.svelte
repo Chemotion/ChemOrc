@@ -3,10 +3,12 @@
   // storage, its location, its settings, a key file and the password of the
   // archives. Shared by the place of an instance's archives (BackupsView) and
   // the recovery of a whole site (RecoverSiteModal); the state is the plain
-  // object of archive-location.js (newLocationState), which the caller keeps;
+  // object of backup-place.js (newLocationState), which the caller keeps;
   // `place` has the storages (and, for an instance, what is stored).
   import FileField from "./FileField.svelte";
-  import { backendOf, keyFileHint, variableFields } from "../util/archive-location.js";
+  import InfoTip from "./InfoTip.svelte";
+  import PlaceWaiting from "./PlaceWaiting.svelte";
+  import { backendOf, keyFileHint, variableFields } from "../util/backup-place.js";
 
   let {
     where,
@@ -22,8 +24,17 @@
   const backend = $derived(backendOf(place, where.scheme));
   const fields = $derived(variableFields(place, where.scheme));
 
+  // No key file is larger than this (as for a certificate or key: core.CertFileMaxBytes).
+  const KEY_FILE_MAX_BYTES = 256 * 1024;
   let keyFileName = $state("");
+  let keyFileProblem = $state("");
   async function chooseKeyFile([file]) {
+    if (!file) return;
+    if (file.size > KEY_FILE_MAX_BYTES) {
+      keyFileProblem = `${file.name} is too large to be a key file.`;
+      return;
+    }
+    keyFileProblem = "";
     onkeyfile(await file.text());
     keyFileName = file.name;
   }
@@ -44,7 +55,10 @@
   </div>
   {#each fields as f (f.name)}
     <div class="form-group">
-      <label for={idPrefix + "-var-" + f.name}>{f.label}{f.required ? " *" : ""}</label>
+      <div style="display: flex; align-items: center; gap: 8px;">
+        <label for={idPrefix + "-var-" + f.name}>{f.label}{f.required ? " *" : ""}</label>
+        {#if f.tip}<InfoTip text={f.tip} label={f.label} />{/if}
+      </div>
       <input
         id={idPrefix + "-var-" + f.name}
         type={f.secret ? "password" : "text"}
@@ -61,6 +75,7 @@
       <label for="{idPrefix}-key-file">{backend.keyFile}</label>
       <textarea id="{idPrefix}-key-file" rows="5" bind:value={where.keyFile} placeholder={keyFileHint(place, where.scheme)} autocomplete="off" spellcheck="false" style="font-family: monospace;" disabled={where.working}></textarea>
       <FileField label="Choose a key file" chosen={where.keyFile ? keyFileName : ""} onfiles={chooseKeyFile} disabled={where.working} />
+      {#if keyFileProblem}<p class="danger-text" role="alert">{keyFileProblem}</p>{/if}
     </div>
   {/if}
   <div class="form-group">
@@ -73,3 +88,4 @@
     {/if}
   </div>
 {/if}
+<PlaceWaiting working={where.working} seconds={place.reachSeconds} />

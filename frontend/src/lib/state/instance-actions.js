@@ -1,18 +1,13 @@
 // Instance lifecycle domain (start/stop/reset/create/remove, snapshots,
-// restore by replacement, duplicate/upgrade/restore-from-backup), extracted
-// out of App.svelte. Plain (non-runes) module, same "extract logic, not state"
-// shape as session.js/services-configs.js: `selectedInstance`,
-// `selectedInstanceStatus`, `terminalOutput`, every modal-visibility flag, and
-// every form field here are read directly by App.svelte's own markup (the
-// instance <select>, every confirm/duplicate/rollback/upgrade modal,
-// the terminal-logs overlay) — they stay local `let`s in App.svelte. This
-// module only receives getter/setter bindings for the handful of fields it
-// needs to read or write, plus a few cross-domain callbacks (instance status
-// refresh, dashboard reload, user-list refresh) that live in App.svelte or
-// other already-extracted domains.
+// restore by replacement, duplicate/upgrade/restore-from-backup): the requests
+// and what follows them. Plain (non-runes) module: the state is elsewhere and
+// comes as getter/setter `bindings` (the forms of the dialogs from
+// instance-forms.svelte.js, the output from command-log.svelte.js, the
+// selected instance and the page from App.svelte), plus a few cross-domain
+// `callbacks` (instance status refresh, dashboard reload, user-list refresh).
 import { ask, askText } from "./ask.svelte.js";
 import { getJSON } from "./load-state.svelte.js";
-import { errorText, reportError, reportHttpError } from "../util/http-error.js";
+import { errorText, isBusyAnswer, reportError, reportHttpError, readJSON } from "../util/http-error.js";
 
 // rollbackSnapshotLabel mirrors the CLI's snapshot choice
 // (cli/instance-backup-restore.go's snapshotChoiceLabel): "<stamp>  taken
@@ -99,9 +94,11 @@ export function createInstanceActionsController({ backendUrl, notify, bindings, 
     }
   }
 
+  // performAction resolves to whether the action worked.
   async function performAction(action) {
     const name = bindings.getSelectedInstance();
-    if (!name) return;
+    if (!name) return false;
+    let done = false;
     notify.setLoading(true);
     notify.setError("");
     notify.setSuccess("");
@@ -121,25 +118,34 @@ export function createInstanceActionsController({ backendUrl, notify, bindings, 
         }
         if (!data.retired) {
           bindings.setShowTerminalLogs(false);
-          return;
+          // the busy answer is shown by the page; any other 409 is an answer to show
+          if (!isBusyAnswer(data)) notify.setError(errorText(data, `Failed to execute ${action}`));
+          return false;
         }
         if (!(await ask(`${data.error} Turn it on anyway?`, { action: "Turn On", role: "start", title: "Turn On a Retired Instance" }))) {
           bindings.setShowTerminalLogs(false);
-          return;
+          return false;
         }
         res = await fetch(`${backendUrl}/api/instances/${name}/${action}?forceRetired=true`, { method: "POST" });
       }
       if (!res.ok) {
         await reportHttpError(res, notify.setError, `Failed to execute ${action}`);
         bindings.setShowTerminalLogs(false);
-        return;
+        return false;
       }
-      await readStreamResponse(res, afterInstanceStatusRefresh);
+      await readStreamResponse(res, async () => {
+        done = true;
+        await afterInstanceStatusRefresh();
+        // what waits for the ELN to answer (the admin account given at
+        // creation) is followed without holding up the page
+        if ((action === "start" || action === "restart") && callbacks.afterStart) callbacks.afterStart(name);
+      });
     } catch (e) {
       notify.setError(`Connection error during ${action}: ` + e.message);
     } finally {
       notify.setLoading(false);
     }
+    return done;
   }
 
   async function pingInstance() {
@@ -150,7 +156,7 @@ export function createInstanceActionsController({ backendUrl, notify, bindings, 
     notify.setSuccess("");
     try {
       const res = await fetch(`${backendUrl}/api/instances/${name}/ping`);
-      const data = await res.json();
+      const data = await readJSON(res);
       if (res.ok) {
         notify.setSuccess(`Ping response: ${data.ping}`);
       } else {
@@ -189,16 +195,21 @@ export function createInstanceActionsController({ backendUrl, notify, bindings, 
     }
   }
 
+  // The instance is made and the request answers at once; its images are
+  // downloaded afterwards by the server (GET /api/instances/{name}/setup),
+  // which leaves it off: the user starts it (the dashboard never asks for
+  // the start).
   async function createInstance() {
     const form = bindings.getNewInstanceForm();
     if (!form.name.trim()) return;
     notify.setLoading(true);
     notify.setError("");
     notify.setSuccess("");
-    bindings.setTerminalOutput([]);
-    bindings.setShowTerminalLogs(true);
     // the compose file the picker resolved; "" lets the API use the built-in one
     const useVal = form.use || "";
+    // the admin account goes with this request only: the form forgets it
+    // whatever the answer (its password is not kept in the dashboard)
+    const admin = bindings.takeNewInstanceAdmin ? bindings.takeNewInstanceAdmin() : null;
     try {
       const res = await fetch(`${backendUrl}/api/instances`, {
         method: "POST",
@@ -207,25 +218,28 @@ export function createInstanceActionsController({ backendUrl, notify, bindings, 
           name: form.name,
           address: form.address,
           port: form.port ? parseInt(form.port, 10) : 0,
-          use: useVal
+          use: useVal,
+          skipServices: form.skipServices || [],
+          background: true,
+          ...(form.proxy === false ? { proxy: false } : {}),
+          ...(admin ? { admin } : {})
         })
       });
 
       if (!res.ok) {
         await reportHttpError(res, notify.setError, "Failed to create instance");
-        bindings.setShowTerminalLogs(false);
+        // a failed creation took the new instance out again: read the list
+        // again so the picker doesn't keep offering a name that isn't there
+        await callbacks.refreshInstances();
         return;
       }
-
-      await readStreamResponse(res, async () => {
-        bindings.resetNewInstanceForm();
-        bindings.setShowNewInstanceModal(false);
-        bindings.setShowTerminalLogs(false);
-        await callbacks.initDashboard();
-        // a failed creation took the new instance out again: read the list
-        // again (the message stays) so the picker doesn't keep offering a
-        // name that isn't there
-      }, () => callbacks.refreshInstances());
+      const data = await readJSON(res);
+      if (admin && data.name && bindings.noteAdminAsked) bindings.noteAdminAsked(data.name);
+      bindings.resetNewInstanceForm();
+      bindings.setShowNewInstanceModal(false);
+      await callbacks.initDashboard();
+      notify.setSuccess(data.message || "Instance created.");
+      if (callbacks.watchSetup && data.name) await callbacks.watchSetup(data.name);
     } catch (e) {
       notify.setError("Creation request failed: " + e.message);
     } finally {
@@ -282,8 +296,10 @@ export function createInstanceActionsController({ backendUrl, notify, bindings, 
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ portion })
       });
-      const data = await res.json();
+      const data = await readJSON(res);
       if (res.ok) {
+        // the new snapshot is in the list, and where it is kept shows
+        if (callbacks.refreshBackupsList && bindings.getCurrentPage() === "backups") await callbacks.refreshBackupsList();
         notify.setSuccess(data.message || (portion === "db" ? "Database-only snapshot taken (it can't be restored on its own)." : "Full snapshot taken."));
       } else {
         reportError(res, data, notify.setError, "Failed to take the snapshot");
@@ -308,7 +324,7 @@ export function createInstanceActionsController({ backendUrl, notify, bindings, 
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(req)
       });
-      const data = await res.json();
+      const data = await readJSON(res);
       if (res.status !== 422 || !data.missingKeyId) return { res, data };
       const path = await askText(`This backup is encrypted with key ${data.missingKeyId}, which is not stored on this machine.`, {
         label: "Path of the key file (on the machine chemOrc runs on)",
@@ -321,13 +337,12 @@ export function createInstanceActionsController({ backendUrl, notify, bindings, 
   }
 
   async function executeRestoreInstance() {
-    const name = bindings.getSelectedInstance();
     const form = bindings.getRestoreInstanceForm();
     notify.setLoading(true);
     notify.setError("");
     notify.setSuccess("");
     try {
-      const { res, data } = await postWithKeyFile(`${backendUrl}/api/instances/${name}/restore`, form);
+      const { res, data } = await postWithKeyFile(`${backendUrl}/api/instances/from-backup`, form);
       if (res.ok) {
         bindings.setShowRestoreBackupModal(false);
         // Refresh first: initDashboard() clears the success message.
@@ -373,7 +388,11 @@ export function createInstanceActionsController({ backendUrl, notify, bindings, 
   // "no snapshot" by setRollbackSnapshotsError. A newer call, or another
   // selected instance, drops an older answer.
   let snapshotsRun = 0;
-  async function loadRestoreSnapshots() {
+  // chosen is the stamp of the snapshot to choose at first ("": the newest);
+  // without it (Try again) the last one asked for stays.
+  let wantedSnapshot = "";
+  async function loadRestoreSnapshots(chosen) {
+    if (chosen !== undefined) wantedSnapshot = chosen;
     const mine = ++snapshotsRun;
     const name = bindings.getSelectedInstance();
     bindings.setRollbackSnapshots(null);
@@ -384,7 +403,10 @@ export function createInstanceActionsController({ backendUrl, notify, bindings, 
       if (mine !== snapshotsRun || name !== bindings.getSelectedInstance()) return;
       const list = Array.isArray(data) ? data : [];
       bindings.setRollbackSnapshots(list);
-      bindings.setRollbackSnapshot(list.length ? list[0].timestampStr : "");
+      // a chosen one that is gone meanwhile is not replaced by another: none
+      // is chosen then, and the wizard says so
+      const wanted = wantedSnapshot && list.some((s) => s.timestampStr === wantedSnapshot) ? wantedSnapshot : "";
+      bindings.setRollbackSnapshot(wantedSnapshot ? wanted : list.length ? list[0].timestampStr : "");
     } catch (e) {
       if (mine !== snapshotsRun) return;
       bindings.setRollbackSnapshotsError?.(e.message);
@@ -401,9 +423,11 @@ export function createInstanceActionsController({ backendUrl, notify, bindings, 
     notify.setError("");
     notify.setSuccess("");
     try {
+      const remoteStamp = opts.remote ? opts.remote.stamp || "" : "";
       const body = {
-        stamp: opts.archiveId ? "" : bindings.getRollbackSnapshot(),
+        stamp: opts.remote ? remoteStamp : opts.archiveId ? "" : bindings.getRollbackSnapshot(),
         archiveId: opts.archiveId || "",
+        ...(opts.remote ? { remote: true } : {}),
         takeName: opts.takeName,
         newName: opts.takeName ? "" : opts.newName,
         moveBackups: opts.moveBackups,
@@ -437,7 +461,7 @@ export function createInstanceActionsController({ backendUrl, notify, bindings, 
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(form)
       });
-      const data = await res.json();
+      const data = await readJSON(res);
       if (res.ok) {
         bindings.setShowUpgradeModal(false);
         // Refresh first: initDashboard() clears the success message.

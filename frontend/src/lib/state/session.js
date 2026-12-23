@@ -15,6 +15,7 @@
 //                    gate is shown and every locally-held credential is
 //                    dropped.
 import { withApiHeaders } from "../util/api-headers.js";
+import { readJSON } from "../util/http-error.js";
 
 const CLI_UNRESPONSIVE_TIMEOUT_MS = 5 * 60 * 1000;
 
@@ -62,8 +63,10 @@ export function createSessionController({ backendUrl, onTokenChange, onConnectio
   // address the browser was started with. The page goes on with the session id
   // of the answer; neither of the two is kept.
   let lastExchangeStatus = 0;
+  let lastExchangeError = ""; // the words for an answer the page could not read
   async function exchangeToken(rawToken) {
     lastExchangeStatus = 0;
+    lastExchangeError = "";
     try {
       // runs before App installs its fetch wrapper: add the GUI header here
       const res = await fetch(`${backendUrl}/api/auth/exchange`, withApiHeaders({
@@ -73,7 +76,16 @@ export function createSessionController({ backendUrl, onTokenChange, onConnectio
       }));
       if (res.ok) {
         unreachableSince = null;
-        const answer = await res.json().catch(() => ({}));
+        let answer;
+        try {
+          answer = await readJSON(res);
+        } catch (e) {
+          // the server accepted the token but its answer is not one: that is
+          // not a wrong token
+          lastExchangeStatus = res.status;
+          lastExchangeError = e.message;
+          return false;
+        }
         onTokenChange(answer.session || "");
         onConnectionStateChange("connected");
         return true;
@@ -105,5 +117,5 @@ export function createSessionController({ backendUrl, onTokenChange, onConnectio
     onConnectionStateChange("logged-out");
   }
 
-  return { markReachable, markUnreachable, handleUnauthorized, exchangeToken, exchangeStatus: () => lastExchangeStatus, logout };
+  return { markReachable, markUnreachable, handleUnauthorized, exchangeToken, exchangeStatus: () => lastExchangeStatus, exchangeError: () => lastExchangeError, logout };
 }

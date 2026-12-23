@@ -3,7 +3,7 @@
   // lines of chem_orc.log and its rotated files, as the CLI prints them,
   // optionally only those of the selected instance or since a time.
   import { untrack } from "svelte";
-  import { errorText } from "../util/http-error.js";
+  import { errorText, readJSON } from "../util/http-error.js";
   import DataState from "./DataState.svelte";
   import { parseReference, referenceText, logQuery } from "../util/log-reference.js";
 
@@ -42,7 +42,7 @@
     });
     try {
       const res = await fetch(`${BACKEND_URL}/api/system/log?${params}`);
-      const data = await res.json().catch(() => ({}));
+      const data = await readJSON(res);
       if (mine !== run) return;
       if (res.ok) {
         entries = data.entries || [];
@@ -103,7 +103,7 @@
     <h3>chemOrc's own log</h3>
   </div>
   <p class="log-intro">
-    What chemOrc itself did and decided, from <code>chem_orc.log</code> and its older files: the same lines as
+    What chemOrc itself did and decided, from <code>logs/chem_orc.log</code> and its older files: the same lines as
     <code>chemOrc system check log</code>, newest last.
   </p>
 

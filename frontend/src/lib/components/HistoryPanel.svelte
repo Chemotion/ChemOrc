@@ -3,6 +3,7 @@
   import { onMount } from "svelte";
   import { loading } from "../state/app-state.js";
   import DataState from "./DataState.svelte";
+  import Lede from "./Lede.svelte";
 
   let { tools } = $props();
 
@@ -23,11 +24,7 @@
       Refresh
     </button>
   </div>
-  <p style="font-size: 14px; margin-top: 0; color: var(--text-muted, #a0aec0);">
-    chem_orc.yml and the instances' compose files in a local git repository, one record per action that changes them
-    (off by default; needs git). It is not a backup: databases and attachments are not in it, and it keeps the
-    instances' secret keys for as long as it lasts.
-  </p>
+  <Lede short="A git record of every change to chemOrc's settings (off by default)." full="chem_orc.yml and the instances' compose files in a local git repository, one record per action that changes them (off by default; needs git). It is not a backup: databases and attachments are not in it, and it keeps the instances' secret keys for as long as it lasts." label="The history" style="font-size: 14px; margin-top: 0; color: var(--text-muted, #a0aec0);" />
 
   <DataState
     loading={tools.loadingHistory}

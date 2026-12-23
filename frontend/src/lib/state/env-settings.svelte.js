@@ -2,7 +2,7 @@
 // describes (titles, explanations, kinds, values), what the user changed, and
 // the two requests: save the changed values, and send a test e-mail with them.
 // Titles and explanations come from the server; nothing here repeats them.
-import { errorText } from "../util/http-error.js";
+import { errorText, isQuiet409, readJSON } from "../util/http-error.js";
 
 // What each setting of the form starts as: a switch its position, a secret
 // nothing (the server never sends it), anything else its text.
@@ -80,7 +80,7 @@ export function createEnvSettings(backendUrl) {
     loadError = "";
     try {
       const res = await fetch(`${backendUrl}/api/instances/${instance}/env-settings`);
-      const data = await res.json();
+      const data = await readJSON(res);
       if (mine !== run) return;
       if (!res.ok) throw new Error(errorText(data, "The settings could not be read."));
       adopt(data);
@@ -104,9 +104,9 @@ export function createEnvSettings(backendUrl) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ values: changes })
       });
-      const data = await res.json();
+      const data = await readJSON(res);
       if (!res.ok) {
-        if (res.status !== 409) saveError = errorText(data, "The settings could not be saved.");
+        if (!isQuiet409(res, data)) saveError = errorText(data, "The settings could not be saved.");
         return null;
       }
       adopt(data.settings);
@@ -132,9 +132,9 @@ export function createEnvSettings(backendUrl) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ to: testTo.trim(), values: changes })
       });
-      const data = await res.json();
+      const data = await readJSON(res);
       if (res.ok) testResult = { ok: true, text: data.message || "The mail server accepted the e-mail." };
-      else if (res.status !== 409) testResult = { ok: false, text: errorText(data, "The test e-mail could not be sent.") };
+      else if (!isQuiet409(res, data)) testResult = { ok: false, text: errorText(data, "The test e-mail could not be sent.") };
     } catch (e) {
       testResult = { ok: false, text: e.message };
     } finally {

@@ -1,20 +1,14 @@
-// Services (per-instance Docker service toggles) + Configs (per-instance
-// config file editor) domain logic, extracted out of App.svelte. Plain
-// (non-runes) module, same "extract logic, not state" shape as
-// session.js: `services`/`configs`/`selectedConfigName`/
-// `selectedConfigContent`/`showConfigEditorModal`/`showConfigDeleteConfirmModal`
-// stay local `let`s in App.svelte because its own `mergedItems` derived
-// value (services+configs merged for DashboardView) and its markup both need
-// to react to them directly, which they can't do against an external runes
-// module's state without also converting DashboardView itself to runes — a
-// much larger, separately-scoped change. This module only receives setter
-// callbacks (`bindings`) for the handful of fields it needs to write.
+// Services (the list of an instance's services) + Configs (per-instance
+// config file editor) domain logic. Plain (non-runes) module, same "extract
+// logic, not state" shape as session.js: the state lives in
+// instance-areas.svelte.js, which passes setter callbacks (`bindings`) for the
+// fields this module writes.
 
 // Which files are edited key by key comes from the API: GET .../configs
 // lists every editable file with its structured "kind". Nothing here keeps
 // its own copy of that list.
 
-import { reportError } from "../util/http-error.js";
+import { reportError, readJSON } from "../util/http-error.js";
 
 // .env is edited key by key too, but has no sections.
 const ENV_KIND = "env";
@@ -31,34 +25,8 @@ export function configKindForFilename(configs, filename) {
   return (cfg && cfg.kind) || null;
 }
 
-// The rows of Services and Configurations, all from the API: one row per
-// optional service (GET .../services: "optional", in the API's order) with
-// its toggle and the config file it is linked to ("file"; none for msconvert),
-// or, for a service that goes on and off with another ("goes_with"), no toggle,
-// then the .env row GET .../configs lists. Nothing else gets a row.
+// The editable file that belongs to no service.
 export const ENV_FILE = ".env";
-
-export function buildServiceConfigRows(services, configs) {
-  const configOf = (name) => (configs || []).find((c) => c.name === name);
-  const row = (id, displayName, serviceName, enabled, configName, goesWith) => {
-    const cfg = configName ? configOf(configName) : null;
-    return {
-      id,
-      displayName,
-      serviceName,
-      configName: configName || null,
-      goesWith: goesWith || null,
-      enabled,
-      configExists: cfg ? cfg.exists : null,
-      configKind: cfg ? cfg.kind || null : null,
-    };
-  };
-  const rows = (services || [])
-    .filter((s) => s.optional)
-    .map((s) => row(s.name, s.name, s.name, s.enabled, s.file, s.goes_with));
-  if (configOf(ENV_FILE)) rows.push(row("env", ENV_FILE, null, null, ENV_FILE));
-  return rows;
-}
 
 import { createAreaFetcher, getJSON } from "./load-state.svelte.js";
 
@@ -70,31 +38,6 @@ export function createServicesConfigsController({ backendUrl, notify, bindings }
       () => getJSON(`${backendUrl}/api/instances/${instanceName}/services`),
       (data) => bindings.setServices(data || [])
     );
-
-  async function toggleService(instanceName, serviceName) {
-    if (!instanceName) return;
-    notify.setLoading(true);
-    notify.setError("");
-    notify.setSuccess("");
-    try {
-      const res = await fetch(`${backendUrl}/api/instances/${instanceName}/services/${serviceName}/toggle`, {
-        method: "POST"
-      });
-      const data = await res.json();
-      if (res.ok) {
-        // what stops working without the service goes beside the message
-        const text = [data.message || `Service ${serviceName} toggled successfully.`, ...(data.warnings || [])];
-        notify.setSuccess(text.join(" "));
-        await fetchServices(instanceName);
-      } else {
-        reportError(res, data, notify.setError, `Failed to toggle service ${serviceName}`);
-      }
-    } catch (e) {
-      notify.setError("Request failed: " + e.message);
-    } finally {
-      notify.setLoading(false);
-    }
-  }
 
   const fetchConfigs = (instanceName) =>
     fetcher.fetchArea(
@@ -156,7 +99,7 @@ export function createServicesConfigsController({ backendUrl, notify, bindings }
   async function fetchStructuredConfig(instanceName, kind) {
     try {
       const res = await fetch(`${backendUrl}/api/instances/${instanceName}/config/${kind}`);
-      return res.ok ? await res.json() : null;
+      return res.ok ? await readJSON(res) : null;
     } catch (e) {
       console.error(e);
       return null;
@@ -168,7 +111,7 @@ export function createServicesConfigsController({ backendUrl, notify, bindings }
     if (kind === ENV_KIND) return null;
     try {
       const res = await fetch(`${backendUrl}/api/instances/${instanceName}/config/${kind}/sections`);
-      return res.ok ? normalizeSections(await res.json()) : null;
+      return res.ok ? normalizeSections(await readJSON(res)) : null;
     } catch (e) {
       console.error(e);
       return null;
@@ -184,7 +127,7 @@ export function createServicesConfigsController({ backendUrl, notify, bindings }
     try {
       const res = await fetch(`${backendUrl}/api/instances/${instanceName}/config/${kind}/image-keys`);
       if (!res.ok) return none;
-      const data = await res.json();
+      const data = await readJSON(res);
       const list = (v) => (Array.isArray(v) ? v : null);
       return {
         keys: list(data.keys),
@@ -217,10 +160,11 @@ export function createServicesConfigsController({ backendUrl, notify, bindings }
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(section ? { key, value, section } : { key, value })
       });
-      const data = await res.json();
+      const data = await readJSON(res);
       if (res.ok) {
         notify.setSuccess(`Configuration key ${key} successfully saved.`);
-        await refreshStructured(instanceName, kind);
+        await Promise.all([refreshStructured(instanceName, kind), fetchConfigs(instanceName)]);
+        bindings.filesChanged?.();
         return data; // { changed, wasRunning }
       }
       reportError(res, data, notify.setError, `Failed to save configuration key ${key}`);
@@ -243,10 +187,11 @@ export function createServicesConfigsController({ backendUrl, notify, bindings }
         `${backendUrl}/api/instances/${instanceName}/config/${kind}?key=${encodeURIComponent(key)}${section ? `&section=${encodeURIComponent(section)}` : ""}`,
         { method: "DELETE" }
       );
-      const data = await res.json();
+      const data = await readJSON(res);
       if (res.ok) {
         notify.setSuccess(`Configuration key ${key} successfully removed.`);
-        await refreshStructured(instanceName, kind);
+        await Promise.all([refreshStructured(instanceName, kind), fetchConfigs(instanceName)]);
+        bindings.filesChanged?.();
         return data; // { changed, wasRunning }
       }
       reportError(res, data, notify.setError, `Failed to remove configuration key ${key}`);
@@ -275,10 +220,11 @@ export function createServicesConfigsController({ backendUrl, notify, bindings }
         `${backendUrl}/api/instances/${instanceName}/configs/file?filename=${encodeURIComponent(selectedConfigName)}`,
         { method: "DELETE" }
       );
-      const data = await res.json();
+      const data = await readJSON(res);
       if (res.ok) {
         notify.setSuccess(`${selectedConfigName} is the image's own file again.`);
         await fetchConfigs(instanceName);
+        bindings.filesChanged?.();
         return data; // { changed, wasRunning }
       }
       reportError(res, data, notify.setError, `Failed to restore configuration ${selectedConfigName}`);
@@ -293,7 +239,6 @@ export function createServicesConfigsController({ backendUrl, notify, bindings }
 
   return {
     fetchServices,
-    toggleService,
     fetchConfigs,
     openConfigEditor,
     cancelConfigOpen,

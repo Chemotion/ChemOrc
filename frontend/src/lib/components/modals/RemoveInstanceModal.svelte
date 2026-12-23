@@ -1,5 +1,6 @@
 <script>
   import { modal } from "../../util/modal.js";
+  import { fetchChosenFolders, keptFolderLines } from "../../util/backup-folder.js";
 
   let {
     destructiveConfirmText = $bindable(),
@@ -8,7 +9,19 @@
     removeForce = $bindable(),
     selectedInstance,
     showRemoveInstanceConfirmModal = $bindable(),
+    backendUrl = "",
   } = $props();
+
+  // the folders chosen for its backups, named as kept
+  let keptLines = $state([]);
+  $effect(() => {
+    keptLines = [];
+    if (!showRemoveInstanceConfirmModal || !selectedInstance) return;
+    const name = selectedInstance;
+    fetchChosenFolders(backendUrl, name).then((folders) => {
+      if (name === selectedInstance) keptLines = keptFolderLines(folders);
+    });
+  });
 </script>
 
 <!-- 4. Remove Instance Confirm Modal -->
@@ -32,6 +45,11 @@
         <p class="warning-text">
           This will remove all files, settings, databases, and Docker
           images/containers associated with this name.
+        </p>
+        <p id="remove-kept-backups">
+          Its backups are kept: those in its folder are moved to
+          <code>instances/&lt;name&gt;.removed-&lt;date&gt;/</code>.
+          {keptLines.join(" ")}
         </p>
         <div class="form-group">
           <label for="remove-confirm-name">Type <strong class="instance-name">{selectedInstance}</strong> to confirm</label>

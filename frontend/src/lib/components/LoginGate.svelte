@@ -1,6 +1,6 @@
 <script>
   import { modal } from "../util/modal.js";
-  let { session, connectionState, onLogin } = $props();
+  let { session, connectionState, onLogin, notice = "" } = $props();
 
   let tokenInput = $state("");
   let submitting = $state(false);
@@ -24,9 +24,10 @@
       tokenInput = "";
       onLogin?.();
     } else {
-      error = session.exchangeStatus?.() === 429
-        ? "Too many failed attempts from this address. Wait a little and try again."
-        : "Invalid or expired token.";
+      error = session.exchangeError?.() ||
+        (session.exchangeStatus?.() === 429
+          ? "Too many failed attempts from this address. Wait a little and try again."
+          : "Invalid or expired token.");
     }
   }
 </script>
@@ -50,8 +51,8 @@
           spellcheck="false"
           disabled={submitting}
         />
-        {#if error}
-          <p class="login-gate-error">{error}</p>
+        {#if error || notice}
+          <p class="login-gate-error">{error || notice}</p>
         {/if}
         <button type="submit" class="btn btn-start" disabled={submitting || !tokenInput.trim()}>
           {submitting ? "Logging in..." : "Log In"}

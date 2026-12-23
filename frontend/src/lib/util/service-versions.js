@@ -1,5 +1,5 @@
 // Per-service versions: the dashboard's side of `instance settings services
-// list|enable|disable|version|rollback`. The server decides everything (the
+// list|enable|disable|address|version|rollback`. The server decides everything (the
 // service matrix, the coupling of eln and worker, what may move); these
 // helpers only turn GET /api/instances/:name/services into words.
 
@@ -17,17 +17,35 @@ export function stateClass(runtime) {
   return "ok";
 }
 
-// pinText says why a service runs its image.
-export function pinText(service) {
-  if (!service) return "";
-  let text = "follows the matrix";
-  if (service.pin) text = service.unsupported ? "pinned, unsupported" : "pinned";
-  const why = service.image_why;
-  if (why && why !== "default" && why !== "pinned") {
-    text += `; ${why}`;
-    if (service.image_reason) text += `: ${service.image_reason}`;
+// describeUse says in a few words where the ELN gets a service ({source,
+// address}).
+export function describeUse(use) {
+  if (use.source === "off") return "off";
+  if (use.source === "here") return "on this computer";
+  try {
+    return `on ${new URL(use.address).host}`;
+  } catch {
+    return "on another server";
   }
-  return text;
+}
+
+// WHY_TEXTS are the reasons (image_why) for an image that is not simply the
+// one the ELN release comes with.
+const WHY_TEXTS = {
+  pinned: "chosen for this instance",
+  unsupported: "chosen for this instance, not a supported image",
+  "pinned back": "the release's own image, chosen although it has a known problem",
+  "known bad": "used because the release's own image has a known problem",
+  "pin refused": "the image chosen for this instance can't be used"
+};
+
+// pinText says why a service runs its image; "" when it is the one the ELN
+// release comes with, the usual case.
+export function pinText(service) {
+  const why = service?.image_why;
+  if (!why || why === "default") return "";
+  const text = WHY_TEXTS[why] || why;
+  return service.image_reason ? `${text}: ${service.image_reason}` : text;
 }
 
 // otherOptions are the images a service may change to (not the one it runs).

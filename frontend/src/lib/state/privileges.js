@@ -2,11 +2,11 @@
 // instance's compose.orc.yml; the level is in chem_orc.yml): the
 // dashboard's side of
 // `instance settings privileges minimal|standard`. Same plain-controller
-// shape as services-configs.js: the state lives in App.svelte, which passes
-// setters in `bindings`. After a change that needs one, App.svelte offers the
-// restart (the CLI's --restart / prompt).
+// shape as services-configs.js: the state lives in instance-areas.svelte.js,
+// which passes setters in `bindings` and offers the restart after a change
+// that needs one (the CLI's --restart / prompt).
 
-import { reportError } from "../util/http-error.js";
+import { reportError, readJSON } from "../util/http-error.js";
 import { createAreaFetcher, getJSON } from "./load-state.svelte.js";
 
 export const PRIVILEGES_MINIMAL = "minimal";
@@ -40,7 +40,7 @@ export function createPrivilegesController({ backendUrl, notify, bindings }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ level })
       });
-      const data = await res.json();
+      const data = await readJSON(res);
       if (!res.ok) {
         reportError(res, data, notify.setError, `Failed to set the privileges to ${level}`);
         return null;

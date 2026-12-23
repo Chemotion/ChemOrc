@@ -25,10 +25,10 @@ export function modal(node) {
   }
   if (!node.hasAttribute("tabindex")) node.setAttribute("tabindex", "-1");
 
-  // the first control that is not the close button; the card itself when
-  // there is none
+  // the first control that is not the close button or an (i) (whose Escape
+  // only hides its tooltip); the card itself when there is none
   const controls = focusables(node);
-  (controls.find((el) => !el.classList.contains("modal-close")) || controls[0] || node).focus();
+  (controls.find((el) => !el.classList.contains("modal-close") && !el.classList.contains("infotip-btn")) || controls[0] || node).focus();
 
   function onKeydown(event) {
     if (event.key !== "Tab") return;

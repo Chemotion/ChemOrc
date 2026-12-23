@@ -8,6 +8,8 @@ export const errorMessage = writable("");
 export const instances = writable([]);
 export const selectedInstance = writable("");
 export const selectedInstanceStatus = writable("Unknown");
+// the ELN version of the selected instance (GET /api/instances/:name, elnVersion), "" until read
+export const selectedInstanceElnVersion = writable("");
 
 export const workspaceFiles = writable([]);
 export const workspaceFilesLoading = writable(false);
@@ -29,3 +31,7 @@ export const selectedInstanceBackupFreshness = writable(null);
 // patchFeed: the offers of the last check and the local patch count), null
 // when the feed was never checked
 export const selectedInstancePatchFeed = writable(null);
+
+// whether the session ended (the login gate is up): what reads it stops
+// handling input and streams meant for the signed-in page
+export const loggedOut = writable(false);

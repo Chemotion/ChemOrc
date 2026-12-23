@@ -5,9 +5,10 @@
 // only the controls. The state of the proxy (its type, whether it runs) comes
 // from the proxy's own status answer.
 import { ask } from "./ask.svelte.js";
-import { errorText } from "../util/http-error.js";
+import { errorText, readJSON } from "../util/http-error.js";
 import { createLoad, getJSON } from "./load-state.svelte.js";
 import { restartInstance } from "../util/restart-instance.js";
+import { saveFile } from "../util/download.js";
 
 // how a state is shown: a word and a sign, so colour is never the only hint
 export const STATE_WORDS = { done: "Done", todo: "To do", waiting: "Waiting", problem: "Problem" };
@@ -53,14 +54,16 @@ const asJSON = (body) => ({ headers: { "Content-Type": "application/json" }, bod
 
 // reply: the parsed answer, or an Error with the server's words
 async function reply(res) {
+  // a refusal whose body is no JSON has the status for its words; an
+  // answer that worked but cannot be read is an error of its own
+  if (res.ok) return readJSON(res);
   let data = null;
   try {
-    data = await res.json();
+    data = await readJSON(res);
   } catch {
     data = null;
   }
-  if (!res.ok) throw new Error(errorText(data, `The request failed (HTTP ${res.status}).`));
-  return data;
+  throw new Error(errorText(data, `The request failed (HTTP ${res.status}).`));
 }
 
 // the Apaches the first step offers, and which of them are the institution's
@@ -69,14 +72,7 @@ export const isOwnApache = (apache) => apache === "own" || apache === "own-shibb
 
 // download saves text as a file on this computer, without a request
 export function download(name, text) {
-  const url = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = name;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  URL.revokeObjectURL(url);
+  saveFile(name, new Blob([text], { type: "text/plain" }));
 }
 
 const idle = () => ({ busy: "", problem: "", checks: null, draft: null, baseline: null, appId: "" });
@@ -196,7 +192,17 @@ export function createShibbolethGuide({ backendUrl, notify, noteRestartInstances
     return idpMode === "file" ? { content: idpFile.content } : { source: idpSource.trim() };
   }
 
+  // No IdP's metadata is larger (core.IdpMetadataMaxBytes).
+  const IDP_FILE_MAX_BYTES = 2 * 1024 * 1024;
+
   function chooseIdpFile(file) {
+    if (!file) return Promise.resolve();
+    if (file.size > IDP_FILE_MAX_BYTES) {
+      idpFile = { name: "", content: "" };
+      idpReport = null;
+      idpProblem = `${file.name} is too large to be IdP metadata.`;
+      return Promise.resolve();
+    }
     return file.text().then((content) => {
       idpFile = { name: file.name, content };
       idpReport = null;
@@ -226,7 +232,7 @@ export function createShibbolethGuide({ backendUrl, notify, noteRestartInstances
 
   async function useIdp() {
     if (!idpReport) return;
-    if (ownsProxy() && proxy.type && proxy.type !== "apache") {
+    if (ownsProxy() && changesToApache()) {
       const question = `The proxy is ${proxy.type} now. Only Apache can do Shibboleth, so the proxy becomes an Apache. Its ports and the kind of its certificate stay. The proxy restarts, and the instances behind it have to restart too.`;
       if (!(await ask(question, { action: "Change to Apache", role: "apply", title: "Change the Proxy to Apache" }))) return;
     }
@@ -247,6 +253,12 @@ export function createShibbolethGuide({ backendUrl, notify, noteRestartInstances
       busy = "";
       notify.setLoading(false);
     }
+  }
+
+  // changesToApache: the proxy is a type that chemOrc turns into an Apache; any
+  // other type (Traefik) the server refuses, and says what to do first
+  function changesToApache() {
+    return proxy.type === "nginx";
   }
 
   // ownsProxy: the Apache is chemOrc's own (chosen, or by default)
@@ -447,6 +459,34 @@ export function createShibbolethGuide({ backendUrl, notify, noteRestartInstances
     opened = { ...opened, [`${scope}/${key}`]: value };
   }
 
+  // forget drops everything the guide holds, drafts and the IdP's metadata
+  // included, when the session ends.
+  function forget() {
+    open = false;
+    guide = null;
+    proxy = { status: "Unknown", type: "", airgapped: false };
+    announcement = "";
+    problem = "";
+    busy = "";
+    load.reset();
+    apacheDraft = null;
+    apacheProblem = "";
+    restartWhy = "type";
+    stillOn = [];
+    offProblem = "";
+    family = "";
+    idpChanging = false;
+    idpMode = "address";
+    idpSource = "";
+    idpFile = { name: "", content: "" };
+    idpContact = "";
+    idpKeyBits = 0;
+    idpReport = null;
+    idpProblem = "";
+    opened = {};
+    perInstance = {};
+  }
+
   return {
     get open() {
       return open;
@@ -527,6 +567,7 @@ export function createShibbolethGuide({ backendUrl, notify, noteRestartInstances
       idpKeyBits = Number(v);
     },
     ownsProxy,
+    changesToApache,
     chooseApache,
     setElsewhere,
     useApache,
@@ -566,6 +607,7 @@ export function createShibbolethGuide({ backendUrl, notify, noteRestartInstances
     setAppId,
     editSignIn,
     resetSignIn,
+    forget,
     saveSignIn,
     restart,
     runChecks,

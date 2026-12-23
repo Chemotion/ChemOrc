@@ -3,6 +3,8 @@
   // agrees, and the optional mailing-list registration.
   import { loading } from "../state/app-state.js";
   import DataState from "./DataState.svelte";
+  import Lede from "./Lede.svelte";
+  import TelemetryReportTable from "./TelemetryReportTable.svelte";
 
   let { settings } = $props();
 
@@ -23,12 +25,10 @@
     {/if}
   </div>
 
-  <p style="font-size: 14px; margin-top: 0; color: var(--text-muted, #a0aec0);">
-    With your consent, chemOrc reports once a month how many instances it manages, their ELN versions, each instance's address and how many users were active in the last six months in each running instance. No instance names, computer names, user names or e-mail addresses are sent.
-    {#if settings.telemetryPrivacyUrl}
-      <a href={settings.telemetryPrivacyUrl} target="_blank" rel="noreferrer">Privacy notice</a>
-    {/if}
-  </p>
+  <Lede short="Off unless you agree: a monthly report of counts, versions and addresses, no names or e-mail addresses." full="With your consent, chemOrc reports once a month how many instances it manages, their ELN versions, each instance's address and, for each running instance, how many users it has and how many were active in the last six months. No instance names, computer names, user names or e-mail addresses are sent." label="What is reported" style="font-size: 14px; margin-top: 0; color: var(--text-muted, #a0aec0);" />
+  {#if settings.telemetryPrivacyUrl}
+    <p style="font-size: 13px; margin-top: 0;"><a href={settings.telemetryPrivacyUrl} target="_blank" rel="noreferrer">Privacy notice</a></p>
+  {/if}
 
   {#if !settings.telemetryLoaded}
     <DataState
@@ -75,7 +75,7 @@
       {#if settings.telemetryPreview.example}
         <p style="font-size: 12px; color: var(--text-muted, #a0aec0);">Telemetry is not enabled yet: the install id and key are an example, made now.</p>
       {/if}
-      <pre data-testid="telemetry-preview" style="font-size: 12px; overflow-x: auto; white-space: pre-wrap; word-break: break-all;">{settings.telemetryPreview.body}</pre>
+      <TelemetryReportTable body={settings.telemetryPreview.body} />
       {#if settings.telemetryPreview.note}
         <p data-testid="telemetry-preview-note" style="font-size: 12px;">{settings.telemetryPreview.note}</p>
       {/if}

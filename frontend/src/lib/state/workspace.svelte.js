@@ -6,8 +6,9 @@
 // them. The file-viewer/editor modal's own state is runes-based since nothing
 // outside this module and WorkspaceFileModal needs to read it.
 import { workspaceFiles, workspaceFilesLoading, workspaceFilesError, workspaceFilesLoaded } from "./app-state.js";
-import { reportError } from "../util/http-error.js";
+import { reportError, readJSON } from "../util/http-error.js";
 import { createLoad, getJSON } from "./load-state.svelte.js";
+import { saveFile } from "../util/download.js";
 
 export function createWorkspaceState({ backendUrl, notify }) {
   let showWorkspaceFileModal = $state(false);
@@ -77,6 +78,25 @@ export function createWorkspaceState({ backendUrl, notify }) {
     showWorkspaceFileModal = false;
   }
 
+  // The session ended: the open file and the file list go, with nothing left
+  // of their content; the next login reads them again.
+  function reset() {
+    fileLoad.reset();
+    filesLoad.reset();
+    showWorkspaceFileModal = false;
+    selectedWorkspaceFilePath = "";
+    selectedWorkspaceFileContent = "";
+    initialWorkspaceFileContent = "";
+    workspaceFileEditing = false;
+    fileLoaded = false;
+    secretInstruction = "";
+    readOnlyReason = "";
+    workspaceFiles.set([]);
+    workspaceFilesLoading.set(false);
+    workspaceFilesError.set("");
+    workspaceFilesLoaded.set(false);
+  }
+
   async function saveWorkspaceFile() {
     notify.setLoading(true);
     notify.setError("");
@@ -90,7 +110,7 @@ export function createWorkspaceState({ backendUrl, notify }) {
           body: JSON.stringify({ content: selectedWorkspaceFileContent })
         }
       );
-      const data = await res.json();
+      const data = await readJSON(res);
       if (res.ok) {
         notify.setSuccess(`File "${selectedWorkspaceFilePath}" saved successfully!`);
         showWorkspaceFileModal = false;
@@ -107,15 +127,8 @@ export function createWorkspaceState({ backendUrl, notify }) {
 
   function downloadWorkspaceFile() {
     const blob = new Blob([selectedWorkspaceFileContent], { type: "text/plain" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
     const parts = selectedWorkspaceFilePath.split("/");
-    a.download = parts[parts.length - 1] || "file.txt";
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    saveFile(parts[parts.length - 1] || "file.txt", blob);
   }
 
   return {
@@ -156,6 +169,7 @@ export function createWorkspaceState({ backendUrl, notify }) {
     openWorkspaceFile,
     discardWorkspaceFileChanges,
     closeWorkspaceFileModal,
+    reset,
     saveWorkspaceFile,
     downloadWorkspaceFile
   };

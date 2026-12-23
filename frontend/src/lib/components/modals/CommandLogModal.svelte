@@ -5,6 +5,8 @@
 
   let {
     errorMessage,
+    // out of the way, the command goes on: the Logs page its hint names is readable
+    hidden = false,
     loading,
     operationProgress,
     showNewInstanceModal,
@@ -15,7 +17,7 @@
 </script>
 
 <!-- 1.5 Command Execution Log Modal -->
-{#if showTerminalLogs && !showNewInstanceModal}
+{#if showTerminalLogs && !showNewInstanceModal && !hidden}
   <div class="modal-backdrop">
     <div class="modal-card" use:modal style="max-width: 850px; width: 90%;">
       <div class="modal-header">

@@ -5,7 +5,8 @@
   // when the page is left.
   import { onDestroy } from "svelte";
   import DataState from "./DataState.svelte";
-  import { errorText } from "../util/http-error.js";
+  import { errorText, readJSON } from "../util/http-error.js";
+  import { loggedOut } from "../state/app-state.js";
 
   export let selectedInstance = "";
   export let BACKEND_URL = "";
@@ -63,7 +64,7 @@
       const res = await fetch(`${BACKEND_URL}/api/instances/${name}/logs?${logQuery()}`);
       if (mine !== run) return;
       if (res.ok) {
-        const data = await res.json();
+        const data = await readJSON(res);
         if (mine !== run) return;
         content = data.logs || "";
       } else {
@@ -147,7 +148,11 @@
   onDestroy(stopFollow);
 
   // read the logs when the page opens and whenever the instance changes
-  $: if (selectedInstance) fetchLogs();
+  // and whenever the service is chosen, also by a link on the page it is open on
+  $: logsKey = selectedInstance ? `${selectedInstance}:${service}` : "";
+  $: if (logsKey) fetchLogs();
+  // the stream ends with the session
+  $: if ($loggedOut) stopFollow();
   // follow needs one concrete service; drop out of follow when switching to "all"
   $: if (service === "all" && following) stopFollow();
 </script>
@@ -160,7 +165,7 @@
   <div class="logs-filters">
     <div class="logs-field">
       <label for="logs-service-select">Service</label>
-      <select id="logs-service-select" bind:value={service} on:change={fetchLogs}>
+      <select id="logs-service-select" bind:value={service}>
         <option value="all">All Services</option>
         {#each services as svc}
           <option value={svc.name}>{svc.name}</option>

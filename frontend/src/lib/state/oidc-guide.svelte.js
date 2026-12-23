@@ -6,7 +6,7 @@
 // one request: the server never sends it back, and the form forgets it once
 // it is saved.
 import { ask } from "./ask.svelte.js";
-import { errorText } from "../util/http-error.js";
+import { errorText, readJSON } from "../util/http-error.js";
 import { createLoad, getJSON } from "./load-state.svelte.js";
 import { restartInstance } from "../util/restart-instance.js";
 
@@ -34,14 +34,16 @@ const asJSON = (body) => ({ headers: { "Content-Type": "application/json" }, bod
 
 // reply: the parsed answer, or an Error with the server's words
 async function reply(res) {
+  // a refusal whose body is no JSON has the status for its words; an
+  // answer that worked but cannot be read is an error of its own
+  if (res.ok) return readJSON(res);
   let data = null;
   try {
-    data = await res.json();
+    data = await readJSON(res);
   } catch {
     data = null;
   }
-  if (!res.ok) throw new Error(errorText(data, `The request failed (HTTP ${res.status}).`));
-  return data;
+  throw new Error(errorText(data, `The request failed (HTTP ${res.status}).`));
 }
 
 const idle = () => ({ busy: "", problem: "", checks: null, draft: null, baseline: null });
@@ -211,6 +213,17 @@ export function createOidcGuide({ backendUrl, notify }) {
     opened = { ...opened, [`${name}/${key}`]: value };
   }
 
+  // forget drops everything the guide holds, secrets typed included, when the
+  // session ends.
+  function forget() {
+    open = false;
+    guide = null;
+    announcement = "";
+    load.reset();
+    opened = {};
+    perInstance = {};
+  }
+
   return {
     get open() {
       return open;
@@ -234,6 +247,7 @@ export function createOidcGuide({ backendUrl, notify }) {
     copy,
     edit,
     reset,
+    forget,
     save,
     disable,
     restart,
