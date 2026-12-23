@@ -3,6 +3,7 @@ package cli
 import (
 	"errors"
 	"os"
+	"path/filepath"
 	"slices"
 	"syscall"
 	"testing"
@@ -90,5 +91,65 @@ func TestHeadlessHostName(t *testing.T) {
 	osHostname = func() (string, error) { return "", errors.New("no hostname") }
 	if got := headlessHostName(); got != "<SERVER_NAME>" {
 		t.Errorf("no name = %q", got)
+	}
+}
+
+func fakeSSHDFiles(files map[string]string) (func(string) ([]byte, error), func(string) ([]string, error)) {
+	read := func(path string) ([]byte, error) {
+		if content, ok := files[path]; ok {
+			return []byte(content), nil
+		}
+		return nil, os.ErrNotExist
+	}
+	glob := func(pattern string) ([]string, error) {
+		var found []string
+		for path := range files {
+			if ok, _ := filepath.Match(pattern, path); ok {
+				found = append(found, path)
+			}
+		}
+		return found, nil
+	}
+	return read, glob
+}
+
+// The port is the first one the server's configuration sets, in the files it
+// includes too, and what a Match block sets for some connections only is
+// not the port of the host.
+func TestSSHDPortFollowsIncludeAndStopsAtMatch(t *testing.T) {
+	for name, tc := range map[string]struct {
+		files map[string]string
+		want  int
+	}{
+		"none":             {map[string]string{"/etc/ssh/sshd_config": "# Port 2200\nPermitRootLogin no\n"}, 22},
+		"no file":          {map[string]string{}, 22},
+		"plain":            {map[string]string{"/etc/ssh/sshd_config": "Port 2222\n"}, 2222},
+		"first wins":       {map[string]string{"/etc/ssh/sshd_config": "Port 2222\nPort 2223\n"}, 2222},
+		"after match":      {map[string]string{"/etc/ssh/sshd_config": "Match User bob\n  Port 2200\n"}, 22},
+		"before match":     {map[string]string{"/etc/ssh/sshd_config": "Port 2201\nMatch User bob\n  Port 2200\n"}, 2201},
+		"included":         {map[string]string{"/etc/ssh/sshd_config": "Include /etc/ssh/sshd_config.d/*.conf\n", "/etc/ssh/sshd_config.d/10-port.conf": "Port 2300\n"}, 2300},
+		"relative":         {map[string]string{"/etc/ssh/sshd_config": "Include sshd_config.d/*.conf\n", "/etc/ssh/sshd_config.d/10-port.conf": "Port 2301\n"}, 2301},
+		"include then own": {map[string]string{"/etc/ssh/sshd_config": "Include /etc/ssh/sshd_config.d/*.conf\nPort 2400\n", "/etc/ssh/sshd_config.d/10-x.conf": "PasswordAuthentication no\n"}, 2400},
+		"bad value":        {map[string]string{"/etc/ssh/sshd_config": "Port x\nPort 70000\nPort 2500\n"}, 2500},
+	} {
+		read, glob := fakeSSHDFiles(tc.files)
+		if got := sshdPort("/etc/ssh/sshd_config", read, glob); got != tc.want {
+			t.Errorf("%s: port = %d, want %d", name, got, tc.want)
+		}
+	}
+}
+
+// The connect command names the user running the server, or a placeholder;
+// never root by guess.
+func TestHeadlessSSHUserIsNeverGuessed(t *testing.T) {
+	orig := currentUserName
+	defer func() { currentUserName = orig }()
+	currentUserName = func() string { return "alice" }
+	if got := headlessSSHUser(); got != "alice" {
+		t.Errorf("user = %q", got)
+	}
+	currentUserName = func() string { return "" }
+	if got := headlessSSHUser(); got != "<USER>" {
+		t.Errorf("user = %q", got)
 	}
 }

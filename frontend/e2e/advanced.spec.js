@@ -1,9 +1,9 @@
 import { test, expect, toasts } from "./fixtures.js";
 import { apiError, streamOk, streamFail } from "./mocks.js";
 
-// The Advanced page (cleanup in three scans, the history of chemOrc's files)
-// and the system tools that live on other pages: air-gap parcels (Plugins),
-// the support bundle and the telemetry card (Instance).
+// The Advanced page (cleanup in two steps, the history of chemOrc's files)
+// and the system tools that live on other pages: air-gap parcels (Isolated Installations),
+// the telemetry card (Advanced) and the support bundle (Help).
 
 async function openAdvanced(app) {
   await app.open("Advanced");
@@ -34,16 +34,16 @@ test.describe("cleanup: stale resources", () => {
     expect(app.writes()).toEqual([]);
     // declining sends nothing; accepting names what goes and sends the ids shown
     const declined = app.answer(false);
-    await page.getByRole("button", { name: "Prune All Stale Resources" }).click();
+    await page.getByRole("button", { name: "Prune Containers, Volumes and Networks" }).click();
     await expect.poll(() => declined.length).toBe(1);
     expect(declined[0]).toContain("1 container, 1 volume (their data is deleted");
     expect(app.sent("POST", "/api/system/cleanup/prune")).toHaveLength(0);
     app.answer(true);
-    await page.getByRole("button", { name: "Prune All Stale Resources" }).click();
+    await page.getByRole("button", { name: "Prune Containers, Volumes and Networks" }).click();
     await expect(toasts(page).getByText("Pruned 2 resources")).toBeVisible();
     expect(app.sent("POST", "/api/system/cleanup/prune")).toHaveLength(1);
     expect(app.sent("POST", "/api/system/cleanup/prune")[0].body).toEqual({ ids: ["c1", "v1"] });
-    await expect(step.getByText("No stale docker resources found")).toBeVisible();
+    await expect(step.getByText("No stale containers, volumes or networks found")).toBeVisible();
   });
 
   test("a failed scan says so and Try again works; a failed prune shows the error", async ({ app }) => {
@@ -58,7 +58,7 @@ test.describe("cleanup: stale resources", () => {
     await step.getByRole("button", { name: "Try again" }).click();
     await expect(step.getByText("old_container")).toBeVisible();
     app.answer(true);
-    await page.getByRole("button", { name: "Prune All Stale Resources" }).click();
+    await page.getByRole("button", { name: "Prune Containers, Volumes and Networks" }).click();
     await expect(toasts(page).getByText("the volume is in use")).toBeVisible();
     await expect(page.getByRole("button", { name: "Scan Stale Resources" })).toBeEnabled();
   });
@@ -128,12 +128,30 @@ const imgs = {
 };
 
 test.describe("cleanup: unused images", () => {
+  test("one Scan lists stale resources and images; a failed half does not hide the other", async ({ app }) => {
+    const { page } = app;
+    let fail = false;
+    app.on("GET /api/system/cleanup/stale", () => (fail ? apiError(500, "docker does not answer") : stale));
+    app.on("GET /api/system/cleanup/images", imgs);
+    await openAdvanced(app);
+    const step = page.getByTestId("cleanup-step").first();
+    await expect(step.getByText("old_volume")).toBeVisible();
+    await expect(step.getByRole("checkbox", { name: "ptrxyz/chemotion:eln-2.0" })).toBeVisible();
+    app.forget();
+    fail = true;
+    await step.getByRole("button", { name: "Scan Stale Resources" }).click();
+    await expect.poll(() => app.sent("GET", "/api/system/cleanup/images").length).toBe(1);
+    expect(app.sent("GET", "/api/system/cleanup/stale")).toHaveLength(1);
+    await expect(page.getByTestId("resource-cleanup").getByText("The scan failed.")).toBeVisible();
+    await expect(step.getByRole("checkbox", { name: "ptrxyz/chemotion:eln-2.0" })).toBeChecked();
+    expect(app.writes()).toEqual([]);
+  });
+
   test("tracked images are preselected; selecting an unknown one warns; removal sends the ids after the confirmation", async ({ app }) => {
     const { page } = app;
     app.on("GET /api/system/cleanup/images", imgs);
     app.on("POST /api/system/cleanup/images/remove", () => ({ removed: [{ id: "sha256:aaaaaaaaaaaaaaaa" }, { id: "sha256:bbbbbbbbbbbbbbbb" }], freed: 3145728 }));
     await openAdvanced(app);
-    await page.getByRole("button", { name: "Scan Images" }).click();
     const tracked = page.getByRole("checkbox", { name: "ptrxyz/chemotion:eln-2.0" });
     const other = page.getByRole("checkbox", { name: "ptrxyz/chemotion:eln-1.0" });
     await expect(tracked).toBeChecked();
@@ -162,7 +180,6 @@ test.describe("cleanup: unused images", () => {
     app.on("GET /api/system/cleanup/images", imgs);
     app.on("POST /api/system/cleanup/images/remove", { removed: [{ id: "sha256:aaaaaaaaaaaaaaaa", error: "in use" }], freed: 0 });
     await openAdvanced(app);
-    await page.getByRole("button", { name: "Scan Images" }).click();
     await page.getByRole("checkbox", { name: "ptrxyz/chemotion:eln-2.0" }).uncheck();
     await expect(page.getByRole("button", { name: "Remove Selected Images (0)" })).toBeDisabled();
     await page.getByRole("checkbox", { name: "ptrxyz/chemotion:eln-2.0" }).check();
@@ -176,13 +193,13 @@ test.describe("cleanup: unused images", () => {
     app.on("GET /api/system/cleanup/images", imgs);
     app.on("POST /api/system/cleanup/images/remove", apiError(500, "docker refused"));
     await openAdvanced(app);
-    await page.getByRole("button", { name: "Scan Images" }).click();
     app.answer(true);
     await page.getByRole("button", { name: "Remove Selected Images (1)" }).click();
     await expect(toasts(page).getByText("docker refused")).toBeVisible();
     app.on("GET /api/system/cleanup/images", apiError(500, "no docker"));
-    await page.getByRole("button", { name: "Scan Images" }).click();
-    await expect(page.getByText("The scan failed.").last()).toBeVisible();
+    await page.getByRole("button", { name: "Scan Stale Resources" }).click();
+    await expect(page.getByTestId("image-cleanup").getByText("The scan failed.")).toBeVisible();
+    await expect(page.getByTestId("image-cleanup").getByRole("button", { name: "Try again" })).toBeVisible();
   });
 });
 
@@ -331,10 +348,71 @@ test.describe("history", () => {
   });
 });
 
+const AIRGAPPED = { status: "Stopped", airgapped: true };
+
 async function openParcels(app) {
-  await app.open("Plugins");
+  await app.open("Isolated Installations (Beta)");
   await expect(app.page.getByTestId("parcel-panel")).toBeVisible();
 }
+
+test.describe("isolated installations", () => {
+  test("a networked installation builds parcels here and shows the isolated side's steps as commands", async ({ app }) => {
+    const { page } = app;
+    await openParcels(app);
+    await expect(page.getByRole("heading", { name: /Isolated Installations/ })).toContainText("Beta");
+    await expect(page.getByTestId("airgap-off")).toBeVisible();
+    await expect(page.getByTestId("airgap-state").getByRole("button", { name: "About isolated installations" })).toBeVisible();
+    const here = page.getByTestId("airgap-this");
+    const remote = page.getByTestId("airgap-remote");
+    await expect(page.locator(".airgap-part > h3")).toHaveText(["Remote computer (isolated)", "This Computer (networked)", "Remote computer (isolated)"]);
+    await expect(here.getByRole("button", { name: "Build and Download Parcel" })).toBeVisible();
+    await expect(page.getByTestId("parcel-request-card")).toHaveCount(0);
+    await expect(remote.getByText("chemOrc --airgap system check info")).toBeVisible();
+    await expect(remote.getByRole("button")).toHaveCount(0);
+    // the steps follow the files: request on the isolated side, the parcel here, then back
+    const steps = await page.getByTestId("airgap-step").evaluateAll((els) => els.map((el) => el.dataset.step));
+    expect(steps).toEqual(["1", "2", "3", "4"]);
+    expect(app.writes()).toEqual([]);
+  });
+
+  test("an air-gapped installation asks for and uses parcels here and shows the networked side's steps as commands", async ({ app }) => {
+    const { page } = app;
+    app.on("GET /api/system/proxy/status", AIRGAPPED);
+    app.on("GET /api/instances/testinst/parcel-request/targets", { targets: [{ version: "4.0.2", upgrade: false }, { version: "4.1.0", upgrade: true }] });
+    await openParcels(app);
+    await expect(page.getByTestId("airgap-on")).toBeVisible();
+    const here = page.getByTestId("airgap-this");
+    const remote = page.getByTestId("airgap-remote");
+    await expect(page.locator(".airgap-part > h3")).toHaveText(["This Computer (isolated)", "Remote computer (networked)", "This Computer (isolated)"]);
+    const card = here.getByTestId("parcel-request-card");
+    await card.getByLabel("ELN version of the parcel request").selectOption("4.1.0");
+    await expect(card.getByRole("link", { name: "Download parcel request" })).toHaveAttribute("href", "/api/instances/testinst/parcel-request?eln_version=4.1.0");
+    await expect(here.getByRole("button", { name: "Load Images" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Build and Download Parcel" })).toHaveCount(0);
+    await expect(remote.getByText("chemOrc system maintain parcel export --request <instance>.parcel-request.yml --out <instance>.parcel.tar.gz")).toBeVisible();
+    await expect(remote.getByRole("button")).toHaveCount(0);
+    const steps = await page.getByTestId("airgap-step").evaluateAll((els) => els.map((el) => el.dataset.step));
+    expect(steps).toEqual(["1", "2", "3", "4"]);
+    expect(app.writes()).toEqual([]);
+  });
+
+  test("the parts are one below the other, also on a wide screen", async ({ app }) => {
+    const { page } = app;
+    await page.setViewportSize({ width: 1400, height: 900 });
+    await openParcels(app);
+    const parts = await page.locator(".airgap-part").evaluateAll((els) => els.map((el) => el.getBoundingClientRect().toJSON()));
+    expect(parts).toHaveLength(3);
+    expect(parts[1].top).toBeGreaterThanOrEqual(parts[0].bottom);
+    expect(parts[2].top).toBeGreaterThanOrEqual(parts[1].bottom);
+  });
+
+  test("a parcel request that cannot be read is said", async ({ app }) => {
+    app.on("GET /api/system/proxy/status", AIRGAPPED);
+    app.on("GET /api/instances/testinst/parcel-request/targets", apiError(500, "no versions"));
+    await openParcels(app);
+    await expect(app.page.getByTestId("parcel-request-card").getByRole("alert")).toContainText("could not be read");
+  });
+});
 
 test.describe("parcels", () => {
   test("Load Images, Create Instance and Upgrade Instance are disabled without a file and send their bodies", async ({ app }) => {
@@ -342,6 +420,7 @@ test.describe("parcels", () => {
     app.on("POST /api/system/parcel/load", streamOk("Images loaded", ["loading"]));
     app.on("POST /api/system/parcel/import", streamOk("Instance created"));
     app.on("POST /api/instances/testinst/parcel/upgrade", streamOk("Instance upgraded"));
+    app.on("GET /api/system/proxy/status", AIRGAPPED);
     await openParcels(app);
     const panel = page.getByTestId("parcel-panel");
     for (const name of ["Load Images", "Create Instance", "Upgrade Instance"]) {
@@ -372,6 +451,7 @@ test.describe("parcels", () => {
     const { page } = app;
     app.on("POST /api/system/parcel/load", streamFail("the parcel is damaged", ["reading"]));
     app.on("POST /api/system/parcel/import", apiError(400, "name already used"));
+    app.on("GET /api/system/proxy/status", AIRGAPPED);
     await openParcels(app);
     const panel = page.getByTestId("parcel-panel");
     await panel.getByRole("textbox", { name: "Parcel file", exact: true }).fill("/x.tar");
@@ -383,57 +463,101 @@ test.describe("parcels", () => {
     await expect(panel.getByRole("button", { name: "Load Images" })).toBeEnabled();
   });
 
-  test("Build Parcel: a request file offers the output name; compose and image builds send their own bodies", async ({ app }) => {
+  const PARCEL = "air-4.1.0-linux-amd64-20261209-140559.parcel.tar.gz";
+  const built = streamOk("Built the parcel", [], { download: { id: "abc123", name: PARCEL, keptMinutes: 60 } });
+  // answers the check whether the parcel is still kept; the download itself is
+  // the browser's own request, which the mocks don't see, so the tests look at
+  // its address
+  const kept = { name: PARCEL };
+  const DOWNLOAD = "/api/system/parcel/download?id=abc123";
+  const pickRequest = (panel, text) =>
+    panel.getByLabel("Parcel request file").setInputFiles({ name: "air.parcel-request.yml", mimeType: "text/yaml", buffer: Buffer.from(text) });
+
+  test("a picked request is sent, the parcel downloads by itself and can be downloaded again", async ({ app }) => {
     const { page } = app;
-    app.on("GET /api/system/parcel/suggest", { name: "p.parcel.tar.gz", path: "/data/p.parcel.tar.gz" });
-    app.on("POST /api/system/parcel/export", streamOk("Parcel written"));
-    app.on("POST /api/system/parcel/image", streamOk("Image parcel written"));
+    app.on("POST /api/system/parcel/export", built);
+    app.on("GET /api/system/parcel/download", kept);
     await openParcels(app);
     const panel = page.getByTestId("parcel-panel");
-    const build = panel.getByRole("button", { name: "Build Parcel" });
+    const build = panel.getByRole("button", { name: "Build and Download Parcel" });
     await expect(build).toBeDisabled();
+    await expect(panel.getByRole("textbox")).toHaveCount(0);
 
-    await panel.getByRole("textbox", { name: "Source of the parcel" }).fill("/data/request.json");
-    await panel.getByRole("textbox", { name: "Source of the parcel" }).blur();
-    await expect(panel.getByRole("textbox", { name: "Parcel file to write" })).toHaveValue("/data/p.parcel.tar.gz");
-    expect(app.sent("GET", "/api/system/parcel/suggest")[0].query).toContain("request=");
+    await pickRequest(panel, "chemorc_version: 3.0.0\n");
+    const started = page.waitForEvent("download");
     await build.click();
-    await expect(toasts(page).getByText("Parcel written")).toBeVisible();
-    expect(app.sent("POST", "/api/system/parcel/export")[0].body).toEqual({ request: "/data/request.json", out: "/data/p.parcel.tar.gz" });
+    expect((await started).url()).toContain(DOWNLOAD);
+    expect(app.sent("POST", "/api/system/parcel/export")[0].body).toEqual({ requestContent: "chemorc_version: 3.0.0\n" });
+    const done = panel.getByTestId("parcel-download");
+    await expect(done).toContainText(`${PARCEL}: the download has started.`);
+    await expect(done).toContainText("works for one hour");
+
+    const again = page.waitForEvent("download");
+    await done.getByRole("link", { name: "Download again" }).click();
+    expect((await again).url()).toContain(DOWNLOAD);
+    expect(app.sent("GET", "/api/system/parcel/download")[0].query).toContain("check=true");
+  });
+
+  test("a download the server no longer keeps says so", async ({ app }) => {
+    const { page } = app;
+    app.on("POST /api/system/parcel/image", built);
+    app.on("GET /api/system/parcel/download", kept);
+    await openParcels(app);
+    const panel = page.getByTestId("parcel-panel");
+    await panel.getByRole("combobox", { name: "What to build from" }).selectOption("image");
+    await panel.getByRole("textbox", { name: "Source of the parcel" }).fill("x/y:1");
+    const started = page.waitForEvent("download");
+    await panel.getByRole("button", { name: "Build and Download Parcel" }).click();
+    await started;
+
+    app.on("GET /api/system/parcel/download", apiError(404, "this parcel is no longer kept here; build it again"));
+    let downloads = 0;
+    page.on("download", () => downloads++);
+    await panel.getByRole("link", { name: "Download again" }).click();
+    await expect(toasts(page).getByText("this parcel is no longer kept here; build it again")).toBeVisible();
+    expect(downloads).toBe(0);
+  });
+
+  test("compose and image builds send their own bodies, with no file to write", async ({ app }) => {
+    const { page } = app;
+    app.on("POST /api/system/parcel/export", streamOk("Parcel built"));
+    app.on("POST /api/system/parcel/image", streamOk("Image parcel built"));
+    await openParcels(app);
+    const panel = page.getByTestId("parcel-panel");
+    const build = panel.getByRole("button", { name: "Build and Download Parcel" });
 
     await panel.getByRole("combobox", { name: "What to build from" }).selectOption("compose");
     await panel.getByRole("textbox", { name: "Source of the parcel" }).fill("4.0.0");
     await panel.getByRole("textbox", { name: "Platform" }).fill("linux/arm64");
-    await panel.getByRole("textbox", { name: "Parcel file to write" }).fill("/data/c.tar");
     await build.click();
-    await expect.poll(() => app.sent("POST", "/api/system/parcel/export")).toHaveLength(2);
-    expect(app.sent("POST", "/api/system/parcel/export")[1].body).toEqual({ use: "4.0.0", platform: "linux/arm64", out: "/data/c.tar" });
+    await expect.poll(() => app.sent("POST", "/api/system/parcel/export")).toHaveLength(1);
+    expect(app.sent("POST", "/api/system/parcel/export")[0].body).toEqual({ use: "4.0.0", platform: "linux/arm64" });
 
     await panel.getByRole("combobox", { name: "What to build from" }).selectOption("image");
     await panel.getByRole("textbox", { name: "Source of the parcel" }).fill("ptrxyz/chemotion:eln-2.0");
     await build.click();
-    await expect(toasts(page).getByText("Image parcel written")).toBeVisible();
-    expect(app.sent("POST", "/api/system/parcel/image")[0].body).toEqual({ image: "ptrxyz/chemotion:eln-2.0", platform: "linux/arm64", out: "/data/c.tar" });
+    await expect(toasts(page).getByText("Image parcel built")).toBeVisible();
+    expect(app.sent("POST", "/api/system/parcel/image")[0].body).toEqual({ image: "ptrxyz/chemotion:eln-2.0", platform: "linux/arm64" });
   });
 
-  test("a failed build shows the error and the form stays usable", async ({ app }) => {
+  test("a failed build shows the error, offers no download and the form stays usable", async ({ app }) => {
     const { page } = app;
     app.on("POST /api/system/parcel/image", apiError(500, "the image is not on this machine"));
     await openParcels(app);
     const panel = page.getByTestId("parcel-panel");
     await panel.getByRole("combobox", { name: "What to build from" }).selectOption("image");
     await panel.getByRole("textbox", { name: "Source of the parcel" }).fill("x/y:1");
-    await panel.getByRole("textbox", { name: "Parcel file to write" }).fill("/o.tar");
-    await panel.getByRole("button", { name: "Build Parcel" }).click();
+    await panel.getByRole("button", { name: "Build and Download Parcel" }).click();
     await expect(toasts(page).getByText("the image is not on this machine")).toBeVisible();
-    await expect(panel.getByRole("button", { name: "Build Parcel" })).toBeEnabled();
+    await expect(panel.getByTestId("parcel-download")).toHaveCount(0);
+    await expect(panel.getByRole("button", { name: "Build and Download Parcel" })).toBeEnabled();
   });
 });
 
 test.describe("support bundle", () => {
   test("the download link follows the log-files checkbox", async ({ app }) => {
     const { page } = app;
-    await app.open();
+    await app.open("Help");
     const panel = page.getByTestId("support-bundle-panel");
     const link = panel.getByRole("link", { name: "Download the Support Bundle" });
     await expect(link).toHaveAttribute("href", "/api/system/support-bundle");
@@ -441,6 +565,29 @@ test.describe("support bundle", () => {
     await expect(link).toHaveAttribute("href", "/api/system/support-bundle?with-pii=true");
     await panel.getByRole("checkbox", { name: "Include the ELN's own log files" }).uncheck();
     await expect(link).toHaveAttribute("href", "/api/system/support-bundle");
+  });
+});
+
+test.describe("kept logins of removed instances", () => {
+  const entry = { key: "old-1.removed-20261215-101112", stamp: "2026-12-15 10:11:12", places: [{ kind: "archive", location: "s3:https://s3.example.org/bucket/old" }], backupKeys: 0, hasPassword: true, backupsKept: false };
+  const credentials = { exists: true, unsaved: true, version: "1a2b3c4d5e6f", filename: "chem_orc.credentials", warning: "Keep a copy apart from the backups." };
+
+  test("Forget asks, sends the key and brings the notice of a new copy", async ({ app }) => {
+    const { page } = app;
+    app.on("GET /api/system/credentials/kept", { kept: [entry], credentials: { ...credentials, unsaved: false } });
+    app.on("POST /api/system/credentials/forget", { kept: [], credentials });
+    await app.open();
+    const panel = page.getByTestId("kept-logins-panel");
+    await expect(panel.getByText(entry.key)).toBeVisible();
+    const declined = app.answer(false);
+    await panel.getByRole("button", { name: "Forget" }).click();
+    await expect.poll(() => declined.length).toBe(1);
+    expect(declined[0]).toContain("no longer open its backups");
+    expect(app.sent("POST", "/api/system/credentials/forget")).toHaveLength(0);
+    app.answer(true);
+    await panel.getByRole("button", { name: "Forget" }).click();
+    await expect(panel).toHaveCount(0);
+    expect(app.sent("POST", "/api/system/credentials/forget")[0].body).toEqual({ key: entry.key });
   });
 });
 
@@ -464,10 +611,13 @@ test.describe("telemetry", () => {
       on = false;
       return { status: "disabled", noticeDelivered: true };
     });
-    await app.open();
+    await app.open("Advanced");
     const card = page.getByTestId("telemetry-card");
     await expect(card.getByRole("link", { name: "Privacy notice" })).toHaveAttribute("href", "https://example.org/privacy");
     await card.getByText("What would be sent now").click();
+    await expect(card.getByTestId("telemetry-table")).toBeVisible();
+    await expect(card.getByTestId("telemetry-preview")).toHaveCount(0);
+    await card.getByRole("button", { name: "Show the exact report" }).click();
     await expect(card.getByTestId("telemetry-preview")).toHaveText('{"example":1}');
     await card.getByRole("button", { name: "Enable telemetry" }).click();
     await expect(toasts(page).getByText("Telemetry is on")).toBeVisible();
@@ -484,7 +634,7 @@ test.describe("telemetry", () => {
 
   test("air-gapped: Enable is disabled and the reason is shown", async ({ app }) => {
     app.on("GET /api/system/telemetry", state({ airgapped: true }));
-    await app.open();
+    await app.open("Advanced");
     const card = app.page.getByTestId("telemetry-card");
     await expect(card.getByTestId("telemetry-airgapped")).toBeVisible();
     await expect(card.getByRole("button", { name: "Enable telemetry" })).toBeDisabled();
@@ -495,7 +645,7 @@ test.describe("telemetry", () => {
     let fail = true;
     app.on("GET /api/system/telemetry", () => (fail ? apiError(500, "state unreadable") : state()));
     app.on("POST /api/system/telemetry/enable", apiError(500, "cannot write the install id"));
-    await app.open();
+    await app.open("Advanced");
     const card = page.getByTestId("telemetry-card");
     await expect(card.getByText("The telemetry state could not be loaded.")).toBeVisible();
     fail = false;
@@ -509,7 +659,7 @@ test.describe("telemetry", () => {
     const { page } = app;
     app.on("GET /api/system/telemetry", state());
     app.on("POST /api/system/telemetry/register", { sent: true });
-    await app.open();
+    await app.open("Advanced");
     const form = page.getByTestId("register-form");
     await expect(form.getByRole("button", { name: "Register" })).toBeDisabled();
     await form.getByRole("textbox").fill("  me@example.org ");
@@ -524,7 +674,7 @@ test.describe("telemetry", () => {
     app.on("GET /api/system/telemetry", state());
     let answer = { dryRun: true };
     app.on("POST /api/system/telemetry/register", () => answer);
-    await app.open();
+    await app.open("Advanced");
     const form = page.getByTestId("register-form");
     await form.getByRole("textbox").fill("a@example.org");
     await form.getByRole("button", { name: "Register" }).click();

@@ -150,11 +150,11 @@ func TestHandleConfigureProxyListsProxiedInstances(t *testing.T) {
 	core.Conf.Set(core.JoinKey(core.InstancesWord, "web", "port"), 4100)
 	core.Conf.Set(core.JoinKey(core.InstancesWord, "web", "accessAddress"), "http://chemotion1.example.org:4100")
 	for _, dir := range []string{"web-123", "testinst-12345"} {
-		instDir := core.WorkDir.Join(core.InstancesWord, dir)
-		if err := instDir.MkdirAll(); err != nil {
+		instDir := core.JoinPath(core.WorkDir, core.InstancesWord, dir)
+		if err := core.MkdirAllDefault(instDir); err != nil {
 			t.Fatal(err)
 		}
-		if err := instDir.Join(core.ComposeFilename).WriteFile([]byte("services:\n  eln:\n    image: complat/chemotion:eln-4.0.2\n")); err != nil {
+		if err := core.WriteFileDefault(core.JoinPath(instDir, core.ComposeFilename), []byte("services:\n  eln:\n    image: complat/chemotion:eln-4.0.2\n")); err != nil {
 			t.Fatal(err)
 		}
 	}

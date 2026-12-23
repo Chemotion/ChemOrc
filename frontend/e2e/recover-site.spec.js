@@ -4,13 +4,13 @@ import { mockApi, defaultState } from "./mocks.js";
 
 // Rebuilding the instances of a whole site from backups: where they are, the
 // instances found with the choices, and what became of each. Reached from the
-// Backups area of an instance, and from the Getting started page.
+// Backups page of an instance, and from the Getting started page.
 
 const open = (page) => dialog(page, "Recover Instances from Backups");
 
 async function toBackups(app) {
-  await app.open();
-  await app.page.getByRole("button", { name: "Recover Instances" }).click();
+  await app.open("Backups");
+  await app.page.getByRole("button", { name: "Recover a Whole Site…" }).click();
   await expect(open(app.page)).toBeVisible();
 }
 
@@ -60,7 +60,7 @@ test("a bucket needs its settings and password, which are sent again with the ru
   await card.getByLabel("Where are the backups?").selectOption("location");
   await expect(card.getByRole("button", { name: "Look for Backups" })).toBeDisabled();
   await card.getByLabel("Location", { exact: true }).fill("s3:https://s3.example.org/bucket/eln");
-  await card.getByLabel(/Secret key/).fill("storage-secret");
+  await card.getByLabel(/^Secret Access Key/).fill("storage-secret");
   await card.getByLabel("Password of the archives").fill("archive-pw");
   await card.getByRole("button", { name: "Look for Backups" }).click();
   await expect(card.getByTestId("recover-source-main")).toBeVisible();
@@ -71,7 +71,7 @@ test("a bucket needs its settings and password, which are sent again with the ru
   expect(run).toMatchObject({ location: "s3:https://s3.example.org/bucket/eln", password: "archive-pw", variables: { AWS_SECRET_ACCESS_KEY: "storage-secret" } });
   // nothing typed stays: closed and opened again, the form is empty
   await card.getByRole("button", { name: "Close", exact: true }).click();
-  await page.getByRole("button", { name: "Recover Instances" }).click();
+  await page.getByRole("button", { name: "Recover a Whole Site…" }).click();
   await open(page).getByLabel("Where are the backups?").selectOption("location");
   await expect(open(page).getByLabel("Password of the archives")).toHaveValue("");
 });
@@ -129,7 +129,7 @@ test("Cancel and the cross of the card close the dialog without scanning", async
   await toBackups(app);
   await open(page).getByRole("button", { name: "Cancel" }).click();
   await expect(open(page)).toHaveCount(0);
-  await page.getByRole("button", { name: "Recover Instances" }).click();
+  await page.getByRole("button", { name: "Recover a Whole Site…" }).click();
   await open(page).getByRole("button", { name: "Close dialog" }).click();
   await expect(open(page)).toHaveCount(0);
   expect(app.sent("POST", "/api/system/recovery/scan")).toHaveLength(0);

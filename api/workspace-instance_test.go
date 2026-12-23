@@ -3,7 +3,6 @@ package api
 import (
 	"encoding/json"
 	"net/http"
-	"os"
 	"strings"
 	"testing"
 
@@ -16,18 +15,14 @@ import (
 // of no instance (a removed one's kept backups) belongs to none.
 func TestWorkspaceListNamesTheInstanceOfAFolder(t *testing.T) {
 	defer apiTestSetup(t)()
-	origPwd, _ := os.Getwd()
-	if err := os.Chdir(core.WorkDir.String()); err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = os.Chdir(origPwd) }()
+	t.Chdir(core.WorkDir)
 	addTestInstance(t, "main")
 	for _, folder := range []string{"main-12345678", "gone-87654321.removed-261201"} {
-		dir := core.WorkDir.Join(core.InstancesWord, folder, "shared")
-		if err := dir.MkdirAll(); err != nil {
+		dir := core.JoinPath(core.WorkDir, core.InstancesWord, folder, "shared")
+		if err := core.MkdirAllDefault(dir); err != nil {
 			t.Fatal(err)
 		}
-		if err := dir.Join("x.txt").WriteFile([]byte("x")); err != nil {
+		if err := core.WriteFileDefault(core.JoinPath(dir, "x.txt"), []byte("x")); err != nil {
 			t.Fatal(err)
 		}
 	}

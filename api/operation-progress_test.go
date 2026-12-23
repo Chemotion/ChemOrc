@@ -15,6 +15,8 @@ import (
 var notAnOperation = []string{
 	"POST /api/auth/exchange", "POST /api/auth/login-code", "POST /api/shutdown", "POST /api/system/client-log",
 	"POST /api/system/cron-failures/clear", "POST /api/operations/current/cancel-pull", "POST /api/system/known-bad-images/clear",
+	"POST /api/system/address-check", "POST /api/system/credentials/acknowledge",
+	"POST /api/system/credentials/download",
 }
 
 // Every operation has words for the page that waits for it, and no words are
@@ -82,6 +84,14 @@ func TestCurrentOperationShowsItsProgress(t *testing.T) {
 	}
 	if lines, ok := got["lines"].([]any); !ok || len(lines) != 0 {
 		t.Errorf("lines %v, want an empty list", got["lines"])
+	}
+	if got["logsHint"] != nil {
+		t.Errorf("a hint before there is one: %v", got["logsHint"])
+	}
+	core.ProgressLogsHint(core.LogsHint{Instance: "main", Service: "eln", DozzlePath: "/dozzle/container/c0ffee"})
+	hint, _ := current()["logsHint"].(map[string]any)
+	if hint["instance"] != "main" || hint["service"] != "eln" || hint["dozzle"] != "/dozzle/container/c0ffee" || hint["minutes"] != 25.0 {
+		t.Errorf("the hint: %v", hint)
 	}
 	release()
 	if got := current(); got["active"] != false || got["title"] != nil {

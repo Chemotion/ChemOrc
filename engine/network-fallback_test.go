@@ -12,7 +12,6 @@ import (
 
 	"github.com/Chemotion/chemOrc/core"
 	"github.com/Chemotion/chemOrc/core/coretest"
-	"github.com/chigopher/pathlib"
 	"github.com/rs/zerolog"
 )
 
@@ -79,9 +78,9 @@ func TestAutoCheckUpdateWithGitHubHangingContinues(t *testing.T) {
 	orig, origDownload := githubAPIBase, core.DownloadFile
 	githubAPIBase = srv.URL
 	downloads := 0
-	core.DownloadFile = func(_, _ string) (pathlib.Path, error) {
+	core.DownloadFile = func(_, _ string) (string, error) {
 		downloads++
-		return pathlib.Path{}, core.ToError("unexpected")
+		return "", core.ToError("unexpected")
 	}
 	t.Cleanup(func() { githubAPIBase, core.DownloadFile = orig, origDownload })
 	core.Conf.Set(core.JoinKey(core.StateWord, "version_checked_on"), time.Now().Add(-48*time.Hour))
@@ -119,10 +118,11 @@ func selfUpdateFixture(t *testing.T, handler http.HandlerFunc) (exe string) {
 	if err := os.WriteFile(exe, []byte("old binary"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	origExe, origDownload := currentExecutable, core.DownloadFile
-	t.Cleanup(func() { currentExecutable, core.DownloadFile = origExe, origDownload })
-	currentExecutable = func() (string, error) { return exe, nil }
-	core.DownloadFile = func(_, dest string) (pathlib.Path, error) { return origDownload(srv.URL+"/chemOrc", dest) }
+	origExe, origDownload := CurrentExecutable, core.DownloadFile
+	t.Cleanup(func() { CurrentExecutable, core.DownloadFile = origExe, origDownload })
+	CurrentExecutable = func() (string, error) { return exe, nil }
+	stubDigest(t, "new binary")
+	core.DownloadFile = func(_, dest string) (string, error) { return origDownload(srv.URL+"/chemOrc", dest) }
 	return exe
 }
 
@@ -207,7 +207,7 @@ func TestAutoCheckUpdateUnpublishedReleaseWarnsOnce(t *testing.T) {
 	origAPI, origDownload := githubAPIBase, core.DownloadFile
 	githubAPIBase = srv.URL
 	real := origDownload
-	core.DownloadFile = func(_, dest string) (pathlib.Path, error) { return real(srv.URL+"/compose.yml", dest) }
+	core.DownloadFile = func(_, dest string) (string, error) { return real(srv.URL+"/compose.yml", dest) }
 	t.Cleanup(func() { githubAPIBase, core.DownloadFile = origAPI, origDownload })
 	core.Conf.Set(core.JoinKey(core.StateWord, "version_checked_on"), time.Now().Add(-48*time.Hour))
 	core.ReleaseConfigLock()
@@ -218,7 +218,7 @@ func TestAutoCheckUpdateUnpublishedReleaseWarnsOnce(t *testing.T) {
 	core.ZLog = zerolog.New(&buf)
 	AutoCheckUpdate()
 	n := 0 // the patch feed's own warning (the test's stub refuses it) is not this check's
-	for _, line := range strings.Split(buf.String(), "\n") {
+	for line := range strings.SplitSeq(buf.String(), "\n") {
 		if strings.Contains(line, `"level":"warn"`) && (strings.Contains(line, "compose.yml") || strings.Contains(line, "newer")) {
 			n++
 		}

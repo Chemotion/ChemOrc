@@ -7,14 +7,13 @@ import (
 	"testing"
 
 	"github.com/Chemotion/chemOrc/core"
-	"github.com/chigopher/pathlib"
 )
 
 func ownApacheFixture(t *testing.T, s core.ShibbolethSettings) {
 	t.Helper()
 	origConf, origDir := core.Conf, core.WorkDir
 	t.Cleanup(func() { core.Conf, core.WorkDir = origConf, origDir })
-	core.Conf, core.WorkDir = core.NewSafeViper(), *pathlib.NewPath(t.TempDir())
+	core.Conf, core.WorkDir = core.NewSafeViper(), t.TempDir()
 	core.Conf.Set(core.JoinKey(core.InstancesWord, "main", "name"), "main-1234")
 	core.Conf.Set(core.JoinKey(core.InstancesWord, "main", "port"), 4000)
 	core.Conf.Set(core.JoinKey(core.InstancesWord, "main", "accessAddress"), "https://eln.example.org")
@@ -66,6 +65,10 @@ func TestOwnApacheFiles(t *testing.T) {
 	// back to chemOrc's own: the files go, a file of somebody else stays
 	other := filepath.Join(OwnApacheFolder(), "notes.md")
 	if err := os.WriteFile(other, []byte("mine"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// the IdP's metadata of an earlier choice goes with the others
+	if err := os.WriteFile(filepath.Join(OwnApacheFolder(), core.IdpMetadataFilename), []byte("<old/>"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	core.SetShibbolethSettings(core.ShibbolethSettings{Apache: core.ShibbolethApacheChemOrc})
@@ -120,8 +123,8 @@ func TestNoOwnApacheFilesWithoutIdp(t *testing.T) {
 func TestProxyEndsTheUseOfAnOwnApache(t *testing.T) {
 	ownApacheFixture(t, core.ShibbolethSettings{Apache: core.ShibbolethApacheOwn, IdpMetadata: "https://idp.example.org/md"})
 	stubNetworkDocker(t, nil)
-	t.Chdir(core.WorkDir.String()) // the lock of the configuration is made in the current folder
-	config := core.WorkDir.Join(core.DefaultConfigFilepath).String()
+	t.Chdir(core.WorkDir) // the lock of the configuration is made in the current folder
+	config := core.WorkPath(core.DefaultConfigFilepath)
 	if err := os.WriteFile(config, []byte("version: \""+core.VersionConfig+"\"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}

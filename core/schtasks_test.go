@@ -1,6 +1,7 @@
 package core
 
 import (
+	"fmt"
 	"io"
 	"os"
 	"slices"
@@ -69,7 +70,7 @@ func useFakeSchtasks(t *testing.T) *fakeSchtasks {
 			var out strings.Builder
 			out.WriteString("\"\\Microsoft\\Windows\\Defrag\\ScheduledDefrag\",\"N/A\",\"Ready\"\r\n")
 			for name := range f.tasks {
-				out.WriteString("\"" + name + "\",\"2026-12-10 02:00:00\",\"Ready\"\r\n")
+				fmt.Fprintf(&out, "\"%s\",\"2026-12-10 02:00:00\",\"Ready\"\r\n", name)
 			}
 			return []byte(out.String()), nil
 		}

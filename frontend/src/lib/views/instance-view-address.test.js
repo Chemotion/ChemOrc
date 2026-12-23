@@ -1,11 +1,12 @@
 import { mount, unmount, tick } from "svelte";
-import { screen, fireEvent } from "@testing-library/svelte";
+import { screen, fireEvent, waitFor } from "@testing-library/svelte";
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import InstanceView from "./InstanceView.svelte";
 import { selectedInstance, selectedInstanceStatus, selectedInstanceUpgradeRequired, loading } from "../state/app-state.js";
 
 describe("address entry of the Instance page", () => {
   beforeEach(() => {
+    globalThis.fetch = vi.fn(() => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ ok: true, reason: "" }) }));
     selectedInstance.set("inst");
     selectedInstanceStatus.set("Up");
     selectedInstanceUpgradeRequired.set("");
@@ -16,7 +17,7 @@ describe("address entry of the Instance page", () => {
     const changed = vi.fn();
     const component = mount(InstanceView, {
       target: document.body,
-      props: { mergedItems: [], address: "http://localhost:4000" },
+      props: { address: "http://localhost:4000" },
       events: { setAddress: (e) => changed(e.detail) }
     });
     const field = screen.getByLabelText("Access address");
@@ -24,19 +25,21 @@ describe("address entry of the Instance page", () => {
     expect(field.value).toBe("http://localhost:4000");
     expect(button.disabled).toBe(true);
     await fireEvent.input(field, { target: { value: "  https://eln.example.org " } });
-    expect(button.disabled).toBe(false);
+    // the address is checked after a pause in the typing
+    expect(button.disabled).toBe(true);
+    await waitFor(() => expect(button.disabled).toBe(false));
     await fireEvent.click(button);
     expect(changed).toHaveBeenCalledWith({ address: "https://eln.example.org" });
     unmount(component);
   });
 
   it("is locked while the address is unknown or the instance needs an upgrade", async () => {
-    const component = mount(InstanceView, { target: document.body, props: { mergedItems: [], address: "" } });
+    const component = mount(InstanceView, { target: document.body, props: { address: "" } });
     expect(screen.getByLabelText("Access address").disabled).toBe(true);
     unmount(component);
     const locked = mount(InstanceView, {
       target: document.body,
-      props: { mergedItems: [], address: "http://localhost:4000" }
+      props: { address: "http://localhost:4000" }
     });
     selectedInstanceUpgradeRequired.set("ELN 3: upgrade first");
     await tick();

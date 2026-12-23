@@ -112,4 +112,21 @@ describe("history and support bundle panels", () => {
     await waitFor(() => expect(link.getAttribute("href")).toBe("/api/system/support-bundle?with-pii=true"));
     expect(supportBundleUrl("http://h", true)).toBe("http://h/api/system/support-bundle?with-pii=true");
   });
+
+  it("names every instance whose log files the support bundle would hold, and says what is always in it", async () => {
+    const { rerender } = render(SupportBundlePanel, { tools, instanceNames: ["lab-a"] });
+    const text = screen.getByTestId("support-bundle-pii");
+    expect(text).toHaveTextContent(
+      "Also include the last lines of the instance lab-a's own log files (from the ELN container). This is highly advisable. However, they hold your users' personal data (names, e-mail and IP addresses, what they did): share the bundle only as your data-protection rules allow."
+    );
+    expect(screen.getByText("lab-a").tagName).toBe("EM");
+    expect(screen.getByText("highly advisable").tagName).toBe("STRONG");
+    await rerender({ tools, instanceNames: ["lab-a", "lab-b", "lab-c"] });
+    expect(text).toHaveTextContent("the last lines of the instances lab-a, lab-b and lab-c's own log files (from the ELN container)");
+    await rerender({ tools, instanceNames: [] });
+    expect(text).toHaveTextContent("the last lines of the ELN's own log files (from the ELN container)");
+    expect(screen.getByRole("button", { name: "About what the support bundle includes" })).toHaveAccessibleDescription(
+      /chemOrc's log and configuration.*Passwords, tokens and keys are replaced/
+    );
+  });
 });

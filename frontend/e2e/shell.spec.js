@@ -1,4 +1,4 @@
-import { test, expect, toasts } from "./fixtures.js";
+import { test, expect, toasts, openNewInstance } from "./fixtures.js";
 import { apiError } from "./mocks.js";
 
 // What surrounds the pages: the login gate, Log Out, the rail (navigation and
@@ -34,7 +34,7 @@ test.describe("login gate", () => {
     state.instancesStatus = 200;
     await input.fill("acid zoom crane jolt");
     await input.press("Enter");
-    await expect(page.getByRole("button", { name: "Instance (testinst)" })).toBeVisible();
+    await expect(page.getByRole("group", { name: "testinst", exact: true })).toBeVisible();
     const posts = app.sent("POST", "/api/auth/exchange");
     expect(posts[posts.length - 1].body).toEqual({ token: "acid-zoom-crane-jolt" });
   });
@@ -53,19 +53,22 @@ test.describe("rail", () => {
     const { page } = app;
     await app.open();
     const nav = page.getByRole("navigation", { name: "Main" });
+    await expect(nav.getByTitle("Currently selected instance")).toHaveText("testinst");
     const pages = {
       Users: page.getByRole("heading", { name: "Statistics" }),
       Logs: page.getByRole("heading", { name: "Logs", exact: true }),
       Plugins: page.getByText("Reverse Proxy Settings"),
-      Advanced: page.getByTestId("advanced-warning"),
+      "Isolated Installations (Beta)": page.getByTestId("airgap-state"),
+      Advanced: page.getByTestId("telemetry-card"),
+      Help: page.getByTestId("support-bundle-panel"),
       "Workspace File Explorer": page.getByText("chem_orc.log").first()
     };
     for (const [name, marker] of Object.entries(pages)) {
       await nav.getByRole("button", { name, exact: true }).click();
       await expect(marker).toBeVisible();
     }
-    await nav.getByRole("button", { name: "Instance (testinst)" }).click();
-    await expect(page.getByTestId("telemetry-card")).toBeVisible();
+    await nav.getByRole("button", { name: "Instance", exact: true }).click();
+    await expect(page.getByTestId("instance-header")).toBeVisible();
     expect(app.writes()).toEqual([]);
   });
 
@@ -95,6 +98,36 @@ test.describe("rail", () => {
   });
 });
 
+test.describe("a Docker that runs as root", () => {
+  const ROOTFUL = {
+    rootful: true,
+    accepted: true,
+    risk: "Docker runs as root on this machine, so root inside a container is root on the machine.",
+    warning: "Docker runs as root here, as you accepted: root in a container is root on this machine.",
+    guideUrl: "https://docs.docker.com/engine/security/rootless/"
+  };
+
+  test("the system details warn, with the link, and the box takes the acceptance back", async ({ app }) => {
+    const { page } = app;
+    app.on("GET /api/system/rootful-docker", ROOTFUL);
+    app.on("POST /api/system/rootful-docker", { ...ROOTFUL, accepted: false, warning: "" });
+    await app.open();
+    const notice = page.getByTestId("rootful-docker");
+    await expect(notice.getByText("as you accepted")).toBeVisible();
+    await expect(notice.getByRole("link", { name: /rootless guide/ })).toHaveAttribute("href", ROOTFUL.guideUrl);
+    await notice.getByRole("checkbox", { name: "I understand the risk" }).uncheck();
+    await expect(notice.getByText(ROOTFUL.risk)).toBeVisible();
+    expect(app.sent("POST", "/api/system/rootful-docker")[0].body).toEqual({ accepted: false });
+  });
+
+  test("a rootless Docker or Docker Desktop shows no warning", async ({ app }) => {
+    const { page } = app;
+    await app.open();
+    await expect(page.getByText("linux (amd64)")).toBeVisible();
+    await expect(page.getByTestId("rootful-docker")).toHaveCount(0);
+  });
+});
+
 test.describe("messages of the shell", () => {
   test("failed scheduled jobs stay until dismissed, then are cleared on the server; the reference opens the log", async ({ app }) => {
     const { page } = app;
@@ -108,6 +141,94 @@ test.describe("messages of the shell", () => {
     await page.getByTestId("notice-cron").getByRole("button", { name: "Dismiss" }).click();
     await expect(page.getByTestId("notice-cron")).toHaveCount(0);
     expect(app.sent("POST", "/api/system/cron-failures/clear")).toHaveLength(1);
+  });
+
+  test("a changed credentials file is a notice until a copy is downloaded or said to be kept", async ({ app }) => {
+    const { page } = app;
+    const credentials = { exists: true, unsaved: true, version: "1a2b3c4d5e6f", filename: "chem_orc.credentials", warning: "Keep a copy apart from the backups." };
+    app.on("GET /api/system/info", { ...HOST, credentials });
+    app.on("POST /api/system/credentials/acknowledge", { ...credentials, unsaved: false });
+    await app.open();
+    const notice = page.getByTestId("notice-credentials");
+    await expect(notice.getByText("Keep a copy apart from the backups.")).toBeVisible();
+    await expect(notice.getByRole("button", { name: "Dismiss" })).toHaveCount(0);
+    app.on("GET /api/system/info", { ...HOST, credentials: { ...credentials, unsaved: false } });
+    await notice.getByRole("button", { name: "I keep a copy already" }).click();
+    await expect(page.getByTestId("notice-credentials")).toHaveCount(0);
+    expect(app.sent("POST", "/api/system/credentials/acknowledge")[0].body).toEqual({ version: "1a2b3c4d5e6f" });
+  });
+
+  test("the credentials download is a request of the page; the notice goes only after the copy is saved and acknowledged", async ({ app }) => {
+    const { page } = app;
+    const credentials = { exists: true, unsaved: true, version: "1a2b3c4d5e6f", filename: "chem_orc.credentials", warning: "Keep a copy apart from the backups." };
+    app.on("GET /api/system/info", { ...HOST, credentials });
+    app.on("POST /api/system/credentials/download", apiError(404, "There is no credentials file."));
+    await app.open();
+    const notice = page.getByTestId("notice-credentials");
+    await notice.getByRole("button", { name: "Download a copy" }).click();
+    await expect(toasts(page).getByText("There is no credentials file.")).toBeVisible();
+    await expect(notice).toBeVisible();
+    expect(app.sent("POST", "/api/system/credentials/acknowledge")).toHaveLength(0);
+
+    app.on("POST /api/system/credentials/download", { __answer: true, text: "secret=1\n" });
+    app.on("POST /api/system/credentials/acknowledge", apiError(500, "disk full"));
+    const saved = page.waitForEvent("download");
+    await notice.getByRole("button", { name: "Download a copy" }).click();
+    expect((await saved).suggestedFilename()).toBe("chem_orc.credentials");
+    await expect(toasts(page).getByText("disk full")).toBeVisible();
+    await expect(notice).toBeVisible();
+
+    app.on("POST /api/system/credentials/acknowledge", { ...credentials, unsaved: false });
+    await notice.getByRole("button", { name: "Download a copy" }).click();
+    await expect(page.getByTestId("notice-credentials")).toHaveCount(0);
+    expect(app.sent("POST", "/api/system/credentials/acknowledge")[1].body).toEqual({ version: "1a2b3c4d5e6f" });
+  });
+
+  test("the copy acknowledged is the version that was downloaded, though the file changes meanwhile", async ({ app }) => {
+    const { page } = app;
+    const credentials = { exists: true, unsaved: true, version: "1a2b3c4d5e6f", filename: "chem_orc.credentials", warning: "Keep a copy apart from the backups." };
+    let release;
+    const held = new Promise((resolve) => (release = resolve));
+    app.on("GET /api/system/info", { ...HOST, credentials });
+    app.on("POST /api/system/credentials/download", async () => {
+      await held;
+      return { __answer: true, text: "secret=1\n" };
+    });
+    app.on("POST /api/system/credentials/acknowledge", apiError(409, "the credentials file changed meanwhile"));
+    await page.clock.install();
+    await app.open();
+    await page.getByTestId("notice-credentials").getByRole("button", { name: "Download a copy" }).click();
+    await expect.poll(() => app.sent("POST", "/api/system/credentials/download").length).toBe(1);
+
+    app.on("GET /api/system/info", { ...HOST, credentials: { ...credentials, version: "ffffffffffff", warning: "Changed." } });
+    await page.clock.runFor(10_000);
+    await expect(page.getByTestId("notice-credentials").getByText("Changed.")).toBeVisible();
+    release();
+    await expect.poll(() => app.sent("POST", "/api/system/credentials/acknowledge").length).toBe(1);
+    expect(app.sent("POST", "/api/system/credentials/acknowledge")[0].body).toEqual({ version: "1a2b3c4d5e6f" });
+  });
+
+  test("a download that ends after logging out is not acknowledged", async ({ app }) => {
+    const { page } = app;
+    const credentials = { exists: true, unsaved: true, version: "1a2b3c4d5e6f", filename: "chem_orc.credentials", warning: "Keep a copy apart from the backups." };
+    let release;
+    const held = new Promise((resolve) => (release = resolve));
+    app.on("GET /api/system/info", { ...HOST, credentials });
+    app.on("POST /api/system/credentials/download", async () => {
+      await held;
+      return { __answer: true, text: "secret=1\n" };
+    });
+    app.on("POST /api/system/credentials/acknowledge", { ...credentials, unsaved: false });
+    await app.open();
+    await page.getByTestId("notice-credentials").getByRole("button", { name: "Download a copy" }).click();
+    await expect.poll(() => app.sent("POST", "/api/system/credentials/download").length).toBe(1);
+    await page.getByRole("button", { name: "Log Out" }).click();
+    await expect(page.getByRole("heading", { name: "Log In" })).toBeVisible();
+    const saved = page.waitForEvent("download");
+    release();
+    await saved;
+    await page.waitForTimeout(500);
+    expect(app.sent("POST", "/api/system/credentials/acknowledge")).toHaveLength(0);
   });
 
   test("the GitHub notice and services moved off a known-bad image stay until dismissed; only the second is cleared on the server", async ({ app }) => {
@@ -180,7 +301,7 @@ test.describe("messages of the shell", () => {
   test("Escape closes the open modal", async ({ app }) => {
     const { page } = app;
     await app.open();
-    await page.getByRole("button", { name: "+ New" }).click();
+    await openNewInstance(page);
     const modal = page.locator(".modal-card");
     await expect(modal).toBeVisible();
     await page.keyboard.press("Escape");
@@ -200,6 +321,62 @@ test.describe("operation of another session", () => {
     await expect(overlay.getByText("reset", { exact: true })).toBeVisible();
     state.remoteOperationActive = false;
     await expect(overlay).toHaveCount(0);
+  });
+
+  test("the setup of an instance is shown by the page itself, not behind the overlay; another operation still is", async ({ app }) => {
+    const { page, state } = app;
+    state.remoteOperationActive = true;
+    state.remoteOperationName = "setup testinst";
+    state.operationDetails = { title: "Downloading the images of testinst" };
+    await page.goto("/");
+    await expect(page.getByRole("button", { name: "Log Out" })).toBeVisible();
+    await expect(page.getByText("Another session is running:")).toHaveCount(0);
+    state.remoteOperationName = "upgrade testinst";
+    await expect(page.getByText("Another session is running:")).toBeVisible({ timeout: 10000 });
+  });
+
+  test("the admin account of a new instance is set up without the overlay, and its end is said", async ({ app }) => {
+    const { page, state } = app;
+    state.remoteOperationActive = true;
+    state.remoteOperationName = "admin testinst";
+    state.operationDetails = { title: "Setting up the admin account of testinst" };
+    state.setup = { state: "none", start: false, admin: "pending" };
+    await app.open();
+    await expect.poll(() => app.sent("GET", "/api/operations/current").length).toBeGreaterThan(0);
+    await expect(page.getByText("Another session is running:")).toHaveCount(0);
+    state.setup = { state: "none", start: false, admin: "done" };
+    state.remoteOperationActive = false;
+    await expect(toasts(page).getByText(/admin account of testinst is set up/)).toBeVisible({ timeout: 10000 });
+  });
+
+  test("the end of an instance's setup reads its state again, not the whole page", async ({ app }) => {
+    const { page, state } = app;
+    state.remoteOperationActive = true;
+    state.remoteOperationName = "setup testinst";
+    state.setup = { state: "downloading", start: true };
+    await app.open();
+    const reads = () => app.sent("GET", "/api/instances").length;
+    const before = reads();
+    state.setup = { state: "none", start: true };
+    state.remoteOperationActive = false;
+    await expect(toasts(page).getByText("The images of testinst are downloaded.")).toBeVisible();
+    // longer than the watch of the operation waits between two looks
+    await page.waitForTimeout(4000);
+    expect(reads()).toBe(before);
+    await expect(toasts(page).getByText("The images of testinst are downloaded.")).toBeVisible();
+  });
+
+  test("a plugin set up in the background is followed by the onboarding's own read", async ({ app }) => {
+    const { page, state } = app;
+    state.remoteOperationActive = true;
+    state.remoteOperationName = "onboarding dozzle";
+    await app.open();
+    await expect.poll(() => app.sent("GET", "/api/system/onboarding").length).toBeGreaterThan(0);
+    await expect(page.getByText("Another session is running:")).toHaveCount(0);
+    const instances = app.sent("GET", "/api/instances").length;
+    state.remoteOperationActive = false;
+    await page.waitForTimeout(4000);
+    expect(app.sent("GET", "/api/instances")).toHaveLength(instances);
   });
 
   test("a download that stands still can be cancelled: one request, then the button says so", async ({ app }) => {
@@ -240,13 +417,23 @@ test.describe("getting started", () => {
   test("a step that fails shows the error and stays pending; the next try sends the choice again and succeeds", async ({ app }) => {
     const { page } = app;
     let ok = false;
-    app.on("GET /api/instances", []);
-    app.on("GET /api/instances/selected/name", { selected: "" });
+    let made = false; // the steps come once the first instance is made
+    app.on("GET /api/instances", () => (made ? ["testinst"] : []));
+    app.on("GET /api/instances/selected/name", () => ({ selected: made ? "testinst" : "" }));
+    app.on("POST /api/instances", () => {
+      made = true;
+      return { message: "Instance created successfully", name: "testinst", state: "waiting" };
+    });
     app.on("GET /api/system/onboarding", answer("pending"));
     app.on("POST /api/system/onboarding/history", () => (ok ? answer("done") : apiError(500, "git is not installed")));
     await page.goto("/");
     const start = page.getByTestId("getting-started");
     await expect(start).toBeVisible();
+    await start.getByRole("button", { name: "Create your first instance" }).click();
+    const modal = page.getByRole("dialog", { name: "Configure New Instance" });
+    await modal.getByLabel("Instance Name").fill("testinst");
+    await modal.getByLabel("Web Access Address").fill("http://testinst.example.org");
+    await modal.getByRole("button", { name: /Create/ }).click();
     const row = page.getByTestId("onboarding-step-history");
     await row.getByRole("button", { name: "Turn the history on" }).click();
     await expect(page.getByText("git is not installed").first()).toBeVisible();
@@ -258,3 +445,88 @@ test.describe("getting started", () => {
     expect(posts.map((c) => c.body)).toEqual([{ choice: "do" }, { choice: "do" }]);
   });
 });
+
+test.describe("updating chemOrc", () => {
+  const NEWER = { current: "3.1.2", latest: "3.2.0", available: true, airgapped: false, checkFailed: false };
+
+  test("no button while nothing newer is released", async ({ app }) => {
+    await app.open();
+    await expect(app.page.getByText("v3.1.2")).toBeVisible();
+    await expect(app.page.getByTestId("chemorc-update")).toHaveCount(0);
+  });
+
+  test("an air-gapped installation says it has no update", async ({ app }) => {
+    app.on("GET /api/system/chemorc-update", { ...NEWER, available: false, airgapped: true });
+    await app.open();
+    await expect(app.page.getByTestId("chemorc-update-airgapped")).toBeVisible();
+    await expect(app.page.getByTestId("chemorc-update")).toHaveCount(0);
+  });
+
+  test("the button asks with both versions, updates, waits and reloads on the new program", async ({ app }) => {
+    const { page } = app;
+    let updated = false;
+    app.on("GET /api/system/chemorc-update", () => (updated ? { ...NEWER, current: "3.2.0", available: false } : NEWER));
+    app.on("POST /api/system/chemorc-update", () => {
+      updated = true;
+      return { status: "success", version: "3.2.0", restarting: true, message: "updated" };
+    });
+    await app.open();
+    const seen = app.answer(true);
+    await page.getByRole("button", { name: "Update chemOrc to 3.2.0" }).click();
+    await expect.poll(() => app.sent("POST", "/api/system/chemorc-update").length).toBe(1);
+    expect(seen[0]).toContain("3.1.2");
+    expect(seen[0]).toContain("3.2.0");
+    // the page reloaded on the new program: no button any more
+    await expect(page.getByTestId("chemorc-update")).toHaveCount(0);
+    await expect(page.getByTestId("chemorc-updating")).toHaveCount(0);
+  });
+
+  test("declining the question changes nothing", async ({ app }) => {
+    const { page } = app;
+    app.on("GET /api/system/chemorc-update", NEWER);
+    await app.open();
+    app.answer(false);
+    await page.getByRole("button", { name: "Update chemOrc to 3.2.0" }).click();
+    await expect(page.getByTestId("ask-dialog")).toHaveCount(0);
+    expect(app.writes()).toEqual([]);
+  });
+
+  test("a refused update shows the reason and the button stays", async ({ app }) => {
+    const { page } = app;
+    app.on("GET /api/system/chemorc-update", NEWER);
+    app.on("POST /api/system/chemorc-update", apiError(500, "could not write next to the program"));
+    await app.open();
+    app.answer(true);
+    await page.getByRole("button", { name: "Update chemOrc to 3.2.0" }).click();
+    await expect(page.getByText("could not write next to the program")).toBeVisible();
+    await expect(page.getByTestId("chemorc-update")).toBeVisible();
+  });
+});
+
+test("the Help page links to the documentation and the helpdesk", async ({ app }) => {
+  await app.open("Help");
+  const links = app.page.getByTestId("help-links");
+  await expect(links.getByRole("link", { name: "Chemotion helpdesk" })).toHaveAttribute("href", "https://help.example.org");
+  await expect(links.getByRole("link")).toHaveCount(4);
+  await expect(links.getByRole("link").first()).toHaveAccessibleName(/Getting Started/);
+});
+
+for (const [label, width] of [["Help", 700], ["Isolated Installations (Beta)", 700], ["Isolated Installations (Beta)", 1280]]) {
+  test(`every (i) tooltip of ${label} stays inside a window ${width} px wide`, async ({ app }) => {
+    const { page } = app;
+    await page.setViewportSize({ width, height: 600 });
+    await app.open(label);
+    const tips = page.locator(".infotip:visible");
+    await expect(tips.first()).toBeVisible();
+    for (const tip of await tips.all()) {
+      await tip.getByRole("button").hover();
+      const text = tip.getByRole("tooltip");
+      await expect(text).toBeVisible();
+      const box = await text.boundingBox();
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.y).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width).toBeLessThanOrEqual(width);
+      expect(box.y + box.height).toBeLessThanOrEqual(600);
+    }
+  });
+}

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 // golden compares got with testdata/<name>; UPDATE_GOLDEN=1 rewrites it.
@@ -403,5 +403,35 @@ func TestRevertLastKeyRemovesEmptyParents(t *testing.T) {
 	}
 	if got, _ := renderYAMLDocument(only); !strings.HasPrefix(got, "production:") {
 		t.Errorf("the section went:\n%s", got)
+	}
+}
+
+func TestEnvFileWithWindowsLineEndings(t *testing.T) {
+	raw := "SMTP_HOST=smtp.example.org\r\nSMTP_PORT=587 # port\r\n"
+	values := envValues(raw)
+	if values["SMTP_HOST"] != "smtp.example.org" || values["SMTP_PORT"] != "587" {
+		t.Fatalf("values = %q", values)
+	}
+	out, err := setEnvValue(raw, "SMTP_HOST", "mail.example.org")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "SMTP_HOST=mail.example.org\r\n") {
+		t.Errorf("the line ending was not kept: %q", out)
+	}
+}
+
+// A key put back into a section that has none yet keeps the leading ":" the
+// image's file gives its keys.
+func TestRevertKeepsTheColonOfTheImagesKeys(t *testing.T) {
+	image := mustDoc(t, "production:\n  :a:\n    :b: 1\n")
+	doc := mustDoc(t, "production:\n")
+	segs, _ := keySegments("a.b")
+	if _, err := revertYAMLKey(doc, image, segs, ""); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := renderYAMLDocument(doc)
+	if want := "production:\n  :a:\n    :b: 1\n"; got != want {
+		t.Errorf("the colon was dropped:\n%s\nwant\n%s", got, want)
 	}
 }

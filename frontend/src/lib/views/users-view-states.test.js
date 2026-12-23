@@ -80,4 +80,23 @@ describe("the Users page states", () => {
     expect(users.users).toEqual([]);
     expect(users.listLoaded).toBe(false);
   });
+
+  it("keeps no typed password when another instance is selected or the update fails", async () => {
+    globalThis.fetch = vi.fn((url, init) => {
+      if (init?.method === "PUT") return json({ error: "too short" }, 400);
+      if (url.endsWith("/users")) return json([{ email: "a@example.org" }]);
+      return json({ firstname: "A", lastname: "B", abbreviation: "AB" });
+    });
+    render(UsersView, { users });
+    await fireEvent.click(await screen.findByRole("button", { name: /a@example.org/ }));
+    await waitFor(() => expect(screen.getByLabelText("First Name")).toHaveValue("A"));
+    const password = () => document.getElementById("edit-password");
+    await fireEvent.input(password(), { target: { value: "hunter2hunter2" } });
+    expect(password()).toHaveValue("hunter2hunter2");
+    await fireEvent.submit(password().closest("form"));
+    await waitFor(() => expect(password()).toHaveValue(""));
+    await fireEvent.input(password(), { target: { value: "typed-again" } });
+    selectedInstance.set("other");
+    await waitFor(() => expect(document.getElementById("edit-password")?.value ?? "").toBe(""));
+  });
 });

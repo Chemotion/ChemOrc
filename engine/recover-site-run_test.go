@@ -23,8 +23,8 @@ func TestRecoverSite_OrderFailureCleanup(t *testing.T) {
 	var steps []string
 	cleaned := 0
 	opts := SiteRecoveryOptions{
-		Stamps:         map[string]string{},
-		RecoverOptions: RecoverOptions{CopyBackups: true},
+		Stamps:      map[string]string{},
+		CopyBackups: true,
 		Prepare: func(s RecoverySource, stamp string) (PreparedRecovery, error) {
 			steps = append(steps, "prepare "+s.GivenName)
 			if s.GivenName == "bench" {
@@ -106,7 +106,7 @@ func TestRecoverySource_Facts(t *testing.T) {
 		// archive-only and loose sources are read only once prepared
 		t.Error("a first recovery with sources not yet read may offer adoption")
 	}
-	if got := StillMissingKeys(sources); len(got) != 0 {
+	if got := StillMissingKeys(sources, nil); len(got) != 0 {
 		t.Errorf("missing keys %v", got)
 	}
 }
@@ -116,10 +116,10 @@ func TestRecoverySource_Facts(t *testing.T) {
 func TestRecoverSite_NoSecretsInLog(t *testing.T) {
 	recoveryFixture(t)
 	buf, _ := coretest.CaptureLog(t)
-	location := backup.ArchiveLocation{Location: "s3:https://s3.example.org/b/chem", Variables: map[string]string{"AWS_ACCESS_KEY_ID": "key-id-secret", "AWS_SECRET_ACCESS_KEY": "storage-secret"}}
+	location := backup.RemotePlace{Location: "s3:https://s3.example.org/b/chem", Variables: map[string]string{"AWS_ACCESS_KEY_ID": "key-id-secret", "AWS_SECRET_ACCESS_KEY": "storage-secret"}}
 	orig := recoveryArchivesAt
 	t.Cleanup(func() { recoveryArchivesAt = orig })
-	recoveryArchivesAt = func(l backup.ArchiveLocation, password string) (backup.ResticRepo, map[string][]backup.ResticSnapshotInfo, error) {
+	recoveryArchivesAt = func(l backup.RemotePlace, password string) (backup.ResticRepo, map[string][]backup.ResticSnapshotInfo, error) {
 		return backup.ResticRepo{Location: &l, Password: password}, map[string][]backup.ResticSnapshotInfo{
 			"chem-11111111": {{ID: "aaaaaaaa11111111", Time: time.Now()}},
 		}, nil
@@ -128,7 +128,7 @@ func TestRecoverSite_NoSecretsInLog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := RecoverSite(sources, SiteRecoveryOptions{RecoverOptions: RecoverOptions{CopyBackups: true}})
+	out, err := RecoverSite(sources, SiteRecoveryOptions{CopyBackups: true})
 	if err != nil || len(out) != 1 || out[0].Err != nil {
 		t.Fatalf("outcomes %+v, %v", out, err)
 	}
@@ -136,5 +136,18 @@ func TestRecoverSite_NoSecretsInLog(t *testing.T) {
 		if strings.Contains(buf.String(), secret) {
 			t.Errorf("the log holds %q", secret)
 		}
+	}
+}
+
+// An instance of which only snapshots at a remote place are left may record
+// a schedule too: what the newest set records is known once it is read.
+func TestRecoverySourceAtASnapshotPlaceMayHaveASchedule(t *testing.T) {
+	s := RecoverySource{GivenName: "main", RemoteSets: []backup.RemoteSet{{Stamp: "20261201-100000", Full: true}}, HasArchivePassword: true}
+	if !s.HasSchedule() {
+		t.Error("a source with full sets at a remote place offers no schedule")
+	}
+	s.HasArchivePassword = false
+	if s.HasSchedule() {
+		t.Error("sets that can't be opened offer a schedule")
 	}
 }

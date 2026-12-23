@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -43,6 +44,8 @@ func TestGuiConnectStopsBackgroundWorkOnReturn(t *testing.T) {
 
 	origCmd := sshTunnelCommand
 	t.Cleanup(func() { sshTunnelCommand = origCmd })
+	arm, stop := interruptAfter(4 * time.Second)
+	defer stop()
 	sshTunnelCommand = func(name string, arg ...string) *exec.Cmd {
 		for i, a := range arg {
 			if a == "-L" && i+1 < len(arg) { // -L 127.0.0.1:<local>:127.0.0.1:<remote>
@@ -54,7 +57,8 @@ func TestGuiConnectStopsBackgroundWorkOnReturn(t *testing.T) {
 					mu.Unlock()
 					go func() { _ = s.Serve(ln) }()
 				}
-				return exec.Command("sleep", "4") // the tunnel ends after a while
+				arm()
+				return exec.Command("sleep", "30") // the client leaves after a while
 			}
 		}
 		return exec.Command("echo", "gui_state:\n    port: 38999\n    token: faketoken")
@@ -86,11 +90,12 @@ func TestGuiConnectMakesNoInstallationKey(t *testing.T) {
 	defer teardown()
 	origCmd := sshTunnelCommand
 	t.Cleanup(func() { sshTunnelCommand = origCmd })
+	arm, stop := interruptAfter(1500 * time.Millisecond)
+	defer stop()
 	sshTunnelCommand = func(name string, arg ...string) *exec.Cmd {
-		for _, a := range arg {
-			if a == "-L" {
-				return exec.Command("sleep", "1.5")
-			}
+		if slices.Contains(arg, "-L") {
+			arm()
+			return exec.Command("sleep", "30")
 		}
 		return exec.Command("echo", "gui_state:\n    port: 38999\n    token: faketoken")
 	}

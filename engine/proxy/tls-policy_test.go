@@ -27,7 +27,7 @@ func TestNginxTLSPolicyGolden(t *testing.T) {
 		"client_max_body_size 1g;\n" +
 		"proxy_read_timeout 300s;\n\n" +
 		"map $http_accept $eln_state {\n    default state.json;\n    \"~text/html\" state.html;\n}\n\n" +
-		"# TLS policy (chemOrc, see docs/security.md)\n" +
+		"# TLS policy (chemOrc, see docs/reference/security.md)\n" +
 		"ssl_protocols TLSv1.2 TLSv1.3;\n" +
 		"ssl_ecdh_curve X25519MLKEM768:X25519:secp256r1:secp384r1;\n\n" +
 		"server {\n" +
@@ -36,14 +36,28 @@ func TestNginxTLSPolicyGolden(t *testing.T) {
 		"    location / {\n" +
 		"        return 404;\n" +
 		"    }\n" +
+		"    error_page 404 /.chemorc/state.html;\n" +
+		"    location /.chemorc/ {\n" +
+		"        internal;\n" +
+		"        alias /usr/share/chemorc-pages/_default/;\n" +
+		"        add_header Cache-Control no-store always;\n" +
+		"    }\n" +
 		"}\n\n" +
-		"# Default HTTPS server: unknown host names get 404\n" +
+		"# Default HTTPS server: unknown host names get 404 and the default page\n" +
 		"server {\n" +
 		"    listen 443 ssl default_server;\n" +
 		"    server_name _;\n" +
 		"    ssl_certificate /etc/nginx/ssl/cert.pem;\n" +
 		"    ssl_certificate_key /etc/nginx/ssl/key.pem;\n" +
-		"    return 404;\n" +
+		"    location / {\n" +
+		"        return 404;\n" +
+		"    }\n" +
+		"    error_page 404 /.chemorc/state.html;\n" +
+		"    location /.chemorc/ {\n" +
+		"        internal;\n" +
+		"        alias /usr/share/chemorc-pages/_default/;\n" +
+		"        add_header Cache-Control no-store always;\n" +
+		"    }\n" +
 		"}\n\n" +
 		"# No instances with a public host name in chem_orc.yml\n"
 	for _, sslType := range []string{"self-signed", "custom"} {
@@ -61,7 +75,7 @@ func TestNginxTLSPolicyGolden(t *testing.T) {
 
 // traefikTLSOptions is the TLS policy of Traefik's dynamic file: the
 // "default" options apply to every router, the Docker provider's too.
-const traefikTLSOptions = "# Managed by chemOrc - Traefik dynamic configuration: TLS (see docs/security.md)\n" +
+const traefikTLSOptions = "# Managed by chemOrc - Traefik dynamic configuration: TLS (see docs/reference/security.md)\n" +
 	"tls:\n" +
 	"  options:\n" +
 	"    default:\n" +
@@ -107,7 +121,7 @@ func TestTraefikTLSPolicyGolden(t *testing.T) {
 
 // apacheTLSBlock is the TLS policy httpd.conf carries at server level,
 // where mod_ssl merges it into every <VirtualHost *:443>.
-const apacheTLSBlock = "\n# TLS policy (chemOrc, see docs/security.md)\n" +
+const apacheTLSBlock = "\n# TLS policy (chemOrc, see docs/reference/security.md)\n" +
 	"SSLProtocol -all +TLSv1.2 +TLSv1.3\n" +
 	"SSLOpenSSLConfCmd Groups X25519MLKEM768:X25519:secp256r1:secp384r1\n\n"
 

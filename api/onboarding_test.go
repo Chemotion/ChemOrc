@@ -25,7 +25,7 @@ func onboardingAPISetup(t *testing.T) {
 	t.Cleanup(apiTestSetup(t))
 	coretest.WithTestHome(t)
 	core.Conf = core.NewSafeViper()
-	core.Conf.SetConfigFile(core.WorkDir.Join(core.DefaultConfigFilepath).String())
+	core.Conf.SetConfigFile(core.WorkPath(core.DefaultConfigFilepath))
 	core.CurrentInstance = ""
 	if err := core.WriteConfig(true); err != nil {
 		t.Fatal(err)
@@ -71,7 +71,7 @@ func TestOnboardingAPI(t *testing.T) {
 
 	code, answer := onboardingCall(t, "GET", "/api/system/onboarding", "")
 	offer, states := onboardingStates(t, answer)
-	if code != http.StatusOK || !offer || len(states) != 6 || states["history"] != "pending" || states["goaccess"] != "blocked" {
+	if code != http.StatusOK || !offer || len(states) != 5 || states["history"] != "pending" || states["goaccess"] != "" {
 		t.Fatalf("GET on a fresh folder: %d %v", code, answer)
 	}
 

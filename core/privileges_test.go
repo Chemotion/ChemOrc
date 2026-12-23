@@ -6,7 +6,7 @@ import (
 	"slices"
 	"testing"
 
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 // payloadServices reads the services of payload/compose.yml.
@@ -48,9 +48,9 @@ func TestPrivilegeSetsMatchThePayload(t *testing.T) {
 		set, ok := sets[name]
 		switch {
 		case !ok:
-			t.Errorf("payload/compose.yml has the service %s (%s), PrivilegeSets has none: re-run privilege determination (docs/developer-guide.md, \"Determining privileges\") and add its set", name, svc.Image)
+			t.Errorf("payload/compose.yml has the service %s (%s), PrivilegeSets has none: re-run privilege determination (docs/development/eln-releases.md, \"Determining privileges\") and add its set", name, svc.Image)
 		case set.Image != svc.Image:
-			t.Errorf("payload/compose.yml pins %s to %s, but its privileges were determined for %s: re-run privilege determination (docs/developer-guide.md, \"Determining privileges\") and update PrivilegeSets", name, svc.Image, set.Image)
+			t.Errorf("payload/compose.yml pins %s to %s, but its privileges were determined for %s: re-run privilege determination (docs/development/eln-releases.md, \"Determining privileges\") and update PrivilegeSets", name, svc.Image, set.Image)
 		}
 	}
 	for name := range sets {

@@ -148,3 +148,80 @@ describe("finding users", () => {
     }
   });
 });
+
+describe('the default admin account', () => {
+  const rows = (abbreviation) => [
+    { email: 'eln-admin@kit.edu', abbreviation, name: 'ELN Admin', defaultAdmin: abbreviation === 'ADM' },
+    { email: 'a@example.org', abbreviation: 'AA', name: 'A A' }
+  ];
+  const make = (answers) => {
+    const calls = [];
+    globalThis.fetch = vi.fn((url, init) => {
+      calls.push([url, init && init.method]);
+      const answer = answers(url, init);
+      return Promise.resolve({ ok: answer.ok !== false, status: answer.ok === false ? 400 : 200, json: () => Promise.resolve(answer.body) });
+    });
+    const notify = { setLoading: vi.fn(), setError: vi.fn(), setSuccess: vi.fn() };
+    return { state: createUsersState({ backendUrl: '', notify }), notify, calls };
+  };
+
+  it('is the account the server marks', async () => {
+    const a = make(() => ({ body: rows('ADM') }));
+    expect(a.state.defaultAdmin).toBeNull();
+    await a.state.fetchUsers('inst');
+    expect(a.state.defaultAdmin.email).toBe('eln-admin@kit.edu');
+    const b = make(() => ({ body: rows('SH') }));
+    await b.state.fetchUsers('inst');
+    expect(b.state.defaultAdmin).toBeNull();
+  });
+
+  it('is changed with the user update request, then the list is read again', async () => {
+    let secured = false;
+    const m = make((url, init) => {
+      if (init && init.method === 'PUT') {
+        secured = true;
+        return { body: { message: 'ok' } };
+      }
+      return { body: rows(secured ? 'SH' : 'ADM') };
+    });
+    await m.state.fetchUsers('inst');
+    const done = await m.state.secureAdmin('inst', { newEmail: 'sam@example.org', firstname: 'Sam', lastname: 'H', password: 'pw-long-enough' });
+    expect(done).toBe(true);
+    const put = m.calls.find(([, method]) => method === 'PUT');
+    expect(put[0]).toBe('/api/instances/inst/users/eln-admin%40kit.edu');
+    expect(JSON.parse(globalThis.fetch.mock.calls.find(([, i]) => i && i.method === 'PUT')[1].body)).toEqual({ newEmail: 'sam@example.org', firstname: 'Sam', lastname: 'H', password: 'pw-long-enough' });
+    expect(m.state.defaultAdmin).toBeNull();
+  });
+
+  it('reports a refused change and keeps the default admin', async () => {
+    const m = make((url, init) => (init && init.method === 'PUT' ? { ok: false, body: { error: 'password is invalid: too short' } } : { body: rows('ADM') }));
+    await m.state.fetchUsers('inst');
+    expect(await m.state.secureAdmin('inst', { firstname: 'S', lastname: 'H', password: 'x' })).toBe(false);
+    expect(m.notify.setError).toHaveBeenLastCalledWith(expect.stringContaining('too short'));
+    expect(m.state.defaultAdmin).not.toBeNull();
+  });
+
+  it('does nothing while no account is marked as the default admin', async () => {
+    const m = make(() => ({ body: rows('SH') }));
+    await m.state.fetchUsers('inst');
+    expect(await m.state.secureAdmin('inst', { newEmail: 'x@example.org', firstname: 'S', lastname: 'H', password: 'pw' })).toBe(false);
+    expect(m.calls.some(([, method]) => method === 'PUT')).toBe(false);
+  });
+
+  it('follows the account with its new address when it was the one looked at', async () => {
+    let secured = false;
+    const m = make((url, init) => {
+      if (init && init.method === 'PUT') {
+        secured = true;
+        return { body: { message: 'ok' } };
+      }
+      if (url.includes('/users/')) return { body: { email: secured ? 'sam@example.org' : 'eln-admin@kit.edu' } };
+      return { body: rows(secured ? 'SH' : 'ADM') };
+    });
+    await m.state.fetchUsers('inst');
+    await m.state.selectUser('inst', 'eln-admin@kit.edu');
+    expect(m.state.selectedUserEmail).toBe('eln-admin@kit.edu');
+    await m.state.secureAdmin('inst', { newEmail: 'sam@example.org', firstname: 'Sam', lastname: 'H', password: 'pw-long-enough' });
+    expect(m.state.selectedUserEmail).toBe('sam@example.org');
+  });
+});

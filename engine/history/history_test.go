@@ -60,7 +60,7 @@ func historyFixture(t *testing.T) (*historyNotes, string) {
 	}
 	t.Cleanup(func() { core.NotifyUI = origNotify })
 
-	work := core.WorkDir.String()
+	work := core.WorkDir
 	core.Conf.SetConfigFile(filepath.Join(work, core.DefaultConfigFilepath))
 	writeTestFile(t, filepath.Join(work, core.DefaultConfigFilepath), historyTestConfig)
 	if err := core.Conf.ReadInConfig(); err != nil {
@@ -96,7 +96,7 @@ func writeTestFile(t *testing.T, path, content string) {
 
 // historyGitOut runs a plain git command on the test's history repository
 // (explicit --git-dir/--work-tree, clean environment).
-func historyGitOut(t *testing.T, work string, args ...string) string {
+func historyGitOut(t *testing.T, args ...string) string {
 	t.Helper()
 	repo, err := openHistoryRepo()
 	if err != nil {
@@ -109,7 +109,7 @@ func historyGitOut(t *testing.T, work string, args ...string) string {
 	return string(out)
 }
 
-func historyCommitCount(t *testing.T, work string) int {
+func historyCommitCount(t *testing.T) int {
 	t.Helper()
 	if !HistoryRepoExists() {
 		return 0
@@ -118,12 +118,12 @@ func historyCommitCount(t *testing.T, work string) int {
 	if !repo.hasHead() {
 		return 0
 	}
-	return len(strings.Fields(historyGitOut(t, work, "rev-list", "HEAD")))
+	return len(strings.Fields(historyGitOut(t, "rev-list", "HEAD")))
 }
 
-func historyTracked(t *testing.T, work string) []string {
+func historyTracked(t *testing.T) []string {
 	t.Helper()
-	return strings.Fields(historyGitOut(t, work, "ls-tree", "-r", "--name-only", "HEAD"))
+	return strings.Fields(historyGitOut(t, "ls-tree", "-r", "--name-only", "HEAD"))
 }
 
 func TestHistoryOffByDefault(t *testing.T) {
@@ -162,10 +162,10 @@ func TestHistoryEnableCreatesRepoAndOneCommit(t *testing.T) {
 	if err := core.ValidateConfig(filepath.Join(work, core.DefaultConfigFilepath)); err != nil {
 		t.Errorf("chem_orc.yml with history.enabled fails the schema: %v", err)
 	}
-	if n := historyCommitCount(t, work); n != 1 {
+	if n := historyCommitCount(t); n != 1 {
 		t.Fatalf("want 1 commit after enable, got %d", n)
 	}
-	log := historyGitOut(t, work, "log", "-1", "--format=%an <%ae>|%cn <%ce>|%s|%b|%G?")
+	log := historyGitOut(t, "log", "-1", "--format=%an <%ae>|%cn <%ce>|%s|%b|%G?")
 	for _, want := range []string{"chemOrc <chemorc@localhost>|chemOrc <chemorc@localhost>", core.HistoryMsgEnabled, "Chemorc-Version: " + core.VersionCLI, "Chemorc-Run: " + core.RunID(), "Chemorc-Iface: cli", "|N"} {
 		if !strings.Contains(log, want) {
 			t.Errorf("commit lacks %q:\n%s", want, log)
@@ -234,24 +234,24 @@ func TestHistoryRecordsOneCommitPerAction(t *testing.T) {
 	HistoryNote("ELN 3.1.5 → 4.0.2")
 	writeTestFile(t, filepath.Join(work, core.InstancesWord, "alpha-x1", core.ComposeFilename), "services: {eln: {}}\n")
 	HistoryRecord("manage upgrade", "cli", false)
-	if n := historyCommitCount(t, work); n != 2 {
+	if n := historyCommitCount(t); n != 2 {
 		t.Fatalf("want 2 commits, got %d", n)
 	}
-	subject := strings.TrimSpace(historyGitOut(t, work, "log", "-1", "--format=%s"))
+	subject := strings.TrimSpace(historyGitOut(t, "log", "-1", "--format=%s"))
 	if subject != "manage upgrade alpha: ELN 3.1.5 → 4.0.2" {
 		t.Errorf("subject = %q", subject)
 	}
 	// Nothing changed: no empty commit.
 	HistoryBeforeAction("cli")
 	HistoryRecord("on", "cli", false)
-	if n := historyCommitCount(t, work); n != 2 {
+	if n := historyCommitCount(t); n != 2 {
 		t.Errorf("an action that changed nothing made a commit (%d commits)", n)
 	}
 	// A failed action's changes are recorded and marked.
 	HistoryBeforeAction("gui")
 	writeTestFile(t, filepath.Join(work, core.InstancesWord, "alpha-x1", core.OrcComposeFilename), "y: 2\n")
 	HistoryRecord("POST /api/instances/alpha/start", "gui", true)
-	log := historyGitOut(t, work, "log", "-1", "--format=%s|%b")
+	log := historyGitOut(t, "log", "-1", "--format=%s|%b")
 	if !strings.Contains(log, "POST /api/instances/alpha/start alpha: instances/alpha-x1/compose.orc.yml (failed)") || !strings.Contains(log, "Chemorc-Iface: gui") {
 		t.Errorf("unexpected commit: %s", log)
 	}
@@ -266,11 +266,11 @@ func TestHistoryCommitsHandEditsFirst(t *testing.T) {
 	HistoryBeforeAction("cli")
 	writeTestFile(t, filepath.Join(work, core.InstancesWord, "alpha-x1", core.OrcComposeFilename), "z: 3\n")
 	HistoryRecord("manage config", "cli", false)
-	subjects := strings.Split(strings.TrimSpace(historyGitOut(t, work, "log", "--format=%s")), "\n")
+	subjects := strings.Split(strings.TrimSpace(historyGitOut(t, "log", "--format=%s")), "\n")
 	if len(subjects) != 3 || subjects[1] != core.HistoryMsgOutside || !strings.HasPrefix(subjects[0], "manage config alpha:") {
 		t.Errorf("want [action, outside, enabled], got %q", subjects)
 	}
-	files := strings.Fields(historyGitOut(t, work, "show", "--name-only", "--format=", "HEAD"))
+	files := strings.Fields(historyGitOut(t, "show", "--name-only", "--format=", "HEAD"))
 	if len(files) != 1 || files[0] != "instances/alpha-x1/compose.orc.yml" {
 		t.Errorf("the action's commit holds %v, want only its own change", files)
 	}
@@ -299,6 +299,8 @@ func TestHistoryAllowlist(t *testing.T) {
 		"instances/alpha-x1/backup/alpha-x1-4.0.2-20240101-120000.sql.gz",
 		"instances/alpha-x1/archive/config",
 		"instances/alpha-x1/archive/restic-password.txt",
+		core.CredentialsFilename,
+		"." + core.CredentialsFilename + ".lock",
 		"instances/alpha-x1.removed-20261207-103000/backup/alpha-x1-4.0.2-20240101-120000.secrets.env",
 		"instances/alpha-x1/shared/backup/dump.sql",
 		"instances/alpha-x1/shared/log/production.log",
@@ -344,7 +346,7 @@ func TestHistoryAllowlist(t *testing.T) {
 	if err := HistoryEnable("cli"); err != nil {
 		t.Fatal(err)
 	}
-	tracked := historyTracked(t, work)
+	tracked := historyTracked(t)
 	got := map[string]bool{}
 	for _, f := range tracked {
 		got[f] = true
@@ -374,7 +376,7 @@ func TestHistoryUserGitignoreCannotHideFiles(t *testing.T) {
 	if err := HistoryEnable("cli"); err != nil {
 		t.Fatal(err)
 	}
-	tracked := strings.Join(historyTracked(t, work), " ")
+	tracked := strings.Join(historyTracked(t), " ")
 	if !strings.Contains(tracked, "instances/alpha-x1/compose.yml") || !strings.Contains(tracked, core.DefaultConfigFilepath) {
 		t.Errorf("a .gitignore in the work folder hid allowlisted files: %s", tracked)
 	}
@@ -405,7 +407,7 @@ func TestHistoryDryRunRecordsNothing(t *testing.T) {
 	writeTestFile(t, filepath.Join(work, core.InstancesWord, "alpha-x1", core.ComposeFilename), "services: {dry: 1}\n")
 	HistoryBeforeAction("cli")
 	HistoryRecord("manage config", "cli", false)
-	if n := historyCommitCount(t, work); n != 1 {
+	if n := historyCommitCount(t); n != 1 {
 		t.Errorf("a dry run recorded something (%d commits)", n)
 	}
 }
@@ -424,14 +426,14 @@ func TestHistoryDisable(t *testing.T) {
 	writeTestFile(t, filepath.Join(work, core.InstancesWord, "alpha-x1", core.ComposeFilename), "services: {off: 1}\n")
 	HistoryBeforeAction("cli")
 	HistoryRecord("manage config", "cli", false)
-	if n := historyCommitCount(t, work); n != 1 {
+	if n := historyCommitCount(t); n != 1 {
 		t.Errorf("recorded while off (%d commits)", n)
 	}
 	// On again: the changes made meanwhile are recorded in one commit.
 	if err := HistoryEnable("cli"); err != nil {
 		t.Fatal(err)
 	}
-	if n := historyCommitCount(t, work); n != 2 {
+	if n := historyCommitCount(t); n != 2 {
 		t.Errorf("want 2 commits after enabling again, got %d", n)
 	}
 	if err := HistoryDisable(true); err != nil {
@@ -488,8 +490,7 @@ func TestHistoryRunErrorCarriesCommandAndOutput(t *testing.T) {
 	if opErr != nil && !strings.Contains(err.Error(), opErr.Output) {
 		t.Errorf("the message should say what git said (%q): %v", opErr.Output, err)
 	}
-	var exitErr *exec.ExitError
-	if !errors.As(err, &exitErr) {
+	if _, ok := errors.AsType[*exec.ExitError](err); !ok {
 		t.Error("the git error is not wrapped with %w")
 	}
 }
@@ -638,8 +639,8 @@ func TestHistoryPrune(t *testing.T) {
 	HistoryBeforeAction("cli")
 	writeTestFile(t, override, "OTP_SECRET_KEY: current-key\n")
 	HistoryRecord("manage config", "cli", false)
-	oldBlob := strings.TrimSpace(historyGitOut(t, work, "rev-parse", "HEAD~1:instances/alpha-x1/compose.orc.yml"))
-	oldCommit := strings.TrimSpace(historyGitOut(t, work, "rev-parse", "HEAD~1"))
+	oldBlob := strings.TrimSpace(historyGitOut(t, "rev-parse", "HEAD~1:instances/alpha-x1/compose.orc.yml"))
+	oldCommit := strings.TrimSpace(historyGitOut(t, "rev-parse", "HEAD~1"))
 
 	if err := HistoryPrune("cli"); err != nil {
 		t.Fatal(err)
@@ -654,14 +655,14 @@ func TestHistoryPrune(t *testing.T) {
 			t.Errorf("object %s survived the prune", object)
 		}
 	}
-	if tracked := strings.Join(historyTracked(t, work), " "); !strings.Contains(tracked, "compose.orc.yml") {
+	if tracked := strings.Join(historyTracked(t), " "); !strings.Contains(tracked, "compose.orc.yml") {
 		t.Errorf("the current state is not kept: %s", tracked)
 	}
 	// Recording goes on from the new root.
 	HistoryBeforeAction("cli")
 	writeTestFile(t, override, "OTP_SECRET_KEY: newer-key\n")
 	HistoryRecord("manage config", "cli", false)
-	if n := historyCommitCount(t, work); n != 2 {
+	if n := historyCommitCount(t); n != 2 {
 		t.Errorf("want 2 commits after prune + action, got %d", n)
 	}
 }
@@ -701,5 +702,81 @@ func TestHistoryConfigArgsUseGitsKeys(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Errorf("historyConfigArgs() = %q, want it to contain %q", got, want)
 		}
+	}
+}
+
+// chem_orc.yml holds the installation's private key and passwords: its diff
+// shows them replaced, as the file explorer and the support bundle do, while
+// a change of any other key stays visible.
+func TestHistoryDiffRedactsTheConfiguration(t *testing.T) {
+	_, work := historyFixture(t)
+	if err := HistoryEnable("cli"); err != nil {
+		t.Fatal(err)
+	}
+	conf := filepath.Join(work, core.DefaultConfigFilepath)
+	HistoryBeforeAction("cli")
+	writeTestFile(t, conf, "version: \"3.0\"\ncli_state:\n  installation:\n    key: OLDSECRETVALUE\n  gui:\n    token: OLDTOKEN\n  quiet: false\n")
+	HistoryRecord("first", "cli", false)
+	HistoryBeforeAction("cli")
+	writeTestFile(t, conf, "version: \"3.0\"\ncli_state:\n  installation:\n    key: NEWSECRETVALUE\n  gui:\n    token: NEWTOKEN\n  quiet: true\n")
+	HistoryRecord("second", "cli", false)
+	entries, err := HistoryList()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []struct{ from, to string }{{entries[0].ID, ""}, {entries[1].ID, entries[0].ID}} {
+		diff, err := HistoryDiff(d.from, d.to)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, secret := range []string{"OLDSECRETVALUE", "NEWSECRETVALUE", "OLDTOKEN", "NEWTOKEN"} {
+			if strings.Contains(diff, secret) {
+				t.Errorf("the diff shows %s:\n%s", secret, diff)
+				break
+			}
+		}
+		if !strings.Contains(diff, "+  quiet: true") || !strings.Contains(diff, core.DefaultConfigFilepath) {
+			t.Errorf("the diff lost the visible change:\n%s", diff)
+		}
+	}
+}
+
+// A restore that fails half way records the files it did put back, so the
+// next action isn't blamed for them.
+func TestHistoryRestoreFailingHalfWayRecordsWhatWasRestored(t *testing.T) {
+	_, work := historyFixture(t)
+	orig := historyInstanceRunning
+	historyInstanceRunning = func(string) bool { return false }
+	t.Cleanup(func() { historyInstanceRunning = orig })
+	override := filepath.Join(work, core.InstancesWord, "alpha-x1", core.OrcComposeFilename)
+	compose := filepath.Join(work, core.InstancesWord, "alpha-x1", core.ComposeFilename)
+	writeTestFile(t, override, "secret: old\n")
+	writeTestFile(t, compose, "services: {}\n")
+	if err := HistoryEnable("cli"); err != nil {
+		t.Fatal(err)
+	}
+	first, _ := HistoryList()
+	HistoryBeforeAction("cli")
+	if err := os.WriteFile(override, []byte("secret: new\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(compose); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(override, compose); err != nil { // a link is not restored over
+		t.Skip("no links here:", err)
+	}
+	HistoryRecord("manage upgrade", "cli", false)
+	before, _ := HistoryList()
+
+	if _, err := HistoryRestore(first[0].ID, "cli"); err == nil || !strings.Contains(err.Error(), "stopped at") {
+		t.Fatalf("want the restore to stop with an error, got %v", err)
+	}
+	if data, _ := os.ReadFile(override); string(data) != "secret: old\n" {
+		t.Errorf("the first file was not put back: %q", data)
+	}
+	after, _ := HistoryList()
+	if len(after) != len(before)+1 {
+		t.Errorf("the files put back were not recorded: %d entries before, %d after", len(before), len(after))
 	}
 }

@@ -1,7 +1,7 @@
 package api
 
 import (
-	"sort"
+	"slices"
 	"testing"
 )
 
@@ -10,20 +10,27 @@ import (
 // another, a helper that takes the path as a variable. The key is the file
 // and the literal (or first argument) as written.
 var feDynamicCalls = map[string]feDynamic{
-	"App.svelte `${BACKEND_URL}${CLIENT_LOG_PATH}`": {why: "the path is the constant in lib/util/client-errors.js, listed there"},
-	"App.svelte input": {why: "the page's own fetch wrapper passes on whatever the page requests; each request is read where it is made"},
-	"lib/components/TerminalConsole.svelte wsUri": {why: "the socket address is built above; its literal is listed"},
+	"lib/util/page-fetch.js `${backendUrl}${CLIENT_LOG_PATH}`": {why: "the path is the constant in lib/util/client-errors.js, listed there"},
+	"lib/util/page-fetch.js input":                             {why: "the page's own fetch wrapper passes on whatever the page requests; each request is read where it is made"},
+	"lib/components/TerminalConsole.svelte wsUri":              {why: "the socket address is built above; its literal is listed"},
 	"lib/components/TerminalConsole.svelte /api/instances/${encodeURIComponent(selectedInstance)}/console/ws?type=${encodeURIComponent(activeConsoleType)}": {
 		requests: []string{"GET /api/instances/:p/console/ws"}, why: "the WebSocket address"},
 	"lib/components/WorkspaceExplorer.svelte url": {why: "the address is built above; its literal is listed"},
 	"lib/components/WorkspaceExplorer.svelte /api/instances/${instanceName}/copy/out?srcPath=${encodeURIComponent(fileRelPath)}": {
 		requests: []string{"GET /api/instances/:p/copy/out"}, why: "a download opened in a new window"},
-	"lib/util/archive-location.js url(name)":         {why: "url() is the location path below; its literal is listed"},
-	"lib/util/archive-location.js url(name, suffix)": {why: "url() is the location path below; its literal is listed"},
-	"lib/util/archive-location.js /api/instances/${name}/backups/location${suffix}": {
-		requests: []string{"GET /api/instances/:p/backups/location", "POST /api/instances/:p/backups/location", "POST /api/instances/:p/backups/location/test", "DELETE /api/instances/:p/backups/location"},
-		why:      "url(name, suffix) is called with no suffix and with /test"},
-	"lib/util/client-errors.js /api/system/client-log": {requests: []string{"POST /api/system/client-log"}, why: "the constant App.svelte posts to"},
+	"lib/util/backup-place.js url(name, query)":  {why: "url() is the location path below; its literal is listed"},
+	"lib/util/backup-place.js url(name, suffix)": {why: "url() is the location path below; its literal is listed"},
+	"lib/util/backup-place.js /api/instances/${name}/backups/location${suffix}": {
+		requests: []string{"GET /api/instances/:p/backups/location", "POST /api/instances/:p/backups/location", "POST /api/instances/:p/backups/location/test", "POST /api/instances/:p/backups/location/local", "DELETE /api/instances/:p/backups/location"},
+		why:      "url(name, suffix) is called with no suffix, with ?kind=, /test and /local"},
+	"lib/util/backup-folder.js url": {why: "post() of the folder form; its callers pass the paths below, listed"},
+	"lib/util/backup-folder.js /api/instances/${name}/backups/folder?kind=${kind}": {
+		requests: []string{"GET /api/instances/:p/backups/folder"}, why: "fetchChosenFolders() reads both kinds"},
+	"lib/util/backup-folder.js /api/instances/${name}/backups/folder/check": {
+		requests: []string{"POST /api/instances/:p/backups/folder/check"}, why: "check() posts the folder of the form"},
+	"lib/util/backup-folder.js /api/instances/${name}/backups/folder": {
+		requests: []string{"POST /api/instances/:p/backups/folder"}, why: "save() posts the folder, and again with move once the move is confirmed"},
+	"lib/util/client-errors.js /api/system/client-log": {requests: []string{"POST /api/system/client-log"}, why: "the constant page-fetch.js posts to"},
 	"lib/state/instance-actions.js url":                {why: "the helper posting a restore; its callers pass literals"},
 	"lib/state/instance-actions.js /api/instances/${name}/${action}": {
 		requests: []string{"POST /api/instances/:p/start", "POST /api/instances/:p/stop", "POST /api/instances/:p/restart"},
@@ -37,9 +44,16 @@ var feDynamicCalls = map[string]feDynamic{
 		requests: []string{"GET /api/instances/:p/parcel-request"}, why: "a download link"},
 	"lib/state/shibboleth-guide.svelte.js /api/instances/${encodeURIComponent(name)}/sign-in/shibboleth/metadata": {
 		requests: []string{"GET /api/instances/:p/sign-in/shibboleth/metadata"}, why: "a download link"},
+	"lib/state/chemorc-update.svelte.js `${backendUrl}${PATH}`": {why: "the path is the constant below, listed"},
+	"lib/state/chemorc-update.svelte.js /api/system/chemorc-update": {
+		requests: []string{"GET /api/system/chemorc-update", "POST /api/system/chemorc-update"}, why: "a constant: read to show the button and to find the new program, posted to update"},
 	"lib/state/system-tools.svelte.js `${backendUrl}${path}`": {why: "runParcel; its callers pass literals"},
+	"lib/state/system-tools.svelte.js /api/system/parcel/download?id=${encodeURIComponent(id)}": {
+		requests: []string{"GET /api/system/parcel/download"}, why: "a download link"},
 	"lib/state/system-tools.svelte.js /api/system/support-bundle${withPII ? \"?with-pii=true\" : \"\"}": {
 		requests: []string{"GET /api/system/support-bundle"}, why: "a download link"},
+	"lib/state/credentials-notice.svelte.js /api/system/credentials/download": {
+		requests: []string{"POST /api/system/credentials/download"}, why: "the page saves the answer as a file"},
 	"lib/state/system-tools.svelte.js /api/system/history${path}": {
 		requests: []string{"POST /api/system/history/enable", "POST /api/system/history/disable", "POST /api/system/history/prune", "POST /api/system/history/restore", "GET /api/system/history/show", "GET /api/system/history/diff"},
 		why:      "path is /enable, /disable, /prune, /restore, /show or /diff"},
@@ -47,8 +61,8 @@ var feDynamicCalls = map[string]feDynamic{
 		requests: []string{"POST /api/instances/:p/patches/add", "POST /api/instances/:p/patches/revert", "POST /api/instances/:p/patches/reset", "POST /api/instances/:p/patches/feed"},
 		why:      "change() is called with add, revert, reset and feed"},
 	"lib/components/ServicesPanel.svelte /api/instances/${instanceName}/services/${service}/${path}": {
-		requests: []string{"POST /api/instances/:p/services/:p/toggle", "POST /api/instances/:p/services/:p/version", "POST /api/instances/:p/services/:p/rollback"},
-		why:      "post() is called with toggle, version and rollback"},
+		requests: []string{"POST /api/instances/:p/services/:p/source", "POST /api/instances/:p/services/:p/version", "POST /api/instances/:p/services/:p/rollback"},
+		why:      "post() is called with source, version and rollback"},
 	"lib/state/system-settings.svelte.js /api/system/telemetry/${action}": {
 		requests: []string{"POST /api/system/telemetry/enable", "POST /api/system/telemetry/disable"}, why: "setTelemetry() is called with enable and disable"},
 	"lib/state/web-tool.svelte.js /api/system/${name}/status": {
@@ -63,9 +77,12 @@ var feDynamicCalls = map[string]feDynamic{
 
 // feAPIOnly are the routes the dashboard does not call, and why they exist.
 var feAPIOnly = map[string]string{
-	"GET /api/instances/:name/configs/file":  "reads a whole configuration file by name for scripts; the dashboard edits one setting at a time through config/:kind",
-	"POST /api/instances/:name/configs/file": "saves a whole configuration file by name for scripts; the dashboard edits one setting at a time through config/:kind",
-	"POST /api/auth/login-code":              "`gui connect` gets the one-time code it starts the browser with; the page itself is signed in by then",
+	"GET /api/instances/:name/configs/file":              "reads a whole configuration file by name for scripts; the dashboard edits one setting at a time through config/:kind",
+	"POST /api/instances/:name/configs/file":             "saves a whole configuration file by name for scripts; the dashboard edits one setting at a time through config/:kind",
+	"POST /api/auth/login-code":                          "`gui connect` gets the one-time code it starts the browser with; the page itself is signed in by then",
+	"GET /api/system/credentials":                        "the dashboard reads the same in GET /api/system/info, which it polls",
+	"POST /api/instances/:name/services/:service/toggle": "turns a service over without a word on where it comes from, for scripts; the dashboard says it with .../source",
+	"POST /api/system/backups/schedule":                  "turns off a schedule of all instances that is still there; the dashboard sets the schedule of each instance",
 }
 
 func TestDashboardAndAPIAreWired(t *testing.T) {
@@ -86,7 +103,7 @@ func TestDashboardAndAPIAreWired(t *testing.T) {
 	for n := range sources {
 		names = append(names, n)
 	}
-	sort.Strings(names)
+	slices.Sort(names)
 	for _, n := range names {
 		c, problems := feExtract(n, sources[n], feDynamicCalls, used)
 		calls = append(calls, c...)
@@ -126,10 +143,5 @@ func TestDashboardAndAPIAreWired(t *testing.T) {
 }
 
 func contains(list []string, s string) bool {
-	for _, x := range list {
-		if x == s {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(list, s)
 }

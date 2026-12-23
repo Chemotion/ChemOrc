@@ -52,7 +52,7 @@ func cliFakeSnapshotContainers(instanceDir string, args []string) bool {
 				outDir = strings.TrimSuffix(a, ":/out")
 			}
 		}
-		file := strings.SplitN(strings.SplitN(joined, "-czf /out/", 2)[1], " ", 2)[0]
+		file, _, _ := strings.Cut(strings.SplitN(joined, "-czf /out/", 2)[1], " ")
 		_ = os.WriteFile(filepath.Join(outDir, strings.Trim(file, "'")), cliFakeTarGz(), 0644)
 		return true
 	}

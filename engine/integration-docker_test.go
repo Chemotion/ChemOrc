@@ -81,7 +81,7 @@ func TestDockerIntegration_InstanceLifecycle(t *testing.T) {
 	t.Cleanup(func() { core.PingTimeoutDefault = origPingTimeoutDefault })
 	core.PingTimeoutDefault = 5 * time.Minute
 
-	core.Conf.SetConfigFile(core.WorkDir.Join(core.DefaultConfigFilepath).String())
+	core.Conf.SetConfigFile(core.WorkPath(core.DefaultConfigFilepath))
 	if err := core.WriteConfig(true); err != nil {
 		t.Fatalf("failed to write initial config: %v", err)
 	}

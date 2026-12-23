@@ -141,6 +141,7 @@ func callsIn(text string) []docCall {
 		paragraph = nil
 	}
 	for i, line := range strings.Split(text, "\n") {
+		line = strings.TrimPrefix(strings.TrimPrefix(line, ">"), " ") // a quoted block is read like the rest
 		trimmed := strings.TrimSpace(line)
 		fence := strings.HasPrefix(trimmed, "```")
 		if fence || trimmed == "" || fenced || strings.HasPrefix(trimmed, "|") || strings.HasPrefix(trimmed, "- ") {
@@ -169,11 +170,7 @@ func callsIn(text string) []docCall {
 func TestDocsNameOnlyExistingCommands(t *testing.T) {
 	root := filepath.Join("..", "..")
 	pages := readReference(t, root)
-	files, err := filepath.Glob(filepath.Join(root, "docs", "*.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	files = append(files, filepath.Join(root, "README.md"), filepath.Join(root, "CHANGELOG.md"))
+	files := append(docsPages(t, root), filepath.Join(root, "README.md"), filepath.Join(root, "CHANGELOG.md"))
 	checked := 0
 	for _, file := range files {
 		content, err := os.ReadFile(file)
@@ -227,7 +224,7 @@ func TestCommandTreesAreComplete(t *testing.T) {
 	for path := range readReference(t, root) {
 		want[path[strings.LastIndex(path, " ")+1:]] = true
 	}
-	for _, guide := range []string{"user-guide.md", "developer-guide.md"} {
+	for _, guide := range []string{"start/concepts.md", "development/architecture.md"} {
 		content, err := os.ReadFile(filepath.Join(root, "docs", guide))
 		if err != nil {
 			t.Fatal(err)
@@ -238,7 +235,7 @@ func TestCommandTreesAreComplete(t *testing.T) {
 		}
 		tree, _, _ = strings.Cut(tree, "```")
 		named := map[string]bool{"chemOrc": true}
-		for _, line := range strings.Split(tree, "\n") {
+		for line := range strings.SplitSeq(tree, "\n") {
 			line, _, _ = strings.Cut(line, "what acts on")
 			for _, word := range regexp.MustCompile(`[a-z][a-z0-9-]*`).FindAllString(line, -1) {
 				named[word] = true

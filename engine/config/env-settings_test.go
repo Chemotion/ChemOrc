@@ -2,6 +2,7 @@ package config
 
 import (
 	"errors"
+	"maps"
 	"regexp"
 	"strings"
 	"testing"
@@ -185,9 +186,7 @@ func TestEnvWarnings(t *testing.T) {
 	with := func(more map[string]string) EnvSettings {
 		all := map[string]string{}
 		for _, m := range []map[string]string{mailSet, more} {
-			for k, v := range m {
-				all[k] = v
-			}
+			maps.Copy(all, m)
 		}
 		return envSettingsOf(all)
 	}

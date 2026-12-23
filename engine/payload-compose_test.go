@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/Chemotion/chemOrc/core"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 // The embedded payload/compose.yml must be the released compose file of

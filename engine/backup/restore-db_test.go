@@ -5,27 +5,27 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"testing/iotest"
 
 	"github.com/Chemotion/chemOrc/core"
 	"github.com/Chemotion/chemOrc/core/coretest"
-	"github.com/chigopher/pathlib"
 )
 
 // restoreActiveTestSetup wires up a temp WorkDir + fresh Conf with a single
 // registered instance "inst1" -> "inst1-123", mirroring the boilerplate used
 // throughout the package's other _test.go files. It returns the internal
 // name and a cleanup func the caller must defer.
-func restoreActiveTestSetup(t *testing.T) (internalName string, instanceDir *pathlib.Path) {
+func restoreActiveTestSetup(t *testing.T) (internalName string, instanceDir string) {
 	t.Helper()
 	coretest.CoreTestFixture(t)
 	internalName = "inst1-123"
 	core.Conf.Set(core.JoinKey(core.InstancesWord, "inst1", "name"), internalName)
 
-	dir := core.WorkDir.Join(core.InstancesWord, internalName)
-	if err := dir.MkdirAll(); err != nil {
+	dir := core.WorkPath(core.InstancesWord, internalName)
+	if err := core.MkdirAllDefault(dir); err != nil {
 		t.Fatalf("failed to create instance dir: %v", err)
 	}
 	return internalName, dir
@@ -99,12 +99,12 @@ func TestRestoreDB_Success(t *testing.T) {
 		core.ExecCommandDir = origExecCommandDir
 	}()
 
-	backupDir := core.WorkDir.Join(core.InstancesWord, name, core.InstanceBackupFolder)
-	if err := backupDir.MkdirAll(); err != nil {
+	backupDir := core.WorkPath(core.InstancesWord, name, core.InstanceBackupFolder)
+	if err := core.MkdirAllDefault(backupDir); err != nil {
 		t.Fatalf("failed to create backup dir: %v", err)
 	}
 	backupFile := "inst1-20230101-000000.sql.gz"
-	if err := os.WriteFile(backupDir.Join(backupFile).String(), coretest.RestoreActiveTestMockGzBytes(coretest.RestoreActiveTestDump), 0644); err != nil {
+	if err := os.WriteFile(core.JoinPath(backupDir, backupFile), coretest.RestoreActiveTestMockGzBytes(coretest.RestoreActiveTestDump), 0644); err != nil {
 		t.Fatalf("failed to write mock backup file: %v", err)
 	}
 
@@ -154,12 +154,7 @@ func TestRestoreDB_Success(t *testing.T) {
 }
 
 func contains(args []string, target string) bool {
-	for _, a := range args {
-		if a == target {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(args, target)
 }
 
 func TestRestoreDB_FailsWhenDbContainerFailsToStart(t *testing.T) {
@@ -172,12 +167,12 @@ func TestRestoreDB_FailsWhenDbContainerFailsToStart(t *testing.T) {
 		core.ExecCommandDir = origExecCommandDir
 	}()
 
-	backupDir := core.WorkDir.Join(core.InstancesWord, name, core.InstanceBackupFolder)
-	if err := backupDir.MkdirAll(); err != nil {
+	backupDir := core.WorkPath(core.InstancesWord, name, core.InstanceBackupFolder)
+	if err := core.MkdirAllDefault(backupDir); err != nil {
 		t.Fatalf("failed to create backup dir: %v", err)
 	}
 	backupFile := "inst1-20230101-000000.sql.gz"
-	if err := os.WriteFile(backupDir.Join(backupFile).String(), coretest.RestoreActiveTestMockGzBytes(coretest.RestoreActiveTestDump), 0644); err != nil {
+	if err := os.WriteFile(core.JoinPath(backupDir, backupFile), coretest.RestoreActiveTestMockGzBytes(coretest.RestoreActiveTestDump), 0644); err != nil {
 		t.Fatalf("failed to write mock backup file: %v", err)
 	}
 
@@ -209,12 +204,12 @@ func TestRestoreDB_FailsWhenDbNeverReady(t *testing.T) {
 		core.ExecCommandDir = origExecCommandDir
 	}()
 
-	backupDir := core.WorkDir.Join(core.InstancesWord, name, core.InstanceBackupFolder)
-	if err := backupDir.MkdirAll(); err != nil {
+	backupDir := core.WorkPath(core.InstancesWord, name, core.InstanceBackupFolder)
+	if err := core.MkdirAllDefault(backupDir); err != nil {
 		t.Fatalf("failed to create backup dir: %v", err)
 	}
 	backupFile := "inst1-20230101-000000.sql.gz"
-	if err := os.WriteFile(backupDir.Join(backupFile).String(), coretest.RestoreActiveTestMockGzBytes(coretest.RestoreActiveTestDump), 0644); err != nil {
+	if err := os.WriteFile(core.JoinPath(backupDir, backupFile), coretest.RestoreActiveTestMockGzBytes(coretest.RestoreActiveTestDump), 0644); err != nil {
 		t.Fatalf("failed to write mock backup file: %v", err)
 	}
 
@@ -255,13 +250,13 @@ func TestRestoreDB_CorruptBackupNeverDropsSchema(t *testing.T) {
 		core.ExecCommandDir = origExecCommandDir
 	}()
 
-	backupDir := core.WorkDir.Join(core.InstancesWord, name, core.InstanceBackupFolder)
-	if err := backupDir.MkdirAll(); err != nil {
+	backupDir := core.WorkPath(core.InstancesWord, name, core.InstanceBackupFolder)
+	if err := core.MkdirAllDefault(backupDir); err != nil {
 		t.Fatalf("failed to create backup dir: %v", err)
 	}
 	backupFile := "inst1-20230101-000000.sql.gz"
 	// Deliberately not valid gzip content.
-	if err := os.WriteFile(backupDir.Join(backupFile).String(), []byte("this is not a gzip archive"), 0644); err != nil {
+	if err := os.WriteFile(core.JoinPath(backupDir, backupFile), []byte("this is not a gzip archive"), 0644); err != nil {
 		t.Fatalf("failed to write mock backup file: %v", err)
 	}
 
@@ -322,11 +317,11 @@ func TestRestoreDB_RejectsUnusableDumpsBeforeAnyDockerCall(t *testing.T) {
 				t.Errorf("docker call before the dump was verified: %v", args)
 				return nil, nil
 			}
-			backupDir := core.WorkDir.Join(core.InstancesWord, name, core.InstanceBackupFolder)
-			if err := backupDir.MkdirAll(); err != nil {
+			backupDir := core.WorkPath(core.InstancesWord, name, core.InstanceBackupFolder)
+			if err := core.MkdirAllDefault(backupDir); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(backupDir.Join("b.sql.gz").String(), tc.file, 0644); err != nil {
+			if err := os.WriteFile(core.JoinPath(backupDir, "b.sql.gz"), tc.file, 0644); err != nil {
 				t.Fatal(err)
 			}
 			err := RestoreDB("inst1", "b.sql.gz")
@@ -351,10 +346,7 @@ func TestVerifyPgDump_LargeDumpTrailerAcrossWrites(t *testing.T) {
 	}
 	p := &pgDumpProbe{}
 	for i := 0; i < len(body); i += 7 {
-		end := i + 7
-		if end > len(body) {
-			end = len(body)
-		}
+		end := min(i+7, len(body))
 		_, _ = p.Write([]byte(body[i:end]))
 	}
 	if string(p.tail) != body[len(body)-pgDumpProbeSize:] || string(p.head) != body[:pgDumpProbeSize] {
@@ -405,11 +397,11 @@ func restoreDBScenarioRdkit(t *testing.T, running string, dbExists bool, restore
 		}
 		return nil, nil
 	}
-	backupDir := core.WorkDir.Join(core.InstancesWord, name, core.InstanceBackupFolder)
-	if err := backupDir.MkdirAll(); err != nil {
+	backupDir := core.WorkPath(core.InstancesWord, name, core.InstanceBackupFolder)
+	if err := core.MkdirAllDefault(backupDir); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(backupDir.Join("b.sql.gz").String(), coretest.RestoreActiveTestMockGzBytes(coretest.RestoreActiveTestDump), 0644); err != nil {
+	if err := os.WriteFile(core.JoinPath(backupDir, "b.sql.gz"), coretest.RestoreActiveTestMockGzBytes(coretest.RestoreActiveTestDump), 0644); err != nil {
 		t.Fatal(err)
 	}
 	err := RestoreDB("inst1", "b.sql.gz")
@@ -585,11 +577,11 @@ func TestRestoreDB_RebuildsRdkitMols(t *testing.T) {
 // sequence through the exec seams. Now it verifies the dump and stops there.
 func TestRestoreDB_DryRunWritesNothing(t *testing.T) {
 	name, instanceDir := restoreActiveTestSetup(t)
-	if err := instanceDir.Join(core.ComposeFilename).WriteFile([]byte("services:\n  db:\n    image: postgres:15\n  eln:\n    image: eln\n")); err != nil {
+	if err := core.WriteFileDefault(core.JoinPath(instanceDir, core.ComposeFilename), []byte("services:\n  db:\n    image: postgres:15\n  eln:\n    image: eln\n")); err != nil {
 		t.Fatal(err)
 	}
 	servicesKey := core.JoinKey(core.InstancesWord, "inst1", "services")
-	core.Conf.Set(servicesKey, map[string]interface{}{"ketchersvc": map[string]interface{}{"enabled": true}})
+	core.Conf.Set(servicesKey, map[string]any{"ketchersvc": map[string]any{"enabled": true}})
 	core.Conf.Set(core.JoinKey(core.StateWord, "dry-run"), true)
 	origCall, origExec := core.CallVirtualizerDir, core.ExecCommandDir
 	t.Cleanup(func() { core.CallVirtualizerDir, core.ExecCommandDir = origCall, origExec })
@@ -598,17 +590,17 @@ func TestRestoreDB_DryRunWritesNothing(t *testing.T) {
 		t.Errorf("docker call under dry-run: %v", args)
 		return nil, nil
 	}
-	backupDir := core.WorkDir.Join(core.InstancesWord, name, core.InstanceBackupFolder)
-	if err := backupDir.MkdirAll(); err != nil {
+	backupDir := core.WorkPath(core.InstancesWord, name, core.InstanceBackupFolder)
+	if err := core.MkdirAllDefault(backupDir); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(backupDir.Join("b.sql.gz").String(), coretest.RestoreActiveTestMockGzBytes(coretest.RestoreActiveTestDump), 0644); err != nil {
+	if err := os.WriteFile(core.JoinPath(backupDir, "b.sql.gz"), coretest.RestoreActiveTestMockGzBytes(coretest.RestoreActiveTestDump), 0644); err != nil {
 		t.Fatal(err)
 	}
 	if err := RestoreDB("inst1", "b.sql.gz"); err != nil {
 		t.Fatalf("dry-run RestoreDB: %v", err)
 	}
-	entries, err := os.ReadDir(instanceDir.String())
+	entries, err := os.ReadDir(instanceDir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -619,7 +611,7 @@ func TestRestoreDB_DryRunWritesNothing(t *testing.T) {
 		t.Errorf("dry-run changed the instance's services in the config")
 	}
 	// A damaged dump is still refused under dry-run (verifying only reads).
-	if err := os.WriteFile(backupDir.Join("bad.sql.gz").String(), []byte("x"), 0644); err != nil {
+	if err := os.WriteFile(core.JoinPath(backupDir, "bad.sql.gz"), []byte("x"), 0644); err != nil {
 		t.Fatal(err)
 	}
 	if err := RestoreDB("inst1", "bad.sql.gz"); err == nil {
@@ -647,4 +639,49 @@ func RestoreDB(givenName, backupFilename string) error {
 		return fmt.Errorf("backup file does not exist: %s", path)
 	}
 	return RestoreDBFromFile(givenName, path)
+}
+
+// A dump whose rdkit.mols rows RDKit can't read restores on an ELN that
+// rebuilds the table: the rows are not sent to psql, the rebuild follows. An
+// ELN without the rebuild gets the dump as it is.
+func TestRestoreDB_LeavesOutRdkitMolsWhenRebuilt(t *testing.T) {
+	name, _ := restoreActiveTestSetup(t)
+	dump := "--\n-- PostgreSQL database dump\n--\nSET x = 1;\nCOPY rdkit.mols (id, m) FROM stdin;\n1\tbroken\n\\.\nSELECT 1;\n--\n-- PostgreSQL database dump complete\n--\n"
+	backupDir := core.WorkPath(core.InstancesWord, name, core.InstanceBackupFolder)
+	if err := core.MkdirAllDefault(backupDir); err != nil {
+		t.Fatal(err)
+	}
+	backupFile := "inst1-20230101-000000.sql.gz"
+	if err := os.WriteFile(core.JoinPath(backupDir, backupFile), coretest.RestoreActiveTestMockGzBytes(dump), 0644); err != nil {
+		t.Fatal(err)
+	}
+	origCall, origExec := core.CallVirtualizerDir, core.ExecCommandDir
+	t.Cleanup(func() { core.CallVirtualizerDir, core.ExecCommandDir = origCall, origExec })
+	core.CallVirtualizerDir = func(string, []string) error { return nil }
+	for version, wantRows := range map[string]bool{"4.0.2": false, "4.0.1": true} {
+		core.Conf.Set(core.JoinKey(core.InstancesWord, "inst1", "image"), "complat/chemotion:eln-"+version)
+		sent := ""
+		core.ExecCommandDir = func(_ string, stdin io.Reader, _ string, args ...string) ([]byte, error) {
+			if contains(args, "pg_isready") {
+				return []byte("accepting connections"), nil
+			}
+			if contains(args, "--version") {
+				return []byte("psql (PostgreSQL) 16.10"), nil
+			}
+			if stdin != nil {
+				b, _ := io.ReadAll(stdin)
+				sent = string(b)
+			}
+			return []byte("ok"), nil
+		}
+		if err := RestoreDB("inst1", backupFile); err != nil {
+			t.Fatalf("ELN %s: %v", version, err)
+		}
+		if got := strings.Contains(sent, "broken"); got != wantRows {
+			t.Errorf("ELN %s: rdkit.mols rows sent = %v, want %v:\n%s", version, got, wantRows, sent)
+		}
+		if !strings.Contains(sent, "SELECT 1;") {
+			t.Errorf("ELN %s: the rest of the dump is missing:\n%s", version, sent)
+		}
+	}
 }

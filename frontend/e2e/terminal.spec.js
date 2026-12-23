@@ -70,3 +70,18 @@ test("a stopped instance gets no console and says why", async ({ app }) => {
   await expect(page.getByRole("button", { name: "Shell" })).toBeDisabled();
   expect(sockets).toHaveLength(0);
 });
+
+test("the Consoles page fits the window: only the console scrolls, not the page", async ({ app }) => {
+  const { page } = app;
+  await mockConsoles(page, { onConnect: (ws) => ws.send("$ ready\r\n") });
+  await app.open("Consoles");
+  await expect(screen(page)).toContainText("$ ready");
+  const region = page.locator("main.scroll-region");
+  // a notice above the consoles (a warning banner, the setup notice) takes room too
+  await region.evaluate((el) => {
+    const notice = document.createElement("div");
+    notice.style.height = "160px";
+    el.prepend(notice);
+  });
+  await expect.poll(() => region.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1);
+});

@@ -1,0 +1,74 @@
+=== error
+cannot prepare the compose files of g: read instances/g-1/.env: is a directory
+=== files
+compose.orc.yml: -rw-------
+compose.override.yml: -rw-------
+.env: drwx------
+shared/log: dtrwxrwxrwx
+=== commands
+=== log
+=== shown
+=== compose.orc.yml
+# written by hand
+name: old-name
+include:
+  - compose.db.yml
+x-mine: kept
+services:
+  executor:
+    image: old:executor
+  eln:
+    environment:
+      - SECRET_KEY_BASE=kept-secret=with-equals
+      - OTP_SECRET_KEY=kept-otp
+      - PUBLIC_URL=https://kept.example.org
+      - NOVALUE
+    labels:
+      - stale=1
+    ports: !override
+      - "127.0.0.1:9:9"
+    networks:
+      chemorc-proxy:
+        aliases:
+          - old
+    image: old:eln
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    depends_on: !override
+      - db
+    mem_limit: 2g
+  worker:
+    depends_on: !override
+      - db
+  converter:
+    environment:
+      - SECRET_KEY=kept-converter
+  db:
+    image: old:db
+    environment:
+      - MINE=1
+    cap_add: [CHOWN]
+  dbupgrade:
+    image: old:dbupgrade
+  pdftext: !reset null
+  indigo_service: !override null
+  ketchersvc:
+    network_mode: none
+    networks:
+      link-old: {}
+    depends_on:
+      - eln
+networks:
+  chemorc-proxy:
+    name: old-proxy
+    external: true
+  link-old:
+    internal: true
+  egress-old: {}
+  mine: {}
+volumes:
+  chemotion_app:
+    name: stale
+    driver: local
+  gone:
+    name: g-1_gone

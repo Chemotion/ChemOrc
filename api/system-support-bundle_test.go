@@ -1,9 +1,8 @@
 package api
 
 import (
-	"archive/tar"
+	"archive/zip"
 	"bytes"
-	"compress/gzip"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -16,22 +15,19 @@ import (
 
 func bundleMembers(t *testing.T, body []byte) map[string]string {
 	t.Helper()
-	gz, err := gzip.NewReader(bytes.NewReader(body))
+	zr, err := zip.NewReader(bytes.NewReader(body), int64(len(body)))
 	if err != nil {
-		t.Fatalf("not a gzip archive: %v", err)
+		t.Fatalf("not a zip archive: %v", err)
 	}
 	members := map[string]string{}
-	tr := tar.NewReader(gz)
-	for {
-		header, err := tr.Next()
-		if err == io.EOF {
-			break
-		}
+	for _, f := range zr.File {
+		rc, err := f.Open()
 		if err != nil {
 			t.Fatal(err)
 		}
-		content, _ := io.ReadAll(tr)
-		members[header.Name] = string(content)
+		content, _ := io.ReadAll(rc)
+		rc.Close()
+		members[f.Name] = string(content)
 	}
 	return members
 }
@@ -54,7 +50,7 @@ func TestSupportBundleAPI(t *testing.T) {
 		}
 		disposition := rec.Header().Get("Content-Disposition")
 		wantPrefix := "attachment; filename=" + core.SupportBundlePrefix
-		if !strings.HasPrefix(disposition, wantPrefix) || !strings.HasSuffix(disposition, ".tar.gz") ||
+		if !strings.HasPrefix(disposition, wantPrefix) || !strings.HasSuffix(disposition, core.SupportBundleSuffix) ||
 			strings.Contains(disposition, core.SupportBundlePIIInfix) != withPII {
 			t.Errorf("with-pii %t: Content-Disposition = %q", withPII, disposition)
 		}

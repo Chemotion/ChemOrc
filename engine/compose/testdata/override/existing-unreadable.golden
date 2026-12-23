@@ -1,0 +1,13 @@
+=== error
+./instances/g-1/compose.orc.yml can't be used: it is not valid YAML (line 1). It holds the keys of g, so nothing was changed. Put the file back from a snapshot of g (its .compose.tar.gz file holds it), or correct it by hand
+=== files
+compose.orc.yml: -rw-------
+compose.override.yml: none
+.env: none
+shared/log: dtrwxrwxrwx
+=== commands
+=== log
+{"choice":"refused","decision":"override file","file":"./instances/g-1/compose.orc.yml","instance":"g","level":"info","message":"compose.orc.yml of g is not written again: it is not valid YAML (line 1)","reason":"it is not valid YAML (line 1)"}
+=== shown
+=== compose.orc.yml
+services: [

@@ -147,6 +147,18 @@ describe("the guide", () => {
     expect(within(step).getByLabelText("Client secret")).toHaveValue("s3cret");
   });
 
+  it("says an answer that worked but cannot be read, not a TypeError", async () => {
+    const unreadable = { ok: true, status: 200, json: () => Promise.reject(new SyntaxError("Unexpected token <")), text: () => Promise.resolve("<html>") };
+    answers.post = { "/sign-in/oidc": () => Promise.resolve(unreadable) };
+    await open();
+    const step = (await screen.findByText("Switch the sign-in on in the ELN")).closest("details");
+    await fireEvent.input(within(step).getByLabelText("Issuer"), { target: { value: "https://login.example.org" } });
+    await fireEvent.input(within(step).getByLabelText("Client ID"), { target: { value: "eln" } });
+    await fireEvent.input(within(step).getByLabelText("Client secret"), { target: { value: "s3cret" } });
+    await fireEvent.click(within(step).getByRole("button", { name: "Save" }));
+    expect(await within(step).findByRole("alert")).toHaveTextContent("could not be read");
+  });
+
   it("offers to switch off and to restart, and asks first", async () => {
     answers.guide = guideOf(
       instance({

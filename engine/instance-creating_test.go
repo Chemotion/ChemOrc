@@ -4,12 +4,12 @@ import (
 	"errors"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/Chemotion/chemOrc/core"
 	"github.com/Chemotion/chemOrc/core/coretest"
-	"github.com/chigopher/pathlib"
 )
 
 // While an instance is being made it is in the in-memory config (the steps
@@ -21,7 +21,7 @@ func TestInstanceCreateMarksTheInstanceWhileItIsMade(t *testing.T) {
 	t.Cleanup(func() {
 		core.WorkDir, core.Conf, core.CallVirtualizerDir, core.CurrentInstance = origWorkDir, origConf, origCall, origCurrent
 	})
-	core.WorkDir = *pathlib.NewPath(t.TempDir())
+	core.WorkDir = t.TempDir()
 	core.Conf = core.NewSafeViper()
 	core.CurrentInstance = ""
 	var duringUp, inConfigDuringUp bool
@@ -38,7 +38,7 @@ func TestInstanceCreateMarksTheInstanceWhileItIsMade(t *testing.T) {
 	core.ExecCommand = func(_ io.Reader, _ string, _ ...string) ([]byte, error) {
 		return []byte("Error: No such volume"), errors.New("exit status 1")
 	}
-	compose := core.WorkDir.Join("my-compose.yml").String()
+	compose := core.WorkPath("my-compose.yml")
 	if err := os.WriteFile(compose, []byte("services:\n  eln:\n    image: eln:4\n    ports:\n      - \"4000:4000\"\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -75,10 +75,5 @@ func TestSettledInstancesLeaveOutOneBeingCreated(t *testing.T) {
 }
 
 func contains(list []string, s string) bool {
-	for _, x := range list {
-		if x == s {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(list, s)
 }

@@ -19,6 +19,7 @@ import (
 // backup file paths plus a local compose file path ("use") ready to pass in.
 func restoreTestFixture(t *testing.T) (dbPath, dataPath, usePath string) {
 	t.Helper()
+	coretest.AllPortsFree(t)
 	coretest.CoreTestFixture(t)
 	origCallVirtualizer := core.CallVirtualizer
 	origCallVirtualizerDir := core.CallVirtualizerDir
@@ -34,7 +35,7 @@ func restoreTestFixture(t *testing.T) (dbPath, dataPath, usePath string) {
 	})
 
 	core.ZBoth = zerolog.New(os.Stderr).With().Timestamp().Logger()
-	core.Conf.SetConfigFile(core.WorkDir.Join(core.DefaultConfigFilepath).String())
+	core.Conf.SetConfigFile(core.WorkPath(core.DefaultConfigFilepath))
 	if err := core.WriteConfig(true); err != nil {
 		t.Fatalf("failed to write initial config: %v", err)
 	}
@@ -52,8 +53,8 @@ func restoreTestFixture(t *testing.T) (dbPath, dataPath, usePath string) {
 		return core.ExecCommand(stdin, name, args...)
 	}
 
-	dbFile := core.WorkDir.Join("mock.sql.gz")
-	fDb, err := os.Create(dbFile.String())
+	dbFile := core.JoinPath(core.WorkDir, "mock.sql.gz")
+	fDb, err := os.Create(dbFile)
 	if err != nil {
 		t.Fatalf("failed to create mock db file: %v", err)
 	}
@@ -62,17 +63,17 @@ func restoreTestFixture(t *testing.T) (dbPath, dataPath, usePath string) {
 	_ = gwDb.Close()
 	_ = fDb.Close()
 
-	dataFile := core.WorkDir.Join("mock.data.tar.gz")
-	if err := dataFile.WriteFile(coretest.FakeTarGz("data.txt")); err != nil {
+	dataFile := core.JoinPath(core.WorkDir, "mock.data.tar.gz")
+	if err := core.WriteFileDefault(dataFile, coretest.FakeTarGz("data.txt")); err != nil {
 		t.Fatalf("failed to write mock data file: %v", err)
 	}
 
-	composeMock := core.WorkDir.Join("compose-mock.yml")
-	if err := composeMock.WriteFile([]byte("services:\n  eln:\n    image: eln-test:4.0\n    ports:\n      - \"4000:4000\"\n")); err != nil {
+	composeMock := core.JoinPath(core.WorkDir, "compose-mock.yml")
+	if err := core.WriteFileDefault(composeMock, []byte("services:\n  eln:\n    image: eln-test:4.0\n    ports:\n      - \"4000:4000\"\n")); err != nil {
 		t.Fatalf("failed to write mock compose file: %v", err)
 	}
 
-	return dbFile.String(), dataFile.String(), composeMock.String()
+	return dbFile, dataFile, composeMock
 }
 
 // TestInstanceRestore_CorruptDBNeverDropsSchema proves the DB backup is
@@ -83,8 +84,8 @@ func restoreTestFixture(t *testing.T) (dbPath, dataPath, usePath string) {
 func TestInstanceRestore_CorruptDBNeverDropsSchema(t *testing.T) {
 	_, data, use := restoreTestFixture(t)
 
-	corruptDB := core.WorkDir.Join("corrupt.sql.gz")
-	if err := corruptDB.WriteFile([]byte("not a gzip archive")); err != nil {
+	corruptDB := core.JoinPath(core.WorkDir, "corrupt.sql.gz")
+	if err := core.WriteFileDefault(corruptDB, []byte("not a gzip archive")); err != nil {
 		t.Fatalf("failed to write corrupt db file: %v", err)
 	}
 
@@ -109,7 +110,7 @@ func TestInstanceRestore_CorruptDBNeverDropsSchema(t *testing.T) {
 		"accessAddress": "http://localhost:4011",
 		"use":           use,
 	}
-	if err := InstanceRestore(details, corruptDB.String(), data, ""); err == nil {
+	if err := InstanceRestore(details, corruptDB, data, ""); err == nil {
 		t.Fatalf("expected an error for a corrupt (non-gzip) database backup file")
 	}
 	if schemaDropped {
@@ -130,8 +131,8 @@ func TestInstanceRestore_ExternalEmptyIsSkipped(t *testing.T) {
 		t.Fatalf("InstanceRestore with no external path failed: %v", err)
 	}
 
-	instDir := core.WorkDir.Join(core.InstancesWord, "restoredinst-1")
-	if exists, _ := instDir.Join("external.tar.gz").Exists(); exists {
+	instDir := core.JoinPath(core.WorkDir, core.InstancesWord, "restoredinst-1")
+	if exists, _ := core.PathExists(core.JoinPath(instDir, "external.tar.gz")); exists {
 		t.Error("expected no external.tar.gz to be created when external path is empty")
 	}
 }
@@ -139,8 +140,8 @@ func TestInstanceRestore_ExternalEmptyIsSkipped(t *testing.T) {
 func TestInstanceRestore_ExternalSuccess(t *testing.T) {
 	db, data, use := restoreTestFixture(t)
 
-	externalFile := core.WorkDir.Join("mock-external.tar.gz")
-	if err := externalFile.WriteFile([]byte("mock external")); err != nil {
+	externalFile := core.JoinPath(core.WorkDir, "mock-external.tar.gz")
+	if err := core.WriteFileDefault(externalFile, []byte("mock external")); err != nil {
 		t.Fatalf("failed to write mock external file: %v", err)
 	}
 
@@ -157,20 +158,20 @@ func TestInstanceRestore_ExternalSuccess(t *testing.T) {
 		}
 		return nil
 	}
-	if err := InstanceRestore(details, db, data, externalFile.String()); err != nil {
+	if err := InstanceRestore(details, db, data, externalFile); err != nil {
 		t.Fatalf("InstanceRestore with a valid external path failed: %v", err)
 	}
 
 	// restored straight from the archive, mounted read-only — no copy is
 	// left in the instance folder
-	if !strings.Contains(restoreCall, core.WorkDir.String()+":/archive:ro") || !strings.HasSuffix(restoreCall, " /archive/mock-external.tar.gz") {
+	if !strings.Contains(restoreCall, core.WorkDir+":/archive:ro") || !strings.HasSuffix(restoreCall, " /archive/mock-external.tar.gz") {
 		t.Errorf("expected the external restore to read the archive in place, got %q", restoreCall)
 	}
-	instDir := core.WorkDir.Join(core.InstancesWord, "restoredinst2-1")
-	if exists, _ := instDir.Join("external.tar.gz").Exists(); exists {
+	instDir := core.JoinPath(core.WorkDir, core.InstancesWord, "restoredinst2-1")
+	if exists, _ := core.PathExists(core.JoinPath(instDir, "external.tar.gz")); exists {
 		t.Error("the external archive was copied into the instance dir")
 	}
-	if exists, _ := instDir.Join("backup", restoreStagingName).Exists(); exists {
+	if exists, _ := core.PathExists(core.JoinPath(instDir, "backup", restoreStagingName)); exists {
 		t.Error("the staged data archive was left in the new instance")
 	}
 }
@@ -191,7 +192,7 @@ func TestInstanceRestore_LateFailureRemovesInstance(t *testing.T) {
 	if err := InstanceRestore(details, db, data, ""); err == nil {
 		t.Fatal("expected InstanceRestore to fail when the data extraction fails")
 	}
-	if exists, _ := core.WorkDir.Join(core.InstancesWord, "restoredinst4-1").Exists(); exists {
+	if exists, _ := core.PathExists(core.JoinPath(core.WorkDir, core.InstancesWord, "restoredinst4-1")); exists {
 		t.Error("the partially-restored instance was left behind")
 	}
 	if core.Conf.IsSet(core.JoinKey(core.InstancesWord, "restoredinst4")) {
@@ -203,7 +204,7 @@ func TestInstanceRestore_ExternalFailureIsFatal(t *testing.T) {
 	db, data, use := restoreTestFixture(t)
 
 	// A path that doesn't exist: the copy step must fail.
-	bogusExternal := core.WorkDir.Join("does-not-exist-external.tar.gz").String()
+	bogusExternal := core.WorkPath("does-not-exist-external.tar.gz")
 
 	details := map[string]string{
 		"givenName":     "restoredinst3",
@@ -218,8 +219,8 @@ func TestInstanceRestore_ExternalFailureIsFatal(t *testing.T) {
 
 	// The partially-created instance must have been torn down, same as a
 	// DB/data failure would - not left half-configured.
-	instDir := core.WorkDir.Join(core.InstancesWord, "restoredinst3-1")
-	if exists, _ := instDir.Exists(); exists {
+	instDir := core.JoinPath(core.WorkDir, core.InstancesWord, "restoredinst3-1")
+	if exists, _ := core.PathExists(instDir); exists {
 		t.Error("expected the partially-restored instance directory to be removed after an external-restore failure")
 	}
 }

@@ -1,0 +1,44 @@
+=== error
+=== files
+compose.orc.yml: -rw-------
+compose.override.yml: -rw-------
+.env: -rw-------
+shared/log: dtrwxrwxrwx
+=== commands
+=== log
+{"error":"an entry of services.eln.ports is not in the short form `[address:]host-port:container-port`","level":"warn","message":"The port of g stays published on all interfaces, not on 127.0.0.1 only behind the proxy; write services.eln.ports in compose.yml as e.g. `4100:4000`"}
+{"choice":"default","decision":"service image","eln_version":"","instance":"g","level":"info","matrix":"none","message":"The services of g run the images of compose.yml","services":["eln"]}
+{"choice":"standard","decision":"privileges","file":"compose.orc.yml","instance":"g","level":"debug","message":"g: standard privileges (the images' own): no privilege keys in compose.orc.yml"}
+{"choice":"shared","decision":"networks","instance":"g","level":"info","message":"The services of g share the network of compose.yml","reason":"the default; per-link is opt-in"}
+=== shown
+warn|The port of g stays published on all interfaces, not on 127.0.0.1 only behind the proxy; write services.eln.ports in compose.yml as e.g. `4100:4000`: an entry of services.eln.ports is not in the short form `[address:]host-port:container-port`
+debug|g: standard privileges (the images' own): no privilege keys in compose.orc.yml
+=== compose.orc.yml
+name: g-1
+services:
+  eln:
+    labels:
+      - net.chemotion.orc.project=g-1
+      - net.chemotion.orc.managed=true
+      - dev.dozzle.url=http://localhost:4000
+    healthcheck:
+      start_period: 1h
+    networks:
+      chemorc-proxy:
+        aliases:
+          - g-1-eln
+    environment:
+      - PUBLIC_URL=http://localhost:4000
+      - SECRET_KEY_BASE=auZ4P0-96RtuuItzpI7SR9vliC4leWg0MsG_xSVFSt0=
+      - OTP_SECRET_KEY=DNhydNZwhMqvDg02yEltt_71X-DhJXUKpgjV4g_8LRI=
+    volumes:
+      - ./shared/log:/chemotion/app/log
+      - ./backup:/backup
+networks:
+  chemotion:
+    labels:
+      - net.chemotion.orc.project=g-1
+      - net.chemotion.orc.managed=true
+  chemorc-proxy:
+    name: chemorc-proxy-g-1
+    external: true

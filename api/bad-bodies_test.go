@@ -1,7 +1,9 @@
 package api
 
 import (
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -25,7 +27,7 @@ func TestBackupAndUpgradeRefuseWhatTheyCannotRead(t *testing.T) {
 		{"/api/instances/testinst/upgrade", `{`, "invalid JSON"},
 		{"/api/instances/testinst/backups/schedule", `{`, "invalid JSON"},
 		{"/api/instances/testinst/backups/schedule", `{"snapshotEnabled":true,"snapshotCron":"nonsense"}`, "invalid snapshot cron"},
-		{"/api/system/backups/schedule", `{"pruneEnabled":true,"pruneCron":"nonsense"}`, "invalid prune cron"},
+		{"/api/system/backups/schedule", `{"prunes":{"archive-local":{"enabled":true,"cron":"nonsense"}}}`, "invalid prune of archive-local cron"},
 	} {
 		rec := doRequest(t, "POST", c.path, c.body)
 		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), c.reason) {
@@ -95,5 +97,50 @@ func TestUpgradeStagesNoBackup(t *testing.T) {
 	}
 	if _, _, _, _, err := upgradeStages("everything", false); err == nil {
 		t.Error("an unknown action was accepted")
+	}
+}
+
+// A new e-mail address goes into the same update as the other fields,
+// checked before anything is changed.
+func TestUpdateUserNewEmail(t *testing.T) {
+	defer apiTestSetup(t)()
+	apiTestRunningState = true
+	apiTestUserExists = true
+	if rec := doRequest(t, "PUT", "/api/instances/testinst/users/test@example.com", `{"newEmail":"not an address"}`); rec.Code != http.StatusBadRequest {
+		t.Errorf("a malformed new e-mail: %d %s", rec.Code, rec.Body)
+	}
+	log := recordDocker(nil)
+	rec := doRequest(t, "PUT", "/api/instances/testinst/users/test@example.com", `{"newEmail":"anna@example.org","abbreviation":"AB"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("update: %d %s", rec.Code, rec.Body)
+	}
+	found := false
+	for _, in := range log.stdin {
+		if strings.Contains(in, `"email":"anna@example.org"`) && strings.Contains(in, `"name_abbreviation":"AB"`) {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("the new e-mail is not in the update: %q", log.stdin)
+	}
+}
+
+// A body of unknown length that turns out empty (chunked) is no force, not an
+// error; one that can't be read is refused.
+func TestProxyStopTakesAnEmptyChunkedBody(t *testing.T) {
+	defer apiTestSetup(t)()
+	recordDocker(nil)
+	for _, c := range []struct {
+		body    string
+		refused bool
+	}{{"", false}, {`{`, true}} {
+		req := httptest.NewRequest("POST", "/api/system/proxy/stop", io.NopCloser(strings.NewReader(c.body)))
+		req.ContentLength = -1
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		NewServer().ServeHTTP(rec, req)
+		if (rec.Code == http.StatusBadRequest) != c.refused {
+			t.Errorf("body %q: %d %s", c.body, rec.Code, rec.Body)
+		}
 	}
 }

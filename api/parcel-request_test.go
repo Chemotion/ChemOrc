@@ -13,7 +13,7 @@ import (
 	"github.com/Chemotion/chemOrc/core/coretest"
 	"github.com/Chemotion/chemOrc/engine/config"
 	"github.com/Chemotion/chemOrc/engine/parcel"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 // The dashboard hands out the parcel request of an instance as a file, also
@@ -22,11 +22,11 @@ import (
 func TestParcelRequestAPI(t *testing.T) {
 	teardown := apiTestSetup(t)
 	defer teardown()
-	instDir := core.WorkDir.Join(core.InstancesWord, "testinst-12345")
-	if err := instDir.MkdirAll(); err != nil {
+	instDir := core.JoinPath(core.WorkDir, core.InstancesWord, "testinst-12345")
+	if err := core.MkdirAllDefault(instDir); err != nil {
 		t.Fatal(err)
 	}
-	if err := instDir.Join(core.ComposeFilename).WriteFile([]byte("services:\n  eln:\n    image: eln-image-3.1.2\n")); err != nil {
+	if err := core.WriteFileDefault(core.JoinPath(instDir, core.ComposeFilename), []byte("services:\n  eln:\n    image: eln-image-3.1.2\n")); err != nil {
 		t.Fatal(err)
 	}
 	origExec, origFS := core.ExecCommandDir, config.DefaultConfigsFS

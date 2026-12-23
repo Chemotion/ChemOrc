@@ -5,8 +5,11 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -23,7 +26,7 @@ func standInConsole(t *testing.T, script string) {
 	}
 	// the endpoint checks the instance's compose files before it starts
 	// anything; the stand-in doesn't read them
-	dir := core.WorkDir.Join(core.InstancesWord, core.GetInternalName("testinst")).String()
+	dir := core.WorkPath(core.InstancesWord, core.GetInternalName("testinst"))
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -64,8 +67,7 @@ func readUntilClose(t *testing.T, conn *websocket.Conn) *websocket.CloseError {
 		if err == nil {
 			continue
 		}
-		var ce *websocket.CloseError
-		if errors.As(err, &ce) {
+		if ce, ok := errors.AsType[*websocket.CloseError](err); ok {
 			return ce
 		}
 		t.Fatalf("the console ended without a close frame: %v", err)
@@ -89,6 +91,11 @@ func TestConsoleEndsNormallyWhenItsProcessExits(t *testing.T) {
 // Shutting the dashboard down closes every open console as going away and
 // waits for its process to be reaped.
 func TestShutdownClosesOpenConsoles(t *testing.T) {
+	if signal.Ignored(syscall.SIGHUP) || sighupBlocked() {
+		// An ignored or blocked hang-up is inherited by the console's
+		// process, which then ends only at the kill after the grace period.
+		t.Skip("this process ignores or blocks SIGHUP; the hang-up cannot be observed")
+	}
 	teardown := apiTestSetup(t)
 	defer teardown()
 	defer consoleSessions.Wait()
@@ -123,5 +130,32 @@ func TestShutdownClosesOpenConsoles(t *testing.T) {
 func TestCloseConsolesWithNoneOpen(t *testing.T) {
 	if n := closeConsoles(time.Second); n != 0 {
 		t.Errorf("closeConsoles = %d with no console open", n)
+	}
+}
+
+// sighupBlocked says whether this process was started with SIGHUP blocked
+// (Linux: the SigBlk mask of /proc/self/status), which a child inherits.
+func sighupBlocked() bool {
+	status, err := os.ReadFile("/proc/self/status")
+	return err == nil && signalInMask(string(status), "SigBlk", 1)
+}
+
+// signalInMask says whether signal number sig is set in the mask field of
+// a /proc status text.
+func signalInMask(status, field string, sig uint) bool {
+	for line := range strings.Lines(status) {
+		if value, ok := strings.CutPrefix(line, field+":"); ok {
+			mask, err := strconv.ParseUint(strings.TrimSpace(value), 16, 64)
+			return err == nil && mask&(1<<(sig-1)) != 0
+		}
+	}
+	return false
+}
+
+// A blocked hang-up is read from the process status.
+func TestSignalInMask(t *testing.T) {
+	status := "Name:\tx\nSigBlk:\t0000000000000001\nSigIgn:\t0000000000000000\n"
+	if !signalInMask(status, "SigBlk", 1) || signalInMask(status, "SigIgn", 1) || signalInMask(status, "SigBlk", 2) {
+		t.Error("misread the masks")
 	}
 }

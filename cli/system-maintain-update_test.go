@@ -7,7 +7,6 @@ import (
 
 	"github.com/Chemotion/chemOrc/core"
 	"github.com/Chemotion/chemOrc/engine"
-	"github.com/chigopher/pathlib"
 )
 
 // msgCapturingPrompter is a one-off Prompter that records the message
@@ -140,11 +139,11 @@ func TestAdvancedUpdateOfflineChangesNothing(t *testing.T) {
 	origCheckLatestVersion, origDownloadFile := engine.CheckLatestVersion, core.DownloadFile
 	defer func() { engine.CheckLatestVersion, core.DownloadFile = origCheckLatestVersion, origDownloadFile }()
 	engine.CheckLatestVersion = func() (string, error) { return "", errors.New("GitHub could not be reached") }
-	core.DownloadFile = func(fileURL, _ string) (pathlib.Path, error) {
+	core.DownloadFile = func(fileURL, _ string) (string, error) {
 		if strings.HasSuffix(fileURL, "/"+core.NameCLI) {
 			t.Errorf("an update without knowing the latest release downloaded %s", fileURL)
 		}
-		return pathlib.Path{}, errors.New("offline")
+		return "", errors.New("offline")
 	}
 	rootCmd.SetArgs([]string{"--quiet", "system", "maintain", "update"})
 	err := rootCmd.Execute()
@@ -159,11 +158,11 @@ func TestAdvancedUpdateQuietUpToDateDownloadsNothing(t *testing.T) {
 	defer teardown()
 	origDownloadFile := core.DownloadFile
 	defer func() { core.DownloadFile = origDownloadFile }()
-	core.DownloadFile = func(fileURL, _ string) (pathlib.Path, error) {
+	core.DownloadFile = func(fileURL, _ string) (string, error) {
 		if strings.HasSuffix(fileURL, "/"+core.NameCLI) {
 			t.Errorf("an up-to-date quiet update downloaded %s", fileURL)
 		}
-		return pathlib.Path{}, errors.New("offline")
+		return "", errors.New("offline")
 	}
 	rootCmd.SetArgs([]string{"--quiet", "system", "maintain", "update"})
 	if err := rootCmd.Execute(); err != nil {

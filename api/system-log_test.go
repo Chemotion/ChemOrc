@@ -15,7 +15,8 @@ func TestLogEndpointFiltersAndLimits(t *testing.T) {
 		return `{"level":"` + level + `","time":"2026-12-05T10:00:` + sec + `Z","message":"` + msg + `","run":"` + run + `","instance":"main"}` + "\n"
 	}
 	log := line("00", "info", "one", "r1") + line("01", "warn", "two", "r1") + line("02", "error", "three", "r2")
-	if err := os.WriteFile(core.WorkDir.Join(core.LogFilename).String(), []byte(log), 0o600); err != nil {
+	_ = os.MkdirAll(core.WorkPath(core.LogFolder), core.LogFolderMode)
+	if err := os.WriteFile(core.LogPath(core.LogFilename), []byte(log), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	server := NewServer()

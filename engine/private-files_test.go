@@ -25,7 +25,7 @@ func TestWriteConfigMakesConfigOwnerOnly(t *testing.T) {
 
 func TestClearGUIStateMakesConfigOwnerOnly(t *testing.T) {
 	coretest.CoreTestFixture(t)
-	cfgPath := core.WorkDir.Join(core.DefaultConfigFilepath).String()
+	cfgPath := core.WorkPath(core.DefaultConfigFilepath)
 	content := coretest.BaselineConfigYAML + "gui_state:\n  port: 24366\n  token: alpha-beta-gamma-delta\n"
 	if err := os.WriteFile(cfgPath, []byte(content), 0644); err != nil {
 		t.Fatal(err)
@@ -82,15 +82,15 @@ func TestWriteOverrideComposeMakesOverrideOwnerOnly(t *testing.T) {
 	coretest.CoreTestFixture(t)
 	core.Conf.Set(core.JoinKey(core.InstancesWord, "web", "name"), "web-123")
 	core.Conf.Set(core.JoinKey(core.InstancesWord, "web", "accessAddress"), "http://localhost:4000")
-	instDir := core.WorkDir.Join(core.InstancesWord, "web-123")
-	if err := os.MkdirAll(instDir.String(), 0755); err != nil {
+	instDir := core.JoinPath(core.WorkDir, core.InstancesWord, "web-123")
+	if err := os.MkdirAll(instDir, 0755); err != nil {
 		t.Fatal(err)
 	}
 	compose := "services:\n  eln:\n    image: complat/chemotion:eln-4.0.2\n  worker:\n    image: complat/chemotion:eln-4.0.2\n"
-	if err := os.WriteFile(instDir.Join(core.ComposeFilename).String(), []byte(compose), 0644); err != nil {
+	if err := os.WriteFile(core.JoinPath(instDir, core.ComposeFilename), []byte(compose), 0644); err != nil {
 		t.Fatal(err)
 	}
-	overridePath := instDir.Join(core.OrcComposeFilename).String()
+	overridePath := core.JoinPath(instDir, core.OrcComposeFilename)
 	if err := os.WriteFile(overridePath, []byte("services:\n  eln:\n    environment:\n      - OTP_SECRET_KEY=x\n"), 0644); err != nil {
 		t.Fatal(err)
 	}

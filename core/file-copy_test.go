@@ -69,3 +69,29 @@ func TestReadYAML(t *testing.T) {
 		t.Errorf("Expected selected testinst, got %s", sel)
 	}
 }
+
+// A copy that cannot be read leaves no file at the destination, and one that
+// works replaces it whole.
+func TestCopyFileLeavesNoPartialFile(t *testing.T) {
+	dir := t.TempDir()
+	dest := filepath.Join(dir, "dest")
+	if err := CopyFile(filepath.Join(dir, "missing"), dest); err == nil {
+		t.Fatal("copying a missing file should fail")
+	}
+	if _, err := os.Stat(dest); err == nil {
+		t.Fatal("a failed copy left a destination file")
+	}
+	src := filepath.Join(dir, "src")
+	if err := os.WriteFile(src, []byte("data"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if err := CopyFile(src, dest); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(dest); string(b) != "data" {
+		t.Fatalf("copied %q", b)
+	}
+	if left, _ := filepath.Glob(filepath.Join(dir, ".copy-*")); len(left) != 0 {
+		t.Fatalf("temporary files left: %v", left)
+	}
+}

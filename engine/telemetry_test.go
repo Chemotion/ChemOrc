@@ -133,15 +133,15 @@ func telemetryFixture(t *testing.T) (crontab *string) {
 		func(c string) error { cron = c; return nil },
 	)
 	t.Cleanup(restore)
-	origUsers := telemetryActiveUsers
-	telemetryActiveUsers = func(name string) *int {
+	origUsers := telemetryUserCounts
+	telemetryUserCounts = func(name string) (*int, *int) {
 		if name == "alpha" {
-			n := 7
-			return &n
+			a, n := 7, 20
+			return &a, &n
 		}
-		return nil
+		return nil, nil
 	}
-	t.Cleanup(func() { telemetryActiveUsers = origUsers })
+	t.Cleanup(func() { telemetryUserCounts = origUsers })
 	return &cron
 }
 
@@ -178,7 +178,7 @@ func TestTelemetryEnableSendRecordsLastSent(t *testing.T) {
 		rep.Instances[1].ElnVersion != "2.1.0" || rep.Instances[1].ActiveUsers != nil {
 		t.Errorf("instances = %+v", rep.Instances)
 	}
-	if !bytes.Contains(srv.raw[0], []byte(`"active_users":null`)) {
+	if !bytes.Contains(srv.raw[0], []byte(`"active_users":null,"total_users":null`)) {
 		t.Errorf("a down instance must report null: %s", srv.raw[0])
 	}
 	if got := core.Conf.GetString(telemetryKey("last_sent")); got != telemetryMonth() {
@@ -406,12 +406,12 @@ func TestTelemetryPreviewIsTheBodyThatWouldBeSent(t *testing.T) {
 			t.Errorf("a signature changed at byte %d verified", i)
 		}
 	}
-	if !strings.HasPrefix(string(body), `{"install_id":"`) || !strings.Contains(string(body), `"instances":[{"eln_version":"4.0.2","active_users":7,"address":"http://localhost:4000"},`) {
+	if !strings.HasPrefix(string(body), `{"install_id":"`) || !strings.Contains(string(body), `"instances":[{"eln_version":"4.0.2","active_users":7,"total_users":20,"address":"http://localhost:4000"},`) {
 		t.Errorf("field order differs from the contract: %s", body)
 	}
 }
 
-func TestTelemetryActiveUsersQuery(t *testing.T) {
+func TestTelemetryUserCountsQuery(t *testing.T) {
 	coretest.ConfigBaselineFixture(t)
 	orig := core.ExecCommandDir
 	t.Cleanup(func() { core.ExecCommandDir = orig })
@@ -425,16 +425,16 @@ func TestTelemetryActiveUsersQuery(t *testing.T) {
 			return nil, nil // beta is down
 		}
 		if strings.Contains(strings.Join(args, " "), "rails runner") {
-			return []byte("boot noise\n12\n"), nil
+			return []byte("boot noise\n12 40\n"), nil
 		}
 		t.Errorf("unexpected command %v", args)
 		return nil, nil
 	}
-	if got := telemetryActiveUsers("alpha"); got == nil || *got != 12 {
-		t.Errorf("alpha = %v", got)
+	if active, total := telemetryUserCounts("alpha"); active == nil || *active != 12 || total == nil || *total != 40 {
+		t.Errorf("alpha = %v, %v", active, total)
 	}
-	if got := telemetryActiveUsers("beta"); got != nil {
-		t.Errorf("beta (down) = %d, want null", *got)
+	if active, total := telemetryUserCounts("beta"); active != nil || total != nil {
+		t.Errorf("beta (down) = %v, %v, want null", active, total)
 	}
 	for _, c := range calls {
 		if strings.Contains(c, " up") || strings.Contains(c, " start") {
@@ -442,6 +442,9 @@ func TestTelemetryActiveUsersQuery(t *testing.T) {
 		}
 		if strings.Contains(c, "rails runner") && !strings.Contains(c, "6.months.ago") {
 			t.Errorf("not the 6-month query: %s", c)
+		}
+		if strings.Contains(c, "rails runner") && !strings.Contains(c, "type: %w[Person Admin]") {
+			t.Errorf("the total counts more than people and admins: %s", c)
 		}
 	}
 }
@@ -664,7 +667,7 @@ func TestTelemetryAddressUnreadableIsEmpty(t *testing.T) {
 // The privacy statement lists the address among what is sent, not among what
 // never is.
 func TestPrivacyStatementNamesTheAddress(t *testing.T) {
-	b, err := os.ReadFile("../docs/privacy-telemetry.md")
+	b, err := os.ReadFile("../docs/reference/privacy-telemetry.md")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -743,5 +746,67 @@ func TestTelemetryWaitsForTheReceiver(t *testing.T) {
 	}
 	if GetTelemetryState().ReceiverSilent {
 		t.Error("the state says the answering receiver is silent")
+	}
+}
+
+// A dashboard runs for days: the receiver's answer is asked again once
+// TelemetryProbeTTL has passed, so a receiver that comes online is noticed.
+func TestTelemetryReceiverIsAskedAgainLater(t *testing.T) {
+	telemetryFixture(t)
+	up := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if !up {
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	clock := time.Now()
+	origNow := telemetryNow
+	t.Cleanup(func() { telemetryNow = origNow })
+	telemetryNow = func() time.Time { return clock }
+	if probeTelemetryReceiver(srv.URL) {
+		t.Fatal("a receiver that answers 503 counted as answering")
+	}
+	up = true
+	if probeTelemetryReceiver(srv.URL) {
+		t.Error("asked again at once, before the cached answer expired")
+	}
+	clock = clock.Add(core.TelemetryProbeTTL + time.Minute)
+	if !probeTelemetryReceiver(srv.URL) {
+		t.Error("not asked again after the cached answer expired")
+	}
+}
+
+// A background send leaves the telemetry state to be saved by the command
+// itself once the send ended: it doesn't write chem_orc.yml beside it.
+func TestTelemetryBackgroundSendDefersItsStateChanges(t *testing.T) {
+	telemetryFixture(t)
+	srv, _ := newTelemetryServer(t)
+	if err := EnableTelemetry(); err != nil {
+		t.Fatal(err)
+	}
+	if result, err := sendTelemetry(false, deferTelemetryChange); err != nil || result != TelemetryDelivered {
+		t.Fatalf("send = %v, %v", result, err)
+	}
+	if len(srv.paths) != 1 {
+		t.Fatalf("sends = %d", len(srv.paths))
+	}
+	if !TelemetryDue() {
+		t.Fatal("the state was recorded while the command may still run")
+	}
+	applyDeferredTelemetryChanges()
+	if TelemetryDue() {
+		t.Error("the delivery was not recorded afterwards")
+	}
+}
+
+// Active and total users are counted over the same kinds of user.
+func TestTelemetryUsersScriptCountsTheSameUsers(t *testing.T) {
+	script := telemetryUsersScript()
+	if !strings.HasPrefix(script, "u = User.where(deleted_at: nil, type: %w[Person Admin]); ") {
+		t.Errorf("the base of both counts: %s", script)
+	}
+	if strings.Count(script, "type:") != 1 || !strings.Contains(script, "u.where('current_sign_in_at") || !strings.Contains(script, "#{u.count}") {
+		t.Errorf("both counts must come from u: %s", script)
 	}
 }

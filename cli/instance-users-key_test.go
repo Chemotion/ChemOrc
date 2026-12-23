@@ -119,8 +119,7 @@ func TestUsersTakeEitherKey(t *testing.T) {
 }
 
 // On update --abbreviation stays the new value: the user is found once by
-// the key and every change goes by the address found, so a changed
-// abbreviation does not lose the user for the changes after it.
+// the key and all changes go in one call by the address found.
 func TestUsersUpdateByAbbreviationKeepsTheNewValue(t *testing.T) {
 	teardown := testSetup(t)
 	defer teardown()
@@ -133,8 +132,8 @@ func TestUsersUpdateByAbbreviationKeepsTheNewValue(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := rails.calls()
-	if len(got) != 4 {
-		t.Fatalf("want 1 lookup and 3 updates, got %d: %v", len(got), got)
+	if len(got) != 2 {
+		t.Fatalf("want 1 lookup and 1 update, got %d: %v", len(got), got)
 	}
 	if !strings.Contains(got[0], `"user":"jd"`) {
 		t.Errorf("the lookup did not use the typed key: %s", got[0])
@@ -393,5 +392,25 @@ func TestUsersQuietResetTwoFactorAsksNothing(t *testing.T) {
 	}
 	if len(rails.calls()) != 2 {
 		t.Errorf("quiet reset did not reset: %v", rails.calls())
+	}
+}
+
+// --new-email goes in the same single update as the other changes.
+func TestUsersUpdateNewEmail(t *testing.T) {
+	teardown := testSetup(t)
+	defer teardown()
+	testRunningState = true
+	var rails keyRails
+	rails.install(t, "["+keyTestJane+"]")
+	if _, err := runUsers(t, "--quiet", "update", "--user", "jd", "--new-email", "not an address"); err == nil {
+		t.Error("a malformed new address was accepted")
+	}
+	_, err := runUsers(t, "--quiet", "update", "--user", "jd", "--new-email", "janet@example.org", "--firstname", "Janet")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := rails.calls()
+	if len(got) != 2 || !strings.Contains(got[1], `"email":"janet@example.org"`) || !strings.Contains(got[1], `"first_name":"Janet"`) || !strings.Contains(got[1], `"user":"jane@example.org"`) {
+		t.Errorf("calls: %v", got)
 	}
 }

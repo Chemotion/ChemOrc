@@ -271,10 +271,12 @@ test.describe("controls of the steps", () => {
     await expect(step.getByText("Nothing to change.")).toBeVisible();
 
     await step.getByLabel("E-mail address").selectOption("displayName");
-    app.answer(false);
+    const declined = app.answer(false);
     await step.getByRole("button", { name: "Save" }).click();
     await expect.poll(() => app.sent("POST", "/api/instances/testinst/sign-in/shibboleth").length).toBe(1);
     expect(app.sent("POST", "/api/instances/testinst/sign-in/shibboleth")[0].body).toMatchObject({ email: "displayName" });
+    // the restart question the save asks is answered and gone before the next one is asked
+    await expect.poll(() => declined.length).toBe(1);
 
     const seen = app.answer(true);
     await step.getByRole("button", { name: "Restart testinst" }).click();

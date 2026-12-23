@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/chigopher/pathlib"
 	"github.com/rs/zerolog"
 )
 
@@ -26,7 +25,11 @@ func queryFixture(t *testing.T) string {
 	dir := t.TempDir()
 	orig := WorkDir
 	t.Cleanup(func() { WorkDir = orig })
-	WorkDir = *pathlib.NewPath(dir)
+	WorkDir = dir
+	dir = filepath.Join(dir, LogFolder)
+	if err := os.MkdirAll(dir, LogFolderMode); err != nil {
+		t.Fatal(err)
+	}
 	gz := func(name, text string) {
 		f, err := os.Create(filepath.Join(dir, name))
 		if err != nil {
@@ -108,7 +111,7 @@ func TestLastLogEntriesKeepsTheNewest(t *testing.T) {
 func TestReadLogWithoutAnyLogIsEmpty(t *testing.T) {
 	orig := WorkDir
 	t.Cleanup(func() { WorkDir = orig })
-	WorkDir = *pathlib.NewPath(t.TempDir())
+	WorkDir = t.TempDir()
 	if got := queryMessages(t, LogFilter{}); got != "" {
 		t.Errorf("got %q", got)
 	}

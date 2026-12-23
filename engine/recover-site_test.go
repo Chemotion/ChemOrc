@@ -10,7 +10,6 @@ import (
 	"github.com/Chemotion/chemOrc/core"
 	"github.com/Chemotion/chemOrc/core/coretest"
 	"github.com/Chemotion/chemOrc/engine/backup"
-	"github.com/chigopher/pathlib"
 )
 
 // copySetsAs copies the snapshot sets of oldInternal in from into to, as
@@ -57,6 +56,9 @@ func recoveryFixture(t *testing.T) (scan string, crontab *string, started *[]str
 	if err := backup.SetBackupSchedule("main", backup.BackupSchedule{SnapshotEnabled: true, SnapshotCron: "0 2 * * *"}); err != nil {
 		t.Fatal(err)
 	}
+	if err := backup.SetRetention("main", backup.Retention{KeepDays: 40, KeepWeekly: 5, KeepMonthly: 30}); err != nil {
+		t.Fatal(err)
+	}
 	set, err := backup.TakeSnapshot("main", core.PortionFull)
 	if err != nil {
 		t.Fatal(err)
@@ -69,7 +71,9 @@ func recoveryFixture(t *testing.T) (scan string, crontab *string, started *[]str
 		t.Fatal(err)
 	}
 	_ = os.WriteFile(filepath.Join(archive, "config"), []byte("repo"), 0600)
-	_ = os.WriteFile(filepath.Join(archive, core.ResticPasswordFilename), []byte("archive-pass\n"), 0600)
+	// the copied work folder's credentials file holds the archive's password
+	_ = os.WriteFile(filepath.Join(scan, core.CredentialsFilename), []byte("version: 1\ninstances:\n  bench-0f0f0f0f:\n    archive_password: archive-pass\n"), 0600)
+	t.Cleanup(backup.ResetKeyringForTest)
 	loose := filepath.Join(scan, core.InstancesWord, "legacy-0a0b0c0d", filepath.FromSlash(core.ChemCLIBackupFolder))
 	if err := os.MkdirAll(loose, 0755); err != nil {
 		t.Fatal(err)
@@ -106,9 +110,9 @@ func recoveryFixture(t *testing.T) (scan string, crontab *string, started *[]str
 	// the compose file of a loose dump's release (never downloaded in a test)
 	origDownload := core.DownloadFile
 	t.Cleanup(func() { core.DownloadFile = origDownload })
-	core.DownloadFile = func(_ string, dest string) (pathlib.Path, error) {
+	core.DownloadFile = func(_ string, dest string) (string, error) {
 		err := os.WriteFile(dest, []byte("services:\n  eln:\n    image: eln-test:4.1.0\n    ports:\n      - \"4000:4000\"\n"), 0644)
-		return *pathlib.NewPath(dest), err
+		return dest, err
 	}
 
 	var calls []string
@@ -166,10 +170,11 @@ func TestScanForRecovery(t *testing.T) {
 		t.Error("the scan made an instance")
 	}
 
-	// an archive without a password file is listed, not recoverable
-	_ = os.Remove(filepath.Join(bench.ArchiveDir, core.ResticPasswordFilename))
+	// an archive without its password is listed, not recoverable
+	_ = os.Remove(filepath.Join(scan, core.CredentialsFilename))
+	backup.ResetKeyringForTest()
 	sources, _ = ScanForRecovery(scan)
-	if ok, why := sourceNamed(t, sources, "bench").Recoverable(); ok || !strings.Contains(why, core.ResticPasswordFilename) {
+	if ok, why := sourceNamed(t, sources, "bench").Recoverable(); ok || !strings.Contains(why, core.CredentialsFilename) {
 		t.Errorf("bench without its password: %v %s", ok, why)
 	}
 }
@@ -208,6 +213,9 @@ func TestRecoverInstance(t *testing.T) {
 	if list, _ := backup.RestorableSnapshots("main"); len(list) != 1 {
 		t.Errorf("the backups were not copied: %+v", list)
 	}
+	if r := backup.RetentionOf("main"); r.KeepDays != 40 || r.KeepWeekly != 5 || r.KeepMonthly != 30 {
+		t.Errorf("the retention of the backups was not carried: %+v", r)
+	}
 	if !strings.Contains(*crontab, "SNAPSHOT FOR "+inst.Name) || !backup.RecordedSchedule("main").SnapshotEnabled {
 		t.Errorf("the schedule was not set up again:\n%s", *crontab)
 	}
@@ -223,10 +231,10 @@ func TestRecoverInstance(t *testing.T) {
 		t.Errorf("bench: %+v, result %+v", bench, res)
 	}
 	// the archive comes with its password (the copy itself runs in busybox)
-	if pass, _ := backup.ReadArchivePasswordFile(filepath.Join(core.InstanceArchiveDir(bench.Name), core.ResticPasswordFilename)); pass != "archive-pass" {
+	if pass := coretest.ArchivePasswordOf(t, bench.Name); pass != "archive-pass" {
 		t.Errorf("the archive password did not come along: %q", pass)
 	}
-	if staged, _ := filepath.Glob(core.WorkDir.Join(core.InstancesWord, ".recover-*").String()); len(staged) != 0 {
+	if staged, _ := filepath.Glob(core.WorkPath(core.InstancesWord, ".recover-*")); len(staged) != 0 {
 		t.Errorf("staging left: %v", staged)
 	}
 	if !strings.Contains(*crontab, "SNAPSHOT FOR "+bench.Name) {
@@ -302,7 +310,7 @@ func TestRecoverInstance_DryRun(t *testing.T) {
 		}
 		p.Cleanup()
 	}
-	entries, _ := os.ReadDir(core.WorkDir.Join(core.InstancesWord).String())
+	entries, _ := os.ReadDir(core.WorkPath(core.InstancesWord))
 	for _, e := range entries {
 		if !strings.Contains(e.Name(), core.RemovedFolderInfix) {
 			t.Errorf("dry run made %s", e.Name())
@@ -317,11 +325,11 @@ func TestRecoverInstance_DryRun(t *testing.T) {
 // its archives, under each internal name it had, and goes on archiving there.
 func TestRecoverFromLocation(t *testing.T) {
 	recoveryFixture(t)
-	location := backup.ArchiveLocation{Location: "s3:https://s3.example.org/b/chem", Variables: map[string]string{"AWS_ACCESS_KEY_ID": "i", "AWS_SECRET_ACCESS_KEY": "s"}}
+	location := backup.RemotePlace{Location: "s3:https://s3.example.org/b/chem", Variables: map[string]string{"AWS_ACCESS_KEY_ID": "i", "AWS_SECRET_ACCESS_KEY": "s"}}
 	day := func(n int) time.Time { return time.Date(2026, 1, n, 10, 0, 0, 0, time.UTC) }
 	orig := recoveryArchivesAt
 	t.Cleanup(func() { recoveryArchivesAt = orig })
-	recoveryArchivesAt = func(l backup.ArchiveLocation, password string) (backup.ResticRepo, map[string][]backup.ResticSnapshotInfo, error) {
+	recoveryArchivesAt = func(l backup.RemotePlace, password string) (backup.ResticRepo, map[string][]backup.ResticSnapshotInfo, error) {
 		return backup.ResticRepo{Location: &l, Password: password}, map[string][]backup.ResticSnapshotInfo{
 			"chem-11111111": {{ID: "aaaaaaaa11111111", Time: day(1)}},
 			"chem-22222222": {{ID: "bbbbbbbb22222222", Time: day(3)}, {ID: "cccccccc33333333", Time: day(2)}},
@@ -351,11 +359,118 @@ func TestRecoverFromLocation(t *testing.T) {
 	if err != nil || !res.BackupsCopied {
 		t.Fatalf("result %+v, %v", res, err)
 	}
-	place, err := backup.ArchivePlaceOf("chem")
+	place, err := backup.PlaceOf("chem", core.BackupKindArchive)
 	if err != nil || place.Location != location.Location || backup.ArchivePassword("chem") != "pw" {
 		t.Errorf("the instance archives at %+v, %v", place, err)
 	}
 	if f := backup.BackupFreshness("chem", day(4)); f.Archive == nil || !f.Archive.Equal(day(3)) {
 		t.Errorf("the newest archive is of %v", f.Archive)
+	}
+}
+
+// Nothing survived but the remote place of the snapshots: the instance is
+// found by the host of its sets, rebuilt from the newest one fetched, and
+// goes on sending its snapshots there.
+func TestRecoverFromSnapshotLocation(t *testing.T) {
+	scan, _, _ := recoveryFixture(t)
+	location := backup.RemotePlace{Location: "s3:https://s3.example.org/b/chem-snapshots", Variables: map[string]string{"AWS_ACCESS_KEY_ID": "i", "AWS_SECRET_ACCESS_KEY": "s"}}
+	sets, err := backup.SnapshotsIn(filepath.Join(scan, core.InstancesWord, "main-1a2b3c4d", core.InstanceBackupFolder), "main-1a2b3c4d")
+	if err != nil || len(sets) == 0 {
+		t.Fatalf("the fixture's sets: %v", err)
+	}
+	stamp := sets[0].TimestampStr
+	full := func(id, s string, at time.Time) backup.RemoteSet {
+		return backup.RemoteSet{ID: id, Stamp: s, Time: at, Instance: "chem-22222222", Full: true}
+	}
+	origAt, origFetch := recoveryRemoteSetsAt, recoveryFetchSet
+	t.Cleanup(func() { recoveryRemoteSetsAt, recoveryFetchSet = origAt, origFetch })
+	recoveryRemoteSetsAt = func(l backup.RemotePlace, password string) (backup.ResticRepo, map[string][]backup.RemoteSet, error) {
+		return backup.ResticRepo{Location: &l, Password: password}, map[string][]backup.RemoteSet{
+			"chem-22222222": {full("aaaa0001", stamp, time.Now().Add(-time.Hour)), full("aaaa0002", "20260101-020000", time.Now().Add(-48*time.Hour))},
+		}, nil
+	}
+	fetched := ""
+	recoveryFetchSet = func(repo backup.ResticRepo, set backup.RemoteSet, dir, internal string) error {
+		fetched = set.Stamp
+		copySetsAs(t, filepath.Join(scan, core.InstancesWord, "main-1a2b3c4d", core.InstanceBackupFolder), "main-1a2b3c4d", dir, internal)
+		return nil
+	}
+	sources, err := RecoverySourcesAtSnapshots(location, "pw")
+	if err != nil || len(sources) != 1 {
+		t.Fatalf("sources %+v, %v", sources, err)
+	}
+	src := sources[0]
+	if ok, why := src.Recoverable(); !ok || src.GivenName != "chem" || len(src.RemoteSets) != 2 || !src.KeepsArchiveAt() {
+		t.Errorf("source %+v (%s)", src, why)
+	}
+	if d := src.Describe(); !strings.Contains(d, "2 snapshot(s) at "+location.Location) {
+		t.Errorf("described as %q", d)
+	}
+	p, err := PrepareRecovery(src, "")
+	if err != nil || fetched != stamp || !strings.Contains(p.From, location.Location) {
+		t.Fatalf("prepared %+v, %v (fetched %q)", p, err, fetched)
+	}
+	defer p.Cleanup()
+	res, err := RecoverInstance(p, RecoverOptions{CopyBackups: true})
+	if err != nil || !res.BackupsCopied {
+		t.Fatalf("result %+v, %v", res, err)
+	}
+	place, err := backup.PlaceOf("chem", core.BackupKindSnapshot)
+	if err != nil || place.Location != location.Location || !place.Local || backup.ArchivePassword("chem") != "pw" {
+		t.Errorf("the instance sends its snapshots to %+v, %v", place, err)
+	}
+}
+
+// A copied work folder whose chem_orc.yml records folders chosen for the
+// backups: the scan looks in them too, under the instances' own names.
+func TestScanForRecoveryReadsTheChosenFolders(t *testing.T) {
+	scan, _, _ := recoveryFixture(t)
+	ext := t.TempDir()
+	snapshots, archives := filepath.Join(ext, "snapshots"), filepath.Join(ext, "archives")
+	if err := os.Rename(filepath.Join(scan, core.InstancesWord, "main-1a2b3c4d", core.InstanceBackupFolder), snapshots); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(scan, core.InstancesWord, "bench-0f0f0f0f", core.InstanceArchiveFolder), archives); err != nil {
+		t.Fatal(err)
+	}
+	conf := "version: \"3.0\"\ninstances:\n  main:\n    name: main-1a2b3c4d\n    backup_folders:\n      snapshot: " + snapshots +
+		"\n  bench:\n    name: bench-0f0f0f0f\n    backup_folders:\n      archive: " + archives + "\n"
+	if err := os.WriteFile(filepath.Join(scan, core.DefaultConfigFilepath), []byte(conf), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sources, err := ScanForRecovery(scan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if main := sourceNamed(t, sources, "main"); main.SetsDir != snapshots || len(main.Sets) != 1 {
+		t.Errorf("main: sets in %q (%d); want the one in %s", main.SetsDir, len(main.Sets), snapshots)
+	}
+	if bench := sourceNamed(t, sources, "bench"); bench.ArchiveDir != archives || !bench.HasArchivePassword {
+		t.Errorf("bench: archive %q (password %v); want %s with its password", bench.ArchiveDir, bench.HasArchivePassword, archives)
+	}
+}
+
+// A recorded schedule with the prune of a remote place the rebuilt instance
+// does not have is set up without that prune, not refused whole.
+func TestRecoverInstanceDropsARemotePruneWithoutItsPlace(t *testing.T) {
+	scan, crontab, _ := recoveryFixture(t)
+	sources, _ := ScanForRecovery(scan)
+	p, err := PrepareRecovery(sourceNamed(t, sources, "main"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Cleanup()
+	p.Source.Schedule.Prunes.ArchiveRemote = backup.JobTime{Enabled: true, Cron: "0 5 * * 0"}
+	res, err := RecoverInstance(p, RecoverOptions{RecreateSchedule: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	inst, _ := core.GetInstance("main")
+	got := backup.RecordedSchedule("main")
+	if !res.ScheduleRecreated || !got.SnapshotEnabled || got.Prunes.ArchiveRemote.Enabled || !strings.Contains(*crontab, "SNAPSHOT FOR "+inst.Name) {
+		t.Errorf("result %+v, recorded %+v, crontab:\n%s", res, got, *crontab)
+	}
+	if len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0], "archive-remote") {
+		t.Errorf("warnings %v", res.Warnings)
 	}
 }

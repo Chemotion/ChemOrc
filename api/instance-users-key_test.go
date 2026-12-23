@@ -122,3 +122,37 @@ func TestUserRoutesRefuseNoneAndSeveral(t *testing.T) {
 		}
 	}
 }
+
+// A change the ELN refuses is the request's fault, not a server failure; a
+// taken address is a conflict; an address with spaces around it is trimmed.
+func TestUpdateUserMapsTheELNsRefusals(t *testing.T) {
+	defer apiTestSetup(t)()
+	apiTestRunningState = true
+	refusal := ""
+	var stdin []string
+	log := recordDocker(func(args string) ([]byte, bool) {
+		if !strings.Contains(args, "unless found.size == 1") {
+			return nil, false
+		}
+		return []byte(`{"found":[` + keyTestJane + `],"result":"` + refusal + `"}`), true
+	})
+	for _, c := range []struct {
+		refusal string
+		code    int
+	}{
+		{"ERROR: Email has already been taken", http.StatusConflict},
+		{"ERROR: Password is too short", http.StatusBadRequest},
+	} {
+		refusal = c.refusal
+		rec := doRequest(t, "PUT", "/api/instances/testinst/users/jd", `{"newEmail":"  new@example.org "}`)
+		if rec.Code != c.code {
+			t.Errorf("%q: %d %s, want %d", c.refusal, rec.Code, rec.Body.String(), c.code)
+		}
+	}
+	log.mu.Lock()
+	stdin = append(stdin, log.stdin...)
+	log.mu.Unlock()
+	if !strings.Contains(strings.Join(stdin, "\n"), `"email":"new@example.org"`) {
+		t.Errorf("the address was not trimmed: %v", stdin)
+	}
+}

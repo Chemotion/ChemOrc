@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"os"
 	"strings"
 	"testing"
 
@@ -16,12 +17,12 @@ func TestManageUpgradeCLI(t *testing.T) {
 	// engine.InstanceUpgrade reads the existing instance's real compose.yml
 	// from disk (to migrate its exposed port) — the default testinst fixture
 	// only registers Conf entries, not an on-disk instance directory.
-	instDir := core.WorkDir.Join(core.InstancesWord, "testinst-12345")
-	if err := instDir.MkdirAll(); err != nil {
+	instDir := core.JoinPath(core.WorkDir, core.InstancesWord, "testinst-12345")
+	if err := core.MkdirAllDefault(instDir); err != nil {
 		t.Fatalf("failed to create instance dir: %v", err)
 	}
 	composeContent := "services:\n  eln:\n    image: eln-image:4.0.0\n    ports:\n      - \"4000:4000\"\n"
-	if err := instDir.Join(core.ComposeFilename).WriteFile([]byte(composeContent)); err != nil {
+	if err := core.WriteFileDefault(core.JoinPath(instDir, core.ComposeFilename), []byte(composeContent)); err != nil {
 		t.Fatalf("failed to write fixture compose.yml: %v", err)
 	}
 
@@ -59,7 +60,7 @@ func TestManageUpgradeCLI(t *testing.T) {
 	}
 }
 
-// The interactive "upgrade only (if already prepared)" choice must
+// The interactive "upgrade now (prepared earlier)" choice must
 // not pull again, while a quiet upgrade, which pulls nothing beforehand, still
 // pulls during the upgrade.
 func TestManageUpgradeCLIPullsOnlyWhenNotPrepared(t *testing.T) {
@@ -73,17 +74,17 @@ func TestManageUpgradeCLIPullsOnlyWhenNotPrepared(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			teardown := testSetup(t)
 			defer teardown()
-			instDir := core.WorkDir.Join(core.InstancesWord, "testinst-12345")
-			if err := instDir.MkdirAll(); err != nil {
+			instDir := core.JoinPath(core.WorkDir, core.InstancesWord, "testinst-12345")
+			if err := core.MkdirAllDefault(instDir); err != nil {
 				t.Fatal(err)
 			}
-			if err := instDir.Join(core.ComposeFilename).WriteFile([]byte("services:\n  eln:\n    image: eln-image:4.0.0\n    ports:\n      - \"4000:4000\"\n")); err != nil {
+			if err := core.WriteFileDefault(core.JoinPath(instDir, core.ComposeFilename), []byte("services:\n  eln:\n    image: eln-image:4.0.0\n    ports:\n      - \"4000:4000\"\n")); err != nil {
 				t.Fatal(err)
 			}
 			origPrompter := prompter
 			defer func() { prompter = origPrompter }()
 			prompter = stubPrompter{
-				selectFn:  func([]string) string { return "upgrade only (if already prepared)" },
+				selectFn:  func([]string) string { return "upgrade now (prepared earlier)" },
 				confirmFn: func() bool { return false }, // don't start afterwards
 			}
 			origDir, origNoDir := core.CallVirtualizerDir, core.CallVirtualizer
@@ -117,11 +118,11 @@ func TestManageUpgradeCLIWarnsAboutAPIClients(t *testing.T) {
 	teardown := testSetup(t)
 	defer teardown()
 	core.Conf.Set(core.JoinKey(core.InstancesWord, "testinst", "image"), "complat/chemotion:eln-3.1.5")
-	instDir := core.WorkDir.Join(core.InstancesWord, "testinst-12345")
-	if err := instDir.MkdirAll(); err != nil {
+	instDir := core.JoinPath(core.WorkDir, core.InstancesWord, "testinst-12345")
+	if err := core.MkdirAllDefault(instDir); err != nil {
 		t.Fatal(err)
 	}
-	if err := instDir.Join(core.ComposeFilename).WriteFile([]byte("services:\n  eln:\n    image: complat/chemotion:eln-3.1.5\n    ports:\n      - \"4000:4000\"\n")); err != nil {
+	if err := core.WriteFileDefault(core.JoinPath(instDir, core.ComposeFilename), []byte("services:\n  eln:\n    image: complat/chemotion:eln-3.1.5\n    ports:\n      - \"4000:4000\"\n")); err != nil {
 		t.Fatal(err)
 	}
 	output := captureOutput(func() {
@@ -137,7 +138,7 @@ func TestManageUpgradeCLIWarnsAboutAPIClients(t *testing.T) {
 }
 
 // A quiet upgrade snapshots the (stopped) instance
-// first, as the interactive "all actions" does — there is no rollback to ELN
+// first, as the interactive "download and upgrade now" does — there is no rollback to ELN
 // 3 with chemOrc; --no-backup skips it. The snapshot comes after the
 // shut-down check and before anything is upgraded, and a failed snapshot
 // upgrades nothing.
@@ -159,19 +160,19 @@ func TestManageUpgradeQuietSnapshotsFirst(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			teardown := testSetup(t)
 			defer teardown()
-			instDir := core.WorkDir.Join(core.InstancesWord, "testinst-12345")
-			if err := instDir.MkdirAll(); err != nil {
+			instDir := core.JoinPath(core.WorkDir, core.InstancesWord, "testinst-12345")
+			if err := core.MkdirAllDefault(instDir); err != nil {
 				t.Fatal(err)
 			}
 			oldCompose := "services:\n  eln:\n    image: eln-image:4.0.0\n    ports:\n      - \"4000:4000\"\n"
-			composePath := instDir.Join(core.ComposeFilename)
-			if err := composePath.WriteFile([]byte(oldCompose)); err != nil {
+			composePath := core.JoinPath(instDir, core.ComposeFilename)
+			if err := core.WriteFileDefault(composePath, []byte(oldCompose)); err != nil {
 				t.Fatal(err)
 			}
 			origPrompter := prompter
 			defer func() { prompter = origPrompter }()
 			prompter = stubPrompter{
-				selectFn:  func([]string) string { return "upgrade only (if already prepared)" },
+				selectFn:  func([]string) string { return "upgrade now (prepared earlier)" },
 				confirmFn: func() bool { return false },
 			}
 			origSnapshot := snapshotBeforeUpgrade
@@ -182,7 +183,7 @@ func TestManageUpgradeQuietSnapshotsFirst(t *testing.T) {
 				if givenName != "testinst" || portion != core.PortionFull {
 					t.Errorf("snapshot of %q/%q; want testinst/full", givenName, portion)
 				}
-				if got, _ := composePath.ReadFile(); string(got) != oldCompose {
+				if got, _ := os.ReadFile(composePath); string(got) != oldCompose {
 					t.Errorf("the compose file changed before the snapshot")
 				}
 				if tc.failSnapshot {
@@ -206,7 +207,7 @@ func TestManageUpgradeQuietSnapshotsFirst(t *testing.T) {
 			if snapshots != tc.wantSnapshots {
 				t.Errorf("%d snapshot(s); want %d", snapshots, tc.wantSnapshots)
 			}
-			got, _ := composePath.ReadFile()
+			got, _ := os.ReadFile(composePath)
 			if upgraded := string(got) != oldCompose; upgraded != tc.wantUpgraded {
 				t.Errorf("upgraded=%v; want %v", upgraded, tc.wantUpgraded)
 			}

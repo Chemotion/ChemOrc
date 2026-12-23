@@ -157,7 +157,7 @@ func TestInstanceRemoveWithoutContainersQuiet(t *testing.T) {
 			defer teardown()
 			core.Conf.Set(core.JoinKey(core.InstancesWord, "otherinst", "name"), "otherinst-56789")
 			core.Conf.Set(core.JoinKey(core.InstancesWord, "otherinst", "port"), 4001)
-			_ = core.WorkDir.Join(core.InstancesWord, "otherinst-56789").MkdirAll()
+			_ = core.MkdirAllDefault(core.JoinPath(core.WorkDir, core.InstancesWord, "otherinst-56789"))
 			orig := core.ExecCommand
 			defer func() { core.ExecCommand = orig }()
 			core.ExecCommand = func(stdin io.Reader, n string, args ...string) ([]byte, error) {
@@ -183,5 +183,32 @@ func TestInstanceResetRunningFails(t *testing.T) {
 	rootCmd.SetArgs([]string{"--quiet", "instance", "maintain", "reset"})
 	if err := rootCmd.Execute(); err == nil || !strings.Contains(err.Error(), "not Exited or Created") {
 		t.Errorf("err = %v, want a refusal", err)
+	}
+}
+
+// The removal of an instance with folders chosen for its backups says they
+// stay; the uninstall names them per instance.
+func TestInstanceRemoveNamesTheChosenFolders(t *testing.T) {
+	teardown := testSetup(t)
+	defer teardown()
+	snapshots := t.TempDir()
+	core.Conf.Set(core.JoinKey(core.InstancesWord, "otherinst", "name"), "otherinst-56789")
+	core.Conf.Set(core.BackupFolderKey("otherinst", core.BackupKindSnapshot), snapshots)
+	_ = core.Conf.WriteConfig()
+	if got, want := chosenFoldersOfAll(), []string{"otherinst: snapshots in " + snapshots}; strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Errorf("chosenFoldersOfAll = %q; want %q", got, want)
+	}
+
+	out := captureOutput(func() {
+		rootCmd.SetArgs([]string{"instance", "maintain", "remove", "--name", "otherinst"})
+		if err := rootCmd.Execute(); err != nil {
+			t.Errorf("remove: %v", err)
+		}
+	})
+	if !strings.Contains(out, "The snapshots in "+snapshots+" stay where they are") {
+		t.Errorf("the removal did not name the kept folder:\n%s", out)
+	}
+	if !core.ExistingDir(snapshots) {
+		t.Error("the chosen folder went")
 	}
 }

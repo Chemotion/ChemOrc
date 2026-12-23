@@ -21,8 +21,8 @@ func TestDataKeepingStopsUseTimeout(t *testing.T) {
 	timeout := regexp.MustCompile(`"--timeout", (core\.)?StopTimeoutSeconds`)
 	var files []string
 	const root = "../.."
-	for _, pattern := range []string{"engine/*.go", "core/*.go", "engine/signin/*.go", "engine/takeover/*.go", "engine/backup/*.go", "engine/compose/*.go", "engine/proxy/*.go", "engine/patch/*.go", "api/*.go", "cli/*.go"} {
-		matches, err := filepath.Glob(filepath.Join(root, pattern))
+	for _, dir := range append(guardedDirs(t), filepath.Join(root, "core")) {
+		matches, err := filepath.Glob(filepath.Join(dir, "*.go"))
 		if err != nil {
 			t.Fatal(err)
 		}

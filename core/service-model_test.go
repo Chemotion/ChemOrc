@@ -9,7 +9,7 @@ import (
 // The model round-trips through chem_orc.yml and passes the schema.
 func TestServiceModelRoundTrip(t *testing.T) {
 	coreTestFixture(t)
-	Conf.SetConfigFile(WorkDir.Join(DefaultConfigFilepath).String())
+	Conf.SetConfigFile(WorkPath(DefaultConfigFilepath))
 	Conf.Set("version", VersionConfig)
 	Conf.Set(JoinKey(StateWord, "version"), "test")
 	Conf.Set(JoinKey(InstancesWord, "alpha", "name"), "alpha-1")
@@ -23,7 +23,7 @@ func TestServiceModelRoundTrip(t *testing.T) {
 		t.Fatalf("schema: %v", err)
 	}
 	Conf = NewSafeViper()
-	Conf.SetConfigFile(WorkDir.Join(DefaultConfigFilepath).String())
+	Conf.SetConfigFile(WorkPath(DefaultConfigFilepath))
 	if err := Conf.ReadInConfig(); err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +46,7 @@ func TestServiceModelRoundTrip(t *testing.T) {
 // compose.orc.yml kept running the pinned image.
 func TestServiceModelClearedImageLeavesTheFile(t *testing.T) {
 	coreTestFixture(t)
-	path := WorkDir.Join(DefaultConfigFilepath).String()
+	path := WorkPath(DefaultConfigFilepath)
 	Conf.SetConfigFile(path)
 	Conf.Set("version", VersionConfig)
 	Conf.Set(JoinKey(StateWord, "version"), "test")

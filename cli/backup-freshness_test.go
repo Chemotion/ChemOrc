@@ -21,9 +21,9 @@ func TestStaleBackupsAreAnnounced(t *testing.T) {
 	defer rootCmd.RemoveCommand(planted)
 
 	// testinst was made 30 days ago and never backed up
-	compose := core.WorkDir.Join(core.InstancesWord, "testinst-12345", core.ComposeFilename).String()
+	compose := core.WorkPath(core.InstancesWord, "testinst-12345", core.ComposeFilename)
 	if !core.ExistingFile(compose) {
-		_ = os.MkdirAll(core.WorkDir.Join(core.InstancesWord, "testinst-12345").String(), 0755)
+		_ = os.MkdirAll(core.WorkPath(core.InstancesWord, "testinst-12345"), 0755)
 		if err := os.WriteFile(compose, []byte("services: {}\n"), 0644); err != nil {
 			t.Fatal(err)
 		}

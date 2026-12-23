@@ -3,13 +3,13 @@ package engine
 import (
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 
 	"github.com/Chemotion/chemOrc/core"
 	"github.com/Chemotion/chemOrc/engine/patch"
-	"github.com/chigopher/pathlib"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 // Removing one instance must leave the others' config exactly as it was:
@@ -20,7 +20,7 @@ import (
 func TestInstanceRemoveKeepsOtherInstancesConfigIntact(t *testing.T) {
 	origWorkDir, origConf, origCall := core.WorkDir, core.Conf, core.CallVirtualizerDir
 	t.Cleanup(func() { core.WorkDir, core.Conf, core.CallVirtualizerDir = origWorkDir, origConf, origCall })
-	core.WorkDir = *pathlib.NewPath(t.TempDir())
+	core.WorkDir = t.TempDir()
 	core.Conf = core.NewSafeViper()
 	core.CallVirtualizerDir = func(string, []string) error { return nil }
 	// the project's networks of both modes (compose down removes only the
@@ -48,7 +48,7 @@ func TestInstanceRemoveKeepsOtherInstancesConfigIntact(t *testing.T) {
 		}
 	})
 
-	cfgPath := core.WorkDir.Join(core.DefaultConfigFilepath).String()
+	cfgPath := core.WorkPath(core.DefaultConfigFilepath)
 	yml := `version: "3.0"
 cli_state:
   selected: beta
@@ -73,7 +73,7 @@ instances:
 	if err := os.WriteFile(cfgPath, []byte(yml), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := core.WorkDir.Join(core.InstancesWord, "alpha-a1b2c3").MkdirAll(); err != nil {
+	if err := core.MkdirAllDefault(core.JoinPath(core.WorkDir, core.InstancesWord, "alpha-a1b2c3")); err != nil {
 		t.Fatal(err)
 	}
 	core.Conf.SetConfigFile(cfgPath)
@@ -82,7 +82,7 @@ instances:
 	}
 	// what the patch feed check found for both
 	feedState := `{"instances":{"alpha":{"eln":"4.0.2"},"beta":{"eln":"4.0.2"}}}`
-	if err := os.WriteFile(core.WorkDir.Join(core.PatchFeedStateFilename).String(), []byte(feedState), 0600); err != nil {
+	if err := os.WriteFile(core.WorkPath(core.PatchFeedStateFilename), []byte(feedState), 0600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -130,12 +130,12 @@ func TestInstanceRemoveForgetsTheSectionReadFromTheFile(t *testing.T) {
 	t.Cleanup(func() {
 		core.WorkDir, core.Conf, core.CallVirtualizerDir, core.ExecCommand = origWorkDir, origConf, origCall, origExec
 	})
-	core.WorkDir = *pathlib.NewPath(t.TempDir())
+	core.WorkDir = t.TempDir()
 	core.Conf = core.NewSafeViper()
 	core.CallVirtualizerDir = func(string, []string) error { return nil }
 	core.ExecCommand = func(io.Reader, string, ...string) ([]byte, error) { return nil, nil }
 
-	cfgPath := core.WorkDir.Join(core.DefaultConfigFilepath).String()
+	cfgPath := core.WorkPath(core.DefaultConfigFilepath)
 	yml := `version: "3.0"
 cli_state:
   selected: beta
@@ -158,7 +158,7 @@ instances:
 	if err := os.WriteFile(cfgPath, []byte(yml), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := core.WorkDir.Join(core.InstancesWord, "alpha-a1b2c3").MkdirAll(); err != nil {
+	if err := core.MkdirAllDefault(core.JoinPath(core.WorkDir, core.InstancesWord, "alpha-a1b2c3")); err != nil {
 		t.Fatal(err)
 	}
 	core.Conf.SetConfigFile(cfgPath)
@@ -186,5 +186,45 @@ instances:
 	}
 	if _, back := doc.Instances["alpha"]; back || doc.Instances["beta"]["port"] != 4101 {
 		t.Errorf("chem_orc.yml after removing alpha:\n%s", data)
+	}
+}
+
+// When the containers cannot be removed the instance stays, so its backups
+// must be back where they were, not in a folder of a removed instance.
+func TestInstanceRemoveReturnsBackupsWhenDownFails(t *testing.T) {
+	origWorkDir, origConf, origCall, origExec := core.WorkDir, core.Conf, core.CallVirtualizerDir, core.ExecCommand
+	t.Cleanup(func() {
+		core.WorkDir, core.Conf, core.CallVirtualizerDir, core.ExecCommand = origWorkDir, origConf, origCall, origExec
+	})
+	core.WorkDir = t.TempDir()
+	core.Conf = core.NewSafeViper()
+	core.ExecCommand = func(io.Reader, string, ...string) ([]byte, error) { return nil, nil }
+	core.CallVirtualizerDir = func(_ string, args []string) error {
+		if slices.Contains(args, "down") {
+			return os.ErrPermission
+		}
+		return nil
+	}
+	core.Conf.Set(core.JoinKey(core.InstancesWord, "alpha", "name"), "alpha-a1b2c3")
+	backups := core.JoinPath(core.WorkDir, core.InstancesWord, "alpha-a1b2c3", "backup")
+	if err := core.MkdirAllDefault(backups); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(core.JoinPath(backups, "one.tar"), []byte("x"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	keptIn, err := RemoveInstance("alpha", false, false)
+	if err == nil {
+		t.Fatal("expected the removal to fail")
+	}
+	if keptIn != "" {
+		t.Errorf("backups reported in %s", keptIn)
+	}
+	if _, statErr := os.Stat(core.JoinPath(backups, "one.tar")); statErr != nil {
+		t.Errorf("backup not back in place: %v", statErr)
+	}
+	left, _ := filepath.Glob(core.WorkPath(core.InstancesWord, "*"+core.RemovedFolderInfix+"*"))
+	if len(left) != 0 {
+		t.Errorf("aside folder left: %v", left)
 	}
 }

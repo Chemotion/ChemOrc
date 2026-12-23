@@ -9,21 +9,16 @@ import (
 	"testing"
 
 	"github.com/Chemotion/chemOrc/core"
-	"github.com/chigopher/pathlib"
 )
 
 func TestConfigureProxyTraefik(t *testing.T) {
 	tempDir := t.TempDir()
-	origPwd, _ := os.Getwd()
-	_ = os.Chdir(tempDir)
-	defer func() {
-		_ = os.Chdir(origPwd)
-	}()
+	t.Chdir(tempDir)
 
 	// Mock global state
 	origWorkDir := core.WorkDir
 	origConf := core.Conf
-	core.WorkDir = *pathlib.NewPath(".")
+	core.WorkDir = "."
 	core.Conf = core.NewSafeViper()
 	defer func() {
 		core.WorkDir = origWorkDir
@@ -40,7 +35,7 @@ func TestConfigureProxyTraefik(t *testing.T) {
 	core.Conf.Set(core.JoinKey(core.InstancesWord, "inst1", "accessAddress"), "http://chemotion1.example.org")
 
 	// Create instance directory
-	instDir := core.WorkDir.Join(core.InstancesWord, "inst1-name")
+	instDir := core.WorkPath(core.InstancesWord, "inst1-name")
 	writeProxyTestCompose(t, instDir)
 
 	// Configure Traefik
@@ -83,15 +78,11 @@ func TestConfigureProxyTraefik(t *testing.T) {
 // (GenerateTraefikDynamicConf) naming the user's certificate.
 func TestConfigureProxyTraefikCustomSSL(t *testing.T) {
 	tempDir := t.TempDir()
-	origPwd, _ := os.Getwd()
-	_ = os.Chdir(tempDir)
-	defer func() {
-		_ = os.Chdir(origPwd)
-	}()
+	t.Chdir(tempDir)
 
 	origWorkDir := core.WorkDir
 	origConf := core.Conf
-	core.WorkDir = *pathlib.NewPath(".")
+	core.WorkDir = "."
 	core.Conf = core.NewSafeViper()
 	defer func() {
 		core.WorkDir = origWorkDir
@@ -105,8 +96,8 @@ func TestConfigureProxyTraefikCustomSSL(t *testing.T) {
 	core.Conf.Set(core.JoinKey(core.InstancesWord, "inst1", "name"), "inst1-name")
 	core.Conf.Set(core.JoinKey(core.InstancesWord, "inst1", "port"), 4000)
 	core.Conf.Set(core.JoinKey(core.InstancesWord, "inst1", "accessAddress"), "http://chemotion1.example.org")
-	instDir := core.WorkDir.Join(core.InstancesWord, "inst1-name")
-	_ = instDir.MkdirAll()
+	instDir := core.WorkPath(core.InstancesWord, "inst1-name")
+	_ = core.MkdirAllDefault(instDir)
 
 	if err := ConfigureProxy("traefik", 80, 443, "custom", "", false, "", 0); err != nil {
 		t.Fatalf("ConfigureProxy with custom SSL failed: %v", err)
@@ -149,20 +140,20 @@ func TestTraefikRoutesToElnContainerPort(t *testing.T) {
 }
 
 // writeProxyTestCompose makes an instance folder with a compose.yml.
-func writeProxyTestCompose(t *testing.T, instDir *pathlib.Path) {
+func writeProxyTestCompose(t *testing.T, instDir string) {
 	t.Helper()
-	if err := instDir.MkdirAll(); err != nil {
+	if err := core.MkdirAllDefault(instDir); err != nil {
 		t.Fatal(err)
 	}
-	if err := instDir.Join(core.ComposeFilename).WriteFile([]byte("services:\n  eln:\n    image: complat/chemotion:eln-4.0.2\n")); err != nil {
+	if err := core.WriteFileDefault(core.JoinPath(instDir, core.ComposeFilename), []byte("services:\n  eln:\n    image: complat/chemotion:eln-4.0.2\n")); err != nil {
 		t.Fatal(err)
 	}
 }
 
 // readProxyTestOrc is the instance folder's compose.orc.yml.
-func readProxyTestOrc(t *testing.T, instDir *pathlib.Path) string {
+func readProxyTestOrc(t *testing.T, instDir string) string {
 	t.Helper()
-	content, err := os.ReadFile(instDir.Join(core.OrcComposeFilename).String())
+	content, err := os.ReadFile(core.JoinPath(instDir, core.OrcComposeFilename))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,5 +181,21 @@ func TestTraefikComposePublishing(t *testing.T) {
 	tls := GenerateTraefikCompose(80, 8443, "self-signed", "")
 	if !strings.Contains(tls, "\"8443:8443\"") || !strings.Contains(tls, "--entrypoints.websecure.address=:8443") {
 		t.Errorf("https port and entrypoint expected with SSL on, got:\n%s", tls)
+	}
+}
+
+// The ELN's router sends the same Content-Security-Policy as the nginx and
+// Apache configurations do, through a headers middleware.
+func TestTraefikSendsTheContentSecurityPolicy(t *testing.T) {
+	for _, ssl := range core.ProxySSLTypes {
+		labels := "\n" + strings.Join(traefikLabels("inst1", "eln.example.org", ssl, "net"), "\n") + "\n"
+		for _, want := range []string{
+			"traefik.http.routers.inst1.middlewares=inst1-csp",
+			"traefik.http.middlewares.inst1-csp.headers.customresponseheaders.Content-Security-Policy=" + core.ProxyContentSecurityPolicy,
+		} {
+			if !strings.Contains(labels, "\n"+want+"\n") {
+				t.Errorf("Traefik %s lacks %s:%s", ssl, want, labels)
+			}
+		}
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -133,7 +134,7 @@ func TestChooseShibbolethApache(t *testing.T) {
 	if _, err := ChooseShibbolethApache("iis", false); !errors.Is(err, ErrShibbolethSetup) {
 		t.Errorf("no Apache: %v", err)
 	}
-	if err := os.RemoveAll(core.ProxyCompanion.Dir().String()); err != nil {
+	if err := os.RemoveAll(core.ProxyCompanion.Dir()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := ChooseShibbolethApache(core.ShibbolethApacheReady, true); err != nil {
@@ -153,5 +154,34 @@ func TestChooseShibbolethApache(t *testing.T) {
 	}
 	if core.BehindLocalApache("http://localhost:4000") {
 		t.Error("an instance without a public address is not behind that Apache")
+	}
+}
+
+// Taking the proxy away must not expose an ELN's Shibboleth address:
+// an instance counts as showing the button when it says so, when it can't be
+// asked although it runs, and when it is stopped but was set up for
+// Shibboleth (its setting is read only when it starts again).
+func TestShownButtonsFailsClosed(t *testing.T) {
+	shibFixture(t, "type: apache", noSignIns, "")
+	origUp, origButton := instanceUp, elnButton
+	t.Cleanup(func() { instanceUp, elnButton = origUp, origButton })
+	up := true
+	instanceUp = func(string) bool { return up }
+
+	elnButton = func(string) (string, error) { return "", nil }
+	if got := ShownButtons(); len(got) != 0 {
+		t.Errorf("running, no button: %v", got)
+	}
+	elnButton = func(string) (string, error) { return "", errors.New("no answer") }
+	if got := ShownButtons(); !slices.Equal(got, []string{"alpha"}) {
+		t.Errorf("running but can't be asked: %v, want alpha", got)
+	}
+	up = false
+	if got := ShownButtons(); len(got) != 0 {
+		t.Errorf("stopped, never set up for Shibboleth: %v", got)
+	}
+	core.Conf.Set(core.JoinKey(core.InstancesWord, "alpha", "shibboleth_app_id"), "alpha")
+	if got := ShownButtons(); !slices.Equal(got, []string{"alpha"}) {
+		t.Errorf("stopped, set up for Shibboleth: %v, want alpha", got)
 	}
 }

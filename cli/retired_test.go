@@ -62,8 +62,8 @@ func TestCleanupSuggestsRetired(t *testing.T) {
 		t.Fatalf("candidates: %+v", engine.ListRetiredCandidates())
 	}
 	prompter = stubPrompter{}
-	if err := cleanupRetired(); err != nil {
-		t.Fatal(err)
+	if count, err := cleanupRetired(); err != nil || count != 1 {
+		t.Fatalf("removed %d: %v", count, err)
 	}
 	if strings.Join(removed, ",") != "testinst" {
 		t.Errorf("removed %v", removed)

@@ -72,7 +72,7 @@ func TestSetInstallationKeepsIDBesideKeyAndPreviousIDs(t *testing.T) {
 	}
 
 	// written and read back, the schema accepts it and the values stay
-	Conf.SetConfigFile(WorkDir.Join(DefaultConfigFilepath).String())
+	Conf.SetConfigFile(WorkPath(DefaultConfigFilepath))
 	Conf.Set("version", VersionConfig)
 	if err := WriteConfig(true); err != nil {
 		t.Fatal(err)
@@ -81,7 +81,7 @@ func TestSetInstallationKeepsIDBesideKeyAndPreviousIDs(t *testing.T) {
 		t.Fatalf("the schema refuses the installation section: %v", err)
 	}
 	Conf = NewSafeViper()
-	Conf.SetConfigFile(WorkDir.Join(DefaultConfigFilepath).String())
+	Conf.SetConfigFile(WorkPath(DefaultConfigFilepath))
 	if err := Conf.ReadInConfig(); err != nil {
 		t.Fatal(err)
 	}
@@ -170,5 +170,30 @@ func TestInstallationFileRoundTrip(t *testing.T) {
 	}
 	if InstallationFileLine("Unable to find image") {
 		t.Error("docker's line taken as a line of a copy")
+	}
+}
+
+// Replacing a copy puts a new file in its place: the old content stays whole
+// wherever else it is linked, and is never seen half written.
+func TestWriteInstallationFileReplacesTheFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, InstallationFilename)
+	old, _, _ := NewInstallationKey()
+	if err := WriteInstallationFile(path, old, true); err != nil {
+		t.Fatal(err)
+	}
+	kept := filepath.Join(dir, "kept")
+	if err := os.Link(path, kept); err != nil {
+		t.Skipf("no hard links here: %v", err)
+	}
+	fresh, _, _ := NewInstallationKey()
+	if err := WriteInstallationFile(path, fresh, false); err != nil {
+		t.Fatal(err)
+	}
+	if s, _, err := ReadInstallationFile(kept); err != nil || s != old {
+		t.Errorf("the old file was rewritten in place: %q, %v", s, err)
+	}
+	if s, _, _ := ReadInstallationFile(path); s != fresh {
+		t.Error("the copy was not replaced")
 	}
 }

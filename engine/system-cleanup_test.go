@@ -1,7 +1,9 @@
 package engine
 
 import (
+	"errors"
 	"io"
+	"slices"
 	"strings"
 	"testing"
 
@@ -28,7 +30,7 @@ func installThisInstallation(t *testing.T) string {
 // given ("-" for none).
 func cleanupOutput(lines, id string) []byte {
 	var b strings.Builder
-	for _, line := range strings.Split(strings.TrimSpace(lines), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(lines), "\n") {
 		f := strings.Fields(line)
 		if len(f) == 0 {
 			continue
@@ -110,8 +112,8 @@ func TestStaleResourcesCleanup(t *testing.T) {
 	execCalls = nil
 
 	// Trigger deletion of stale resources
-	errClean := RemoveStaleResources(stale)
-	if errClean != nil {
+	removed, errClean := RemoveStaleResources(stale)
+	if errClean != nil || removed != len(stale) {
 		t.Fatalf("RemoveStaleResources failed: %v", errClean)
 	}
 	for _, call := range execCalls {
@@ -277,21 +279,21 @@ func TestStaleComponentContainersCleanup(t *testing.T) {
 			t.Cleanup(func() { core.ExecCommand = origExecCommand })
 
 			if tc.dozzleConfigured {
-				dozzleDir := core.WorkDir.Join("dozzle")
-				if err := dozzleDir.MkdirAll(); err != nil {
+				dozzleDir := core.JoinPath(core.WorkDir, "dozzle")
+				if err := core.MkdirAllDefault(dozzleDir); err != nil {
 					t.Fatalf("failed to create dozzle dir: %v", err)
 				}
-				if err := dozzleDir.Join(core.ComposeFilename).WriteFile([]byte("services:\n  dozzle:\n    image: amir20/dozzle\n")); err != nil {
+				if err := core.WriteFileDefault(core.JoinPath(dozzleDir, core.ComposeFilename), []byte("services:\n  dozzle:\n    image: amir20/dozzle\n")); err != nil {
 					t.Fatalf("failed to write dozzle compose: %v", err)
 				}
 			}
 
 			if tc.proxyCompose != "" {
-				proxyDir := core.WorkDir.Join("proxy")
-				if err := proxyDir.MkdirAll(); err != nil {
+				proxyDir := core.JoinPath(core.WorkDir, "proxy")
+				if err := core.MkdirAllDefault(proxyDir); err != nil {
 					t.Fatalf("failed to create proxy dir: %v", err)
 				}
-				if err := proxyDir.Join(core.ComposeFilename).WriteFile([]byte(tc.proxyCompose)); err != nil {
+				if err := core.WriteFileDefault(core.JoinPath(proxyDir, core.ComposeFilename), []byte(tc.proxyCompose)); err != nil {
 					t.Fatalf("failed to write proxy compose: %v", err)
 				}
 			}
@@ -319,13 +321,7 @@ func TestStaleComponentContainersCleanup(t *testing.T) {
 				t.Fatalf("expected stale names %v, got %v", tc.wantStaleNames, gotNames)
 			}
 			for _, want := range tc.wantStaleNames {
-				found := false
-				for _, got := range gotNames {
-					if got == want {
-						found = true
-						break
-					}
-				}
+				found := slices.Contains(gotNames, want)
 				if !found {
 					t.Errorf("expected %q to be flagged stale, got %v", want, gotNames)
 				}
@@ -342,10 +338,10 @@ func TestStaleComponentContainersOfEveryCompanion(t *testing.T) {
 			coretest.CoreTestFixture(t)
 			fake := coretest.FakeCompanion(t)
 			if configured {
-				if err := fake.Dir().MkdirAll(); err != nil {
+				if err := core.MkdirAllDefault(fake.Dir()); err != nil {
 					t.Fatal(err)
 				}
-				if err := core.WorkDir.Join(fake.Folder, fake.ComposeFile).WriteFile([]byte("services: {}\n")); err != nil {
+				if err := core.WriteFileDefault(core.JoinPath(core.WorkDir, fake.Folder, fake.ComposeFile), []byte("services: {}\n")); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -383,5 +379,26 @@ func TestAnyInstanceRunning(t *testing.T) {
 		if got := AnyInstanceRunning(); got != tc.want {
 			t.Errorf("AnyInstanceRunning with %q, %v = %t, want %t", tc.out, tc.err, got, tc.want)
 		}
+	}
+}
+
+// A listing Docker refuses is an error, not "nothing stale"; what the other
+// listings found is still returned.
+func TestCleanupListingFailureIsReported(t *testing.T) {
+	for _, failing := range []string{"ps -a", "volume ls", "network ls", core.ComponentLabel} {
+		t.Run(failing, func(t *testing.T) {
+			coretest.CoreTestFixture(t)
+			orig := core.ExecCommand
+			t.Cleanup(func() { core.ExecCommand = orig })
+			core.ExecCommand = func(_ io.Reader, name string, args ...string) ([]byte, error) {
+				if strings.Contains(strings.Join(args, " "), failing) {
+					return nil, errors.New("docker does not answer")
+				}
+				return nil, nil
+			}
+			if _, _, err := ListCleanupResources(); err == nil || !strings.Contains(err.Error(), "docker does not answer") {
+				t.Errorf("want the listing's error, got %v", err)
+			}
+		})
 	}
 }

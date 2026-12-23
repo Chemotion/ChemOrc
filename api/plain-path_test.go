@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/gomarten/marten"
 )
 
 // No spelling of a path reaches an API route without the sign-in: for every
@@ -49,6 +51,27 @@ func TestPlainPath(t *testing.T) {
 	} {
 		if got := plainPath(path); got != want {
 			t.Errorf("plainPath(%q) = %v", path, got)
+		}
+	}
+}
+
+// A proxied tool's own paths are left alone, except for dot segments: they
+// would climb out of the tool's prefix.
+func TestPlainPathOnlyRefusesDotSegmentsInToolPaths(t *testing.T) {
+	prefix := proxiedTools[0].prefix
+	reached := 0
+	handler := plainPathOnly(func(c *marten.Ctx) error { reached++; return nil })
+	for path, want := range map[string]bool{
+		prefix + "/": true, prefix + "//x": true,
+		prefix + "/../api/instances": false, prefix + "/./x": false, prefix + "/..": false,
+	} {
+		before := reached
+		req := httptest.NewRequest(http.MethodGet, "http://localhost/", nil)
+		req.URL.Path = path
+		rec := httptest.NewRecorder()
+		_ = handler(&marten.Ctx{Request: req, Writer: rec})
+		if got := reached > before; got != want {
+			t.Errorf("%s: passed = %v, want %v (status %d)", path, got, want, rec.Code)
 		}
 	}
 }

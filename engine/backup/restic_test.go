@@ -3,6 +3,8 @@ package backup
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
+	"errors"
 	"io"
 	"maps"
 	"os"
@@ -23,7 +25,7 @@ import (
 func resticTestSetup(t *testing.T) {
 	t.Helper()
 	coretest.CoreTestFixture(t)
-	core.Conf.SetConfigFile(core.WorkDir.Join(core.DefaultConfigFilepath).String())
+	core.Conf.SetConfigFile(core.WorkPath(core.DefaultConfigFilepath))
 	if err := core.WriteConfig(true); err != nil {
 		t.Fatalf("failed to write initial config: %v", err)
 	}
@@ -38,6 +40,14 @@ func resticTestStubExec(fn func(dir string, stdin io.Reader, name string, args .
 	return func() { core.ExecCommandDir = orig }
 }
 
+// resticTestStubExecContext installs a stub ExecCommandContext and returns
+// a restorer.
+func resticTestStubExecContext(fn func(ctx context.Context, stdin io.Reader, name string, args ...string) ([]byte, error)) (restore func()) {
+	orig := core.ExecCommandContext
+	core.ExecCommandContext = fn
+	return func() { core.ExecCommandContext = orig }
+}
+
 // resticTestStubVirtualizer installs a stub CallVirtualizerDir and returns a restorer.
 func resticTestStubVirtualizer(fn func(dir string, args []string) error) (restore func()) {
 	orig := core.CallVirtualizerDir
@@ -50,15 +60,15 @@ func resticTestStubVirtualizer(fn func(dir string, args []string) error) (restor
 func resticTestMarkRepoInitialized(t *testing.T, givenName string) {
 	t.Helper()
 	name := core.GetInternalName(givenName)
-	repoDir := core.WorkDir.Join(core.InstancesWord, name, core.InstanceArchiveFolder)
-	if err := repoDir.MkdirAll(); err != nil {
+	repoDir := core.WorkPath(core.InstancesWord, name, core.InstanceArchiveFolder)
+	if err := core.MkdirAllDefault(repoDir); err != nil {
 		t.Fatalf("failed to create repo dir: %v", err)
 	}
-	if err := repoDir.Join("config").WriteFile([]byte("{}")); err != nil {
+	if err := core.WriteFileDefault(core.JoinPath(repoDir, "config"), []byte("{}")); err != nil {
 		t.Fatalf("failed to write repo config marker: %v", err)
 	}
 	// a real repository's password is in the config
-	core.Conf.Set(core.JoinKey(core.InstancesWord, givenName, "resticPassword"), "test-password")
+	coretest.SetArchivePassword(t, name, "test-password")
 }
 
 // --- getResticPassword ---
@@ -66,15 +76,14 @@ func resticTestMarkRepoInitialized(t *testing.T, givenName string) {
 func TestGetResticPassword_GeneratesAndPersists(t *testing.T) {
 	resticTestSetup(t)
 
-	key := core.JoinKey(core.InstancesWord, "inst1", "resticPassword")
-	if got := core.Conf.GetString(key); got != "" {
+	if got := coretest.ArchivePasswordOf(t, "inst1-123"); got != "" {
 		t.Fatalf("expected no restic password set initially, got %q", got)
 	}
 
 	if _, err := GetResticPassword("inst1", false); err == nil {
 		t.Fatalf("expected no password to be generated without create")
 	}
-	if got := core.Conf.GetString(key); got != "" {
+	if got := coretest.ArchivePasswordOf(t, "inst1-123"); got != "" {
 		t.Fatalf("a lookup without create generated a password: %q", got)
 	}
 
@@ -82,8 +91,8 @@ func TestGetResticPassword_GeneratesAndPersists(t *testing.T) {
 	if err != nil || first == "" {
 		t.Fatalf("expected getResticPassword to generate a non-empty password, got %q, %v", first, err)
 	}
-	if core.Conf.GetString(key) != first {
-		t.Fatalf("expected password to be persisted under %q, got %q vs %q", key, core.Conf.GetString(key), first)
+	if got := coretest.ArchivePasswordOf(t, "inst1-123"); got != first {
+		t.Fatalf("expected password to be persisted in the credentials file, got %q vs %q", got, first)
 	}
 
 	second, err := GetResticPassword("inst1", false)
@@ -92,13 +101,13 @@ func TestGetResticPassword_GeneratesAndPersists(t *testing.T) {
 	}
 }
 
-// An existing repository whose password is missing from chem_orc.yml must
+// An existing repository whose password is missing from the credentials file must
 // never get a new one: it could not open the repository, and the next
 // `restic init` would fail or the archives would be orphaned.
 func TestGetResticPassword_NeverRegeneratesForExistingRepo(t *testing.T) {
 	resticTestSetup(t)
 	resticTestMarkRepoInitialized(t, "inst1")
-	core.Conf.Set(core.JoinKey(core.InstancesWord, "inst1", "resticPassword"), "")
+	coretest.SetArchivePassword(t, "inst1-123", "")
 
 	_, err := GetResticPassword("inst1", true)
 	if err == nil {
@@ -107,7 +116,7 @@ func TestGetResticPassword_NeverRegeneratesForExistingRepo(t *testing.T) {
 	if !strings.Contains(err.Error(), "cannot open the existing archives") {
 		t.Errorf("error should explain why no new password is made, got: %v", err)
 	}
-	if got := core.Conf.GetString(core.JoinKey(core.InstancesWord, "inst1", "resticPassword")); got != "" {
+	if got := coretest.ArchivePasswordOf(t, "inst1-123"); got != "" {
 		t.Errorf("a password was generated for an existing repository: %q", got)
 	}
 }
@@ -245,13 +254,13 @@ func TestResticSnapshotsAndPrune_NoRepoCreatesNothing(t *testing.T) {
 	if err != nil || snaps == nil || len(snaps) != 0 {
 		t.Fatalf("expected an empty list, got %#v, %v", snaps, err)
 	}
-	if err := ResticPrune("inst1"); err != nil {
+	if _, err := ResticPrune("inst1"); err != nil {
 		t.Fatalf("expected pruning without a repository to be a no-op, got %v", err)
 	}
-	if exists, _ := core.WorkDir.Join(core.InstancesWord, "inst1-123", core.InstanceArchiveFolder).Exists(); exists {
+	if exists, _ := core.PathExists(core.WorkPath(core.InstancesWord, "inst1-123", core.InstanceArchiveFolder)); exists {
 		t.Errorf("listing created the repository folder")
 	}
-	if got := core.Conf.GetString(core.JoinKey(core.InstancesWord, "inst1", "resticPassword")); got != "" {
+	if got := coretest.ArchivePasswordOf(t, "inst1-123"); got != "" {
 		t.Errorf("listing generated a password: %q", got)
 	}
 }
@@ -284,7 +293,7 @@ volumes:
 // resticTestInstance writes the instance's compose files and returns its folder.
 func resticTestInstance(t *testing.T) string {
 	t.Helper()
-	dir := core.WorkDir.Join(core.InstancesWord, "inst1-123").String()
+	dir := core.WorkPath(core.InstancesWord, "inst1-123")
 	if err := os.MkdirAll(filepath.Join(dir, "backup"), 0755); err != nil {
 		t.Fatal(err)
 	}
@@ -491,7 +500,7 @@ func TestResticBackup_FailsWithoutDataVolume(t *testing.T) {
 	if len(calls) != 0 {
 		t.Errorf("no dump may be taken: %v", calls)
 	}
-	if resticRepoExists("inst1-123") || core.Conf.GetString(core.JoinKey(core.InstancesWord, "inst1", "resticPassword")) != "" {
+	if resticRepoExists("inst1-123") || coretest.ArchivePasswordOf(t, "inst1-123") != "" {
 		t.Errorf("no repository or password may be created")
 	}
 }
@@ -645,8 +654,8 @@ func (f *resticRestoreFake) runSwap(args []string) ([]byte, error) {
 	script := strings.ReplaceAll(args[i+1], "/vol", f.volDir)
 	rest := slices.Clone(args[i+2:])
 	for j, a := range rest {
-		if strings.HasPrefix(a, "/w/") {
-			rest[j] = filepath.Join(core.WorkDir.String(), strings.TrimPrefix(a, "/w/"))
+		if after, ok := strings.CutPrefix(a, "/w/"); ok {
+			rest[j] = filepath.Join(core.WorkDir, after)
 		}
 	}
 	out, err := exec.Command("sh", append([]string{"-c", script}, rest...)...).CombinedOutput()
@@ -763,10 +772,10 @@ func TestResticDryRunWritesNothing(t *testing.T) {
 		t.Fatalf("dry-run archive: %v", err)
 	}
 	for _, p := range []string{
-		core.WorkDir.Join("backups").String(),
+		core.WorkPath("backups"),
 		filepath.Join(instanceDir, "shared"),
 	} {
-		if exists, _ := pathlibExists(p); exists {
+		if exists, _ := existsAt(p); exists {
 			t.Errorf("dry-run archive wrote %s", p)
 		}
 	}
@@ -775,12 +784,12 @@ func TestResticDryRunWritesNothing(t *testing.T) {
 	if _, err := ArchiveToSnapshotSet("inst1", resticTestSnapID); err != nil {
 		t.Fatalf("dry-run archive to snapshot: %v", err)
 	}
-	if resticIsDir(core.WorkDir.Join(core.InstancesWord, ".inst1-123.restic-stage").String()) {
+	if resticIsDir(core.WorkPath(core.InstancesWord, ".inst1-123.restic-stage")) {
 		t.Errorf("dry-run restore created the staging folder")
 	}
 }
 
-func pathlibExists(p string) (bool, error) {
+func existsAt(p string) (bool, error) {
 	_, err := os.Stat(p)
 	if os.IsNotExist(err) {
 		return false, nil
@@ -794,7 +803,7 @@ func pathlibExists(p string) (bool, error) {
 // records every other restic argv (forget, ...).
 func resticPruneStub(archives string, others *[]string) func() {
 	return resticTestStubExec(func(dir string, stdin io.Reader, name string, args ...string) ([]byte, error) {
-		if len(args) > 1 && args[len(args)-2] == "snapshots" {
+		if slices.Contains(args, "snapshots") {
 			return []byte(archives), nil
 		}
 		*others = append(*others, strings.Join(args, " "))
@@ -829,7 +838,7 @@ func TestResticPrune_Success(t *testing.T) {
 	var others []string
 	defer resticPruneStub(archives, &others)()
 
-	if err := ResticPrune("inst1"); err != nil {
+	if _, err := ResticPrune("inst1"); err != nil {
 		t.Fatalf("ResticPrune: %v", err)
 	}
 	if len(others) != 1 || !strings.HasSuffix(others[0], "forget wk03 ancient --prune") && !strings.HasSuffix(others[0], "forget ancient wk03 --prune") {
@@ -851,7 +860,7 @@ func TestResticPruneFollowsTheRetention(t *testing.T) {
 	]`
 	var others []string
 	defer resticPruneStub(archives, &others)()
-	if err := ResticPrune("inst1"); err != nil {
+	if _, err := ResticPrune("inst1"); err != nil {
 		t.Fatal(err)
 	}
 	if len(others) != 0 {
@@ -861,7 +870,7 @@ func TestResticPruneFollowsTheRetention(t *testing.T) {
 	core.Conf.Set(core.JoinKey(core.InstancesWord, "inst1", core.BackupRetentionKey, core.RetentionKeepDaysKey), 2)
 	core.Conf.Set(core.JoinKey(core.InstancesWord, "inst1", core.BackupRetentionKey, core.RetentionKeepWeeklyKey), 0)
 	core.Conf.Set(core.JoinKey(core.InstancesWord, "inst1", core.BackupRetentionKey, core.RetentionKeepMonthlyKey), 0)
-	if err := ResticPrune("inst1"); err != nil {
+	if _, err := ResticPrune("inst1"); err != nil {
 		t.Fatal(err)
 	}
 	if len(others) != 1 || !strings.HasSuffix(others[0], "forget bbb2 --prune") {
@@ -893,7 +902,7 @@ func TestResticPrune_FailurePropagates(t *testing.T) {
 		return []byte("prune exploded"), core.ToError("prune exploded")
 	})()
 
-	if err := ResticPrune("inst1"); err == nil {
+	if _, err := ResticPrune("inst1"); err == nil {
 		t.Fatalf("expected ResticPrune to propagate the underlying restic error")
 	}
 }
@@ -987,7 +996,7 @@ func TestArchiveToSnapshotSet(t *testing.T) {
 	if !strings.HasSuffix(list[0].ELNVersion, "4.0.2") {
 		t.Errorf("version %q", list[0].ELNVersion)
 	}
-	if resticIsDir(core.WorkDir.Join(core.InstancesWord, ".inst1-123.restic-stage").String()) {
+	if resticIsDir(core.WorkPath(core.InstancesWord, ".inst1-123.restic-stage")) {
 		t.Error("the staging folder was left")
 	}
 }
@@ -1012,8 +1021,145 @@ func TestResticRepoReadOnly(t *testing.T) {
 			t.Fatalf("calls %v", calls)
 		}
 		args := strings.Join(calls[0], " ")
-		if strings.Contains(args, ":/repo:ro") != readOnly || slices.Contains(calls[0], "--no-lock") != readOnly {
+		if strings.Contains(args, ":/repo:ro") != readOnly {
 			t.Errorf("readOnly %v: %s", readOnly, args)
 		}
+		// any other command takes restic's lock but on a read-only one
+		calls = nil
+		if _, err := (ResticRepo{Label: "copied", Dir: dir, Password: "pw", ReadOnly: readOnly}).Run([]string{"check"}, nil); err != nil {
+			t.Fatal(err)
+		}
+		if len(calls) != 1 || slices.Contains(calls[0], "--no-lock") != readOnly {
+			t.Errorf("readOnly %v: %v", readOnly, calls)
+		}
+	}
+}
+
+// twentyDaysAgo is one time for an archive here and its copy there.
+var twentyDaysAgo = daysAgo(20)
+
+// archivesBothPlacesSetup is inst1 with archives here and at a remote place:
+// here, the retention keeps two days; the remote place keeps 30 days.
+// remote answers the listing of the remote place; the calls that are not
+// listings go to others.
+func archivesBothPlacesSetup(t *testing.T, remote func() ([]byte, error), others *[]string) {
+	t.Helper()
+	resticTestSetup(t)
+	resticTestMarkRepoInitialized(t, "inst1")
+	l := s3Location()
+	l.Local = true
+	remotePlaceSetup(t, core.BackupKindArchive, l)
+	for key, v := range map[string]int{core.RetentionKeepDaysKey: 2, core.RetentionKeepWeeklyKey: 0, core.RetentionKeepMonthlyKey: 0} {
+		core.Conf.Set(core.JoinKey(core.InstancesWord, "inst1", core.BackupRetentionKey, key), v)
+	}
+	if err := SetPlaceRetention("inst1", core.PlaceName(core.BackupKindArchive, core.BackupPlaceRemote), Retention{KeepDays: 30}); err != nil {
+		t.Fatal(err)
+	}
+	here := `[
+		{"id":"new1","time":"` + daysAgo(1) + `","paths":["/data"],"hostname":"h","username":"u"},
+		{"id":"old1","time":"` + twentyDaysAgo + `","paths":["/data"],"hostname":"h","username":"u"},
+		{"id":"old2","time":"` + daysAgo(800) + `","paths":["/data"],"hostname":"h","username":"u"}
+	]`
+	t.Cleanup(resticTestStubExec(func(_ string, _ io.Reader, _ string, args ...string) ([]byte, error) {
+		if slices.Contains(args, "snapshots") {
+			if slices.Contains(args, l.Location) {
+				return remote()
+			}
+			return []byte(here), nil
+		}
+		*others = append(*others, strings.Join(args, " "))
+		return []byte("ok"), nil
+	}))
+}
+
+// An archive past the retention here that has not reached the remote place
+// is kept, as long as the place's retention would take it; one the place
+// would never take follows the retention here.
+func TestResticPruneKeepsArchivesNotYetCopied(t *testing.T) {
+	var others []string
+	archivesBothPlacesSetup(t, func() ([]byte, error) {
+		return []byte(`[{"id":"r1","time":"` + daysAgo(1) + `","paths":["/data"],"hostname":"h","username":"u"}]`), nil
+	}, &others)
+	unsent, err := ResticPrune("inst1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(others) != 1 || !strings.HasSuffix(others[0], "forget old2 --prune") {
+		t.Errorf("restic calls %v, want the forget of old2 alone", others)
+	}
+	if len(unsent) != 1 || unsent[0] != "old1" {
+		t.Errorf("kept as not yet copied: %v", unsent)
+	}
+}
+
+// When the remote place can't be read, every archive its retention would
+// take stays here.
+func TestResticPruneKeepsArchivesWhenThePlaceCantBeRead(t *testing.T) {
+	var others []string
+	archivesBothPlacesSetup(t, func() ([]byte, error) {
+		return []byte("Fatal: unable to open repository"), errors.New("exit status 1")
+	}, &others)
+	unsent, err := ResticPrune("inst1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(others) != 1 || !strings.HasSuffix(others[0], "forget old2 --prune") || len(unsent) != 1 {
+		t.Errorf("restic calls %v, unsent %v; want old1 kept, old2 forgotten", others, unsent)
+	}
+}
+
+// Every archive copied there follows the retention here.
+func TestResticPruneForgetsCopiedArchives(t *testing.T) {
+	var others []string
+	archivesBothPlacesSetup(t, func() ([]byte, error) {
+		return []byte(`[{"id":"r1","time":"` + twentyDaysAgo + `","paths":["/data"],"hostname":"h","username":"u"}]`), nil
+	}, &others)
+	unsent, err := ResticPrune("inst1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(others) != 1 || !strings.Contains(others[0], "old1") || !strings.Contains(others[0], "old2") || len(unsent) != 0 {
+		t.Errorf("restic calls %v, unsent %v; want both old ones forgotten", others, unsent)
+	}
+}
+
+// Listing the archives takes no lock, here or at a remote place: it only
+// reads, and works while another host prunes a shared repository.
+func TestResticSnapshotsTakeNoLock(t *testing.T) {
+	resticTestSetup(t)
+	var calls [][]string
+	t.Cleanup(resticTestStubExec(func(_ string, _ io.Reader, _ string, a ...string) ([]byte, error) {
+		calls = append(calls, a)
+		return []byte("[]"), nil
+	}))
+	for _, repo := range []ResticRepo{{Label: "here", Dir: t.TempDir(), Password: "p"}, {Label: "read-only", Dir: t.TempDir(), Password: "p", ReadOnly: true}} {
+		calls = nil
+		if _, err := repo.Snapshots(); err != nil {
+			t.Fatal(err)
+		}
+		if len(calls) != 1 {
+			t.Fatalf("%s: %v", repo.Label, calls)
+		}
+		n := 0
+		for _, a := range calls[0] {
+			if a == "--no-lock" {
+				n++
+			}
+		}
+		if n != 1 {
+			t.Errorf("%s: --no-lock given %d times: %v", repo.Label, n, calls[0])
+		}
+	}
+}
+
+// An archive and its copy at another place have their own IDs and one Key.
+func TestListedArchivesCarryTheKeyOfTheirCopies(t *testing.T) {
+	list, err := parseResticSnapshots(`[{"id":"aaaa","time":"2026-12-01T10:00:00.5Z","hostname":"h"},` +
+		`{"id":"bbbb","time":"2026-12-01T11:00:00.5+01:00","hostname":"h"},{"id":"cccc","time":"2026-12-01T10:00:00.5Z","hostname":"other"}]`)
+	if err != nil || len(list) != 3 {
+		t.Fatalf("parse: %v %v", list, err)
+	}
+	if list[0].Key == "" || list[0].Key != list[1].Key || list[0].Key == list[2].Key {
+		t.Errorf("keys: %q %q %q", list[0].Key, list[1].Key, list[2].Key)
 	}
 }

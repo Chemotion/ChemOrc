@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/Chemotion/chemOrc/core"
-	"github.com/chigopher/pathlib"
+	"github.com/Chemotion/chemOrc/core/coretest"
 )
 
 // retentionConf gives the test a fresh configuration in a temporary work
@@ -18,7 +18,7 @@ func retentionConf(t *testing.T) string {
 	dir := t.TempDir()
 	origWorkDir, origConf := core.WorkDir, core.Conf
 	t.Cleanup(func() { core.WorkDir, core.Conf = origWorkDir, origConf })
-	core.WorkDir = *pathlib.NewPath(dir)
+	core.WorkDir = dir
 	file := filepath.Join(dir, core.DefaultConfigFilepath)
 	conf := "version: \"3.0\"\ncli_state:\n  debug: false\n  quiet: true\n  selected: inst1\n  version: 3.0.0\ninstances:\n  inst1:\n    name: inst1-123\n"
 	if err := os.WriteFile(file, []byte(conf), 0o600); err != nil {
@@ -268,5 +268,75 @@ func TestRetentionOverTwoYearsOfPruning(t *testing.T) {
 				t.Errorf("%s: %d in week %s", name, n, w)
 			}
 		}
+	}
+}
+
+// Each place has its own retention; one that has none follows the
+// snapshots on this computer.
+func TestPlaceRetention(t *testing.T) {
+	file := retentionConf(t)
+	local := Retention{KeepDays: 3, KeepWeekly: 1, KeepMonthly: 24}
+	if err := SetRetention("inst1", local); err != nil {
+		t.Fatal(err)
+	}
+	for _, place := range core.BackupPlaces {
+		if got := PlaceRetention("inst1", place); got != local {
+			t.Errorf("%s follows %+v, want %+v", place, got, local)
+		}
+		if own := PlaceRetentionOwn("inst1", place); own != (place == "snapshot-local") {
+			t.Errorf("%s: own %v", place, own)
+		}
+	}
+	remote := Retention{KeepDays: 30, KeepWeekly: 0, KeepMonthly: 60}
+	if err := SetPlaceRetention("inst1", "archive-remote", remote); err != nil {
+		t.Fatal(err)
+	}
+	if got := PlaceRetention("inst1", "archive-remote"); got != remote || !PlaceRetentionOwn("inst1", "archive-remote") {
+		t.Errorf("archive-remote: %+v", got)
+	}
+	if RetentionOf("inst1") != local || PlaceRetention("inst1", "archive-local") != local {
+		t.Error("another place changed")
+	}
+	if err := core.ValidateConfig(file); err != nil {
+		t.Errorf("the written chem_orc.yml fails its schema: %v", err)
+	}
+	if err := SetPlaceRetention("inst1", "elsewhere", remote); err == nil {
+		t.Error("an unknown place was accepted")
+	}
+	if err := SetPlaceRetention("inst1", "snapshot-remote", Retention{KeepDays: -1}); err == nil {
+		t.Error("an out-of-range retention was accepted")
+	}
+}
+
+// The archives kept only at their remote place are pruned by its retention.
+func TestArchiveRetentionFollowsWhereTheyAreMade(t *testing.T) {
+	retentionConf(t)
+	if place, _ := archiveRetention("inst1"); place != "archive-local" {
+		t.Errorf("archives here: %s", place)
+	}
+	coretest.SetPlace(t, "inst1-123", core.BackupKindArchive, "rest:https://h/x")
+	if place, _ := archiveRetention("inst1"); place != "archive-remote" {
+		t.Errorf("archives only there: %s", place)
+	}
+}
+
+// A database-only dump takes no weekly or monthly place of a full set: the
+// full sets share those among themselves, and so do the dumps.
+func TestMarkRetentionDatabaseOnlyDumpsTakeNoSlotOfAFullSet(t *testing.T) {
+	now := retentionNow
+	// 10 and 10.1 days old share a week, 40 and 40.1 a month
+	b := sets(now, []float64{1, 10, 10.1, 40, 40.1}, 1, 3)
+	markRetention(b, now, Retention{KeepDays: 2, KeepWeekly: 1, KeepMonthly: 2})
+	want := []bool{true, true, true, true, true}
+	for i, k := range kept(b) {
+		if k != want[i] {
+			t.Errorf("set %d (full %v, %s): keep %v, want %v", i, b[i].Full, b[i].Reason, k, want[i])
+		}
+	}
+	// two dumps in one week still share its one place
+	b = sets(now, []float64{1, 10, 10.1}, 1, 2)
+	markRetention(b, now, Retention{KeepDays: 2, KeepWeekly: 1, KeepMonthly: 0})
+	if !b[1].Keep || b[2].Keep {
+		t.Errorf("dumps of one week: %v (%s / %s)", kept(b), b[1].Reason, b[2].Reason)
 	}
 }

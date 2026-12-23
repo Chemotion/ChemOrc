@@ -3,18 +3,20 @@ package engine
 import (
 	"archive/tar"
 	"compress/gzip"
+	"errors"
 	"io"
 	"net"
 	"os"
+	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/Chemotion/chemOrc/core"
 	"github.com/Chemotion/chemOrc/core/coretest"
 	"github.com/Chemotion/chemOrc/engine/backup"
-	"github.com/chigopher/pathlib"
 	"github.com/rs/zerolog"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 func TestTextValidateCorpus(t *testing.T) {
@@ -99,8 +101,15 @@ func TestCheckPortAvailable(t *testing.T) {
 
 	// A privileged port (<1024) this process can't bind gets a pass rather
 	// than a misleading "already in use" - the real bind happens inside a
-	// container, typically as root, not by this process. Skip if this test
-	// happens to run with permission to bind low ports (e.g. as root).
+	// container, typically as root, not by this process. Skipped when the
+	// port can be bound (as root) or is in use: only a bind refused for
+	// lack of permission is the case this checks.
+	if ln, err := net.Listen("tcp", ":1"); err == nil {
+		ln.Close()
+		t.Skip("this process can bind a privileged port")
+	} else if !errors.Is(err, syscall.EACCES) {
+		t.Skipf("a privileged port cannot be probed here: %v", err)
+	}
 	if err := core.CheckPortAvailable(1); err != nil {
 		t.Errorf("expected a privileged port this process can't bind to be treated as \"can't verify, don't block\", got: %v", err)
 	}
@@ -119,7 +128,7 @@ func TestRestoreDB_Golden(t *testing.T) {
 	}()
 
 	core.ZBoth = zerolog.New(os.Stderr).With().Timestamp().Logger()
-	core.Conf.SetConfigFile(core.WorkDir.Join(core.DefaultConfigFilepath).String())
+	core.Conf.SetConfigFile(core.WorkPath(core.DefaultConfigFilepath))
 
 	instanceName := "goldinst"
 	internalName := "goldinst-12345"
@@ -129,15 +138,15 @@ func TestRestoreDB_Golden(t *testing.T) {
 	_ = core.WriteConfig(true)
 
 	// Create backup yml
-	instDir := core.WorkDir.Join(core.InstancesWord, internalName)
-	_ = instDir.MkdirAll()
-	_ = instDir.Join(core.ComposeFilename).WriteFile([]byte("services:\n  db:\n    image: postgres:15"))
+	instDir := core.JoinPath(core.WorkDir, core.InstancesWord, internalName)
+	_ = core.MkdirAllDefault(instDir)
+	_ = core.WriteFileDefault(core.JoinPath(instDir, core.ComposeFilename), []byte("services:\n  db:\n    image: postgres:15"))
 
 	// Create valid gzip mock db file
-	backupDir := core.WorkDir.Join(core.InstancesWord, internalName, core.InstanceBackupFolder)
-	_ = backupDir.MkdirAll()
-	dbBackupFile := backupDir.Join("backup.sql.gz")
-	fDb, err := os.Create(dbBackupFile.String())
+	backupDir := core.JoinPath(core.WorkDir, core.InstancesWord, internalName, core.InstanceBackupFolder)
+	_ = core.MkdirAllDefault(backupDir)
+	dbBackupFile := core.JoinPath(backupDir, "backup.sql.gz")
+	fDb, err := os.Create(dbBackupFile)
 	if err != nil {
 		t.Fatalf("failed to create mock db file: %v", err)
 	}
@@ -167,7 +176,7 @@ func TestRestoreDB_Golden(t *testing.T) {
 	}
 
 	// Run RestoreDB
-	err = backup.RestoreDBFromFile(instanceName, core.WorkDir.Join(core.InstancesWord, core.GetInternalName(instanceName), core.InstanceBackupFolder, "backup.sql.gz").String())
+	err = backup.RestoreDBFromFile(instanceName, core.WorkPath(core.InstancesWord, core.GetInternalName(instanceName), core.InstanceBackupFolder, "backup.sql.gz"))
 	if err != nil {
 		t.Fatalf("RestoreDB failed: %v", err)
 	}
@@ -185,7 +194,7 @@ func TestRestoreDB_Golden(t *testing.T) {
 		"compose: compose start eln worker",
 		// the ELN that runs again is waited for while it starts
 		"exec: docker ps -a --filter label=" + core.LabelProject + "=" + core.GetInternalName(instanceName) +
-			" --format {{.Label \"" + core.LabelComposeService + "\"}}\t{{.State}}\t{{.Status}}",
+			" --format {{.Label \"" + core.LabelComposeService + "\"}}\t{{.State}}\t{{.Status}}\t{{.ID}}",
 	}
 
 	if len(commandSequence) != len(expected) {
@@ -207,12 +216,12 @@ func TestVerifyBackupFile(t *testing.T) {
 	}()
 
 	tempDir := t.TempDir()
-	tempPath := pathlib.NewPath(tempDir)
+	tempPath := tempDir
 
 	// Test 1: Corrupted gzip (invalid header)
-	corruptFile := tempPath.Join("corrupt.sql.gz")
-	_ = corruptFile.WriteFile([]byte("this is not a gzip file"))
-	err := backup.VerifyBackupFile(corruptFile.String())
+	corruptFile := core.JoinPath(tempPath, "corrupt.sql.gz")
+	_ = core.WriteFileDefault(corruptFile, []byte("this is not a gzip file"))
+	err := backup.VerifyBackupFile(corruptFile)
 	if err == nil {
 		t.Errorf("Expected verification error for non-gzip file, got nil")
 	}
@@ -221,13 +230,13 @@ func TestVerifyBackupFile(t *testing.T) {
 	// \unrestrict line) passes; an empty dump and one cut off before the
 	// trailer don't (a failed pg_dump piped into gzip leaves exactly those).
 	writeGz := func(name, content string) string {
-		p := tempPath.Join(name)
-		f, _ := os.Create(p.String())
+		p := core.JoinPath(tempPath, name)
+		f, _ := os.Create(p)
 		gw := gzip.NewWriter(f)
 		_, _ = gw.Write([]byte(content))
 		_ = gw.Close()
 		_ = f.Close()
-		return p.String()
+		return p
 	}
 	for name, content := range map[string]string{
 		"empty.sql.gz":     "",
@@ -244,8 +253,8 @@ func TestVerifyBackupFile(t *testing.T) {
 	}
 
 	// Test 3: Valid tar.gz file
-	validTarGz := tempPath.Join("valid.data.tar.gz")
-	fTar, _ := os.Create(validTarGz.String())
+	validTarGz := core.JoinPath(tempPath, "valid.data.tar.gz")
+	fTar, _ := os.Create(validTarGz)
 	gwTar := gzip.NewWriter(fTar)
 	tw := tar.NewWriter(gwTar)
 	hdr := &tar.Header{
@@ -258,31 +267,31 @@ func TestVerifyBackupFile(t *testing.T) {
 	_ = tw.Close()
 	_ = gwTar.Close()
 	_ = fTar.Close()
-	err = backup.VerifyBackupFile(validTarGz.String())
+	err = backup.VerifyBackupFile(validTarGz)
 	if err != nil {
 		t.Errorf("Expected no verification error for valid data.tar.gz, got: %v", err)
 	}
 
 	// Test 4: Invalid tar structure (valid gzip, invalid tar)
-	invalidTarGz := tempPath.Join("invalid.data.tar.gz")
-	fInvalid, _ := os.Create(invalidTarGz.String())
+	invalidTarGz := core.JoinPath(tempPath, "invalid.data.tar.gz")
+	fInvalid, _ := os.Create(invalidTarGz)
 	gwInvalid := gzip.NewWriter(fInvalid)
 	_, _ = gwInvalid.Write([]byte("just plain text inside gzip"))
 	_ = gwInvalid.Close()
 	_ = fInvalid.Close()
-	err = backup.VerifyBackupFile(invalidTarGz.String())
+	err = backup.VerifyBackupFile(invalidTarGz)
 	if err == nil {
 		t.Errorf("Expected verification error for invalid tar archive, got nil")
 	}
 
 	// Test 5: a well-formed tar with no entries at all
-	emptyTarGz := tempPath.Join("empty.data.tar.gz")
-	fEmpty, _ := os.Create(emptyTarGz.String())
+	emptyTarGz := core.JoinPath(tempPath, "empty.data.tar.gz")
+	fEmpty, _ := os.Create(emptyTarGz)
 	gwEmpty := gzip.NewWriter(fEmpty)
 	_ = tar.NewWriter(gwEmpty).Close()
 	_ = gwEmpty.Close()
 	_ = fEmpty.Close()
-	if err := backup.VerifyBackupFile(emptyTarGz.String()); err == nil {
+	if err := backup.VerifyBackupFile(emptyTarGz); err == nil {
 		t.Errorf("Expected verification error for an archive with no entries, got nil")
 	}
 }
@@ -320,7 +329,7 @@ func TestEvaluateYamlExpression_TwoSpaceIndent(t *testing.T) {
 // so WriteConfig must normalize the file after Viper writes it.
 func TestWriteConfig_TwoSpaceIndent(t *testing.T) {
 	coretest.CoreTestFixture(t)
-	core.Conf.SetConfigFile(core.WorkDir.Join(core.DefaultConfigFilepath).String())
+	core.Conf.SetConfigFile(core.WorkPath(core.DefaultConfigFilepath))
 	core.Conf.Set(core.JoinKey(core.InstancesWord, "one", "name"), "one-b8e2e6fb")
 	core.Conf.Set(core.JoinKey(core.InstancesWord, "one", "port"), 4000)
 
@@ -328,7 +337,7 @@ func TestWriteConfig_TwoSpaceIndent(t *testing.T) {
 		t.Fatalf("WriteConfig failed: %v", err)
 	}
 
-	content, err := os.ReadFile(core.WorkDir.Join(core.DefaultConfigFilepath).String())
+	content, err := os.ReadFile(core.WorkPath(core.DefaultConfigFilepath))
 	if err != nil {
 		t.Fatalf("failed to read written config: %v", err)
 	}
@@ -347,7 +356,7 @@ func TestWriteConfig_TwoSpaceIndent(t *testing.T) {
 // 2-space indentation.
 func TestWriteYamlNode_TwoSpaceIndent(t *testing.T) {
 	tempDir := t.TempDir()
-	filePath := pathlib.NewPath(tempDir).Join("out.yml").String()
+	filePath := filepath.Join(tempDir, "out.yml")
 
 	input := "services:\n  eln:\n    ports:\n      - \"4000:4000\"\n"
 	var doc yaml.Node

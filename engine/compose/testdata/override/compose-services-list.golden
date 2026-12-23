@@ -1,0 +1,28 @@
+=== error
+=== files
+compose.orc.yml: -rw-------
+compose.override.yml: -rw-------
+.env: -rw-------
+shared/log: dtrwxrwxrwx
+=== commands
+=== log
+{"choice":"standard","decision":"privileges","file":"compose.orc.yml","instance":"g","level":"debug","message":"g: standard privileges (the images' own): no privilege keys in compose.orc.yml"}
+=== shown
+debug|g: standard privileges (the images' own): no privilege keys in compose.orc.yml
+=== compose.orc.yml
+# written by hand
+name: g-1
+x-mine: kept
+services: {}
+networks:
+  mine: {}
+  chemotion:
+    labels:
+      - net.chemotion.orc.project=g-1
+      - net.chemotion.orc.managed=true
+volumes:
+  chemotion_app:
+    name: stale
+    driver: local
+  gone:
+    name: g-1_gone

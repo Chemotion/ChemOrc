@@ -14,8 +14,8 @@ import (
 // compose.ListInstanceServices (which resolveServiceName depends on) succeeds.
 func manageServicesExtraTestFixture(t *testing.T) {
 	t.Helper()
-	instDir := core.WorkDir.Join(core.InstancesWord, "testinst-12345")
-	if err := instDir.MkdirAll(); err != nil {
+	instDir := core.JoinPath(core.WorkDir, core.InstancesWord, "testinst-12345")
+	if err := core.MkdirAllDefault(instDir); err != nil {
 		t.Fatalf("failed to create instance dir: %v", err)
 	}
 	mockCompose := []byte(`version: '3.9'
@@ -27,7 +27,7 @@ services:
   ketchersvc:
     image: complat/chemotion:ketchersvc-4.0.2
 `)
-	if err := instDir.Join(core.ComposeFilename).WriteFile(mockCompose); err != nil {
+	if err := core.WriteFileDefault(core.JoinPath(instDir, core.ComposeFilename), mockCompose); err != nil {
 		t.Fatalf("failed to write compose.yml: %v", err)
 	}
 }
@@ -176,16 +176,71 @@ func TestServicesVersionAndRollback(t *testing.T) {
 
 func TestServiceListLines(t *testing.T) {
 	lines := strings.Join(serviceListLines([]compose.ServiceDetail{
-		{ServiceStatus: compose.ServiceStatus{Name: "spectra", Enabled: true, Image: "s:2", Default: "s:1", ImageWhy: "pinned"},
+		{Name: "spectra", Enabled: true, Source: core.ServiceHere, Image: "s:2", Default: "s:1", ImageWhy: "pinned",
 			Product: "chem-spectra-app 1.7.0", Pin: "s:2", PreviousImage: "s:1", Movable: true,
 			Options: []compose.ServiceOption{{Image: "s:1", Product: "chem-spectra-app 1.6.0", Relation: "older"}, {Image: "s:2", Relation: "current"}},
 			Runtime: compose.ServiceRuntime{State: "running", Health: "healthy"}},
-		{ServiceStatus: compose.ServiceStatus{Name: "db", Enabled: true, Image: "d:1", Default: "d:1"}},
+		{Name: "db", Enabled: true, Source: core.ServiceHere, Image: "d:1", Default: "d:1"},
+		{Name: "converter", Source: core.ServiceElsewhere, Address: "https://c.example.org/", Image: "c:1"},
+		{Name: "pdftext", Enabled: true, Unused: true, Source: core.ServiceElsewhere, Address: "http://p:8080", Image: "p:1"},
+		{Name: "ketchersvc", Source: core.ServiceOff, Address: "https://k.example.org/render", Image: "k:1"},
 	}), "\n")
-	for _, want := range []string{"spectra: on, running, healthy", "runs s:2 (chem-spectra-app 1.7.0) [pinned]", "matrix default: s:1",
-		"allowed: s:1 (chem-spectra-app 1.6.0, older)", "previous: s:1", "db: on, no container", "changes only with a full ELN upgrade"} {
+	for _, want := range []string{"spectra: on, running, healthy", "runs s:2 (chem-spectra-app 1.7.0)\n    chosen for this instance", "this ELN release comes with: s:1",
+		"allowed: s:1 (chem-spectra-app 1.6.0, older)", "previous: s:1", "db: on, no container",
+		"converter: on, from another server\n    address: https://c.example.org/\n    here it would run c:1", "services address pdftext http://p:8080` removes it",
+		"ketchersvc: off, no container\n    came from: https://k.example.org/render", "changes only with a full ELN upgrade"} {
 		if !strings.Contains(lines, want) {
 			t.Errorf("lacks %q:\n%s", want, lines)
+		}
+	}
+	if strings.Contains(lines, "runs d:1\n    chosen") {
+		t.Errorf("a service on the release's own image needs no reason:\n%s", lines)
+	}
+	if got := imageWhyText(compose.ImageKnownBad, "blank"); got != "used because the release's own image has a known problem: blank" {
+		t.Errorf("known bad: %q", got)
+	}
+}
+
+// address gives the ELN another server and here the container back; disable
+// and enable keep the address.
+func TestServicesAddress(t *testing.T) {
+	teardown := testSetup(t)
+	defer teardown()
+	servicesMatrixFixture(t)
+	use := func() compose.ServiceStatus {
+		t.Helper()
+		services, err := compose.ListInstanceServices("testinst")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range services {
+			if s.Name == "ketchersvc" {
+				return s
+			}
+		}
+		return compose.ServiceStatus{}
+	}
+	const address = "https://ketcher.example.org/render"
+	for _, step := range []struct {
+		args    []string
+		source  string
+		address string
+	}{
+		{[]string{"address", "ketchersvc", "https://ketcher.example.org"}, core.ServiceElsewhere, address},
+		{[]string{"disable", "ketchersvc"}, core.ServiceOff, address},
+		{[]string{"enable", "ketchersvc"}, core.ServiceElsewhere, address},
+		{[]string{"address", "ketchersvc", "here"}, core.ServiceHere, ""},
+	} {
+		if err := runServices(t, step.args...); err != nil {
+			t.Fatalf("%v: %v", step.args, err)
+		}
+		if s := use(); s.Source != step.source || s.Address != step.address {
+			t.Errorf("after %v: %+v", step.args, s)
+		}
+	}
+	for _, args := range [][]string{{"address", "ketchersvc"}, {"address", "ketchersvc", "ketcher.example.org"}, {"address", "eln", "https://x.org"}} {
+		if err := runServices(t, args...); err == nil {
+			t.Errorf("%v was taken", args)
 		}
 	}
 }

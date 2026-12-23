@@ -86,7 +86,7 @@ func TestDamagedCompressedParcel(t *testing.T) {
 			t.Logf("%s: %v", name, err)
 		}
 	}
-	if left, _ := filepath.Glob(filepath.Join(core.WorkDir.String(), "*.parcel-images.tar")); len(left) > 0 {
+	if left, _ := filepath.Glob(filepath.Join(core.WorkDir, "*.parcel-images.tar")); len(left) > 0 {
 		t.Errorf("left over: %v", left)
 	}
 }

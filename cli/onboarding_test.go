@@ -20,6 +20,11 @@ type onboardingCalls struct {
 	tools   []string
 	proxy   []string
 	shared  []string // telemetry,email
+	// the instance: created (name), set up (name, and whether it starts)
+	created []string
+	setups  []string
+	// events are the calls in the order they were made
+	events []string
 }
 
 // onboardingTestSetup stubs the terminal (there), the onboarding's state
@@ -29,12 +34,14 @@ func onboardingTestSetup(t *testing.T, o engine.Onboarding, fail map[string]erro
 	coretest.CoreTestFixture(t)
 	// the configuration (and its lock, which ConfigWritable takes) in the
 	// test's own folder
-	core.Conf.SetConfigFile(core.WorkDir.Join(core.DefaultConfigFilepath).String())
+	core.Conf.SetConfigFile(core.WorkPath(core.DefaultConfigFilepath))
 	calls := &onboardingCalls{}
 	origTerm, origPrompter := stdioIsTerminal, prompter
 	origStatus, origRecord, origHistory, origTool, origProxy := onboardingStatus, onboardingRecord, onboardingEnableHistory, onboardingStartTool, onboardingConfigureProxy
 	origShare, origNothing := onboardingShare, onboardingShareNothing
+	origCreate, origSetUp := onboardingCreateInstance, onboardingSetUpInstance
 	t.Cleanup(func() {
+		onboardingCreateInstance, onboardingSetUpInstance = origCreate, origSetUp
 		stdioIsTerminal, prompter = origTerm, origPrompter
 		onboardingStatus, onboardingRecord, onboardingEnableHistory, onboardingStartTool, onboardingConfigureProxy = origStatus, origRecord, origHistory, origTool, origProxy
 		onboardingShare, onboardingShareNothing = origShare, origNothing
@@ -45,9 +52,21 @@ func onboardingTestSetup(t *testing.T, o engine.Onboarding, fail map[string]erro
 		calls.records = append(calls.records, step+"="+answer)
 		return nil
 	}
-	onboardingEnableHistory = func(string) error { calls.history++; return fail[core.OnboardingHistory] }
+	// no instance is made unless a test says so
+	onboardingCreateInstance = func() (firstInstance, error) { return firstInstance{}, nil }
+	onboardingSetUpInstance = func(f firstInstance) error {
+		calls.setups = append(calls.setups, fmt.Sprintf("%s,%t", f.name, f.start))
+		calls.events = append(calls.events, "setup")
+		return fail["instance"]
+	}
+	onboardingEnableHistory = func(string) error {
+		calls.history++
+		calls.events = append(calls.events, "history")
+		return fail[core.OnboardingHistory]
+	}
 	onboardingStartTool = func(step string) (int, error) {
 		calls.tools = append(calls.tools, step)
+		calls.events = append(calls.events, "tool "+step)
 		return engine.OnboardingTool(step).DefaultPort, fail[step]
 	}
 	onboardingShare = func(telemetry bool, email string) error {
@@ -60,6 +79,7 @@ func onboardingTestSetup(t *testing.T, o engine.Onboarding, fail map[string]erro
 	}
 	onboardingConfigureProxy = func(proxyType string) error {
 		calls.proxy = append(calls.proxy, proxyType)
+		calls.events = append(calls.events, "proxy")
 		return fail[core.OnboardingProxy]
 	}
 	return calls
@@ -122,12 +142,79 @@ func TestOnboardingToolStartIsALine(t *testing.T) {
 		return start(step)
 	}
 	out := captureOutput(func() {
-		if err := onboardTool(pendingOnboarding().Steps[1]); err != nil {
+		if err := startOnboardingTools([]string{core.OnboardingGlances}); err != nil {
 			t.Error(err)
 		}
 	})
-	if !strings.Contains(out, "\nStarting "+engine.OnboardingTool(core.OnboardingGlances).Title) || !strings.Contains(out, "...\ndocker output of glances\n") {
+	if !strings.Contains(out, "Starting "+engine.OnboardingTool(core.OnboardingGlances).Title) || !strings.Contains(out, "...\ndocker output of glances\n") {
 		t.Errorf("output: %q", out)
+	}
+}
+
+// The first instance is made first, with its download left for later; the
+// optional steps follow, and the download, the start and the plugins' images
+// come last, the instance before the plugins.
+func TestOnboardingCreatesTheInstanceFirstAndSetsItUpLast(t *testing.T) {
+	calls := onboardingTestSetup(t, pendingOnboarding(), nil)
+	onboardingCreateInstance = func() (firstInstance, error) {
+		calls.events = append(calls.events, "create")
+		calls.created = append(calls.created, "first")
+		return firstInstance{name: "first", address: "http://localhost:4000", start: true}, nil
+	}
+	prompter = stubPrompter{confirmFn: func() bool { return true }, selectFn: func(o []string) string { return o[0] }, stringFn: func() string { return "" }}
+	var err error
+	out := captureOutput(func() { err = offerOnboarding() })
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"create", "history", "setup", "tool glances", "tool dozzle", "tool goaccess"}
+	if !slices.Equal(calls.events, want) {
+		t.Errorf("order of calls: %v, want %v", calls.events, want)
+	}
+	if !slices.Equal(calls.setups, []string{"first,true"}) {
+		t.Errorf("setups: %v", calls.setups)
+	}
+	if strings.Contains(out, "Next: create your first instance") {
+		t.Errorf("the instance exists: %q", out)
+	}
+}
+
+// Declined or failed, the instance changes what follows: no setup, and the
+// plugins are started all the same; a failed creation ends the run.
+func TestOnboardingWithoutAnInstanceStillStartsThePlugins(t *testing.T) {
+	calls := onboardingTestSetup(t, pendingOnboarding(), nil)
+	prompter = stubPrompter{confirmFn: func() bool { return true }, selectFn: func(o []string) string { return o[0] }, stringFn: func() string { return "" }}
+	var err error
+	out := captureOutput(func() { err = offerOnboarding() })
+	if err != nil || len(calls.setups) != 0 || !slices.Equal(calls.tools, []string{"glances", "dozzle", "goaccess"}) {
+		t.Errorf("declined: %v, %+v", err, calls)
+	}
+	if !strings.Contains(out, "Next: create your first instance") {
+		t.Errorf("the way to the instance is not said: %q", out)
+	}
+
+	calls = onboardingTestSetup(t, pendingOnboarding(), nil)
+	onboardingCreateInstance = func() (firstInstance, error) { return firstInstance{}, errors.New("no room") }
+	asked := false
+	prompter = stubPrompter{confirmFn: func() bool { asked = true; return true }}
+	if err := offerOnboarding(); err == nil || !strings.Contains(err.Error(), "no room") {
+		t.Errorf("a failed creation: %v", err)
+	}
+	if asked || len(calls.events) != 0 {
+		t.Errorf("the steps were asked after a failed creation: %+v", calls)
+	}
+}
+
+// A setup that fails does not end the run: the plugins are still started.
+func TestOnboardingInstanceSetupFailureIsSaid(t *testing.T) {
+	calls := onboardingTestSetup(t, pendingOnboarding(), map[string]error{"instance": errors.New("registry down")})
+	onboardingCreateInstance = func() (firstInstance, error) { return firstInstance{name: "first", start: true}, nil }
+	prompter = stubPrompter{confirmFn: func() bool { return true }, selectFn: func(o []string) string { return o[0] }, stringFn: func() string { return "" }}
+	if err := offerOnboarding(); err != nil {
+		t.Fatal(err)
+	}
+	if len(calls.setups) != 1 || len(calls.tools) != 3 {
+		t.Errorf("the plugins are started all the same: %v", calls.tools)
 	}
 }
 
@@ -174,7 +261,7 @@ func TestOnboardingFailedStepIsAskedAgain(t *testing.T) {
 // answered), in quiet mode, without a terminal, in a dry run. Steps that
 // are answered or unavailable are not asked.
 func TestOnboardingNotOffered(t *testing.T) {
-	asked := func(t *testing.T) *bool {
+	asked := func() *bool {
 		var was bool
 		prompter = stubPrompter{
 			confirmFn: func() bool { was = true; return true },
@@ -192,7 +279,7 @@ func TestOnboardingNotOffered(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			calls := onboardingTestSetup(t, pendingOnboarding(), nil)
-			was := asked(t)
+			was := asked()
 			setup()
 			if err := offerOnboarding(); err != nil {
 				t.Fatal(err)
@@ -208,7 +295,6 @@ func TestOnboardingNotOffered(t *testing.T) {
 		o.Steps[i].State = core.OnboardingDone
 	}
 	o.Step(core.OnboardingProxy).State = core.OnboardingPending
-	o.Step(core.OnboardingGoAccess).State = core.OnboardingBlocked
 	o.Step(core.OnboardingDozzle).State, o.Step(core.OnboardingDozzle).Reason = core.OnboardingUnavailable, "Dozzle needs its images"
 	calls := onboardingTestSetup(t, o, nil)
 	var confirms int
@@ -227,7 +313,7 @@ func TestOnboardingWithCoreState(t *testing.T) {
 	calls := onboardingTestSetup(t, engine.Onboarding{}, nil)
 	onboardingStatus, onboardingRecord = engine.OnboardingStatus, engine.RecordOnboarding
 	coretest.WithTestHome(t)
-	core.Conf.SetConfigFile(core.WorkDir.Join(core.DefaultConfigFilepath).String())
+	core.Conf.SetConfigFile(core.WorkPath(core.DefaultConfigFilepath))
 	origGit := engine.OnboardingGitCheck
 	t.Cleanup(func() { engine.OnboardingGitCheck = origGit })
 	engine.OnboardingGitCheck = func() error { return nil }
@@ -258,7 +344,7 @@ func TestOnboardingWithoutGitLeavesOutHistory(t *testing.T) {
 	calls := onboardingTestSetup(t, engine.Onboarding{}, nil)
 	onboardingStatus, onboardingRecord = engine.OnboardingStatus, engine.RecordOnboarding
 	coretest.WithTestHome(t)
-	core.Conf.SetConfigFile(core.WorkDir.Join(core.DefaultConfigFilepath).String())
+	core.Conf.SetConfigFile(core.WorkPath(core.DefaultConfigFilepath))
 	origGit, origExec := engine.OnboardingGitCheck, core.ExecCommand
 	t.Cleanup(func() { engine.OnboardingGitCheck, core.ExecCommand = origGit, origExec })
 	engine.OnboardingGitCheck = func() error { return errors.New(core.HistoryGitMissingMsg) }
@@ -273,24 +359,25 @@ func TestOnboardingWithoutGitLeavesOutHistory(t *testing.T) {
 	if confirms != 2 {
 		t.Errorf("only the System Dashboard and Dozzle are asked: %d confirms", confirms)
 	}
-	if !strings.Contains(out, "it needs a reverse proxy") {
-		t.Errorf("the Network Dashboard's line is missing: %q", out)
+	if strings.Contains(out, core.GoAccessTitle) {
+		t.Errorf("the Network Dashboard is not offered without a proxy: %q", out)
 	}
 	if strings.Contains(strings.ToLower(out), "history") || calls.history != 0 {
 		t.Errorf("the history is mentioned: %q", out)
 	}
 }
 
-// A proxy set up in its step makes the Network Dashboard, which waited for
-// it, a question; the plugins are marked as such, in words in accessible
-// mode.
+// A proxy set up in its step makes the Network Dashboard, which is not
+// offered without one, a question; the plugins are marked as such, in words
+// in accessible mode.
 func TestOnboardingProxyUnblocksTheNetworkDashboard(t *testing.T) {
 	calls := onboardingTestSetup(t, engine.Onboarding{}, nil)
 	o := pendingOnboarding()
-	o.Step(core.OnboardingGoAccess).State = core.OnboardingBlocked
+	all := slices.Clone(o.Steps)
+	o.Steps = slices.DeleteFunc(o.Steps, func(s engine.OnboardingStep) bool { return s.Name == core.OnboardingGoAccess })
 	onboardingStatus = func() engine.Onboarding {
 		if len(calls.proxy) > 0 {
-			o.Step(core.OnboardingGoAccess).State = core.OnboardingPending
+			o.Steps = all
 		}
 		return o
 	}
@@ -321,5 +408,22 @@ func TestTelemetryIsNotAskedBeforeTheFirstInstance(t *testing.T) {
 	}
 	if *asked != 0 {
 		t.Errorf("asked %d times without an instance", *asked)
+	}
+}
+
+// The setup of the instance the onboarding made downloads its images, and
+// turns it on only when that was asked.
+func TestSetUpFirstInstanceStartsOnlyWhenAsked(t *testing.T) {
+	defer testSetup(t)()
+	started := stubFreshStart(t)
+	if err := setUpFirstInstance(firstInstance{name: "testinst", address: "http://localhost:4000", start: true}); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(*started, []string{"testinst"}) {
+		t.Errorf("started %v", *started)
+	}
+	*started = nil
+	if err := setUpFirstInstance(firstInstance{name: "testinst"}); err != nil || len(*started) != 0 {
+		t.Errorf("start off: %v, started %v", err, *started)
 	}
 }

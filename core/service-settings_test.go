@@ -18,7 +18,7 @@ func TestServiceLinksCoverThePayload(t *testing.T) {
 	}
 	for name := range services {
 		if !linked[name] && !slices.Contains(NoNetworkServices, name) {
-			t.Errorf("payload/compose.yml has the service %s, which is in no link of ServiceLinks and not in NoNetworkServices: find who calls it (docs/developer-guide.md, \"Per-link networks\") and add its link", name)
+			t.Errorf("payload/compose.yml has the service %s, which is in no link of ServiceLinks and not in NoNetworkServices: find who calls it (docs/development/compose-and-services.md, \"Per-link networks\") and add its link", name)
 		}
 	}
 	for name := range linked {

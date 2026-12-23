@@ -89,7 +89,7 @@ func tarGzOf(t *testing.T, src, archive string) {
 func TestRestoreFolderIntoKeepsTheNewInstancesComposeFiles(t *testing.T) {
 	internal := coretest.DuplicateTestSetup(t, "foldrest")
 	folderRestoreHost(t)
-	dir := core.WorkDir.Join(core.InstancesWord, internal).String()
+	dir := core.WorkPath(core.InstancesWord, internal)
 	writeTree(t, dir, map[string]string{
 		core.ComposeFilename:      "new compose",
 		core.OrcComposeFilename:   "new orc",
@@ -143,7 +143,7 @@ func TestRestoreFolderIntoKeepsTheNewInstancesComposeFiles(t *testing.T) {
 func TestRestoreFolderIntoWithADamagedArchiveChangesNothing(t *testing.T) {
 	internal := coretest.DuplicateTestSetup(t, "foldbad")
 	folderRestoreHost(t)
-	dir := core.WorkDir.Join(core.InstancesWord, internal).String()
+	dir := core.WorkPath(core.InstancesWord, internal)
 	writeTree(t, dir, map[string]string{"shared/keep.txt": "mine", "services/s.yml": "mine too"})
 	before := readTree(t, dir)
 
@@ -193,11 +193,11 @@ func TestRestoreFolderIntoDecryptsItsArchive(t *testing.T) {
 	if err := RestoreFolderInto("foldenc", encrypted); err != nil {
 		t.Fatal(err)
 	}
-	dir := core.WorkDir.Join(core.InstancesWord, internal).String()
+	dir := core.WorkPath(core.InstancesWord, internal)
 	if got := readTree(t, dir)["shared/pullin/a.txt"]; got != "from the encrypted archive" {
 		t.Errorf("restored %q", got)
 	}
-	if left, _ := filepath.Glob(filepath.Join(core.WorkDir.String(), ".restore-folder-*")); len(left) != 0 {
+	if left, _ := filepath.Glob(filepath.Join(core.WorkDir, ".restore-folder-*")); len(left) != 0 {
 		t.Errorf("the plain copy was left: %v", left)
 	}
 }

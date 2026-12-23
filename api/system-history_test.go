@@ -56,11 +56,11 @@ func TestHistoryAPI(t *testing.T) {
 		t.Setenv(name, "")
 		_ = os.Unsetenv(name)
 	}
-	compose := core.WorkDir.Join(core.InstancesWord, "testinst-12345", core.ComposeFilename)
-	if err := compose.Parent().MkdirAll(); err != nil {
+	compose := core.JoinPath(core.WorkDir, core.InstancesWord, "testinst-12345", core.ComposeFilename)
+	if err := core.MkdirAllDefault(filepath.Dir(compose)); err != nil {
 		t.Fatal(err)
 	}
-	if err := compose.WriteFile([]byte("services: {}\n")); err != nil {
+	if err := core.WriteFileDefault(compose, []byte("services: {}\n")); err != nil {
 		t.Fatal(err)
 	}
 
@@ -89,7 +89,7 @@ func TestHistoryAPI(t *testing.T) {
 	first := entries[len(entries)-1]["id"].(string)
 
 	// a change of a compose file, then the records show and diff it
-	if err := compose.WriteFile([]byte("services: {eln: {image: new}}\n")); err != nil {
+	if err := core.WriteFileDefault(compose, []byte("services: {eln: {image: new}}\n")); err != nil {
 		t.Fatal(err)
 	}
 	history.HistoryRecord("test change", "gui", false)
@@ -119,7 +119,7 @@ func TestHistoryAPI(t *testing.T) {
 	if code != http.StatusOK || restored["id"] != first {
 		t.Fatalf("restore: %d %v", code, restored)
 	}
-	if got, _ := os.ReadFile(compose.String()); string(got) != "services: {}\n" {
+	if got, _ := os.ReadFile(compose); string(got) != "services: {}\n" {
 		t.Errorf("the compose file was not put back: %q", got)
 	}
 	if files, _ := restored["restored"].([]any); len(files) == 0 {

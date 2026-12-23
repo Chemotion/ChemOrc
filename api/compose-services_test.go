@@ -11,16 +11,17 @@ import (
 	"github.com/Chemotion/chemOrc/core"
 	"github.com/Chemotion/chemOrc/engine"
 	"github.com/Chemotion/chemOrc/engine/compose"
+	"github.com/Chemotion/chemOrc/engine/config"
 )
 
 func servicesAPIFixture(t *testing.T) http.Handler {
 	t.Helper()
-	instDir := core.WorkDir.Join(core.InstancesWord, "testinst-12345")
-	if err := instDir.MkdirAll(); err != nil {
+	instDir := core.JoinPath(core.WorkDir, core.InstancesWord, "testinst-12345")
+	if err := core.MkdirAllDefault(instDir); err != nil {
 		t.Fatal(err)
 	}
 	compose := "services:\n  db:\n    image: postgres:15\n  eln:\n    image: complat/chemotion:eln-4.0.2\n  spectra:\n    image: complat/chemotion:spectra-4.0.1\n"
-	if err := instDir.Join(core.ComposeFilename).WriteFile([]byte(compose)); err != nil {
+	if err := core.WriteFileDefault(core.JoinPath(instDir, core.ComposeFilename), []byte(compose)); err != nil {
 		t.Fatal(err)
 	}
 	return NewServer()
@@ -51,6 +52,9 @@ func TestServiceVersionAPI(t *testing.T) {
 		t.Fatalf("details %v err %v: %s", details, err, rec.Body)
 	}
 	for _, d := range details {
+		if d.Purpose == "" || d.Purpose != core.ServicePurpose(d.Name) {
+			t.Errorf("%s: purpose %q", d.Name, d.Purpose)
+		}
 		if d.Name == "db" && d.Movable {
 			t.Error("db is movable")
 		}
@@ -79,7 +83,7 @@ func TestKnownBadImagesNotice(t *testing.T) {
 	orig := applyKnownBadImages
 	t.Cleanup(func() { applyKnownBadImages = orig; knownBad.notices = nil })
 	applyKnownBadImages = func() []engine.KnownBadImages {
-		return []engine.KnownBadImages{{Instance: "testinst", Changes: []compose.ImageChange{{ImageChoice: compose.ImageChoice{Service: "ketchersvc", Image: "k:2", Reason: "renders blank"}, Current: "k:1"}}}}
+		return []engine.KnownBadImages{{Instance: "testinst", Changes: []compose.ImageChange{{Service: "ketchersvc", Image: "k:2", Reason: "renders blank", Current: "k:1"}}}}
 	}
 	rememberKnownBadImages()
 	server := NewServer()
@@ -131,16 +135,39 @@ func TestSystemInfoCarriesTheGitHubNotice(t *testing.T) {
 // and names the service to switch.
 func TestToggleOfAServiceThatGoesWithAnotherIsRefused(t *testing.T) {
 	defer apiTestSetup(t)()
-	instDir := core.WorkDir.Join(core.InstancesWord, "testinst-12345")
-	if err := instDir.MkdirAll(); err != nil {
+	instDir := core.JoinPath(core.WorkDir, core.InstancesWord, "testinst-12345")
+	if err := core.MkdirAllDefault(instDir); err != nil {
 		t.Fatal(err)
 	}
 	compose := "services:\n  db:\n    image: postgres:15\n  eln:\n    image: complat/chemotion:eln-4.0.2\n  spectra:\n    image: complat/chemotion:spectra-4.0.1\n  msconvert:\n    image: complat/chemotion:msconvert-4.0.1\n"
-	if err := instDir.Join(core.ComposeFilename).WriteFile([]byte(compose)); err != nil {
+	if err := core.WriteFileDefault(core.JoinPath(instDir, core.ComposeFilename), []byte(compose)); err != nil {
 		t.Fatal(err)
 	}
 	code, out := post(t, NewServer(), "/api/instances/testinst/services/msconvert/toggle", ``)
 	if errText, _ := out["error"].(string); code != http.StatusBadRequest || errText != "msconvert goes on and off with spectra: switch spectra instead." {
 		t.Errorf("%d %v", code, out)
+	}
+}
+
+// The one file of the list that no service owns says what it holds.
+func TestConfigListDescribesTheEnvFile(t *testing.T) {
+	teardown := apiTestSetup(t)
+	defer teardown()
+	server := servicesAPIFixture(t)
+
+	rec := httptest.NewRecorder()
+	server.ServeHTTP(rec, httptest.NewRequest("GET", "/api/instances/testinst/configs", nil))
+	var files []config.ConfigFileInfo
+	if err := json.Unmarshal(rec.Body.Bytes(), &files); err != nil || len(files) == 0 {
+		t.Fatalf("files %v err %v: %s", files, err, rec.Body)
+	}
+	for _, f := range files {
+		want := ""
+		if f.Name == core.InstanceEnvFilename {
+			want = core.EnvFilePurpose
+		}
+		if f.Purpose != want {
+			t.Errorf("%s: purpose %q, want %q", f.Name, f.Purpose, want)
+		}
 	}
 }

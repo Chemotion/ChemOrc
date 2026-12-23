@@ -42,7 +42,7 @@ func TestScheduledJobsLeaveATraceAHumanSees(t *testing.T) {
 			rootCmd.SetArgs(args)
 			_ = Execute()
 		})
-		for _, line := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
+		for line := range strings.SplitSeq(strings.TrimSpace(buf.String()), "\n") {
 			var m map[string]any
 			if json.Unmarshal([]byte(line), &m) == nil {
 				log = append(log, m)

@@ -111,10 +111,21 @@ describe("instance actions stream handling", () => {
     vi.stubGlobal("fetch", async () => ({
       ok: false,
       status: 409,
-      text: async () => JSON.stringify({ error: "busy", operation: "upgrade" })
+      text: async () => JSON.stringify({ status: "busy", error: "busy", operation: "upgrade" })
     }));
     await c.performAction("start");
     expect(s.error).toBe("");
+  });
+
+  it("shows a 409 that is not the busy answer", async () => {
+    const { s, c } = setup();
+    vi.stubGlobal("fetch", async () => ({
+      ok: false,
+      status: 409,
+      text: async () => JSON.stringify({ error: "the instance is being removed" })
+    }));
+    await c.performAction("start");
+    expect(s.error).toBe("the instance is being removed");
   });
 
   it("still shows other HTTP errors", async () => {
@@ -157,5 +168,22 @@ describe("instance actions stream handling", () => {
     await c.performAction("start");
     expect(urls).toHaveLength(1);
     expect(s.error).toBe("");
+  });
+});
+
+describe("a database-only snapshot", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("reads the list of snapshots again when the Backups page shows it", async () => {
+    const refreshBackupsList = vi.fn(async () => {});
+    const c = createInstanceActionsController({
+      backendUrl: "",
+      notify: { setError() {}, setSuccess() {}, setLoading() {} },
+      bindings: { getSelectedInstance: () => "inst", getCurrentPage: () => "backups" },
+      callbacks: { refreshBackupsList }
+    });
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ message: "taken" }), { status: 200 }));
+    await c.triggerPortionBackup("db");
+    expect(refreshBackupsList).toHaveBeenCalledTimes(1);
   });
 });

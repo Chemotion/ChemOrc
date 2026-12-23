@@ -161,7 +161,7 @@ func TestConfigureProxyInstallsTheCustomCertificate(t *testing.T) {
 	configure := func(ssl string, c *CustomCertificate) error {
 		return ConfigureProxyAt(0, "nginx", 80, 443, ssl, "", false, "", 0, "", c)
 	}
-	dir := core.ProxyCompanion.Dir().Join("ssl").String()
+	dir := core.JoinPath(core.ProxyCompanion.Dir(), "ssl")
 	certPath, keyPath := filepath.Join(dir, "cert.pem"), filepath.Join(dir, "key.pem")
 	good := &CustomCertificate{Certificate: join(pemCert(inter.cert), pemCert(leaf.cert)), Key: pemKey(t, leaf.key)}
 	if err := configure(core.SSLCustom, good); err != nil {
@@ -201,7 +201,7 @@ func TestConfigureProxyInstallsTheCustomCertificate(t *testing.T) {
 
 func TestCurrentCustomCertificateIsNeverChemOrcsOwn(t *testing.T) {
 	certWarningsTest(t, "nginx", "custom", "a.example.org")
-	dir := core.ProxyCompanion.Dir().Join("ssl").String()
+	dir := core.JoinPath(core.ProxyCompanion.Dir(), "ssl")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}

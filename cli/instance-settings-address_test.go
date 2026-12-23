@@ -34,11 +34,11 @@ func stubRestartInstance(t *testing.T) *[]string {
 // addressTestInstance gives testinst (4000) a compose file and no override.
 func addressTestInstance(t *testing.T) {
 	t.Helper()
-	dir := core.WorkDir.Join(core.InstancesWord, "testinst-12345")
-	if err := dir.MkdirAll(); err != nil {
+	dir := core.JoinPath(core.WorkDir, core.InstancesWord, "testinst-12345")
+	if err := core.MkdirAllDefault(dir); err != nil {
 		t.Fatal(err)
 	}
-	if err := dir.Join(core.ComposeFilename).WriteFile([]byte("services:\n  eln:\n    image: eln-test:4.0\n    ports:\n      - \"4000:4000\"\n")); err != nil {
+	if err := core.WriteFileDefault(core.JoinPath(dir, core.ComposeFilename), []byte("services:\n  eln:\n    image: eln-test:4.0\n    ports:\n      - \"4000:4000\"\n")); err != nil {
 		t.Fatal(err)
 	}
 	core.Conf.Set(core.JoinKey(core.InstancesWord, "testinst", "port"), 4000)
@@ -47,7 +47,7 @@ func addressTestInstance(t *testing.T) {
 
 func addressOverride(t *testing.T) string {
 	t.Helper()
-	raw, err := os.ReadFile(core.WorkDir.Join(core.InstancesWord, "testinst-12345", core.OrcComposeFilename).String())
+	raw, err := os.ReadFile(core.WorkPath(core.InstancesWord, "testinst-12345", core.OrcComposeFilename))
 	if err != nil {
 		return ""
 	}
@@ -151,5 +151,59 @@ func TestSettingsMenuOffersAddress(t *testing.T) {
 	}
 	if got := categoryOfPath("instance settings address"); got != catChanges {
 		t.Errorf("category = %v, want catChanges (yellow)", got)
+	}
+}
+
+// addressRecorder records the questions for a web address.
+type addressRecorder struct {
+	stubPrompter
+	asked       *[]string
+	suggestions *[][]string
+	validate    *func(string) error
+	answer      string
+}
+
+func (a addressRecorder) String(msg string, validate func(string) error, suggestions ...string) (string, error) {
+	*a.asked = append(*a.asked, msg)
+	*a.suggestions = append(*a.suggestions, suggestions)
+	*a.validate = validate
+	return a.answer, nil
+}
+
+// A prompt for a web address starts with https://, which can be deleted, and
+// refuses what is not an address with the reason.
+func TestAddressPromptIsPrefilledAndChecked(t *testing.T) {
+	teardown := testSetup(t)
+	defer teardown()
+	addressTestInstance(t)
+	stubRestartInstance(t)
+	var asked []string
+	var suggestions [][]string
+	var validate func(string) error
+	prompter = addressRecorder{asked: &asked, suggestions: &suggestions, validate: &validate, answer: "https://eln.example.org"}
+
+	var err error
+	captureOutput(func() {
+		rootCmd.SetArgs([]string{"instance", "settings", "address", "--restart=false"})
+		err = rootCmd.Execute()
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(asked) != 1 || len(suggestions[0]) != 1 || suggestions[0][0] != "https://" {
+		t.Fatalf("questions %q with suggestions %q", asked, suggestions)
+	}
+	for input, reason := range map[string]string{
+		"https://":        "address cannot be empty",
+		"eln.example.org": "must start with protocol",
+		"https://a b":     "can not have spaces",
+		"https://h:99999": "port must be",
+	} {
+		if err := validate(input); err == nil || !strings.Contains(err.Error(), reason) {
+			t.Errorf("%q: %v, want a reason containing %q", input, err, reason)
+		}
+	}
+	if err := validate("https://eln.example.org:4100"); err != nil {
+		t.Errorf("a good address was refused: %v", err)
 	}
 }

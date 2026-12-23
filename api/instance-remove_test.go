@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -49,12 +50,7 @@ func TestRemoveSelectedInstanceSelectsAnother(t *testing.T) {
 }
 
 func slicesHas(list []string, s string) bool {
-	for _, x := range list {
-		if x == s {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(list, s)
 }
 
 // A removal that fails leaves the selection as it was; the only instance

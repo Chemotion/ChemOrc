@@ -158,9 +158,7 @@ func mustList(t *testing.T, dir string) (names []string) {
 func TestVerifySnapshotMissingKeyAndIncomplete(t *testing.T) {
 	realVerification(t)
 	set, keyID := encryptedSnapshot(t, "verkey")
-	if err := os.Remove(StoredKeyPath(keyID)); err != nil {
-		t.Fatal(err)
-	}
+	takeKeyAway(t, keyID)
 	ResetKeyringForTest()
 	res, err := VerifyBackup("verkey", set.Stamp)
 	if err != nil || res.OK || !strings.Contains(strings.ToLower(res.Reason), "key") {
@@ -207,7 +205,7 @@ func TestVerifyArchive(t *testing.T) {
 	defer resticTestStubExec(func(dir string, stdin io.Reader, name string, args ...string) ([]byte, error) {
 		joined := strings.Join(args, " ")
 		switch {
-		case strings.HasSuffix(joined, " snapshots --json"):
+		case strings.Contains(joined, " snapshots --json"):
 			return []byte(snapshots), nil
 		case strings.HasSuffix(joined, " check"):
 			ran = append(ran, joined)
@@ -257,5 +255,29 @@ func TestInstanceSnapshotVerifiedFailsOnDamage(t *testing.T) {
 	}
 	if listed, _ := GetSnapshotsInfo("snapbad"); len(listed) != 1 {
 		t.Errorf("the damaged set must be kept: %+v", listed)
+	}
+}
+
+// A database dump is opened once to be verified (an encrypted one is
+// decrypted once).
+func TestVerifyBackupFileOpensADumpOnce(t *testing.T) {
+	realVerification(t)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "x-4.0.2-20261201-020000.sql.gz")
+	var buf bytes.Buffer
+	gw := gzip.NewWriter(&buf)
+	_, _ = gw.Write([]byte(core.PgDumpHeader + "\nSELECT 1;\n" + core.PgDumpTrailer + "\n"))
+	_ = gw.Close()
+	if err := os.WriteFile(path, buf.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	orig, opens := openSetFile, 0
+	t.Cleanup(func() { openSetFile = orig })
+	openSetFile = func(p string) (io.ReadCloser, error) { opens++; return orig(p) }
+	if err := VerifyBackupFile(path); err != nil {
+		t.Fatal(err)
+	}
+	if opens != 1 {
+		t.Errorf("the dump was opened %d times, want 1", opens)
 	}
 }

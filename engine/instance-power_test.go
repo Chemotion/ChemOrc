@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -50,7 +51,7 @@ func TestIsInstancePingable_Success(t *testing.T) {
 
 	InstancePing = func(givenName string) string { return "200 OK" }
 
-	ctx := context.WithValue(context.Background(), pingInstanceKey, "inst1")
+	ctx := context.WithValue(t.Context(), pingInstanceKey, "inst1")
 	if err := IsInstancePingable(ctx); err != nil {
 		t.Fatalf("expected no error on immediate 200 OK, got: %v", err)
 	}
@@ -64,7 +65,7 @@ func TestIsInstancePingable_X509Error(t *testing.T) {
 		return "Get \"https://x\": x509: certificate signed by unknown authority"
 	}
 
-	ctx := context.WithValue(context.Background(), pingInstanceKey, "inst1")
+	ctx := context.WithValue(t.Context(), pingInstanceKey, "inst1")
 	err := IsInstancePingable(ctx)
 	if err == nil {
 		t.Fatalf("expected an error for x509 response")
@@ -87,7 +88,7 @@ func TestIsInstancePingable_PermanentErrors(t *testing.T) {
 
 	for _, resp := range permanentResponses {
 		InstancePing = func(givenName string) string { return resp }
-		ctx := context.WithValue(context.Background(), pingInstanceKey, "inst1")
+		ctx := context.WithValue(t.Context(), pingInstanceKey, "inst1")
 		err := IsInstancePingable(ctx)
 		if err == nil {
 			t.Fatalf("[%s] expected a permanent error", resp)
@@ -114,7 +115,7 @@ func TestIsInstancePingable_RetriesThenSucceeds(t *testing.T) {
 		return "200 OK"
 	}
 
-	ctx, cancel := context.WithTimeout(context.WithValue(context.Background(), pingInstanceKey, "inst1"), 200*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.WithValue(t.Context(), pingInstanceKey, "inst1"), 200*time.Millisecond)
 	defer cancel()
 
 	err := IsInstancePingable(ctx)
@@ -136,7 +137,7 @@ func TestIsInstancePingable_ContextCancelled(t *testing.T) {
 
 	InstancePing = func(givenName string) string { return "connection refused" }
 
-	ctx, cancel := context.WithTimeout(context.WithValue(context.Background(), pingInstanceKey, "inst1"), 50*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.WithValue(t.Context(), pingInstanceKey, "inst1"), 50*time.Millisecond)
 	defer cancel()
 
 	err := IsInstancePingable(ctx)
@@ -179,7 +180,7 @@ func TestInstanceStart_Success(t *testing.T) {
 
 	InstanceStart("inst1")
 
-	expectedDir := core.WorkDir.Join(core.InstancesWord, "inst1-123").String()
+	expectedDir := core.WorkPath(core.InstancesWord, "inst1-123")
 	if capturedDir != expectedDir {
 		t.Errorf("expected CallVirtualizerDir dir %q, got %q", expectedDir, capturedDir)
 	}
@@ -189,9 +190,9 @@ func TestInstanceStart_Success(t *testing.T) {
 	}
 
 	// Directories that must be pre-created for the instance should now exist.
-	pullinDir := core.WorkDir.Join(core.InstancesWord, "inst1-123", "shared", "pullin")
-	if exists, _ := pullinDir.Exists(); !exists {
-		t.Errorf("expected %s to be created", pullinDir.String())
+	pullinDir := core.JoinPath(core.WorkDir, core.InstancesWord, "inst1-123", "shared", "pullin")
+	if exists, _ := core.PathExists(pullinDir); !exists {
+		t.Errorf("expected %s to be created", pullinDir)
 	}
 }
 
@@ -376,12 +377,12 @@ func TestInstanceStart_AlreadyUpStartsRemainingServices(t *testing.T) {
 	powerTestSetup(t)
 	core.StartSpinner = nil
 	InstancePing = func(givenName string) string { return "200 OK" }
-	instDir := core.WorkDir.Join(core.InstancesWord, "inst1-123")
-	if err := os.MkdirAll(instDir.String(), 0755); err != nil {
+	instDir := core.JoinPath(core.WorkDir, core.InstancesWord, "inst1-123")
+	if err := os.MkdirAll(instDir, 0755); err != nil {
 		t.Fatal(err)
 	}
 	compose := "services:\n  eln:\n    image: complat/chemotion:eln-4.0.2\n  db:\n    image: complat/chemotion:db-4.0.1\n"
-	if err := os.WriteFile(instDir.Join(core.ComposeFilename).String(), []byte(compose), 0644); err != nil {
+	if err := os.WriteFile(core.JoinPath(instDir, core.ComposeFilename), []byte(compose), 0644); err != nil {
 		t.Fatal(err)
 	}
 	core.ExecCommand = func(stdin io.Reader, name string, args ...string) ([]byte, error) {
@@ -398,7 +399,7 @@ func TestInstanceStart_AlreadyUpStartsRemainingServices(t *testing.T) {
 	if len(calls) != 1 || strings.Join(calls[0], " ") != "compose up -d" {
 		t.Errorf("want exactly `compose up -d` (no --no-recreate), got %v", calls)
 	}
-	if exists, _ := instDir.Join(core.OrcComposeFilename).Exists(); !exists {
+	if exists, _ := core.PathExists(core.JoinPath(instDir, core.OrcComposeFilename)); !exists {
 		t.Errorf("the override must be rewritten on an already-Up instance too")
 	}
 }
@@ -467,17 +468,180 @@ func TestInstanceStartWaitsForAPreparingELN(t *testing.T) {
 	}
 }
 
+// A first start whose ELN is slow but not at a phase chemOrc can name: compose
+// gives up on the services waiting for it ("unhealthy"), the container still
+// runs and turns healthy later. The start waits for it and goes on; an ELN
+// that stopped, or never gets healthy within the limit, fails with a pointer to the logs.
+func TestInstanceStartWaitsForASlowELN(t *testing.T) {
+	origDir, origExec, origPing, origSpinner := core.CallVirtualizerDir, core.ExecCommand, InstancePing, core.StartSpinner
+	origPhase, origPoll, origLimit := compose.StartupPhase, core.ELNPreparePoll, core.ELNUnhealthyLimit
+	t.Cleanup(func() {
+		core.CallVirtualizerDir, core.ExecCommand, InstancePing, core.StartSpinner = origDir, origExec, origPing, origSpinner
+		compose.StartupPhase, core.ELNPreparePoll, core.ELNUnhealthyLimit = origPhase, origPoll, origLimit
+	})
+	powerTestSetup(t)
+	core.StartSpinner = nil
+	core.ELNPreparePoll = time.Millisecond
+	core.ELNUnhealthyLimit = 200 * time.Millisecond
+	compose.StartupPhase = func(string, string) string { return "" }
+	InstancePing = func(string) string { return "200 OK" }
+
+	// what `ps` says of the eln container, by call
+	ps, ups := []string{}, 0
+	core.ExecCommand = func(_ io.Reader, _ string, args ...string) ([]byte, error) {
+		if len(args) > 0 && args[0] == "ps" {
+			line := "eln\trunning\tUp 20 minutes (healthy)"
+			if len(ps) > 0 && ups > 0 {
+				line, ps = ps[0], ps[1:]
+			}
+			return []byte(line + "\n"), nil
+		}
+		return []byte(""), nil
+	}
+	core.CallVirtualizerDir = func(_ string, args []string) error {
+		if strings.Contains(strings.Join(args, " "), "up -d") {
+			if ups++; ups == 1 {
+				return &core.OpError{Op: "docker compose up", Output: "dependency eln failed to start: container inst1-123-eln-1 is unhealthy", Err: coretest.ErrStubFailed}
+			}
+		}
+		return nil
+	}
+
+	unhealthy := "eln\trunning\tUp 9 minutes (unhealthy)"
+	ps = []string{unhealthy, unhealthy, unhealthy}
+	if err := powerTestRecoverFatal(func() { InstanceStart("inst1") }); err != nil || ups != 2 {
+		t.Errorf("slow ELN: err %v, %d ups", err, ups)
+	}
+
+	// the container has stopped: no waiting
+	ups, ps = 0, []string{"eln\texited\tExited (1) 2 minutes ago"}
+	start := time.Now()
+	err := powerTestRecoverFatal(func() { InstanceStart("inst1") })
+	if err == nil || ups != 1 || time.Since(start) > 100*time.Millisecond || !strings.Contains(err.Error(), core.LogFilename) {
+		t.Errorf("exited ELN: err %v, %d ups, %s", err, ups, time.Since(start))
+	}
+
+	// it never turns healthy: waits the limit, then fails
+	ups = 0
+	ps = make([]string, 100000)
+	for i := range ps {
+		ps[i] = unhealthy
+	}
+	start = time.Now()
+	err = powerTestRecoverFatal(func() { InstanceStart("inst1") })
+	if err == nil || ups != 1 || time.Since(start) < 150*time.Millisecond {
+		t.Errorf("ELN stays unhealthy: err %v, %d ups, %s", err, ups, time.Since(start))
+	}
+}
+
+// `on` starts again after an "unhealthy" from compose only when it was the
+// ELN that was unhealthy and then got healthy, a bounded number of times,
+// and otherwise fails naming the service that is unhealthy: another
+// service that others wait for does not make it loop.
+func TestInstanceStartDoesNotLoopOnAnotherUnhealthyService(t *testing.T) {
+	origDir, origExec, origPing, origSpinner := core.CallVirtualizerDir, core.ExecCommand, InstancePing, core.StartSpinner
+	origPhase, origPoll, origLimit, origPause := compose.StartupPhase, core.ELNPreparePoll, core.ELNUnhealthyLimit, core.StartRetryPause
+	t.Cleanup(func() {
+		core.CallVirtualizerDir, core.ExecCommand, InstancePing, core.StartSpinner = origDir, origExec, origPing, origSpinner
+		compose.StartupPhase, core.ELNPreparePoll, core.ELNUnhealthyLimit, core.StartRetryPause = origPhase, origPoll, origLimit, origPause
+	})
+	powerTestSetup(t)
+	core.StartSpinner = nil
+	core.ELNPreparePoll, core.StartRetryPause = time.Millisecond, time.Millisecond
+	core.ELNUnhealthyLimit = 200 * time.Millisecond
+	compose.StartupPhase = func(string, string) string { return "" }
+	InstancePing = func(string) string { return "200 OK" }
+
+	// the helper service stays unhealthy; the ELN is unhealthy at the first
+	// look after each compose up when flips is set, healthy otherwise
+	flips, elnUnhealthy, ups := false, false, 0
+	core.ExecCommand = func(_ io.Reader, _ string, args ...string) ([]byte, error) {
+		if len(args) > 0 && args[0] == "ps" {
+			eln := "eln\trunning\tUp 20 minutes (healthy)"
+			if elnUnhealthy {
+				eln, elnUnhealthy = "eln\trunning\tUp 9 minutes (unhealthy)", false
+			}
+			return []byte(eln + "\nhelper\trunning\tUp 20 minutes (unhealthy)\n"), nil
+		}
+		return []byte(""), nil
+	}
+	core.CallVirtualizerDir = func(_ string, args []string) error {
+		if strings.Contains(strings.Join(args, " "), "up -d") {
+			ups++
+			elnUnhealthy = flips
+			return &core.OpError{Op: "docker compose up", Output: "dependency failed to start: container inst1-123-helper-1 is unhealthy", Err: coretest.ErrStubFailed}
+		}
+		return nil
+	}
+
+	// the ELN is healthy: no second compose up
+	err := powerTestRecoverFatal(func() { InstanceStart("inst1") })
+	if err == nil || ups != 1 || !strings.Contains(err.Error(), "helper") {
+		t.Errorf("ELN healthy, helper unhealthy: err %v, %d ups", err, ups)
+	}
+
+	// the ELN gets healthy each time, compose still fails: bounded
+	flips, ups = true, 0
+	err = powerTestRecoverFatal(func() { InstanceStart("inst1") })
+	if err == nil || ups != 1+core.StartUnhealthyRetries || !strings.Contains(err.Error(), "helper") {
+		t.Errorf("ELN healthy after each wait: err %v, %d ups, want %d", err, ups, 1+core.StartUnhealthyRetries)
+	}
+}
+
+// A container that is off names its networks by id: when one was removed and
+// made again meanwhile, the instance starts with new containers, once.
+func TestInstanceStartAfterANetworkWasMadeAgain(t *testing.T) {
+	origDir, origPing, origSpinner := core.CallVirtualizerDir, InstancePing, core.StartSpinner
+	t.Cleanup(func() { core.CallVirtualizerDir, InstancePing, core.StartSpinner = origDir, origPing, origSpinner })
+	powerTestSetup(t)
+	core.StartSpinner = nil
+	InstancePing = func(string) string { return "200 OK" }
+	gone := &core.OpError{Op: "docker compose up", Err: coretest.ErrStubFailed,
+		Output: "Error response from daemon: failed to set up container networking: network " + strings.Repeat("4f", 32) + " not found"}
+
+	for _, tc := range []struct {
+		name    string
+		first   error
+		second  error
+		want    []string
+		started bool
+	}{
+		{"new containers start", gone, nil, []string{"compose up -d", "compose up -d --force-recreate"}, true},
+		{"only once", gone, gone, []string{"compose up -d", "compose up -d --force-recreate"}, false},
+		{"another failure", &core.OpError{Op: "docker compose up", Output: "network chemotion not found", Err: coretest.ErrStubFailed}, nil, []string{"compose up -d"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var ups []string
+			core.CallVirtualizerDir = func(_ string, args []string) error {
+				line := strings.Join(args, " ")
+				if !strings.HasPrefix(line, "compose up") {
+					return nil
+				}
+				ups = append(ups, line)
+				if len(ups) == 1 {
+					return tc.first
+				}
+				return tc.second
+			}
+			err := powerTestRecoverFatal(func() { InstanceStart("inst1") })
+			if !slices.Equal(ups, tc.want) || (err == nil) != tc.started {
+				t.Errorf("ran %q, error %v; want %q, started %v", ups, err, tc.want, tc.started)
+			}
+		})
+	}
+}
+
 // A console is not opened in an instance whose containers were only created
 // or have stopped.
 func TestDropIntoConsoleRefusesCreatedAndExited(t *testing.T) {
 	origCallVirtualizerDir, origExecCommand := core.CallVirtualizerDir, core.ExecCommand
 	defer func() { core.CallVirtualizerDir, core.ExecCommand = origCallVirtualizerDir, origExecCommand }()
 	powerTestSetup(t)
-	instDir := core.WorkDir.Join(core.InstancesWord, "inst1-123")
-	if err := os.MkdirAll(instDir.String(), 0755); err != nil {
+	instDir := core.JoinPath(core.WorkDir, core.InstancesWord, "inst1-123")
+	if err := os.MkdirAll(instDir, 0755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(instDir.Join(core.ComposeFilename).String(), []byte("services:\n  eln:\n    image: complat/chemotion:eln-4.0.2\n"), 0644); err != nil {
+	if err := os.WriteFile(core.JoinPath(instDir, core.ComposeFilename), []byte("services:\n  eln:\n    image: complat/chemotion:eln-4.0.2\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
 	for _, state := range []string{"Created", "Exited (0) 1 minute ago"} {

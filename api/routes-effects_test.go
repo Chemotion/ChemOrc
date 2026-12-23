@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/Chemotion/chemOrc/core"
+	"github.com/Chemotion/chemOrc/core/coretest"
 )
 
 // dockerLog records what a route made chemOrc ask of the engine: the compose
@@ -107,14 +108,14 @@ func addSecondInstance(t *testing.T) string {
 	if err := core.WriteConfig(false); err != nil {
 		t.Fatal(err)
 	}
-	dir := core.WorkDir.Join(core.InstancesWord, "other-67890")
-	if err := dir.MkdirAll(); err != nil {
+	dir := core.JoinPath(core.WorkDir, core.InstancesWord, "other-67890")
+	if err := core.MkdirAllDefault(dir); err != nil {
 		t.Fatal(err)
 	}
-	if err := dir.Join(core.ComposeFilename).WriteFile([]byte("services:\n  eln:\n    image: e\n")); err != nil {
+	if err := core.WriteFileDefault(core.JoinPath(dir, core.ComposeFilename), []byte("services:\n  eln:\n    image: e\n")); err != nil {
 		t.Fatal(err)
 	}
-	return dir.String()
+	return dir
 }
 
 func TestPingRoute(t *testing.T) {
@@ -134,11 +135,11 @@ func TestPingRoute(t *testing.T) {
 // for nothing.
 func TestResetRoute(t *testing.T) {
 	defer apiTestSetup(t)()
-	instDir := core.WorkDir.Join(core.InstancesWord, "testinst-12345")
-	if err := instDir.MkdirAll(); err != nil {
+	instDir := core.JoinPath(core.WorkDir, core.InstancesWord, "testinst-12345")
+	if err := core.MkdirAllDefault(instDir); err != nil {
 		t.Fatal(err)
 	}
-	if err := instDir.Join(core.ComposeFilename).WriteFile([]byte("services:\n  eln:\n    image: e\n")); err != nil {
+	if err := core.WriteFileDefault(core.JoinPath(instDir, core.ComposeFilename), []byte("services:\n  eln:\n    image: e\n")); err != nil {
 		t.Fatal(err)
 	}
 	log := recordDocker(func(args string) ([]byte, bool) {
@@ -270,9 +271,28 @@ func TestDeleteInstanceRoute(t *testing.T) {
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {
 		t.Errorf("the instance folder is still there: %v", err)
 	}
-	kept, _ := filepath.Glob(filepath.Join(core.WorkDir.String(), core.InstancesWord, "other-67890.removed-*", core.InstanceBackupFolder, "set.manifest.yml"))
+	kept, _ := filepath.Glob(filepath.Join(core.WorkDir, core.InstancesWord, "other-67890.removed-*", core.InstanceBackupFolder, "set.manifest.yml"))
 	if len(kept) != 1 {
 		t.Errorf("the backups were not kept aside: %v", kept)
+	}
+}
+
+// Deleting an instance's backups with it keeps the logins of its remote
+// places, and the answer says so.
+func TestDeleteInstanceWithBackupsKeepsRemoteLogins(t *testing.T) {
+	defer apiTestSetup(t)()
+	addSecondInstance(t)
+	if err := core.UpdateInstanceCredentials("other-67890", "test", func(c *core.InstanceCredentials) error {
+		c.Places = map[string]core.CredentialsPlace{core.BackupKindArchive: {Location: "s3:https://s3.example.org/b/other"}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	recordDocker(nil)
+	rec := doRequest(t, "DELETE", "/api/instances/other?withBackups=true", "")
+	status, msg := streamStatus(t, rec)
+	if status != "success" || !strings.Contains(msg, "the logins of the remote places") || !strings.Contains(msg, "other-67890"+core.RemovedFolderInfix) {
+		t.Errorf("remove: %s %q", status, msg)
 	}
 }
 
@@ -284,8 +304,8 @@ func TestProxyAndDozzleStartStopRoutes(t *testing.T) {
 		name string
 		dir  func() string
 	}{
-		{"proxy", func() string { return core.ProxyCompanion.Dir().String() }},
-		{"dozzle", func() string { return core.DozzleCompanion.Dir().String() }},
+		{"proxy", func() string { return core.ProxyCompanion.Dir() }},
+		{"dozzle", func() string { return core.DozzleCompanion.Dir() }},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			defer apiTestSetup(t)()
@@ -361,22 +381,18 @@ func TestPruneStaleResourcesRoute(t *testing.T) {
 // The workspace listing shows chem_orc.yml and the instances' folders only.
 func TestListWorkspaceFilesRoute(t *testing.T) {
 	defer apiTestSetup(t)()
-	origPwd, _ := os.Getwd()
-	if err := os.Chdir(core.WorkDir.String()); err != nil {
+	t.Chdir(core.WorkDir)
+	inst := core.JoinPath(core.WorkDir, core.InstancesWord, "testinst-12345")
+	if err := core.MkdirAllDefault(inst); err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = os.Chdir(origPwd) }()
-	inst := core.WorkDir.Join(core.InstancesWord, "testinst-12345")
-	if err := inst.MkdirAll(); err != nil {
+	if err := core.WriteFileDefault(core.JoinPath(inst, core.ComposeFilename), []byte("services: {}\n")); err != nil {
 		t.Fatal(err)
 	}
-	if err := inst.Join(core.ComposeFilename).WriteFile([]byte("services: {}\n")); err != nil {
+	if err := core.MkdirAllDefault(core.JoinPath(core.WorkDir, "stray-folder")); err != nil {
 		t.Fatal(err)
 	}
-	if err := core.WorkDir.Join("stray-folder").MkdirAll(); err != nil {
-		t.Fatal(err)
-	}
-	if err := core.WorkDir.Join("stray-folder", "x.txt").WriteFile([]byte("x")); err != nil {
+	if err := core.WriteFileDefault(core.JoinPath(core.WorkDir, "stray-folder", "x.txt"), []byte("x")); err != nil {
 		t.Fatal(err)
 	}
 
@@ -404,11 +420,12 @@ func TestListWorkspaceFilesRoute(t *testing.T) {
 // The schedule of every instance is written to the crontab and read back,
 // and a bad cron expression is refused with nothing written.
 func TestAllInstancesScheduleRoute(t *testing.T) {
+	coretest.OfferAllInstancesUpkeep(t)
 	defer apiTestSetup(t)()
 	crontab := ""
 	defer core.SetCrontabMocksForTest(func() (string, error) { return crontab, nil }, func(c string) error { crontab = c; return nil })()
 
-	body := `{"snapshotEnabled":true,"snapshotCron":"0 2 * * *","pruneEnabled":false,"pruneCron":"0 4 * * *","archiveEnabled":false,"archiveCron":"0 3 * * 0"}`
+	body := `{"snapshotEnabled":true,"snapshotCron":"0 2 * * *","prunes":{"snapshot-local":{"enabled":false,"cron":"0 4 * * *"}},"archiveEnabled":false,"archiveCron":"0 3 * * 0"}`
 	if rec := doRequest(t, "POST", "/api/system/backups/schedule", `{`); rec.Code != http.StatusBadRequest {
 		t.Errorf("bad body: %d, want 400", rec.Code)
 	}
@@ -438,6 +455,7 @@ func TestAllInstancesScheduleRoute(t *testing.T) {
 // Running a job for every instance skips retired and never-started ones and
 // reports what was done and what failed; an unknown job is refused.
 func TestRunAllInstancesRoute(t *testing.T) {
+	coretest.OfferAllInstancesUpkeep(t)
 	defer apiTestSetup(t)()
 	apiTestRunningState = true
 	if rec := doRequest(t, "POST", "/api/system/backups/run", `{"job":"reboot"}`); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "job must be one of") {
@@ -486,6 +504,11 @@ func TestRunAllInstancesRoute(t *testing.T) {
 	out := run("/api/system/backups/run", `{"job":"prune-snapshot"}`)
 	if len(out.Failed) != 0 || len(out.Done) != 2 || out.Done[0] == "other" || out.Done[1] == "other" {
 		t.Errorf("prune-snapshot: %+v, want testinst and third done, other skipped", out)
+	}
+
+	// a prune of the remote places passes over the instances without one
+	if out = run("/api/system/backups/run", `{"job":"prune-archive-remote"}`); len(out.Failed) != 0 || len(out.Done) != 0 {
+		t.Errorf("prune-archive-remote: %+v, want none without a remote place", out)
 	}
 
 	// a dry-run snapshot asks the engine to change nothing, and skips the

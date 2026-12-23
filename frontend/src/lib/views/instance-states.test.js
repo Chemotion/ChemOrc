@@ -16,29 +16,46 @@ describe("the Instance page states", () => {
     selectedInstanceStatus.set("Up");
   });
 
-  it("services block: Loading…, empty sentence, failed with Try again", async () => {
+  const services = [
+    { name: "eln", enabled: true, source: "here" },
+    { name: "spectra", enabled: false, source: "elsewhere", optional: true },
+    { name: "msconvert", enabled: false, source: "elsewhere", optional: true, goes_with: "spectra" },
+    { name: "converter", enabled: false, source: "off", optional: true }
+  ];
+  const fact = () => screen.getByTitle("Open the Services page");
+
+  it("counts the optional services the ELN uses, and leads to them", async () => {
+    const onOpen = vi.fn();
+    const view = render(InstanceView, { props: { services: [], fetches: { services: { loading: true, error: "" } } }, events: { openServices: onOpen } });
+    expect(fact()).toHaveTextContent("–");
+    await view.rerender({ services });
+    expect(fact()).toHaveTextContent("1 of 2");
+    await fireEvent.click(fact());
+    expect(onOpen).toHaveBeenCalled();
+  });
+
+  it("services that could not be read have no count but Try again", async () => {
     const onRetry = vi.fn();
-    const view = render(InstanceView, {
-      props: { mergedItems: [], fetches: { services: { loading: true, error: "" } } },
-      events: { retry: (e) => onRetry(e.detail) }
-    });
-    expect(screen.getAllByRole("status")[0]).toHaveTextContent("Loading…");
-    expect(screen.queryByText(/No services or configurations/)).toBeNull();
-    await view.rerender({ fetches: { services: { loading: false, error: "" } } });
-    expect(screen.getByText(/No services or configurations configured or retrieved/)).toBeInTheDocument();
-    await view.rerender({ fetches: { services: { loading: false, error: "docker down" } } });
-    expect(screen.getByText(/The services and configurations could not be listed\. docker down/)).toBeInTheDocument();
-    expect(screen.queryByText(/No services or configurations/)).toBeNull();
+    render(InstanceView, { props: { services, fetches: { services: { loading: false, error: "docker down" } } }, events: { retry: (e) => onRetry(e.detail) } });
+    expect(fact()).toHaveTextContent("–");
     await fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(onRetry).toHaveBeenCalledWith({ area: "services" });
   });
 
-  it("keeps the services listed while they are refreshed", () => {
-    render(InstanceView, {
-      mergedItems: [{ displayName: "spectra", serviceName: "spectra", enabled: true }],
-      fetches: { services: { loading: true, error: "" } }
-    });
-    expect(screen.getByText("spectra")).toBeInTheDocument();
+  it("has the .env among the operations", async () => {
+    const onEdit = vi.fn();
+    const view = render(InstanceView, { props: { envFile: null }, events: { openConfigEditor: (e) => onEdit(e.detail) } });
+    const entry = () => screen.getByText("Settings File (.env)").closest("li");
+    const button = (name) => [...entry().querySelectorAll("button.btn")].find((b) => b.textContent === name);
+    expect(button("Edit")).toBeDisabled();
+    await view.rerender({ envFile: { name: ".env", kind: "env", exists: false, purpose: "E-mail and such" } });
+    expect(entry()).toHaveTextContent("E-mail and such");
+    expect(entry()).toHaveTextContent("Image's file");
+    expect(button("Restore")).toBeUndefined();
+    await fireEvent.click(button("Edit"));
+    expect(onEdit).toHaveBeenCalledWith({ name: ".env", kind: "env" });
+    await view.rerender({ envFile: { name: ".env", kind: "env", exists: true } });
+    expect(button("Restore")).toBeEnabled();
   });
 
   it("the privileges setting says Loading… then fails with Try again", async () => {

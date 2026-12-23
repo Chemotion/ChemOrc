@@ -56,3 +56,31 @@ func TestCurrentFirst(t *testing.T) {
 		t.Errorf("%v", got)
 	}
 }
+
+// The menu of types offers what the proxy may change to, nothing the type
+// check would refuse.
+func TestProxyConfigureMenuOffersAllowedTypes(t *testing.T) {
+	defer testSetup(t)()
+	if _, err := runEncCLI(t, "--quiet", "system", "plugins", "proxy", "configure", "--type=traefik", "--ssl-type=none"); err != nil {
+		t.Fatal(err)
+	}
+	var offered []string
+	orig := prompter
+	defer func() { prompter = orig }()
+	prompter = stubPrompter{
+		selectFn: func(options []string) string {
+			if slices.Contains(options, "traefik") {
+				offered = slices.Clone(options)
+			}
+			return options[0]
+		},
+		stringFn: func() string { return "" },
+	}
+	core.Conf.Set(core.JoinKey(core.StateWord, "quiet"), false)
+	if _, err := runEncCLI(t, "system", "plugins", "proxy", "configure", "--dry-run"); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(offered, []string{"traefik"}) {
+		t.Errorf("a Traefik proxy was offered %v, want only traefik", offered)
+	}
+}

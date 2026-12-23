@@ -1,10 +1,12 @@
 package cli
 
 import (
+	"os"
 	"strings"
 	"testing"
 
 	"github.com/Chemotion/chemOrc/core"
+	"github.com/Chemotion/chemOrc/engine"
 )
 
 // The staged upgrade of the dashboard is reachable without a menu: --prepare
@@ -28,12 +30,12 @@ func TestUpgradeStageFlags(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			defer testSetup(t)()
-			instDir := core.WorkDir.Join(core.InstancesWord, "testinst-12345")
-			if err := instDir.MkdirAll(); err != nil {
+			instDir := core.JoinPath(core.WorkDir, core.InstancesWord, "testinst-12345")
+			if err := core.MkdirAllDefault(instDir); err != nil {
 				t.Fatal(err)
 			}
-			composePath := instDir.Join(core.ComposeFilename)
-			if err := composePath.WriteFile([]byte(oldCompose)); err != nil {
+			composePath := core.JoinPath(instDir, core.ComposeFilename)
+			if err := core.WriteFileDefault(composePath, []byte(oldCompose)); err != nil {
 				t.Fatal(err)
 			}
 			origSnapshot := snapshotBeforeUpgrade
@@ -74,7 +76,7 @@ func TestUpgradeStageFlags(t *testing.T) {
 			if snapshots != tc.wantSnapshots {
 				t.Errorf("%d snapshot(s); want %d", snapshots, tc.wantSnapshots)
 			}
-			got, _ := composePath.ReadFile()
+			got, _ := os.ReadFile(composePath)
 			if upgraded := string(got) != oldCompose; upgraded != tc.wantUpgraded {
 				t.Errorf("upgraded=%v; want %v", upgraded, tc.wantUpgraded)
 			}
@@ -82,5 +84,17 @@ func TestUpgradeStageFlags(t *testing.T) {
 				t.Errorf("%d `up` call(s); want started=%v", ups, tc.wantStarted)
 			}
 		})
+	}
+}
+
+// An upgrade that worked, but could not be written to chem_orc.yml, is an
+// error that isn't called a failed upgrade.
+func TestUpgradeErrorTellsAWorkingUpgradeFromAFailedOne(t *testing.T) {
+	notRecorded := toError("upgraded, but %w", engine.ErrUpgradeNotRecorded)
+	if err := upgradeError(notRecorded); err == nil || err.Error() != notRecorded.Error() {
+		t.Errorf("a working upgrade: %v", err)
+	}
+	if err := upgradeError(os.ErrPermission); err == nil || !strings.HasPrefix(err.Error(), "upgrade failed: ") {
+		t.Errorf("a failed upgrade: %v", err)
 	}
 }

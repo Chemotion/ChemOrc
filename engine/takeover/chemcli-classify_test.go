@@ -1,23 +1,24 @@
 package takeover
 
 // This file is part of the chemCLI 0.2 takeover, which is deprecated: remove
-// it once chemOrc is the standard (docs/developer-guide.md, "Removing the
+// it once chemOrc is the standard (docs/development/removing-the-takeover.md, "Removing the
 // chemCLI takeover").
 
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
-	"sort"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/Chemotion/chemOrc/core"
 	"github.com/Chemotion/chemOrc/core/coretest"
 	"github.com/Chemotion/chemOrc/engine/compose"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 // composeModel is a test-only model of `docker compose config` for the
@@ -111,9 +112,7 @@ func mergeModel(base any, over *yaml.Node, path []string) any {
 			return plainModel(over, path)
 		}
 		out := map[string]any{}
-		for k, v := range m {
-			out[k] = v
-		}
+		maps.Copy(out, m)
 		for i := 0; i+1 < len(over.Content); i += 2 {
 			k := over.Content[i].Value
 			merged := mergeModel(out[k], over.Content[i+1], append(append([]string{}, path...), k))
@@ -146,12 +145,8 @@ func mergeModel(base any, over *yaml.Node, path []string) any {
 	if keyedLists[key] {
 		m, _ := base.(map[string]any)
 		out := map[string]any{}
-		for k, v := range m {
-			out[k] = v
-		}
-		for k, v := range plainModel(over, path).(map[string]any) {
-			out[k] = v
-		}
+		maps.Copy(out, m)
+		maps.Copy(out, plainModel(over, path).(map[string]any))
 		return out
 	}
 	return plainModel(over, path)
@@ -196,7 +191,7 @@ func diffModels(a, b any, path string) (diffs []string) {
 		for k := range keys {
 			sorted = append(sorted, k)
 		}
-		sort.Strings(sorted)
+		slices.Sort(sorted)
 		for _, k := range sorted {
 			diffs = append(diffs, diffModels(am[k], bm[k], path+"."+k)...)
 		}

@@ -1,17 +1,20 @@
 package engine
 
 import (
+	"archive/zip"
 	"bytes"
 	"compress/gzip"
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Chemotion/chemOrc/core"
 	"github.com/Chemotion/chemOrc/core/coretest"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 // bundleFakeSecrets are planted in every part a support bundle is made from;
@@ -20,11 +23,12 @@ var bundleFakeSecrets = []string{
 	"GUITOKENfake01", "RESTICfake02", "SMTPfake03", "CONFIGPASSfake04", "LOGJSONfake05", "LOGENVfake06",
 	"PGPASSfake07", "SKBfake08", "DBURLfake09", "RESOLVEDfake10", "CONTAINERfake11", "PROXYURLfake12",
 	"PROXYTOKENfake13", "PROXYCONFfake14", "TLSKEYfake15", "OTPfake16", "LOGGZfake17", "LOGWARNfake18",
+	"CREDFILEfake19",
 }
 
 func writeBundleFile(t *testing.T, rel, content string) {
 	t.Helper()
-	path := core.WorkDir.Join(filepath.FromSlash(rel)).String()
+	path := core.WorkPath(filepath.FromSlash(rel))
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -39,11 +43,15 @@ func bundleFixture(t *testing.T) (seed string) {
 	t.Helper()
 	coretest.CoreTestFixture(t)
 	defer core.SetCrontabMocksForTest(func() (string, error) { return "", nil }, func(string) error { return nil })()
-	configPath := core.WorkDir.Join(core.DefaultConfigFilepath)
-	if err := configPath.WriteFile([]byte("version: \"3.0\"\ncli_state:\n  version: 3.0.0\n")); err != nil {
+	configPath := core.JoinPath(core.WorkDir, core.DefaultConfigFilepath)
+	if err := core.WriteFileDefault(configPath, []byte("version: \"3.0\"\ncli_state:\n  version: 3.0.0\n")); err != nil {
 		t.Fatal(err)
 	}
-	core.Conf.SetConfigFile(configPath.String())
+	core.Conf.SetConfigFile(configPath)
+	// the credentials file never goes into a bundle
+	if err := os.WriteFile(core.CredentialsPath(), []byte("version: 1\ninstances:\n  main-1234:\n    archive_password: CREDFILEfake19\n"), core.CredentialsFileMode); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := CheckInstallation(InstallationAtStart); err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +59,7 @@ func bundleFixture(t *testing.T) (seed string) {
 	core.Conf.Set(core.JoinKey(core.InstancesWord, "main", "name"), "main-1234")
 
 	// chem_orc.yml as written, plus secrets in every section that has them
-	raw, err := os.ReadFile(configPath.String())
+	raw, err := os.ReadFile(configPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,15 +76,15 @@ func bundleFixture(t *testing.T) (seed string) {
 	out, _ := yaml.Marshal(config)
 	writeBundleFile(t, core.DefaultConfigFilepath, string(out))
 
-	writeBundleFile(t, core.LogFilename, `{"level":"info","resticpassword":"LOGJSONfake05","message":"x"}`+"\n")
-	writeBundleFile(t, core.LogFilename+".1", `{"level":"info","message":"ran restic with RESTIC_PASSWORD=LOGENVfake06"}`+"\n")
+	writeBundleFile(t, core.LogFolder+"/"+core.LogFilename, `{"level":"info","resticpassword":"LOGJSONfake05","message":"x"}`+"\n")
+	writeBundleFile(t, core.LogFolder+"/"+core.LogFilename+".1", `{"level":"info","message":"ran restic with RESTIC_PASSWORD=LOGENVfake06"}`+"\n")
 	// a rotated file is compressed, and the warn file is its own
 	var gz bytes.Buffer
 	zw := gzip.NewWriter(&gz)
 	_, _ = zw.Write([]byte(`{"level":"warn","message":"ran restic with RESTIC_PASSWORD=LOGGZfake17"}` + "\n"))
 	_ = zw.Close()
-	writeBundleFile(t, core.LogFilename+".2.gz", gz.String())
-	writeBundleFile(t, core.LogWarnFilename, `{"level":"warn","resticpassword":"LOGWARNfake18","message":"y"}`+"\n")
+	writeBundleFile(t, core.LogFolder+"/"+core.LogFilename+".2.gz", gz.String())
+	writeBundleFile(t, core.LogFolder+"/"+core.LogWarnFilename, `{"level":"warn","resticpassword":"LOGWARNfake18","message":"y"}`+"\n")
 
 	inst := core.InstancesWord + "/main-1234/"
 	writeBundleFile(t, inst+core.ComposeFilename, "services:\n  db:\n    environment:\n      - POSTGRES_PASSWORD=PGPASSfake07\n")
@@ -119,7 +127,7 @@ func bundleFixture(t *testing.T) (seed string) {
 // of them.
 func TestSupportBundleHoldsEverythingAndNoSecret(t *testing.T) {
 	seed := bundleFixture(t)
-	dest := core.WorkDir.Join("bundle.tar.gz").String()
+	dest := core.WorkPath("bundle.zip")
 	if err := SupportBundle(dest, false); err != nil {
 		t.Fatalf("SupportBundle: %v", err)
 	}
@@ -130,7 +138,7 @@ func TestSupportBundleHoldsEverythingAndNoSecret(t *testing.T) {
 	if mode := info.Mode().Perm(); mode != core.PrivateFileMode {
 		t.Errorf("bundle mode %v, want %v", mode, core.PrivateFileMode)
 	}
-	members := logTestReadDump(t, dest)
+	members := bundleZipMembers(t, dest)
 	id := core.InstallationID()
 	for _, want := range []string{
 		"chemorc/" + core.LogFilename, "chemorc/" + core.LogFilename + ".1", "chemorc/" + core.LogFilename + ".2", "chemorc/" + core.LogWarnFilename, "chemorc/" + core.DefaultConfigFilepath,
@@ -173,7 +181,7 @@ func TestSupportBundleHoldsEverythingAndNoSecret(t *testing.T) {
 
 func TestSupportBundleNeverOverwritesAFile(t *testing.T) {
 	bundleFixture(t)
-	dest := core.WorkDir.Join("bundle.tar.gz").String()
+	dest := core.WorkPath("bundle.zip")
 	if err := os.WriteFile(dest, []byte("mine"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -195,11 +203,11 @@ func TestSupportBundleHoldsEveryCompanion(t *testing.T) {
 	writeBundleFile(t, fake.Folder+"/"+core.ComposeFilename, "services:\n  tc:\n    environment:\n      TC_PASSWORD: PGPASSfake07\n")
 	writeBundleFile(t, fake.Folder+"/settings.toml", "token = \"x\"\npassword=PROXYCONFfake14\n")
 	writeBundleFile(t, fake.Folder+"/key.pem", "TLSKEYfake15\n")
-	dest := core.WorkDir.Join("bundle.tar.gz").String()
+	dest := core.WorkPath("bundle.zip")
 	if err := SupportBundle(dest, false); err != nil {
 		t.Fatalf("SupportBundle: %v", err)
 	}
-	members := logTestReadDump(t, dest)
+	members := bundleZipMembers(t, dest)
 	for _, want := range []string{
 		"proxy/" + core.ComposeFilename, "proxy/logs/chemorc-proxy-1.log", "proxy/logs/chemorc-certbot-1.log",
 		"dozzle/" + core.ComposeFilename, "dozzle/logs/chemorc-dozzle-1.log",
@@ -233,20 +241,20 @@ func TestSupportBundleWithPII(t *testing.T) {
 	log.WriteString("password=ELNLOGfake21\n")
 	writeBundleFile(t, core.InstancesWord+"/main-1234/shared/log/production.log", log.String())
 
-	dest := core.WorkDir.Join("plain.tar.gz").String()
+	dest := core.WorkPath("plain.tar.gz")
 	if err := SupportBundle(dest, false); err != nil {
 		t.Fatal(err)
 	}
-	members := logTestReadDump(t, dest)
+	members := bundleZipMembers(t, dest)
 	if _, ok := members["instances/main/eln-logs/production.log"]; ok {
 		t.Error("the ELN's log went into a bundle without --with-pii")
 	}
 
-	dest = core.WorkDir.Join("pii.tar.gz").String()
+	dest = core.WorkPath("pii.tar.gz")
 	if err := SupportBundle(dest, true); err != nil {
 		t.Fatal(err)
 	}
-	members = logTestReadDump(t, dest)
+	members = bundleZipMembers(t, dest)
 	got := members["instances/main/eln-logs/production.log"]
 	lines := strings.Split(strings.TrimSuffix(got, "\n"), "\n")
 	if len(lines) != core.SupportBundleELNLogTail || !strings.HasPrefix(lines[0], "line 12 ") || !strings.Contains(got, "alice@example.org") {
@@ -287,6 +295,104 @@ func TestTailFile(t *testing.T) {
 		want := min(tc.lines, tc.keep)
 		if len(lines) != want || !strings.HasPrefix(lines[0], core.ToSprintf("%d ", tc.lines-want+1)) || strings.HasSuffix(string(got), "\n") != tc.final {
 			t.Errorf("%+v: %d lines, first %q", tc, len(lines), lines[0])
+		}
+	}
+}
+
+func bundleZipMembers(t *testing.T, path string) map[string]string {
+	t.Helper()
+	zr, err := zip.OpenReader(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer zr.Close()
+	members := map[string]string{}
+	for _, f := range zr.File {
+		rc, err := f.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		content, _ := io.ReadAll(rc)
+		rc.Close()
+		members[f.Name] = string(content)
+	}
+	return members
+}
+
+// The bundle is named after the installation and the time, as a zip.
+func TestSupportBundleFilename(t *testing.T) {
+	bundleFixture(t)
+	id := core.InstallationID()
+	if id == "" {
+		t.Fatal("the fixture has no installation id")
+	}
+	re := regexp.MustCompile("^" + core.SupportBundlePrefix + "-" + regexp.QuoteMeta(id) + `-\d{8}-\d{6}\.zip$`)
+	if got := SupportBundleFilename(false); !re.MatchString(got) {
+		t.Errorf("name %q", got)
+	}
+	if got := SupportBundleFilename(true); !strings.Contains(got, core.SupportBundlePIIInfix+"-"+id+"-") {
+		t.Errorf("with-pii name %q", got)
+	}
+}
+
+// A log without newlines is read only up to the byte limit, and says so.
+func TestTailFileStopsAtTheByteLimit(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "f")
+	if err := os.WriteFile(path, []byte(strings.Repeat("x", 300000)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := tailFileMax(path, 5000, 100000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) > 200 {
+		t.Fatalf("%d bytes kept of a file read up to 100000", len(got))
+	}
+	if !strings.Contains(string(got), "left out") {
+		t.Errorf("no note that the start is left out: %q", got)
+	}
+}
+
+// Two members of one name would both be in the zip; the later one is renamed.
+func TestBundleWriterKeepsMembersOfEqualNames(t *testing.T) {
+	var buf bytes.Buffer
+	b := &bundleWriter{zw: zip.NewWriter(&buf), now: time.Now()}
+	b.add("chemorc/chem_orc.log.1", []byte("a"))
+	b.add("chemorc/chem_orc.log.1", []byte("b"))
+	b.add("chemorc/chem_orc.log.1", []byte("c"))
+	want := []string{"chemorc/chem_orc.log.1", "chemorc/chem_orc.log.1-2", "chemorc/chem_orc.log.1-3"}
+	if strings.Join(b.members, ",") != strings.Join(want, ",") {
+		t.Errorf("members %v, want %v", b.members, want)
+	}
+}
+
+// A link in a companion's folder, or as a log file, is not followed into the
+// bundle: what it points to may be anywhere on the host.
+func TestSupportBundleFollowsNoLink(t *testing.T) {
+	bundleFixture(t)
+	fake := coretest.FakeCompanion(t)
+	outside := filepath.Join(t.TempDir(), "outside.txt")
+	if err := os.WriteFile(outside, []byte("OUTSIDEcontent\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	writeBundleFile(t, fake.Folder+"/"+core.ComposeFilename, "services:\n  tc:\n    image: x\n")
+	if err := os.Symlink(outside, core.WorkPath(fake.Folder, "settings.toml")); err != nil {
+		t.Skip("no symlinks here:", err)
+	}
+	link := filepath.Join(t.TempDir(), "link.log")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tailFile(link, 5); err == nil {
+		t.Error("tailFile read through a link")
+	}
+	dest := core.WorkPath("bundle.zip")
+	if err := SupportBundle(dest, false); err != nil {
+		t.Fatalf("SupportBundle: %v", err)
+	}
+	for name, content := range bundleZipMembers(t, dest) {
+		if strings.Contains(content, "OUTSIDEcontent") {
+			t.Errorf("a linked file reached bundle member %s", name)
 		}
 	}
 }

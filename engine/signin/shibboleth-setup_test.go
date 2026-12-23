@@ -158,6 +158,37 @@ func TestSetELNShibboleth(t *testing.T) {
 	}
 }
 
+// Switching the sign-in on is kept in chem_orc.yml, which stays valid, and
+// shows a stopped instance as one with the button.
+func TestSetELNShibbolethIsRecordedForAStoppedInstance(t *testing.T) {
+	shibFixture(t, shibOn, `{"settings":{"enable":false,"uid":"mail"},"others":[],"accounts":0}`, "")
+	origUp := instanceUp
+	t.Cleanup(func() { instanceUp = origUp })
+	instanceUp = func(string) bool { return false }
+	if got := ShownButtons(); len(got) != 0 {
+		t.Fatalf("before: %v", got)
+	}
+	if _, err := SetELNShibboleth("alpha", ELNShibboleth{Enable: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := core.ValidateConfig(core.Conf.ConfigFileUsed()); err != nil {
+		t.Errorf("the stored file is not valid: %v", err)
+	}
+	onDisk, err := core.ReadYAML(core.Conf.ConfigFileUsed())
+	if err != nil || !onDisk.GetBool(core.JoinKey(core.InstancesWord, "alpha", core.ShibbolethEnabledKey)) {
+		t.Errorf("not stored: %v", err)
+	}
+	if got := ShownButtons(); !slices.Equal(got, []string{"alpha"}) {
+		t.Errorf("stopped, enabled: %v", got)
+	}
+	if _, err := SetELNShibboleth("alpha", ELNShibboleth{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := ShownButtons(); len(got) != 0 {
+		t.Errorf("stopped, disabled again: %v", got)
+	}
+}
+
 func TestLeadsTo(t *testing.T) {
 	to := []string{"https://idp.example.org/redirect", "https://idp.example.org/post"}
 	for want, answer := range map[string]proxy.ProxyAnswer{
@@ -193,5 +224,32 @@ func TestEnableShibbolethRefusesBeforeChanging(t *testing.T) {
 	shibFixture(t, "", "", "")
 	if _, _, err := EnableShibboleth("https://idp.example.org/md", nil, nil, 0); !errors.Is(err, ErrShibbolethSetup) {
 		t.Errorf("no proxy: %v", err)
+	}
+}
+
+// A proxy without HTTPS can't carry the sign-in: it is refused before
+// anything is written.
+func TestEnableShibbolethRefusesAProxyWithoutHTTPS(t *testing.T) {
+	shibFixture(t, "type: nginx, ssl: none", "", "")
+	before, _ := os.ReadFile(core.ProxyCompanion.ComposePath())
+	_, _, err := EnableShibboleth("", []byte("<html/>"), nil, 0)
+	if !errors.Is(err, ErrShibbolethSetup) || !strings.Contains(err.Error(), "HTTPS") {
+		t.Errorf("a proxy without https: %v", err)
+	}
+	if after, _ := os.ReadFile(core.ProxyCompanion.ComposePath()); string(after) != string(before) {
+		t.Error("the proxy was changed")
+	}
+}
+
+// A Traefik proxy can't become Apache: the setup says so as a refusal and
+// leaves no IdP file behind.
+func TestEnableShibbolethRefusesTypeSwitchBeforeWriting(t *testing.T) {
+	shibFixture(t, "type: traefik, ssl: custom", "", "")
+	_, _, err := EnableShibboleth("", []byte("<html/>"), nil, 0)
+	if !errors.Is(err, ErrShibbolethSetup) || !strings.Contains(err.Error(), "traefik") {
+		t.Errorf("traefik to apache: %v", err)
+	}
+	if _, statErr := os.Stat(filepath.Join(core.ProxyCompanion.Dir(), core.IdpMetadataFilename)); !os.IsNotExist(statErr) {
+		t.Errorf("an IdP file was written: %v", statErr)
 	}
 }

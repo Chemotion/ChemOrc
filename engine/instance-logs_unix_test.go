@@ -16,21 +16,21 @@ import (
 func TestDumpInstanceLogsSkipsLinks(t *testing.T) {
 	logTestFixture(t, "inst1", "inst1-123")
 	logTestStubExecCommand(t, "web\tweb1\n", nil)
-	secret := core.WorkDir.Join("host-secret").String()
+	secret := core.WorkPath("host-secret")
 	if err := os.WriteFile(secret, []byte("HOSTSECRET"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	logDir := core.WorkDir.Join(core.InstancesWord, "inst1-123", "shared", "log")
-	if err := logDir.MkdirAll(); err != nil {
+	logDir := core.JoinPath(core.WorkDir, core.InstancesWord, "inst1-123", "shared", "log")
+	if err := core.MkdirAllDefault(logDir); err != nil {
 		t.Fatal(err)
 	}
-	if err := logDir.Join("app.log").WriteFile([]byte("fine")); err != nil {
+	if err := core.WriteFileDefault(core.JoinPath(logDir, "app.log"), []byte("fine")); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(secret, logDir.Join("planted.log").String()); err != nil {
+	if err := os.Symlink(secret, core.JoinPath(logDir, "planted.log")); err != nil {
 		t.Fatal(err)
 	}
-	destFile := core.WorkDir.Join("dump.tar.gz").String()
+	destFile := core.WorkPath("dump.tar.gz")
 	if err := DumpInstanceLogs("inst1", destFile); err != nil {
 		t.Fatal(err)
 	}

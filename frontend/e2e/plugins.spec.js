@@ -11,6 +11,20 @@ async function openPlugins(app) {
 }
 
 test.describe("reverse proxy", () => {
+  test("Enter in the Let's Encrypt e-mail saves the configuration", async ({ app }) => {
+    const { page } = app;
+    app.on("POST /api/system/proxy/configure", { status: "success", restarted: false, proxiedInstances: [], warnings: [] });
+    await openPlugins(app);
+    await page.locator("#proxy-type").selectOption("traefik");
+    await page.locator("#proxy-http").fill("8080");
+    await page.locator("#proxy-https").fill("8443");
+    await page.locator("#proxy-ssl-type").selectOption("letsencrypt");
+    await page.locator("#proxy-ssl-email").fill("admin@example.org");
+    await page.locator("#proxy-ssl-email").press("Enter");
+    await expect(toasts(page).getByText("Proxy configuration saved successfully")).toBeVisible();
+    expect(app.sent("POST", "/api/system/proxy/configure")).toHaveLength(1);
+  });
+
   test("Save Configuration sends the whole form; warnings and proxied instances are shown", async ({ app }) => {
     const { page } = app;
     app.on("POST /api/system/proxy/configure", { status: "success", restarted: false, proxiedInstances: ["testinst"], warnings: ["Port 80 is used by another program"] });
@@ -116,18 +130,26 @@ test.describe("reverse proxy", () => {
   test("Start Proxy and Stop Proxy send their POST and the button follows the status", async ({ app }) => {
     const { page, state } = app;
     await openPlugins(app);
+    // until a configuration is saved, the proxy cannot be started
+    await expect(page.getByRole("button", { name: "Start Proxy" })).toBeDisabled();
+    await expect(page.getByText("Save the settings first.")).toBeVisible();
+    await page.getByRole("button", { name: "Save Configuration" }).first().click();
+    await expect(toasts(page).getByText("Proxy configuration saved successfully")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Start Proxy" })).toBeEnabled();
+    await expect(page.getByText("Save the settings first.")).toHaveCount(0);
     await page.getByRole("button", { name: "Start Proxy" }).click();
     await expect(toasts(page).getByText("Proxy started successfully")).toBeVisible();
     await expect(page.getByRole("button", { name: "Stop Proxy" })).toBeVisible();
     await page.getByRole("button", { name: "Stop Proxy" }).click();
     await expect(toasts(page).getByText("Proxy stopped successfully")).toBeVisible();
     await expect(page.getByRole("button", { name: "Start Proxy" })).toBeVisible();
-    expect(app.writes().map((c) => `${c.method} ${c.path}`)).toEqual(["POST /api/system/proxy/start", "POST /api/system/proxy/stop"]);
+    expect(app.writes().map((c) => `${c.method} ${c.path}`)).toEqual(["POST /api/system/proxy/configure", "POST /api/system/proxy/start", "POST /api/system/proxy/stop"]);
     expect(state.proxyStatus).toBe("Stopped");
   });
 
   test("a refused start and a refused configuration show the error", async ({ app }) => {
-    const { page } = app;
+    const { page, state } = app;
+    state.proxyConfigured = true;
     app.on("POST /api/system/proxy/start", apiError(500, "port 80 is in use"));
     app.on("POST /api/system/proxy/configure", apiError(400, "the HTTP and HTTPS port must differ"));
     await openPlugins(app);
@@ -201,3 +223,14 @@ for (const tool of TOOLS) {
     });
   });
 }
+
+test("the sign-in is part of the reverse proxy, and the tools are Dashboards", async ({ app }) => {
+  const { page } = app;
+  app.on("GET /api/system/proxy/status", { status: "Running", type: "traefik", dashboardPath: "/traefik/", configured: { proxyType: "traefik", httpPort: 80, httpsPort: 443, sslType: "none" } });
+  await openPlugins(app);
+  const proxy = page.getByRole("region", { name: /Reverse Proxy Settings/ });
+  await expect(proxy.getByRole("heading", { name: "Sign-in", level: 4 })).toBeVisible();
+  const dashboards = page.getByRole("region", { name: "Dashboards" });
+  await expect(dashboards.getByRole("heading", { level: 4 })).toHaveText([/^System Dashboard \(Glances\)/, /^Log Viewer \(Dozzle\)/, /^Network Dashboard \(GoAccess\)/, "Traefik"]);
+  await expect(dashboards.getByRole("link", { name: "Open Traefik Dashboard" })).toHaveAttribute("href", "/traefik/");
+});

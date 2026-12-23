@@ -15,7 +15,6 @@ import (
 	"github.com/Chemotion/chemOrc/engine/backup"
 	"github.com/Chemotion/chemOrc/engine/compose"
 	"github.com/Chemotion/chemOrc/engine/config"
-	"github.com/chigopher/pathlib"
 )
 
 // copyTestAdmin is an admin file with entries tied to its instance and a
@@ -27,12 +26,12 @@ const copyTestAdmin = "services:\n  eln:\n    container_name: chemotion-main\n  
 // archive holding composeFiles. It returns the set's stamp.
 func writeTestSet(t *testing.T, internal, version string, age time.Duration, composeFiles map[string]string) string {
 	t.Helper()
-	dir := core.WorkDir.Join(core.InstancesWord, internal, core.InstanceBackupFolder)
-	if err := dir.MkdirAll(); err != nil {
+	dir := core.JoinPath(core.WorkDir, core.InstancesWord, internal, core.InstanceBackupFolder)
+	if err := core.MkdirAllDefault(dir); err != nil {
 		t.Fatal(err)
 	}
 	stamp := time.Now().Add(-age).Format(core.FileStampLayout)
-	prefix := filepath.Join(dir.String(), internal+"-"+version+"-"+stamp)
+	prefix := filepath.Join(dir, internal+"-"+version+"-"+stamp)
 	_ = os.WriteFile(prefix+core.SnapshotDBSuffix, coretest.FakeDumpGz(), 0600)
 	_ = os.WriteFile(prefix+core.SnapshotDataSuffix, coretest.FakeTarGz("d"), 0600)
 	coretest.WriteFullSetParts(t, prefix)
@@ -59,7 +58,7 @@ func onlyPin(t *testing.T, version string) {
 	t.Helper()
 	origOrder, origURLs := core.OrderVersions, core.ElnComposeURLs
 	t.Cleanup(func() { core.OrderVersions, core.ElnComposeURLs = origOrder, origURLs })
-	pinned := core.WorkDir.Join("pinned-compose.yml").String()
+	pinned := core.WorkPath("pinned-compose.yml")
 	if err := os.WriteFile(pinned, []byte("services:\n  eln:\n    image: eln-test:"+version+"\n    ports:\n      - \"4000:4000\"\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +67,7 @@ func onlyPin(t *testing.T, version string) {
 }
 
 // decisions are the log lines with a "decision" field.
-func decisions(t *testing.T, lines []map[string]any) map[string][]map[string]any {
+func decisions(lines []map[string]any) map[string][]map[string]any {
 	found := map[string][]map[string]any{}
 	for _, line := range lines {
 		if d, ok := line["decision"].(string); ok {
@@ -80,7 +79,7 @@ func decisions(t *testing.T, lines []map[string]any) map[string][]map[string]any
 
 func readInstanceFile(t *testing.T, givenName, file string) string {
 	t.Helper()
-	path := core.WorkDir.Join(core.InstancesWord, core.GetInternalName(givenName), file).String()
+	path := core.WorkPath(core.InstancesWord, core.GetInternalName(givenName), file)
 	content, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("%s of %s: %v", file, givenName, err)
@@ -124,7 +123,7 @@ func TestRollbackTakesTheSnapshotsComposeFiles(t *testing.T) {
 		t.Errorf("compose.orc.yml not rebuilt for the new instance:\n%s", orc)
 	}
 
-	d := decisions(t, coretest.LogLines(t, buf))
+	d := decisions(coretest.LogLines(t, buf))
 	if c := d[core.ComposeFilename]; len(c) != 1 || c[0]["choice"] != "snapshot" || c[0]["eln_version"] != "4.0.2" || c[0]["level"] != "info" {
 		t.Errorf("compose.yml decision: %v", c)
 	}
@@ -224,7 +223,7 @@ func TestSnapshotRecordsPinnedImages(t *testing.T) {
 		core.ComposeFilename:    "services:\n  eln:\n    image: e:4.0.2\n  spectra:\n    image: s:1\n",
 		core.OrcComposeFilename: "services:\n  spectra:\n    image: s:2\n",
 	})
-	matches, _ := filepath.Glob(core.WorkDir.Join(core.InstancesWord, "main-123", core.InstanceBackupFolder, "*"+core.SnapshotComposeSuffix).String())
+	matches, _ := filepath.Glob(core.WorkPath(core.InstancesWord, "main-123", core.InstanceBackupFolder, "*"+core.SnapshotComposeSuffix))
 	if len(matches) != 1 {
 		t.Fatalf("archives %v", matches)
 	}
@@ -280,7 +279,7 @@ func TestRollbackOfAnOldSnapshot(t *testing.T) {
 	if warnings != 1 {
 		t.Errorf("%d warnings that the snapshot predates the compose files, want 1:\n%s", warnings, buf.String())
 	}
-	if c := decisions(t, coretest.LogLines(t, buf))[core.ComposeFilename]; len(c) != 1 || c[0]["choice"] != "supported release" {
+	if c := decisions(coretest.LogLines(t, buf))[core.ComposeFilename]; len(c) != 1 || c[0]["choice"] != "supported release" {
 		t.Errorf("compose.yml decision: %v", c)
 	}
 }
@@ -295,9 +294,9 @@ func TestRollbackOfAnOldSnapshotUsesTheBuiltInFile(t *testing.T) {
 	t.Cleanup(func() { config.DefaultConfigsFS, core.DownloadFile = origFS, origDownload })
 	builtIn := "services:\n  eln:\n    image: eln-builtin:" + core.LatestForThisCLIRelease + "\n    ports:\n      - \"4000:4000\"\n"
 	config.DefaultConfigsFS = fstest.MapFS{"payload/compose.yml": &fstest.MapFile{Data: []byte(builtIn)}}
-	core.DownloadFile = func(fileURL, _ string) (pathlib.Path, error) {
+	core.DownloadFile = func(fileURL, _ string) (string, error) {
 		t.Errorf("the recreate downloaded %s", fileURL)
-		return pathlib.Path{}, errors.New("no network")
+		return "", errors.New("no network")
 	}
 	core.Conf.Set(core.JoinKey(core.StateWord, "airgap"), true)
 	buf, _ := coretest.CaptureLog(t)
@@ -309,7 +308,7 @@ func TestRollbackOfAnOldSnapshotUsesTheBuiltInFile(t *testing.T) {
 	if compose := readInstanceFile(t, "rbemb", core.ComposeFilename); !strings.Contains(compose, "eln-builtin:"+core.LatestForThisCLIRelease) {
 		t.Errorf("compose.yml is not the built-in file:\n%s", compose)
 	}
-	c := decisions(t, coretest.LogLines(t, buf))[core.ComposeFilename]
+	c := decisions(coretest.LogLines(t, buf))[core.ComposeFilename]
 	if len(c) != 1 || c[0]["choice"] != "supported release" || c[0]["source"] != ComposeSourceBuiltIn {
 		t.Errorf("compose.yml decision: %v", c)
 	} else if reason, _ := c[0]["source_reason"].(string); !strings.Contains(reason, "no download") {
@@ -321,7 +320,7 @@ func TestRollbackOfAnOldSnapshotUsesTheBuiltInFile(t *testing.T) {
 func TestDuplicateCopiesTheSourcesAdminFile(t *testing.T) {
 	internal := coretest.DuplicateTestSetup(t, "src")
 	labels := "services:\n  eln:\n    labels:\n      - traefik.http.routers.src.rule=Host(`src.example.org`)\n"
-	if err := os.WriteFile(core.WorkDir.Join(core.InstancesWord, internal, core.AdminComposeFilename).String(), []byte(labels), 0600); err != nil {
+	if err := os.WriteFile(core.WorkPath(core.InstancesWord, internal, core.AdminComposeFilename), []byte(labels), 0600); err != nil {
 		t.Fatal(err)
 	}
 	buf, _ := coretest.CaptureLog(t)
@@ -332,7 +331,7 @@ func TestDuplicateCopiesTheSourcesAdminFile(t *testing.T) {
 	if !strings.Contains(admin, "Host(`src.example.org`) # tied to \"src\": same Traefik router") {
 		t.Errorf("the duplicate's admin file:\n%s", admin)
 	}
-	d := decisions(t, coretest.LogLines(t, buf))
+	d := decisions(coretest.LogLines(t, buf))
 	if c := d[core.ComposeFilename]; len(c) != 1 || c[0]["choice"] != "source" {
 		t.Errorf("compose.yml decision: %v", c)
 	}
@@ -349,9 +348,9 @@ func TestRestoreToNewWithANamedComposeFile(t *testing.T) {
 		core.ComposeFilename:      "services:\n  eln:\n    image: eln-test:4.0.2\n",
 		core.AdminComposeFilename: copyTestAdmin,
 	})
-	named := core.WorkDir.Join("named.yml").String()
+	named := core.WorkPath("named.yml")
 	_ = os.WriteFile(named, []byte("services:\n  eln:\n    image: eln-test:4.0.9\n    ports:\n      - \"4000:4000\"\n"), 0644)
-	prefix := core.WorkDir.Join(core.InstancesWord, "main-123", core.InstanceBackupFolder, "main-123-4.0.2-"+stamp).String()
+	prefix := core.WorkPath(core.InstancesWord, "main-123", core.InstanceBackupFolder, "main-123-4.0.2-"+stamp)
 	details := map[string]string{"givenName": "fromfile", "name": "fromfile-1", "accessAddress": "http://localhost", "use": named, DetailUseExplicit: "true"}
 	if err := InstanceRestore(details, prefix+core.SnapshotDBSuffix, prefix+core.SnapshotDataSuffix, ""); err != nil {
 		t.Fatal(err)

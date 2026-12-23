@@ -51,9 +51,9 @@ func apiPatchStub(t *testing.T, running string, outputs map[string]string, errs 
 		if strings.Contains(joined, "ps --status running --services") {
 			return []byte(running), nil
 		}
-		if i := strings.Index(joined, "chemotion patch "); i >= 0 {
+		if _, after, ok := strings.Cut(joined, "chemotion patch "); ok {
 			calls = append(calls, joined)
-			sub := strings.Fields(joined[i+len("chemotion patch "):])[0]
+			sub := strings.Fields(after)[0]
 			if sub == "add" {
 				_ = filepath.WalkDir(filepath.Join(dir, core.PatchStagingFolder), func(p string, d os.DirEntry, err error) error {
 					if err == nil && !d.IsDir() {
@@ -79,7 +79,7 @@ func apiPatchStub(t *testing.T, running string, outputs map[string]string, errs 
 		}
 		return prevCall(dir, args)
 	}
-	if err := core.WorkDir.Join(core.InstancesWord, "testinst-12345").MkdirAll(); err != nil {
+	if err := core.MkdirAllDefault(core.JoinPath(core.WorkDir, core.InstancesWord, "testinst-12345")); err != nil {
 		t.Fatal(err)
 	}
 	return &calls

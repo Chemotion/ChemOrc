@@ -31,6 +31,14 @@ describe("the modal action", () => {
     expect(document.activeElement.id).toBe("in");
   });
 
+  it("does not start the focus on an (i), whose Escape only hides its tooltip", () => {
+    const { node } = card();
+    node.querySelector(".modal-body").insertAdjacentHTML("afterbegin", '<button class="infotip-btn">i</button>');
+    node.querySelectorAll("*").forEach((el) => (el.getClientRects = () => [1]));
+    modal(node);
+    expect(document.activeElement.id).toBe("in");
+  });
+
   it("keeps Tab inside, both ways round", () => {
     const { node } = card();
     modal(node);

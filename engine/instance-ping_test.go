@@ -23,12 +23,12 @@ func pingFixture(t *testing.T, accessAddress, mappingFormat string) (port string
 	u, _ := url.Parse(srv.URL)
 	port = u.Port()
 	core.Conf.Set(core.JoinKey(core.InstancesWord, "alpha", "accessAddress"), accessAddress)
-	instDir := core.WorkDir.Join(core.InstancesWord, "alpha-a1b2c3")
-	if err := instDir.MkdirAll(); err != nil {
+	instDir := core.JoinPath(core.WorkDir, core.InstancesWord, "alpha-a1b2c3")
+	if err := core.MkdirAllDefault(instDir); err != nil {
 		t.Fatal(err)
 	}
 	compose := fmt.Sprintf("services:\n  eln:\n    image: complat/chemotion:eln-4.0.2\n    ports:\n      - \""+mappingFormat+"\"\n", port)
-	if err := os.WriteFile(instDir.Join(core.ComposeFilename).String(), []byte(compose), 0600); err != nil {
+	if err := os.WriteFile(core.JoinPath(instDir, core.ComposeFilename), []byte(compose), 0600); err != nil {
 		t.Fatal(err)
 	}
 	return port
@@ -63,7 +63,7 @@ func TestInstancePingUsesPublishedPort(t *testing.T) {
 func TestInstancePingFallsBackToAccessAddress(t *testing.T) {
 	port := pingFixture(t, "", "%s:4000")
 	core.Conf.Set(core.JoinKey(core.InstancesWord, "alpha", "accessAddress"), "http://127.0.0.1:"+port)
-	if err := os.Remove(core.WorkDir.Join(core.InstancesWord, "alpha-a1b2c3", core.ComposeFilename).String()); err != nil {
+	if err := os.Remove(core.WorkPath(core.InstancesWord, "alpha-a1b2c3", core.ComposeFilename)); err != nil {
 		t.Fatal(err)
 	}
 	if got := core.InstancePingURL("alpha"); got != "http://127.0.0.1:"+port {

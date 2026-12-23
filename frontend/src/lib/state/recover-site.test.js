@@ -3,9 +3,10 @@ import { render, screen, fireEvent, waitFor } from "@testing-library/svelte";
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import RecoverSiteModal from "../components/modals/RecoverSiteModal.svelte";
 import { createRecoverSite } from "./recover-site.svelte.js";
+import { placeWait } from "./place-wait.svelte.js";
 
 const BACKENDS = [
-  { scheme: "s3", title: "S3 storage", example: "s3:https://s3.example.org/bucket/eln", variables: [{ name: "AWS_SECRET_ACCESS_KEY", label: "Secret key", secret: true, required: true }] }
+  { scheme: "s3", title: "S3 storage", example: "s3:https://s3.example.org/bucket/eln", variables: [{ name: "AWS_SECRET_ACCESS_KEY", label: "Secret Access Key", secret: true, required: true }] }
 ];
 const set = (stamp, day) => ({ stamp, label: `taken ${day}, ELN 4.0.2`, time: `2026-12-${day}T10:00:00Z` });
 const SOURCES = [
@@ -48,6 +49,44 @@ describe("recovering a whole site", () => {
     expect(recover.state.stamps.main).toBe("20261201-100000");
     expect(recover.chosenSources().map((s) => s.givenName)).toEqual(["main"]);
     expect(recover.anySchedule()).toBe(true);
+  });
+
+  it("looks for the instances whose snapshots are at a remote place, and keeps using that place", async () => {
+    const { recover } = open();
+    await waitFor(() => expect(recover.state.where.place).not.toBeNull());
+    replies["/api/system/recovery/scan"] = () =>
+      reply({ sources: [{ ...SOURCES[0], hasBackupsToCopy: false, snapshotLocation: "s3:https://s3.example.org/bucket/snaps", sets: [set("20261201-100000", "01")] }], canAdoptInstallation: false });
+    recover.setMode("snapshots");
+    expect(recover.kinds()).toBe("snapshots");
+    recover.state.where.location = "s3:https://s3.example.org/bucket/snaps";
+    recover.state.where.password = "archive-password";
+    expect(await recover.scan()).toBe(true);
+    expect(calls.find((c) => c.path.endsWith("/scan")).body).toMatchObject({ kind: "snapshot", location: "s3:https://s3.example.org/bucket/snaps", password: "archive-password" });
+    expect(recover.anyBackups()).toBe(true);
+  });
+
+  it("sends a copy of the credentials file, which stands in for the logins and the password", async () => {
+    const { recover } = open();
+    await waitFor(() => expect(recover.state.where.place).not.toBeNull());
+    recover.setMode("location");
+    recover.state.where.location = "s3:https://s3.example.org/bucket/eln";
+    // no password typed: a login kept for the place may be found, and the scan asks when not
+    expect(recover.canScan()).toBe(true);
+    recover.state.credentialsFile = " /srv/old/chem_orc.credentials ";
+    expect(recover.canScan()).toBe(true);
+    expect(await recover.scan()).toBe(true);
+    expect(calls.find((c) => c.path.endsWith("/scan")).body).toMatchObject({ location: "s3:https://s3.example.org/bucket/eln", credentialsFile: "/srv/old/chem_orc.credentials" });
+    recover.setMode("folder");
+    recover.state.folder = "/srv/old";
+    calls = [];
+    await recover.scan();
+    expect(calls.find((c) => c.path.endsWith("/scan")).body).toEqual({ folder: "/srv/old", credentialsFile: "/srv/old/chem_orc.credentials" });
+  });
+
+  it("shows a field for the copy of the credentials file", async () => {
+    const { recover } = open();
+    render(RecoverSiteModal, { recover });
+    expect(await screen.findByLabelText(/Copy of the credentials file/)).toBeInTheDocument();
   });
 
   it("sends the place again with the run, with the choices that apply, and clears the credentials", async () => {
@@ -131,5 +170,90 @@ describe("recovering a whole site", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Rebuild 1 instance" }));
     await waitFor(() => expect(screen.getByTestId("recover-outcome-main")).toHaveTextContent("rebuilt from snapshot 20261201-100000, runs at http://localhost:4000"));
     expect(screen.getByTestId("recover-outcome-main")).toHaveTextContent("no crontab");
+  });
+
+  it("counts down the place's limit for the scan only, not for the run that takes minutes", async () => {
+    const { recover } = open();
+    await waitFor(() => expect(recover.state.where.place).not.toBeNull());
+    recover.setMode("location");
+    recover.state.where.location = "s3:https://s3.example.org/bucket/eln";
+    recover.state.where.place.reachSeconds = 20;
+    await recover.scan();
+    let seen = -1;
+    replies["/api/system/recovery/run"] = () => {
+      seen = placeWait.seconds;
+      return reply({ outcomes: [], failed: 0 });
+    };
+    await recover.run();
+    expect(seen).toBe(0);
+  });
+
+  it("asks for the key files the run found missing, which the scan did not report", async () => {
+    const { recover } = open();
+    recover.state.folder = "/srv/old";
+    await recover.scan();
+    expect(recover.missingKeys()).toEqual([]);
+    replies["/api/system/recovery/run"] = () => reply({ error: "the backups are encrypted", missingKeyIds: ["17b6a3b20f75"] }, 422);
+    await recover.run();
+    expect(recover.missingKeys()).toEqual(["17b6a3b20f75"]);
+  });
+
+  it("forgets the location typed when the dialog is closed", async () => {
+    const { recover } = open();
+    recover.state.where.location = "s3:https://s3.example.org/bucket/eln";
+    recover.close();
+    recover.open();
+    expect(recover.state.where.location).toBe("");
+  });
+
+  it("rebuilds from the newer archive unless an older instance's snapshot is chosen", async () => {
+    const { recover } = open();
+    const archive = { stamp: "", label: "the newest archive (the snapshots are of an older instance of this name)", time: "0001-01-01T00:00:00Z" };
+    replies["/api/system/recovery/scan"] = () => reply({ sources: [{ ...SOURCES[0], sets: [archive, ...SOURCES[0].sets] }], canAdoptInstallation: false });
+    render(RecoverSiteModal, { recover });
+    await fireEvent.input(await screen.findByLabelText(/Folder \(absolute path/), { target: { value: "/srv/old" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Look for Backups" }));
+    const choice = await screen.findByLabelText("Snapshot to rebuild from");
+    expect(choice.selectedOptions[0].textContent).toBe(archive.label);
+    expect(choice).not.toHaveTextContent("(newest)");
+    replies["/api/system/recovery/run"] = () => reply({ outcomes: [], failed: 0 });
+    await recover.run();
+    expect(calls.find((c) => c.path.endsWith("/run")).body.stamps?.main ?? "").toBe("");
+  });
+
+  it("shows the countdown of the place and disables the fields while a scan is on the way", async () => {
+    const { recover } = open();
+    render(RecoverSiteModal, { recover });
+    await waitFor(() => expect(recover.state.where.place).not.toBeNull());
+    recover.setMode("location");
+    recover.state.where.location = "s3:https://s3.example.org/bucket/eln";
+    recover.state.credentialsFile = "/srv/credentials";
+    let answer;
+    replies["/api/system/recovery/scan"] = () => new Promise((resolve) => (answer = () => resolve(reply({ sources: SOURCES, canAdoptInstallation: false }))));
+    recover.state.where.place.reachSeconds = 20;
+    const scanning = recover.scan();
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("of up to 20 s"));
+    expect(await screen.findByLabelText(/Storage/)).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Close dialog" })).toBeNull();
+    expect(placeWait.seconds).toBe(20); // the page's overlay shows the same limit
+    answer();
+    await scanning;
+    expect(placeWait.seconds).toBe(0);
+    expect(recover.state.where.working).toBe(false);
+  });
+
+  it("drops the answer of a scan that was started before the dialog was closed and opened again", async () => {
+    const { recover } = open();
+    recover.state.folder = "/srv/old";
+    let answer;
+    replies["/api/system/recovery/scan"] = () => new Promise((resolve) => (answer = () => resolve(reply({ sources: SOURCES, canAdoptInstallation: false }))));
+    const scanning = recover.scan();
+    await waitFor(() => expect(answer).toBeDefined());
+    recover.close();
+    recover.open();
+    answer();
+    expect(await scanning).toBe(false);
+    expect(recover.state.step).toBe("where");
+    expect(recover.state.sources).toEqual([]);
   });
 });

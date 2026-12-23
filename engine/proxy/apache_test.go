@@ -3,6 +3,7 @@ package proxy
 import (
 	"encoding/json"
 	"errors"
+	"go.yaml.in/yaml/v3"
 	"io"
 	"os"
 	"path/filepath"
@@ -13,21 +14,16 @@ import (
 	"github.com/Chemotion/chemOrc/core"
 	"github.com/Chemotion/chemOrc/core/coretest"
 	"github.com/Chemotion/chemOrc/engine/config"
-	"github.com/chigopher/pathlib"
 )
 
 func TestConfigureProxyApache(t *testing.T) {
 	stubNetworkDocker(t, nil)
 	tempDir := t.TempDir()
-	origPwd, _ := os.Getwd()
-	_ = os.Chdir(tempDir)
-	defer func() {
-		_ = os.Chdir(origPwd)
-	}()
+	t.Chdir(tempDir)
 
 	origWorkDir := core.WorkDir
 	origConf := core.Conf
-	core.WorkDir = *pathlib.NewPath(".")
+	core.WorkDir = "."
 	core.Conf = core.NewSafeViper()
 	defer func() {
 		core.WorkDir = origWorkDir
@@ -42,8 +38,8 @@ func TestConfigureProxyApache(t *testing.T) {
 	core.Conf.Set(core.JoinKey(core.InstancesWord, "local", "name"), "local-name")
 	core.Conf.Set(core.JoinKey(core.InstancesWord, "local", "port"), 4100)
 	core.Conf.Set(core.JoinKey(core.InstancesWord, "local", "accessAddress"), "http://localhost:4100")
-	instDir := core.WorkDir.Join(core.InstancesWord, "inst1-name")
-	_ = instDir.MkdirAll()
+	instDir := core.WorkPath(core.InstancesWord, "inst1-name")
+	_ = core.MkdirAllDefault(instDir)
 
 	if err := ConfigureProxy("apache", 80, 443, "self-signed", "", false, "", 0); err != nil {
 		t.Fatalf("ConfigureProxy failed: %v", err)
@@ -112,15 +108,11 @@ func TestConfigureProxyApache(t *testing.T) {
 func TestConfigureProxyApacheShibboleth(t *testing.T) {
 	stubNetworkDocker(t, nil)
 	tempDir := t.TempDir()
-	origPwd, _ := os.Getwd()
-	_ = os.Chdir(tempDir)
-	defer func() {
-		_ = os.Chdir(origPwd)
-	}()
+	t.Chdir(tempDir)
 
 	origWorkDir := core.WorkDir
 	origConf := core.Conf
-	core.WorkDir = *pathlib.NewPath(".")
+	core.WorkDir = "."
 	core.Conf = core.NewSafeViper()
 	defer func() {
 		core.WorkDir = origWorkDir
@@ -148,8 +140,8 @@ func TestConfigureProxyApacheShibboleth(t *testing.T) {
 	core.Conf.Set(core.JoinKey(core.InstancesWord, "inst1", "port"), 4000)
 	core.Conf.Set(core.JoinKey(core.InstancesWord, "inst1", "accessAddress"), "http://chemotion1.example.org")
 	core.Conf.Set(core.JoinKey(core.InstancesWord, "inst1", "shibboleth_app_id"), "chemotion")
-	instDir := core.WorkDir.Join(core.InstancesWord, "inst1-name")
-	_ = instDir.MkdirAll()
+	instDir := core.WorkPath(core.InstancesWord, "inst1-name")
+	_ = core.MkdirAllDefault(instDir)
 
 	// Enabling Shibboleth without IdP metadata must fail clearly.
 	if err := ConfigureProxy("apache", 80, 443, "none", "", true, "", 0); err == nil {
@@ -420,9 +412,7 @@ func TestShibbolethIdpEntityID(t *testing.T) {
 // proxy/, so a metadata file becomes absolute; a missing one is refused.
 func TestShibbolethMetadataSource(t *testing.T) {
 	dir := t.TempDir()
-	origPwd, _ := os.Getwd()
-	_ = os.Chdir(dir)
-	t.Cleanup(func() { _ = os.Chdir(origPwd) })
+	t.Chdir(dir)
 	if err := os.WriteFile("idp.xml", []byte("<x/>"), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -465,6 +455,42 @@ func TestApacheConfPreservesHost(t *testing.T) {
 			if strings.Contains(conf, "ProxyAddHeaders Off") {
 				t.Errorf("shibboleth=%t ssl=%s: X-Forwarded-For/-Host are turned off", shibboleth, ssl)
 			}
+		}
+	}
+}
+
+// A local IdP metadata file is mounted by its exact path, whatever the path
+// holds (spaces, a colon, a #): the compose file stays valid and names it.
+func TestApacheComposeMountsAnyMetadataPath(t *testing.T) {
+	path := "/srv/my idp: metadata #1.xml"
+	content := GenerateApacheCompose(80, 443, core.SSLSelfSigned, "", true, path)
+	var doc map[string]any
+	if err := yaml.Unmarshal([]byte(content), &doc); err != nil {
+		t.Fatalf("not YAML: %v\n%s", err, content)
+	}
+	if !strings.Contains(content, "source: '"+path+"'") || !strings.Contains(content, "target: /etc/shibboleth/idp-metadata.xml") {
+		t.Errorf("the metadata file is not mounted by its path:\n%s", content)
+	}
+}
+
+// TestApacheShibDaemonRunsUnprivileged: shibd runs as its own account after a
+// root step has copied the key, which only root can read, to a file of that
+// account, and it removes the socket a stopped container left behind, so that
+// a restart finds the socket free.
+func TestApacheShibDaemonRunsUnprivileged(t *testing.T) {
+	supervisord, err := os.ReadFile(filepath.Join("..", "..", "payload", "proxy", "apache-shib", "supervisord.conf"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var command string
+	for _, line := range strings.Split(string(supervisord), "\n") {
+		if strings.HasPrefix(line, "command=") && strings.Contains(line, "/usr/sbin/shibd ") {
+			command = line
+		}
+	}
+	for _, want := range []string{" -u _shibd", " -g _shibd", " -f ", "-o _shibd", "/etc/shibboleth/sp-key.pem /run/shibboleth/sp-key.pem"} {
+		if !strings.Contains(command, want) {
+			t.Errorf("the shibd command lacks %q: %q", want, command)
 		}
 	}
 }

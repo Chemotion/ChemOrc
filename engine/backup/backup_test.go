@@ -50,7 +50,7 @@ func TestTakeSnapshot_LeavesDBAsFound(t *testing.T) {
 
 func TestTakeSnapshot_OneToolOwnedStamp(t *testing.T) {
 	internal := coretest.DuplicateTestSetup(t, "snap")
-	sharedBackup := core.WorkDir.Join(core.InstancesWord, internal, "backup").String()
+	sharedBackup := core.WorkPath(core.InstancesWord, internal, "backup")
 	// A leftover of an earlier, failed run must be left alone, not taken
 	// for this run's dump.
 	leftover := filepath.Join(sharedBackup, "backup-000101-000000.sql.gz")
@@ -111,32 +111,26 @@ func TestTakeSnapshot_FailedMoveKeepsTheOnlyCopy(t *testing.T) {
 		t.Skip("root ignores the read-only folder this test relies on")
 	}
 	internal := coretest.DuplicateTestSetup(t, "snapro")
-	// The admin mounts /backup elsewhere (dumps/), so the container writes
-	// there and the set folder is another one, which can't be written.
-	instanceDir := core.WorkDir.Join(core.InstancesWord, internal)
-	if err := instanceDir.Join(core.AdminComposeFilename).WriteFile([]byte("services:\n  eln:\n    volumes:\n      - ./dumps:/backup\n")); err != nil {
-		t.Fatal(err)
-	}
+	// The container writes its dump, and then the folder can't be written
+	// any more (as on a disk that went read-only): the dump can't be
+	// renamed into the set, nor copied beside it.
+	dest := core.WorkPath(core.InstancesWord, internal, core.InstanceBackupFolder)
 	core.CallVirtualizerDir = func(dir string, args []string) error {
 		if strings.Contains(strings.Join(args, " "), "chemotion backup") {
-			return os.WriteFile(filepath.Join(dir, "dumps", "backup-010101-000001.sql.gz"), coretest.FakeDumpGz(), 0644)
+			if err := os.WriteFile(filepath.Join(dest, "backup-010101-000001.sql.gz"), coretest.FakeDumpGz(), 0644); err != nil {
+				return err
+			}
+			return os.Chmod(dest, 0500)
 		}
 		return nil
 	}
-	dest := core.WorkDir.Join(core.InstancesWord, internal, core.InstanceBackupFolder)
-	if err := os.MkdirAll(dest.String(), 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(dest.String(), 0500); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(dest.String(), 0700) })
+	t.Cleanup(func() { _ = os.Chmod(dest, 0700) })
 
 	_, err := TakeSnapshot("snapro", core.PortionDB)
 	if err == nil || !strings.Contains(err.Error(), "left at") {
 		t.Fatalf("expected the snapshot to fail and name where the dump is, got %v", err)
 	}
-	left, _ := ContainerBackupFiles(instanceDir.Join("dumps").String())
+	left, _ := ContainerBackupFiles(dest)
 	if len(left) != 1 {
 		t.Errorf("expected the container's dump to stay where it was written, found %v", left)
 	}
@@ -145,7 +139,7 @@ func TestTakeSnapshot_FailedMoveKeepsTheOnlyCopy(t *testing.T) {
 // Two new dumps after one run can't be told apart: refuse rather than guess.
 func TestTakeSnapshot_AmbiguousContainerOutput(t *testing.T) {
 	internal := coretest.DuplicateTestSetup(t, "snapamb")
-	sharedBackup := core.WorkDir.Join(core.InstancesWord, internal, "backup").String()
+	sharedBackup := core.WorkPath(core.InstancesWord, internal, "backup")
 	core.CallVirtualizerDir = func(dir string, args []string) error {
 		if coretest.FakeSnapshotContainers(dir, args) == nil && strings.Contains(strings.Join(args, " "), "chemotion backup") {
 			_ = os.WriteFile(filepath.Join(sharedBackup, "backup-991231-235959.sql.gz"), coretest.FakeDumpGz(), 0644)
@@ -155,7 +149,7 @@ func TestTakeSnapshot_AmbiguousContainerOutput(t *testing.T) {
 	if _, err := TakeSnapshot("snapamb", core.PortionDB); err == nil || !strings.Contains(err.Error(), "expected one") {
 		t.Fatalf("expected an error about two new dumps, got %v", err)
 	}
-	entries, _ := os.ReadDir(core.WorkDir.Join(core.InstancesWord, internal, core.InstanceBackupFolder).String())
+	entries, _ := os.ReadDir(core.WorkPath(core.InstancesWord, internal, core.InstanceBackupFolder))
 	for _, e := range entries {
 		if SnapshotFileRegexp(internal).MatchString(e.Name()) {
 			t.Errorf("a failed snapshot left a file of its set: %s", e.Name())
@@ -170,7 +164,7 @@ func TestTakeSnapshot_DryRunWritesNothing(t *testing.T) {
 	if err != nil {
 		t.Fatalf("dry-run snapshot failed: %v", err)
 	}
-	if set.DB != "" || core.ExistingFile(core.WorkDir.Join(core.InstancesWord, internal, core.InstanceBackupFolder).String()) {
+	if set.DB != "" || core.ExistingFile(core.WorkPath(core.InstancesWord, internal, core.InstanceBackupFolder)) {
 		t.Errorf("a dry-run snapshot wrote files: %+v", set)
 	}
 }
@@ -237,7 +231,7 @@ func TestTakeSnapshot_ClaimsRootOwnedFiles(t *testing.T) {
 					if !claimWorks {
 						return coretest.ErrStubFailed
 					}
-					for _, a := range strings.Fields(joined) {
+					for a := range strings.FieldsSeq(joined) {
 						claimed[strings.Trim(a, "'")] = true
 					}
 					return nil
@@ -253,7 +247,7 @@ func TestTakeSnapshot_ClaimsRootOwnedFiles(t *testing.T) {
 			if len(chowns) != 2 { // the dump + data archive, the external archive
 				t.Fatalf("expected two busybox chown runs, got %d: %v", len(chowns), chowns)
 			}
-			want := core.ToSprintf("chown %d:%d ", os.Getuid(), os.Getgid())
+			want := core.ToSprintf("chown -h %d:%d -- ", os.Getuid(), os.Getgid())
 			for _, c := range chowns {
 				if !strings.Contains(c, want) || !strings.Contains(c, "chmod 600") {
 					t.Errorf("claim command %q lacks %q / chmod 600", c, want)
@@ -268,7 +262,7 @@ func TestTakeSnapshot_ClaimsRootOwnedFiles(t *testing.T) {
 					t.Errorf("%s has mode %o, want %o", filepath.Base(p), info.Mode().Perm(), core.SnapshotFileMode)
 				}
 			}
-			left, _ := ContainerBackupFiles(core.WorkDir.Join(core.InstancesWord, internal, "backup").String())
+			left, _ := ContainerBackupFiles(core.WorkPath(core.InstancesWord, internal, "backup"))
 			if len(left) != 0 {
 				t.Errorf("originals left in shared/backup: %v", left)
 			}
@@ -326,7 +320,7 @@ func TestTakeSnapshot_OneOffElnArgv(t *testing.T) {
 // look for the dump, not where the old file said.
 func TestTakeSnapshot_FindsTheDumpAfterTheMountChanged(t *testing.T) {
 	internal := coretest.DuplicateTestSetup(t, "takenover")
-	instanceDir := core.WorkDir.Join(core.InstancesWord, internal).String()
+	instanceDir := core.WorkPath(core.InstancesWord, internal)
 	orc := filepath.Join(instanceDir, core.OrcComposeFilename)
 	old := "services:\n  eln:\n    volumes:\n      - ./shared/backup:/backup\n"
 	if err := os.WriteFile(orc, []byte(old), 0644); err != nil {

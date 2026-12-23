@@ -5,8 +5,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/chigopher/pathlib"
 )
 
 func TestLowercaseKeys(t *testing.T) {
@@ -205,15 +203,11 @@ func TestInitConf_UpgradeTrigger(t *testing.T) {
 	}()
 
 	tempDir := t.TempDir()
-	WorkDir = *pathlib.NewPath(tempDir)
+	WorkDir = tempDir
 	Conf = NewSafeViper()
 
 	// Switch working directory to tempDir so DefaultConfigFilepath ("chem_orc.yml") is read from here
-	origPwd, _ := os.Getwd()
-	if err := os.Chdir(tempDir); err != nil {
-		t.Fatalf("failed to change dir: %v", err)
-	}
-	defer func() { _ = os.Chdir(origPwd) }()
+	t.Chdir(tempDir)
 
 	// Write a config file with version "2.2" which would fail version 3.0 schema validation due to missing required cli_state
 	invalidV2Config := `
@@ -249,15 +243,11 @@ func TestInitConf_Version3SchemaValidation(t *testing.T) {
 	}()
 
 	tempDir := t.TempDir()
-	WorkDir = *pathlib.NewPath(tempDir)
+	WorkDir = tempDir
 	Conf = NewSafeViper()
 
 	// Switch working directory to tempDir
-	origPwd, _ := os.Getwd()
-	if err := os.Chdir(tempDir); err != nil {
-		t.Fatalf("failed to change dir: %v", err)
-	}
-	defer func() { _ = os.Chdir(origPwd) }()
+	t.Chdir(tempDir)
 
 	// Write an invalid version 3.0 config file (missing required cli_state)
 	invalidV3Config := `
@@ -288,12 +278,8 @@ instances:
 // load it instead of failing on the empty selection.
 func TestInitConf_EmptySelectionWithoutInstancesLoads(t *testing.T) {
 	coreTestFixture(t)
-	tempDir := WorkDir.String()
-	origPwd, _ := os.Getwd()
-	if err := os.Chdir(tempDir); err != nil {
-		t.Fatalf("failed to change dir: %v", err)
-	}
-	defer func() { _ = os.Chdir(origPwd) }()
+	tempDir := WorkDir
+	t.Chdir(tempDir)
 
 	cfg := `cli_state:
   airgap: true
@@ -350,13 +336,9 @@ func initConfIn(t *testing.T, files map[string]string) (dir string, after []stri
 	origWorkDir, origConf, origPending := WorkDir, Conf, PendingMigration
 	t.Cleanup(func() { WorkDir, Conf, PendingMigration = origWorkDir, origConf, origPending })
 	dir = t.TempDir()
-	WorkDir = *pathlib.NewPath(dir)
+	WorkDir = dir
 	Conf = NewSafeViper()
-	origPwd, _ := os.Getwd()
-	if err := os.Chdir(dir); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Chdir(origPwd) })
+	t.Chdir(dir)
 	for name, content := range files {
 		if err := os.WriteFile(name, []byte(content), 0644); err != nil {
 			t.Fatal(err)
@@ -459,13 +441,35 @@ func TestInitConf_UnknownSelectionLoadsWithNothingSelected(t *testing.T) {
 	}
 }
 
+// A first run is the creation of the first instance, which is still marked as
+// being created when the configuration is written: it is stored as selected.
+func TestFirstRunStoresTheInstanceBeingCreated(t *testing.T) {
+	coreTestFixture(t)
+	origCurrent := CurrentInstance
+	t.Cleanup(func() { CurrentInstance = origCurrent })
+	Conf.SetConfigFile(WorkPath(DefaultConfigFilepath))
+	Conf.Set(JoinKey(InstancesWord, "first", "name"), "first-1")
+	t.Cleanup(MarkInstanceCreating("first"))
+	CurrentInstance = "first"
+	if err := WriteConfig(true); err != nil {
+		t.Fatal(err)
+	}
+	disk, err := ReadYAML(Conf.ConfigFileUsed())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := disk.GetString(JoinKey(StateWord, SelectorWord)); got != "first" {
+		t.Errorf("the first run stored the selection %q, want first", got)
+	}
+}
+
 // A first run never stores, as the selected instance, a name -i gave that
 // is no instance: the next run would otherwise find it and stop.
 func TestFirstRunDoesNotStoreAnUnknownSelection(t *testing.T) {
 	coreTestFixture(t)
 	origCurrent := CurrentInstance
 	t.Cleanup(func() { CurrentInstance = origCurrent })
-	Conf.SetConfigFile(WorkDir.Join(DefaultConfigFilepath).String())
+	Conf.SetConfigFile(WorkPath(DefaultConfigFilepath))
 	CurrentInstance = "nosuch"
 	if err := WriteConfig(true); err != nil {
 		t.Fatal(err)

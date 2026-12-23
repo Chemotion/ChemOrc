@@ -1,4 +1,4 @@
-import { render, screen, fireEvent, waitFor } from "@testing-library/svelte";
+import { render, screen, fireEvent, waitFor, within } from "@testing-library/svelte";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import BackupsView from "./BackupsView.svelte";
 import { createBackupsState } from "../state/backups.svelte.js";
@@ -18,7 +18,7 @@ describe("backup retention card", () => {
     posts = [];
     selectedInstance.set("inst");
     globalThis.fetch = vi.fn((url, options = {}) => {
-      if (url.endsWith("/api/instances/inst/backups/retention")) {
+      if (url.includes("/api/instances/inst/backups/retention?place=snapshot-local")) {
         if (options.method === "POST") {
           const body = JSON.parse(options.body);
           posts.push(body);
@@ -53,22 +53,23 @@ describe("backup retention card", () => {
     expect(screen.getByLabelText("Snapshots per week, up to 30 days").value).toBe("2");
 
     await fireEvent.input(monthly, { target: { value: "24" } });
-    await fireEvent.click(screen.getByRole("button", { name: "Save Retention" }));
+    await fireEvent.click(document.getElementById("btn-save-retention"));
     await waitFor(() => expect(posts).toHaveLength(1));
     expect(posts[0]).toEqual({ ...DEFAULTS, keepMonthly: 24 });
-    await waitFor(() => expect(notify.setSuccess).toHaveBeenCalledWith("Backup retention updated."));
+    await waitFor(() => expect(notify.setSuccess).toHaveBeenCalledWith("Saved how long backups are kept."));
   });
 
   it("puts the defaults back into the form, and shows a refusal", async () => {
     current = { keepDays: 1, keepWeekly: 0, keepMonthly: 3 };
     const { backups, notify } = setup();
     await backups.fetchBackupRetention();
-    await fireEvent.click(await screen.findByRole("button", { name: "Defaults" }));
+    await screen.findByLabelText("Monthly snapshots (one per month)");
+    await fireEvent.click(within(document.getElementById("backup-retention-section")).getByRole("button", { name: "Defaults" }));
     expect(screen.getByLabelText("Monthly snapshots (one per month)").value).toBe("12");
     expect(posts).toHaveLength(0); // only Save sends
 
     await fireEvent.input(screen.getByLabelText("Snapshots per week, up to 30 days"), { target: { value: "9" } });
-    await fireEvent.click(screen.getByRole("button", { name: "Save Retention" }));
+    await fireEvent.click(document.getElementById("btn-save-retention"));
     await waitFor(() => expect(notify.setError).toHaveBeenCalled());
     expect(String(notify.setError.mock.calls.at(-1)[0])).toContain("keep_weekly");
   });

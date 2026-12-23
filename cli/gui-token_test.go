@@ -27,7 +27,7 @@ func TestServerTokenFromTheEnvironment(t *testing.T) {
 		api.APIToken = ""
 		t.Setenv(core.ServerTokenEnv, tc.env)
 		cmd := &cobra.Command{}
-		cmd.Flags().String("server-token", tc.flag, "")
+		cmd.Flags().String("token", tc.flag, "")
 		err := applyServerToken(cmd)
 		if (err != nil) != (tc.err != "") || (err != nil && !strings.Contains(err.Error(), tc.err)) {
 			t.Errorf("%+v: err %v", tc, err)
@@ -68,6 +68,64 @@ func TestConnectedBrowserGetsNoToken(t *testing.T) {
 		srv.Close()
 		if !strings.HasSuffix(opened, tc.want) || strings.Contains(opened, "faketoken") {
 			t.Errorf("status %d: opened %q, want …%s", tc.status, opened, tc.want)
+		}
+	}
+}
+
+// Without --insecure the dashboard listens on loopback only.
+func TestGuiBindHost(t *testing.T) {
+	cmd := &cobra.Command{}
+	cmd.Flags().Bool("insecure", false, "")
+	if got := guiBindHost(cmd); got != core.LoopbackAddress {
+		t.Errorf("default bind host %q", got)
+	}
+	_ = cmd.Flags().Set("insecure", "true")
+	if got := guiBindHost(cmd); got != core.AllAddresses {
+		t.Errorf("--insecure bind host %q", got)
+	}
+}
+
+// The old --host flag is gone.
+func TestGuiHasNoHostFlag(t *testing.T) {
+	if guiRootCmd.PersistentFlags().Lookup("host") != nil || guiRootCmd.Flags().Lookup("insecure") == nil {
+		t.Error("gui must have --insecure and no --host")
+	}
+}
+
+// A token with spaces or control characters is refused, and so is --insecure
+// without any token, before anything is written.
+func TestServerTokenIsChecked(t *testing.T) {
+	orig := api.APIToken
+	t.Cleanup(func() { api.APIToken = orig })
+	for _, tc := range []struct {
+		token    string
+		insecure bool
+		err      string
+	}{
+		{"sixteen chars ok!", false, "must not contain spaces"},
+		{"                ", false, "must not contain spaces"},
+		{"abcdefghijklmnop\x01", false, "must not contain spaces"},
+		{"", true, "--insecure needs an explicit token"},
+		{"abcdefghijklmnop", true, ""},
+	} {
+		api.APIToken = ""
+		t.Setenv(core.ServerTokenEnv, "")
+		cmd := &cobra.Command{}
+		cmd.Flags().String("token", tc.token, "")
+		cmd.Flags().Bool("insecure", tc.insecure, "")
+		err := applyServerToken(cmd)
+		if (err != nil) != (tc.err != "") || (err != nil && !strings.Contains(err.Error(), tc.err)) {
+			t.Errorf("%+v: err %v", tc, err)
+		}
+	}
+}
+
+// --insecure belongs to the commands that serve the dashboard, not to the
+// client that tunnels to one.
+func TestInsecureFlagIsLocalToTheServingCommands(t *testing.T) {
+	for cmd, want := range map[*cobra.Command]bool{guiRootCmd: true, headlessGuiCmd: true, connectGuiCmd: false} {
+		if got := cmd.Flags().Lookup("insecure") != nil; got != want {
+			t.Errorf("%s: has --insecure %v, want %v", cmd.CommandPath(), got, want)
 		}
 	}
 }

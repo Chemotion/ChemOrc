@@ -7,11 +7,13 @@ import (
 	"testing"
 
 	"github.com/Chemotion/chemOrc/core"
+	"github.com/Chemotion/chemOrc/core/coretest"
 )
 
 // snapshotVerify in the schedule makes the scheduled snapshot run with
 // --verify, for an instance and for all instances; it reads back.
 func TestScheduleSnapshotVerifyAPI(t *testing.T) {
+	coretest.OfferAllInstancesUpkeep(t)
 	defer apiTestSetup(t)()
 	crontab := ""
 	defer core.SetCrontabMocksForTest(func() (string, error) { return crontab, nil }, func(c string) error { crontab = c; return nil })()

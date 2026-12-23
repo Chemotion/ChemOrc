@@ -40,8 +40,8 @@ func TestAnnounceKnownBadImages(t *testing.T) {
 			applyKnownBadImages = func() []engine.KnownBadImages {
 				applied = true
 				return []engine.KnownBadImages{{Instance: "testinst", Changes: []compose.ImageChange{{
-					ImageChoice: compose.ImageChoice{Service: "ketchersvc", Default: "k:2", Image: "k:1", Why: compose.ImageKnownBad, Reason: "renders blank"},
-					Current:     "k:2",
+					Service: "ketchersvc", Default: "k:2", Image: "k:1", Why: compose.ImageKnownBad, Reason: "renders blank",
+					Current: "k:2",
 				}}}}
 			}
 			var err error

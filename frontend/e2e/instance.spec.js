@@ -1,4 +1,4 @@
-import { test, expect, dialog, toasts } from "./fixtures.js";
+import { test, expect, dialog, toasts, openNewInstance, openService } from "./fixtures.js";
 import { streamOk, streamFail, apiError, reply } from "./mocks.js";
 
 // The Instance page: power, ping, upgrade, duplicate, address, privileges,
@@ -7,9 +7,19 @@ import { streamOk, streamFail, apiError, reply } from "./mocks.js";
 // and what the page then shows.
 
 const ops = (page) => page.getByTestId("operations");
+const danger = (page) => page.getByTestId("ops-danger");
+const advanced = (page) => page.getByTestId("instance-advanced");
 const commandLog = (page) => dialog(page, "Command Execution Log");
 
 test.describe("power", () => {
+  test("the header says what each count counts", async ({ app }) => {
+    const { page } = app;
+    await app.open();
+    await expect(page.getByText("optional services on", { exact: true })).toBeVisible();
+    await expect(page.getByTitle("Open the Services page")).toHaveText("0 of 1 ›");
+    await expect(page.getByText("services online")).toHaveCount(0);
+  });
+
   test("Stop streams the command log, then Start is offered again", async ({ app }) => {
     const { page, state } = app;
     app.on("POST /api/instances/testinst/stop", () => {
@@ -40,6 +50,7 @@ test.describe("power", () => {
     await expect(commandLog(page).getByText("eln: started")).toBeVisible();
     await expect(commandLog(page).getByText("Command completed successfully")).toBeVisible();
     await commandLog(page).getByRole("button", { name: "Close", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Managing testinst" })).toBeVisible();
     await expect(page.getByTestId("instance-header").getByText("UP")).toBeVisible();
     expect(app.sent("POST", "/api/instances/testinst/start")).toHaveLength(1);
   });
@@ -264,6 +275,37 @@ test.describe("address", () => {
     expect(app.writes()).toEqual([]);
   });
 
+  test("with a proxy set up, the switch keeps the instance out of it and offers a restart", async ({ app }) => {
+    const { page, state } = app;
+    state.proxyConfigured = true;
+    await app.open();
+    const through = ops(page).getByRole("checkbox", { name: "Through the reverse proxy (nginx)" });
+    await expect(through).toBeChecked();
+    // the box changes once the server has: uncheck() wants it at once
+    await through.click();
+    await expect.poll(() => app.sent("POST", "/api/instances/testinst/proxy-routing").length).toBe(1);
+    expect(app.sent("POST", "/api/instances/testinst/proxy-routing")[0].body).toEqual({ routed: false });
+    await expect(dialog(page, "Restart Instance to Use the New Address")).toBeVisible();
+    await expect(through).not.toBeChecked();
+  });
+
+  test("without a proxy there is no proxy switch", async ({ app }) => {
+    const { page } = app;
+    await app.open();
+    await expect(page.getByLabel("Access address")).toHaveValue("http://localhost:4000");
+    await expect(ops(page).getByRole("checkbox", { name: /reverse proxy/ })).toHaveCount(0);
+  });
+
+  test("an invalid address shows the reason and Change stays off", async ({ app }) => {
+    const { page } = app;
+    await app.open();
+    await page.getByLabel("Access address").fill("https://eln example.org");
+    await expect(ops(page).getByText("The address must not contain spaces.")).toBeVisible();
+    await expect(ops(page).getByRole("button", { name: "Change", exact: true })).toBeDisabled();
+    await page.getByLabel("Access address").fill("https://eln.example.org");
+    await expect(ops(page).getByRole("button", { name: "Change", exact: true })).toBeEnabled();
+  });
+
   test("Restart Now of the offer restarts the instance", async ({ app }) => {
     const { page } = app;
     await app.open();
@@ -311,15 +353,36 @@ test.describe("address", () => {
 });
 
 test.describe("privileges and networks", () => {
+  test("they sit in the Advanced section, above the Danger zone", async ({ app }) => {
+    const { page } = app;
+    app.on("GET /api/system/credentials/kept", {
+      kept: [{ key: "old-1.removed-20261215-101112", stamp: "2026-12-15 10:11:12", places: [], backupKeys: 0, hasPassword: true, backupsKept: false }],
+      credentials: { exists: false }
+    });
+    await app.open();
+    await expect(page.getByTestId("kept-logins-panel")).toBeVisible();
+    await expect(advanced(page).getByRole("heading", { name: "Advanced", exact: true })).toBeVisible();
+    await expect(advanced(page).getByText("Minimal privileges")).toBeVisible();
+    await expect(ops(page).getByText("Minimal privileges")).toHaveCount(0);
+    await expect(ops(page).getByText("Remove instance")).toHaveCount(0);
+    const boxes = await page.evaluate(() => {
+      const y = (id) => document.querySelector(`[data-testid="${id}"]`).getBoundingClientRect().top;
+      return { advanced: y("instance-advanced"), danger: y("ops-danger"), installation: y("installation") };
+    });
+    expect(boxes.advanced).toBeLessThan(boxes.danger);
+    expect(boxes.installation).toBeLessThan(boxes.advanced);
+  });
+
   test("Minimal privileges sends the level and offers a restart", async ({ app }) => {
     const { page } = app;
     await app.open();
+    const adv = advanced(page);
     const sw = page.getByRole("checkbox", { name: "Minimal privileges" });
     await expect(sw).not.toBeChecked();
-    await expect(ops(page).getByText("Standard (the images' own)")).toBeVisible();
+    await expect(adv.getByText("Standard (the images' own)")).toBeVisible();
     await sw.locator("xpath=..").locator(".slider").click();
     expect(app.sent("POST", "/api/instances/testinst/privileges")[0].body).toEqual({ level: "minimal" });
-    await expect(ops(page).getByText("Minimal", { exact: true })).toBeVisible();
+    await expect(adv.getByText("Minimal", { exact: true })).toBeVisible();
     const offer = dialog(page, "Restart Instance to Apply the Privileges");
     await expect(offer).toBeVisible();
     await offer.getByRole("button", { name: "Not Now" }).click();
@@ -331,6 +394,7 @@ test.describe("privileges and networks", () => {
     const { page, state } = app;
     state.privileges = "minimal";
     await app.open();
+    const adv = advanced(page);
     await expect(page.getByRole("checkbox", { name: "Minimal privileges" })).toBeChecked();
     await page.getByRole("checkbox", { name: "Minimal privileges" }).locator("xpath=..").locator(".slider").click();
     expect(app.sent("POST", "/api/instances/testinst/privileges")[0].body).toEqual({ level: "standard" });
@@ -339,6 +403,7 @@ test.describe("privileges and networks", () => {
   test("Restart Now of the privileges offer restarts", async ({ app }) => {
     const { page } = app;
     await app.open();
+    const adv = advanced(page);
     await page.getByRole("checkbox", { name: "Minimal privileges" }).locator("xpath=..").locator(".slider").click();
     await dialog(page, "Restart Instance to Apply the Privileges").getByRole("button", { name: "Restart Now" }).click();
     await expect(commandLog(page).getByText("Command completed successfully")).toBeVisible();
@@ -349,6 +414,7 @@ test.describe("privileges and networks", () => {
     const { page } = app;
     app.on("POST /api/instances/testinst/privileges", apiError(500, "compose.orc.yml is read-only"));
     await app.open();
+    const adv = advanced(page);
     await page.getByRole("checkbox", { name: "Minimal privileges" }).locator("xpath=..").locator(".slider").click();
     await expect(toasts(page).getByText("compose.orc.yml is read-only")).toBeVisible();
     await expect(page.getByRole("checkbox", { name: "Minimal privileges" })).not.toBeChecked();
@@ -358,6 +424,7 @@ test.describe("privileges and networks", () => {
   test("Per-link networks sends the mode and offers a restart", async ({ app }) => {
     const { page } = app;
     await app.open();
+    const adv = advanced(page);
     await expect(page.getByRole("checkbox", { name: "Per-link networks" })).not.toBeChecked();
     await page.getByRole("checkbox", { name: "Per-link networks" }).locator("xpath=..").locator(".slider").click();
     expect(app.sent("POST", "/api/instances/testinst/networks")[0].body).toEqual({ mode: "per-link" });
@@ -372,6 +439,7 @@ test.describe("privileges and networks", () => {
     const { page } = app;
     app.on("POST /api/instances/testinst/networks", apiError(500, "cannot write the compose file"));
     await app.open();
+    const adv = advanced(page);
     await page.getByRole("checkbox", { name: "Per-link networks" }).locator("xpath=..").locator(".slider").click();
     await expect(toasts(page).getByText("cannot write the compose file")).toBeVisible();
     await expect(page.getByRole("checkbox", { name: "Per-link networks" })).not.toBeChecked();
@@ -382,16 +450,18 @@ test.describe("privileges and networks", () => {
     let fail = true;
     app.on("GET /api/instances/testinst/networks", () => (fail ? apiError(500, "no network state") : { mode: "shared" }));
     await app.open();
-    await expect(ops(page).getByText("Could not be read: no network state")).toBeVisible();
+    const adv = advanced(page);
+    await expect(adv.getByText("Could not be read: no network state")).toBeVisible();
     fail = false;
-    await ops(page).getByRole("button", { name: "Try again" }).click();
-    await expect(ops(page).getByText("Could not be read: no network state")).toHaveCount(0);
-    expect(app.sent("GET", "/api/instances/testinst/networks")).toHaveLength(2);
+    await adv.getByRole("button", { name: "Try again" }).click();
+    await expect(adv.getByText("Could not be read: no network state")).toHaveCount(0);
+    await expect.poll(() => app.sent("GET", "/api/instances/testinst/networks")).toHaveLength(2);
   });
 
   test("Check again reads the health of the instance again", async ({ app }) => {
     const { page } = app;
     await app.open();
+    const adv = advanced(page);
     const health = page.getByTestId("instance-health");
     await expect(health).toContainText("no problems found");
     const before = app.sent("GET", "/api/instances/testinst/health").length;
@@ -406,6 +476,7 @@ test.describe("privileges and networks", () => {
     let fail = true;
     app.on("GET /api/instances/testinst", () => (fail ? apiError(500, "docker is not answering") : { status: "Up" }));
     await app.open();
+    const adv = advanced(page);
     const fact = page.getByRole("alert").filter({ hasText: "could not be read" });
     await expect(fact).toBeVisible();
     fail = false;
@@ -418,43 +489,20 @@ test.describe("privileges and networks", () => {
     let fail = true;
     app.on("GET /api/instances/testinst/privileges", () => (fail ? apiError(500, "no state") : { level: "standard", services: [], adminKeys: [], warnings: [] }));
     await app.open();
-    await expect(ops(page).getByText("Could not be read: no state")).toBeVisible();
+    const adv = advanced(page);
+    await expect(adv.getByText("Could not be read: no state")).toBeVisible();
     fail = false;
-    await ops(page).getByRole("button", { name: "Try again" }).click();
-    await expect(ops(page).getByText("Standard (the images' own)")).toBeVisible();
+    await adv.getByRole("button", { name: "Try again" }).click();
+    await expect(adv.getByText("Standard (the images' own)")).toBeVisible();
   });
 });
 
 test.describe("services and configuration files", () => {
-  test("a service's switch sends the toggle and the list is read again", async ({ app }) => {
-    const { page } = app;
-    app.on("POST /api/instances/testinst/services/spectra/toggle", () => {
-      app.state.spectraEnabled = true;
-      return { message: "Service spectra successfully enabled.", enabled: true, warnings: ["Nothing converts spectra without it."] };
-    });
-    await app.open();
-    const row = page.locator(".svc-row", { has: page.getByText("spectra", { exact: true }) });
-    await expect(row.getByText("Disabled")).toBeVisible();
-    await row.getByLabel("Service spectra").locator("xpath=..").locator(".slider").click();
-    await expect(toasts(page).getByText("Service spectra successfully enabled. Nothing converts spectra without it.")).toBeVisible();
-    await expect(row.getByText("Enabled")).toBeVisible();
-  });
-
-  test("a failed toggle shows the error and the switch is back", async ({ app }) => {
-    const { page } = app;
-    app.on("POST /api/instances/testinst/services/spectra/toggle", apiError(500, "compose is locked"));
-    await app.open();
-    const row = page.locator(".svc-row", { has: page.getByText("spectra", { exact: true }) });
-    await row.getByLabel("Service spectra").locator("xpath=..").locator(".slider").click();
-    await expect(toasts(page).getByText("compose is locked")).toBeVisible();
-    await expect(row.getByText("Disabled")).toBeVisible();
-  });
-
   test("an enabled service's Logs button opens the Logs page on it", async ({ app }) => {
     const { page, state } = app;
     state.spectraEnabled = true;
     await app.open();
-    const row = page.locator(".svc-row", { has: page.getByText("spectra", { exact: true }) });
+    const row = await openService(page, "spectra");
     await row.getByRole("button", { name: "Logs" }).click();
     await expect(page.getByRole("heading", { name: "Service logs of testinst" })).toBeVisible();
     await expect(page.locator("#logs-service-select")).toHaveValue("spectra");
@@ -474,8 +522,8 @@ test.describe("services and configuration files", () => {
       return { changed: true, wasRunning: false };
     });
     await app.open();
-    const row = page.locator(".svc-row", { has: page.getByText("spectra", { exact: true }) });
-    await row.getByRole("button", { name: "Edit" }).click();
+    const row = await openService(page, "spectra");
+    await row.getByRole("button", { name: "Edit Settings File" }).click();
     const editor = dialog(page, "Edit Configuration: config/spectra.yml");
     // the number keeps its type
     const port = editor.getByLabel("port", { exact: true });
@@ -510,7 +558,7 @@ test.describe("services and configuration files", () => {
     const { page } = app;
     app.on("POST /api/instances/testinst/config/spectra", { changed: true, wasRunning: true });
     await app.open();
-    await page.locator(".svc-row", { has: page.getByText("spectra", { exact: true }) }).getByRole("button", { name: "Edit" }).click();
+    await (await openService(page, "spectra")).getByRole("button", { name: "Edit Settings File" }).click();
     const editor = dialog(page, "Edit Configuration: config/spectra.yml");
     const host = editor.getByLabel("host", { exact: true });
     await host.fill("elsewhere");
@@ -525,7 +573,7 @@ test.describe("services and configuration files", () => {
     const { page } = app;
     app.on("POST /api/instances/testinst/config/spectra", apiError(400, "section must be shared or production"));
     await app.open();
-    await page.locator(".svc-row", { has: page.getByText("spectra", { exact: true }) }).getByRole("button", { name: "Edit" }).click();
+    await (await openService(page, "spectra")).getByRole("button", { name: "Edit Settings File" }).click();
     const editor = dialog(page, "Edit Configuration: config/spectra.yml");
     const host = editor.getByLabel("host", { exact: true });
     await host.fill("x");
@@ -540,7 +588,7 @@ test.describe("services and configuration files", () => {
     let fail = true;
     app.on("GET /api/instances/testinst/config/spectra", () => (fail ? apiError(500, "the volume is not mounted") : state.spectraConfig));
     await app.open();
-    await page.locator(".svc-row", { has: page.getByText("spectra", { exact: true }) }).getByRole("button", { name: "Edit" }).click();
+    await (await openService(page, "spectra")).getByRole("button", { name: "Edit Settings File" }).click();
     const editor = dialog(page, "Edit Configuration: config/spectra.yml");
     await expect(editor.getByText("The file could not be read.")).toBeVisible();
     fail = false;
@@ -554,13 +602,13 @@ test.describe("services and configuration files", () => {
     const { page } = app;
     app.on("DELETE /api/instances/testinst/configs/file", { changed: true, wasRunning: false });
     await app.open();
-    const row = page.locator(".svc-row", { has: page.getByText("spectra", { exact: true }) });
-    await row.getByRole("button", { name: "Restore" }).click();
+    const row = await openService(page, "spectra");
+    await row.getByRole("button", { name: "Restore Settings File" }).click();
     const confirm = dialog(page, "Restore the Image's File");
     await confirm.getByRole("button", { name: "Cancel" }).click();
     await expect(confirm).toHaveCount(0);
     expect(app.writes()).toEqual([]);
-    await row.getByRole("button", { name: "Restore" }).click();
+    await row.getByRole("button", { name: "Restore Settings File" }).click();
     await confirm.getByRole("button", { name: "Restore" }).click();
     await expect(toasts(page).getByText("config/spectra.yml is the image's own file again.")).toBeVisible();
     const [call] = app.sent("DELETE", "/api/instances/testinst/configs/file");
@@ -571,106 +619,122 @@ test.describe("services and configuration files", () => {
     const { page } = app;
     app.on("DELETE /api/instances/testinst/configs/file", apiError(500, "the image has no such file"));
     await app.open();
-    await page.locator(".svc-row", { has: page.getByText("spectra", { exact: true }) }).getByRole("button", { name: "Restore" }).click();
+    const row = await openService(page, "spectra");
+    await row.getByRole("button", { name: "Restore Settings File" }).click();
     await dialog(page, "Restore the Image's File").getByRole("button", { name: "Restore" }).click();
     await expect(toasts(page).getByText("the image has no such file")).toBeVisible();
-    await expect(page.locator(".svc-row", { has: page.getByText("spectra", { exact: true }) }).getByRole("button", { name: "Edit" })).toBeEnabled();
+    await expect(row.getByRole("button", { name: "Edit Settings File" })).toBeEnabled();
   });
 
-  test("a failed read of the services says so and Try again reads them", async ({ app }) => {
+  test("services that cannot be read have no count; Try again reads them, and the count leads to them", async ({ app }) => {
     const { page } = app;
     let fail = true;
-    app.on("GET /api/instances/testinst/services", () => (fail ? apiError(500, "compose.yml is broken") : [{ name: "eln", enabled: true }, { name: "spectra", enabled: false, optional: true, file: "config/spectra.yml" }]));
+    app.on("GET /api/instances/testinst/services", () => (fail ? apiError(500, "compose.yml is broken") : [{ name: "eln", enabled: true, source: "here" }, { name: "spectra", enabled: true, source: "here", optional: true }]));
     await app.open();
-    await expect(page.getByText("The services and configurations could not be listed.")).toBeVisible();
+    const count = page.getByTitle("Open the Services page");
+    await expect(count).toHaveText("– ›");
     fail = false;
     await page.getByRole("button", { name: "Try again" }).first().click();
-    await expect(page.locator(".svc-row", { has: page.getByText("spectra", { exact: true }) })).toBeVisible();
+    await expect(count).toHaveText("1 of 1 ›");
+    await count.click();
+    await expect(page.getByTestId("services-page")).toBeVisible();
   });
 });
 
-test.describe("services panel", () => {
+test.describe("services page", () => {
   const serviceList = () => [
-    { name: "eln", enabled: true, image: "chemotion/eln:4.0.2", movable: true, moves_with: ["worker"], optional: false, options: [{ image: "chemotion/eln:4.0.2", kind: "default", relation: "current" }, { image: "chemotion/eln:4.0.3", kind: "alternative", relation: "newer" }], runtime: { state: "running", health: "healthy" } },
-    { name: "converter", enabled: true, image: "chemotion/converter:1.0", movable: true, optional: true, previous_image: "chemotion/converter:0.9", options: [{ image: "chemotion/converter:1.0", kind: "default", relation: "current" }, { image: "chemotion/converter:1.1", kind: "alternative", relation: "newer" }], runtime: { state: "running" } },
-    { name: "db", enabled: true, image: "postgres:16", movable: false, optional: false, options: [], runtime: { state: "running", health: "healthy" } }
+    { name: "eln", enabled: true, source: "here", image: "chemotion/eln:4.0.2", movable: true, moves_with: ["worker"], optional: false, options: [{ image: "chemotion/eln:4.0.2", kind: "default", relation: "current" }, { image: "chemotion/eln:4.0.3", kind: "alternative", relation: "newer" }], runtime: { state: "running", health: "healthy" } },
+    { name: "converter", enabled: true, source: "here", image: "chemotion/converter:1.0", movable: true, optional: true, previous_image: "chemotion/converter:0.9", options: [{ image: "chemotion/converter:1.0", kind: "default", relation: "current" }, { image: "chemotion/converter:1.1", kind: "alternative", relation: "newer" }], runtime: { state: "running" } },
+    { name: "db", enabled: true, source: "here", image: "postgres:16", movable: false, optional: false, options: [], runtime: { state: "running", health: "healthy" } }
   ];
   test.beforeEach(({ app }) => {
     app.on("GET /api/instances/testinst/services", () => serviceList());
-    app.on("GET /api/instances/testinst/parcel-request/targets", { targets: [{ version: "4.0.2", upgrade: false }, { version: "4.1.0", upgrade: true }] });
   });
 
-  test("lists the services, changes a version, rolls back and closes", async ({ app }) => {
+  test("lists the services, changes a version and rolls back", async ({ app }) => {
     const { page } = app;
     app.on("POST /api/instances/testinst/services/converter/version", { services: ["converter"], from: "chemotion/converter:1.0", to: "chemotion/converter:1.1", applied: true, healthy: true, message: "converter now runs chemotion/converter:1.1.", warnings: [] });
     app.on("POST /api/instances/testinst/services/converter/rollback", { services: ["converter"], from: "chemotion/converter:1.1", to: "chemotion/converter:1.0", applied: true, healthy: true, message: "converter is back on chemotion/converter:0.9.", warnings: [] });
     await app.open();
-    await ops(page).getByRole("button", { name: "Services", exact: true }).click();
-    const panel = dialog(page, /Services of/);
-    await expect(panel.getByText("chemotion/converter:1.0", { exact: true })).toBeVisible();
-    await expect(panel.getByText("only with a full ELN upgrade", { exact: true })).toBeVisible();
-    await expect(panel.getByLabel("Service eln on")).toBeDisabled();
-    // nothing chosen: Change says so and sends nothing
-    app.forget();
-    const row = panel.locator("tr", { has: page.getByText("converter", { exact: true }) });
-    await row.getByRole("button", { name: "Change" }).click();
-    await expect(panel.getByText("Choose an image for converter.")).toBeVisible();
-    expect(app.writes()).toEqual([]);
-    await row.getByLabel("Version of converter").selectOption("chemotion/converter:1.1");
+    const row = await openService(page, "converter");
+    const panel = page.getByTestId("services-page");
+    await expect(panel.getByLabel("Image of converter")).toHaveValue("chemotion/converter:1.0");
+    await panel.getByRole("button", { name: "Details of db" }).click();
+    await expect(panel.getByText("changes only with a full ELN upgrade", { exact: true })).toBeVisible();
+    await expect(panel.getByLabel("Service eln on")).toHaveCount(0);
+    // nothing chosen: nothing to press
+    await expect(row.getByRole("button", { name: /^Change/ })).toHaveCount(0);
+    await row.getByLabel("Image of converter").selectOption("chemotion/converter:1.1");
     await row.getByRole("button", { name: "Change" }).click();
     await expect(panel.getByText("converter now runs chemotion/converter:1.1.")).toBeVisible();
     expect(app.sent("POST", "/api/instances/testinst/services/converter/version")[0].body).toEqual({ target: "chemotion/converter:1.1", unsupported: false });
     await row.getByRole("button", { name: "Roll back" }).click();
     await expect(panel.getByText("converter is back on chemotion/converter:0.9.")).toBeVisible();
     expect(app.sent("POST", "/api/instances/testinst/services/converter/rollback")[0].body).toEqual({});
-    await panel.getByRole("button", { name: "Close" }).first().click();
-    await expect(panel).toHaveCount(0);
   });
 
   test("an unsupported pin sends the typed image with the flag", async ({ app }) => {
     const { page } = app;
     app.on("POST /api/instances/testinst/services/converter/version", { services: ["converter"], from: "a", to: "b", applied: false, healthy: false, message: "pinned", warnings: [] });
     await app.open();
-    await ops(page).getByRole("button", { name: "Services", exact: true }).click();
-    const panel = dialog(page, /Services of/);
-    const row = panel.locator("tr", { has: page.getByText("converter", { exact: true }) });
-    await row.getByLabel("unsupported").check();
-    await row.getByLabel("Image for converter").fill("example/converter:9");
+    const row = await openService(page, "converter");
+    const panel = page.getByTestId("services-page");
+    await panel.getByRole("button", { name: "Enable unsupported images" }).click();
+    await row.getByLabel("Image of converter").fill("example/converter:9");
     await row.getByRole("button", { name: "Change" }).click();
     await expect(panel.getByText("pinned", { exact: true })).toBeVisible();
     expect(app.sent("POST", "/api/instances/testinst/services/converter/version")[0].body).toEqual({ target: "example/converter:9", unsupported: true });
   });
 
-  test("the switch of an optional service toggles it", async ({ app }) => {
+  test("switches of a running instance are noted, and leaving the page asks about them", async ({ app }) => {
     const { page } = app;
-    app.on("POST /api/instances/testinst/services/converter/toggle", { message: "Service converter successfully disabled.", enabled: false, warnings: [] });
+    app.on("POST /api/instances/testinst/services/converter/source", { source: "off" });
     await app.open();
-    await ops(page).getByRole("button", { name: "Services", exact: true }).click();
-    const panel = dialog(page, /Services of/);
-    await panel.getByLabel("Service converter on").locator("xpath=..").locator(".slider").click();
-    expect(app.sent("POST", "/api/instances/testinst/services/converter/toggle")).toHaveLength(1);
+    await page.getByRole("button", { name: "Services", exact: true }).click();
+    const panel = page.getByTestId("services-page");
+    const slider = panel.getByLabel("Service converter on").locator("xpath=..").locator(".slider");
+    const toggles = () => app.sent("POST", "/api/instances/testinst/services/converter/source");
+    await slider.click();
+    await expect(panel.getByText("off after the restart")).toBeVisible();
+    await expect(panel.getByRole("button", { name: "Refresh" })).toHaveCount(0);
+
+    // Go Back stays on the page, with the change still noted
+    await page.getByRole("button", { name: "Users", exact: true }).click();
+    const question = dialog(page, "Services Were Changed");
+    await question.getByRole("button", { name: "Go Back" }).click();
+    await expect(panel.getByText("off after the restart")).toBeVisible();
+
+    // Discard Changes leaves without sending anything
+    await page.getByRole("button", { name: "Users", exact: true }).click();
+    await question.getByRole("button", { name: "Discard Changes" }).click();
+    await expect(panel).toHaveCount(0);
+    expect(toggles()).toHaveLength(0);
+
+    // Restart ELN to Apply Changes sends the switch, then the restart
+    await page.getByRole("button", { name: "Services", exact: true }).click();
+    await slider.click();
+    await panel.getByRole("button", { name: "Restart ELN to Apply Changes" }).click();
+    await expect.poll(() => app.sent("POST", "/api/instances/testinst/restart").length).toBe(1);
+    expect(toggles()).toHaveLength(1);
   });
 
   test("a refused change shows the error and the panel stays usable", async ({ app }) => {
     const { page } = app;
     app.on("POST /api/instances/testinst/services/converter/version", apiError(400, "image is not in the matrix"));
     await app.open();
-    await ops(page).getByRole("button", { name: "Services", exact: true }).click();
-    const panel = dialog(page, /Services of/);
-    const row = panel.locator("tr", { has: page.getByText("converter", { exact: true }) });
-    await row.getByLabel("Version of converter").selectOption("chemotion/converter:1.1");
+    const row = await openService(page, "converter");
+    const panel = page.getByTestId("services-page");
+    await row.getByLabel("Image of converter").selectOption("chemotion/converter:1.1");
     await row.getByRole("button", { name: "Change" }).click();
     await expect(panel.getByText("image is not in the matrix")).toBeVisible();
     await expect(row.getByRole("button", { name: "Change" })).toBeEnabled();
   });
 
-  test("the parcel request link names the chosen ELN version; Refresh reads the list again", async ({ app }) => {
+  test("Refresh reads the list again", async ({ app }) => {
     const { page } = app;
     await app.open();
-    await ops(page).getByRole("button", { name: "Services", exact: true }).click();
-    const panel = dialog(page, /Services of/);
-    await panel.getByLabel("ELN version of the parcel request").selectOption("4.1.0");
-    await expect(panel.getByRole("link", { name: "Download parcel request" })).toHaveAttribute("href", "/api/instances/testinst/parcel-request?eln_version=4.1.0");
+    await page.getByRole("button", { name: "Services", exact: true }).click();
+    const panel = page.getByTestId("services-page");
     const before = app.sent("GET", "/api/instances/testinst/services").length;
     await panel.getByRole("button", { name: "Refresh" }).click();
     await expect.poll(() => app.sent("GET", "/api/instances/testinst/services").length).toBe(before + 1);
@@ -682,12 +746,29 @@ test.describe("services panel", () => {
     app.on("GET /api/instances/testinst/services", () => (fail ? apiError(500, "no containers") : serviceList()));
     await app.open();
     fail = true;
-    await ops(page).getByRole("button", { name: "Services", exact: true }).click();
-    const panel = dialog(page, /Services of/);
+    await page.getByRole("button", { name: "Services", exact: true }).click();
+    const panel = page.getByTestId("services-page");
     await expect(panel.getByText("The services could not be listed.")).toBeVisible();
     fail = false;
     await panel.getByRole("button", { name: "Try again" }).click();
-    await expect(panel.getByText("chemotion/converter:1.0", { exact: true })).toBeVisible();
+    await expect(panel.getByTestId("service-converter")).toBeVisible();
+  });
+
+  test("another server is asked, noted, and used after the restart", async ({ app }) => {
+    const { page } = app;
+    app.on("POST /api/instances/testinst/services/converter/check", ({ body }) => ({ address: `${body.address}/`, state: "fails", text: "it refuses the connection" }));
+    app.on("POST /api/instances/testinst/services/converter/source", { source: "elsewhere" });
+    await app.open();
+    const row = await openService(page, "converter");
+    await row.getByLabel("Another server").check();
+    await row.getByLabel("Address of converter").fill("https://converter.example.org");
+    await row.getByRole("button", { name: "Use This Server" }).click();
+    await expect(row.getByText("https://converter.example.org/: it refuses the connection")).toBeVisible();
+    await dialog(page, "Not Checked").getByRole("button", { name: "Use It" }).click();
+    await expect(row.getByText("on converter.example.org after the restart")).toBeVisible();
+    await page.getByRole("button", { name: "Restart ELN to Apply Changes" }).click();
+    await expect.poll(() => app.sent("POST", "/api/instances/testinst/restart").length).toBe(1);
+    expect(app.sent("POST", "/api/instances/testinst/services/converter/source")[0].body).toEqual({ source: "elsewhere", address: "https://converter.example.org/" });
   });
 });
 
@@ -812,7 +893,7 @@ test.describe("danger zone", () => {
   test("Reset ELN's code: the button is disabled until the name is typed; Cancel sends nothing", async ({ app }) => {
     const { page } = app;
     await app.open();
-    await ops(page).getByRole("button", { name: "Reset ELN's code", exact: true }).click();
+    await danger(page).getByRole("button", { name: "Reset ELN's code", exact: true }).click();
     const modal = dialog(page, "Confirm Reset");
     const go = modal.getByRole("button", { name: "Reset now" });
     await expect(go).toBeDisabled();
@@ -827,7 +908,7 @@ test.describe("danger zone", () => {
     const { page } = app;
     app.on("POST /api/instances/testinst/reset", streamOk("The ELN's code was reset.", ["Removing the app volume..."]));
     await app.open();
-    await ops(page).getByRole("button", { name: "Reset ELN's code", exact: true }).click();
+    await danger(page).getByRole("button", { name: "Reset ELN's code", exact: true }).click();
     const modal = dialog(page, "Confirm Reset");
     await modal.getByLabel(/Type testinst to confirm/).fill("testinst");
     await modal.getByRole("button", { name: "Reset now" }).click();
@@ -841,7 +922,7 @@ test.describe("danger zone", () => {
     const { page } = app;
     app.on("POST /api/instances/testinst/reset", streamOk("[DRY-RUN] nothing was changed.", ["would remove the app volume"]));
     await app.open();
-    await ops(page).getByRole("button", { name: "Reset ELN's code", exact: true }).click();
+    await danger(page).getByRole("button", { name: "Reset ELN's code", exact: true }).click();
     const modal = dialog(page, "Confirm Reset");
     await modal.getByLabel(/Preview only/).check();
     await modal.getByRole("button", { name: "Preview Reset" }).click();
@@ -853,19 +934,19 @@ test.describe("danger zone", () => {
     const { page } = app;
     app.on("POST /api/instances/testinst/reset", apiError(400, "the instance must be off"));
     await app.open();
-    await ops(page).getByRole("button", { name: "Reset ELN's code", exact: true }).click();
+    await danger(page).getByRole("button", { name: "Reset ELN's code", exact: true }).click();
     const modal = dialog(page, "Confirm Reset");
     await modal.getByLabel(/Type testinst to confirm/).fill("testinst");
     await modal.getByRole("button", { name: "Reset now" }).click();
     await expect(toasts(page).getByText("the instance must be off")).toBeVisible();
     await expect(commandLog(page)).toHaveCount(0);
-    await expect(ops(page).getByRole("button", { name: "Reset ELN's code", exact: true })).toBeEnabled();
+    await expect(danger(page).getByRole("button", { name: "Reset ELN's code", exact: true })).toBeEnabled();
   });
 
   test("Remove Instance: disabled until the name is typed; Cancel sends nothing", async ({ app }) => {
     const { page } = app;
     await app.open();
-    await ops(page).getByRole("button", { name: "Remove Instance", exact: true }).click();
+    await danger(page).getByRole("button", { name: "Remove Instance", exact: true }).click();
     const modal = dialog(page, "Confirm Delete");
     const go = modal.getByRole("button", { name: "Remove Permanently" });
     await expect(go).toBeDisabled();
@@ -880,7 +961,7 @@ test.describe("danger zone", () => {
     const { page } = app;
     app.on("DELETE /api/instances/testinst", streamOk("Action completed successfully", ["Removing containers..."]));
     await app.open();
-    await ops(page).getByRole("button", { name: "Remove Instance", exact: true }).click();
+    await danger(page).getByRole("button", { name: "Remove Instance", exact: true }).click();
     const modal = dialog(page, "Confirm Delete");
     await modal.getByLabel(/Type testinst to confirm/).fill("testinst");
     await modal.getByLabel(/Force/).check();
@@ -894,7 +975,7 @@ test.describe("danger zone", () => {
     const { page } = app;
     app.on("DELETE /api/instances/testinst", streamOk("[DRY-RUN] nothing removed", []));
     await app.open();
-    await ops(page).getByRole("button", { name: "Remove Instance", exact: true }).click();
+    await danger(page).getByRole("button", { name: "Remove Instance", exact: true }).click();
     const modal = dialog(page, "Confirm Delete");
     await modal.getByLabel(/Preview only/).check();
     await modal.getByRole("button", { name: "Preview Removal" }).click();
@@ -906,38 +987,190 @@ test.describe("danger zone", () => {
     const { page } = app;
     app.on("DELETE /api/instances/testinst", apiError(400, "Cannot delete the only instance."));
     await app.open();
-    await ops(page).getByRole("button", { name: "Remove Instance", exact: true }).click();
+    await danger(page).getByRole("button", { name: "Remove Instance", exact: true }).click();
     const modal = dialog(page, "Confirm Delete");
     await modal.getByLabel(/Type testinst to confirm/).fill("testinst");
     await modal.getByRole("button", { name: "Remove Permanently" }).click();
     await expect(toasts(page).getByText("Cannot delete the only instance.")).toBeVisible();
-    await expect(ops(page).getByRole("button", { name: "Remove Instance", exact: true })).toBeEnabled();
+    await expect(danger(page).getByRole("button", { name: "Remove Instance", exact: true })).toBeEnabled();
   });
 });
 
-test.describe("new instance and the picker", () => {
-  test("the + New dialog sends the form", async ({ app }) => {
+test.describe("new instance and the switcher", () => {
+  test("the address starts as https://, is checked as it is typed and Create waits for a valid one", async ({ app }) => {
     const { page } = app;
-    app.on("POST /api/instances", streamOk("Instance created successfully", ["Pulling images..."]));
     await app.open();
-    await page.getByRole("button", { name: "+ New" }).click();
-    const modal = dialog(page, "Configure New Instance");
+    const modal = await openNewInstance(page);
+    const address = modal.getByLabel("Web Access Address");
+    const create = modal.getByRole("button", { name: /Create/ });
+    await expect(address).toHaveValue("https://");
+    await modal.getByLabel("Instance Name").fill("second");
+    await expect(create).toBeDisabled();
+    await address.fill("https://bad host");
+    await expect(modal.getByRole("alert").filter({ hasText: "The address must not contain spaces." })).toBeVisible();
+    await expect(create).toBeDisabled();
+    await address.fill("https://second.example.org");
+    await expect(modal.getByText("The address must not contain spaces.")).toHaveCount(0);
+    await expect(create).toBeEnabled();
+    // the prefix can be deleted
+    await address.fill("");
+    await expect(address).toHaveValue("");
+    expect(app.sent("POST", "/api/system/address-check").map((c) => c.body.address)).toEqual(["https://bad host", "https://second.example.org"]);
+  });
+
+  test("the New instance dialog sends the form, with the extra options", async ({ app }) => {
+    const { page } = app;
+    app.on("POST /api/instances", () => reply(200, { message: "Instance created successfully", name: "second", state: "waiting" }));
+    await app.open();
+    const modal = await openNewInstance(page);
     await modal.getByLabel("Instance Name").fill("second");
     await modal.getByLabel("Web Access Address").fill("http://second.example.org");
-    await modal.getByLabel("Custom Port (Optional)").fill("4002");
+    await modal.getByText("Extra options").click();
+    await modal.getByLabel("Port").fill("4002");
+    await modal.getByRole("checkbox", { name: /pdftext/ }).uncheck();
     await modal.getByRole("button", { name: /Create/ }).click();
     await expect.poll(() => app.sent("POST", "/api/instances").length).toBe(1);
-    expect(app.sent("POST", "/api/instances")[0].body).toEqual({ name: "second", address: "http://second.example.org", port: 4002, use: "embedded" });
+    expect(app.sent("POST", "/api/instances")[0].body).toEqual({ name: "second", address: "http://second.example.org", port: 4002, use: "embedded", skipServices: ["pdftext"], background: true });
     await expect(modal).toHaveCount(0);
+  });
+
+  test("the New instance dialog with web access off sends no address, showing this machine's address", async ({ app }) => {
+    const { page } = app;
+    app.on("POST /api/instances", () => reply(200, { message: "Instance created successfully", name: "local", state: "waiting" }));
+    await app.open();
+    const modal = await openNewInstance(page);
+    await modal.getByLabel("Instance Name").fill("local");
+    await modal.getByRole("checkbox", { name: "Web access" }).uncheck({ force: true });
+    await expect(modal.getByLabel("Local Access Address")).toHaveValue("http://localhost");
+    await expect(modal.getByLabel("Local Access Address")).toBeDisabled();
+    await modal.getByRole("button", { name: /Create/ }).click();
+    await expect.poll(() => app.sent("POST", "/api/instances").length).toBe(1);
+    expect(app.sent("POST", "/api/instances")[0].body).toMatchObject({ name: "local", address: "" });
+  });
+
+  // creates "testinst" with an admin account; its images are being downloaded
+  async function createWithAdmin(app) {
+    const { page, state } = app;
+    state.instanceStatus = "Exited";
+    app.on("POST /api/instances", () => {
+      state.setup = { state: "downloading", start: false, admin: "pending" };
+      return reply(200, { message: "Instance created successfully", name: "testinst", state: "waiting" });
+    });
+    await app.open();
+    const modal = await openNewInstance(page);
+    await modal.getByLabel("Instance Name").fill("testinst");
+    await modal.getByLabel("Web Access Address").fill("https://second.example.org");
+    await modal.getByText("Admin account (optional)").click();
+    // the fields stay inside the dialog
+    const right = async (l) => { const b = await l.boundingBox(); return b.x + b.width; };
+    expect(await right(modal.getByLabel("Admin password"))).toBeLessThanOrEqual(await right(modal.getByLabel("Instance Name")) + 1);
+    for (const [label, value] of [["Admin e-mail address", "boss@example.org"], ["Admin first name", "Ada"], ["Admin last name", "Boss"], ["Admin password", "s3cret"]]) {
+      await modal.getByLabel(label).fill(value);
+    }
+    await modal.getByRole("button", { name: /Create/ }).click();
+    await expect(page.getByTestId("setup-notice")).toBeVisible();
+    return modal;
+  }
+
+  test("the New instance dialog has no start; the admin account is sent, waits for Start and is said once set up", async ({ app }) => {
+    const { page, state } = app;
+    await app.open();
+    let modal = await openNewInstance(page);
+    await expect(modal.getByRole("checkbox", { name: /Start when ready/ })).toHaveCount(0);
+    await modal.getByText("Admin account (optional)").click();
+    await modal.getByLabel("Admin e-mail address").fill("eln-admin@example.org");
+    await expect(modal.getByRole("status")).toContainText("other than the default");
+    await modal.getByRole("button", { name: "Close dialog" }).click();
+
+    modal = await createWithAdmin(app);
+    const sent = app.sent("POST", "/api/instances")[0].body;
+    expect(sent.admin).toEqual({ email: "boss@example.org", firstname: "Ada", lastname: "Boss", password: "s3cret" });
+    expect("start" in sent).toBe(false);
+    state.setup = { state: "none", start: false, admin: "pending" };
+    await expect(toasts(page).getByText(/ready to be started with Start\. Its admin account is set up after the first Start/)).toBeVisible({ timeout: 10000 });
+    expect(app.sent("POST", "/api/instances/testinst/start")).toHaveLength(0);
+
+    app.on("POST /api/instances/testinst/start", () => {
+      state.instanceStatus = "Up";
+      state.setup = { state: "none", start: false, admin: "done" };
+      return streamOk("Instance started", []);
+    });
+    await ops(page).getByRole("button", { name: "Start", exact: true }).click();
+    await expect(toasts(page).getByText(/admin account of testinst is set up/)).toBeVisible({ timeout: 10000 });
+  });
+
+  test("an admin account that failed after the start points to the Users page, also after a reload of the page", async ({ app }) => {
+    const { page, state } = app;
+    await createWithAdmin(app);
+    state.setup = { state: "none", start: false, admin: "pending" };
+    await expect(toasts(page).getByText(/ready to be started/)).toBeVisible({ timeout: 10000 });
+    // the page forgets what was given; the server still holds it
+    await Promise.all([page.waitForResponse((res) => res.url().endsWith("/api/instances/testinst/setup")), page.reload()]);
+    app.on("POST /api/instances/testinst/start", () => {
+      state.instanceStatus = "Up";
+      state.setup = { state: "none", start: false, admin: "failed", adminError: "Email has already been taken" };
+      return streamOk("Instance started", []);
+    });
+    await ops(page).getByRole("button", { name: "Start", exact: true }).click();
+    await expect(toasts(page).getByText(/already been taken.*Users page/)).toBeVisible({ timeout: 10000 });
+  });
+
+  test("admin details lost with a restart of the dashboard are said, not taken for a secured account", async ({ app }) => {
+    const { page, state } = app;
+    await createWithAdmin(app);
+    state.setup = { state: "none", start: false }; // the server knows of no account any more
+    await expect(toasts(page).getByText(/dashboard was restarted.*memory only.*Users page/)).toBeVisible({ timeout: 10000 });
+  });
+
+  test("with a proxy set up, the New instance dialog asks whether a public address goes through it", async ({ app }) => {
+    const { page, state } = app;
+    state.proxyConfigured = true;
+    app.on("POST /api/instances", () => reply(200, { message: "Instance created successfully", name: "second", state: "waiting" }));
+    await app.open();
+    const modal = await openNewInstance(page);
+    const step = modal.getByTestId("new-inst-proxy");
+    await modal.getByLabel("Instance Name").fill("second");
+    await modal.getByLabel("Web Access Address").fill("http://localhost");
+    await expect(step).toContainText("reached at its own port");
+    await modal.getByLabel("Web Access Address").fill("https://second.example.org");
+    const through = step.getByRole("checkbox", { name: "Reach it through the reverse proxy (nginx)" });
+    await expect(through).toBeChecked();
+    await through.uncheck();
+    await modal.getByRole("button", { name: /Create/ }).click();
+    await expect.poll(() => app.sent("POST", "/api/instances").length).toBe(1);
+    expect(app.sent("POST", "/api/instances")[0].body).toMatchObject({ name: "second", address: "https://second.example.org", proxy: false });
+  });
+
+  test("without a proxy the New instance dialog says nothing of one", async ({ app }) => {
+    const { page } = app;
+    await app.open();
+    const modal = await openNewInstance(page);
+    await expect(modal.getByText("Instance Name")).toBeVisible();
+    await expect(modal.getByTestId("new-inst-proxy")).toHaveCount(0);
+  });
+
+  test("a failed download of a new instance shows its error with Retry", async ({ app }) => {
+    const { page } = app;
+    app.state.setup = { state: "failed", error: "no space left on device", start: true };
+    app.on("POST /api/instances/testinst/setup", () => {
+      app.state.setup = { state: "downloading", start: true };
+      return reply(202, { state: "waiting" });
+    });
+    await app.open();
+    const failed = page.getByTestId("setup-failed");
+    await expect(failed).toContainText("no space left on device");
+    await failed.getByRole("button", { name: "Retry" }).click();
+    await expect(page.getByTestId("setup-notice")).toContainText("Downloading the images of testinst");
+    expect(app.sent("POST", "/api/instances/testinst/setup")).toHaveLength(1);
   });
 
   test("a refused name shows the error and the form stays", async ({ app }) => {
     const { page } = app;
     app.on("POST /api/instances", apiError(400, "instance second already exists"));
     await app.open();
-    await page.getByRole("button", { name: "+ New" }).click();
-    const modal = dialog(page, "Configure New Instance");
+    const modal = await openNewInstance(page);
     await modal.getByLabel("Instance Name").fill("second");
+    await modal.getByLabel("Web Access Address").fill("https://second.example.org");
     await modal.getByRole("button", { name: /Create/ }).click();
     await expect(toasts(page).getByText("instance second already exists")).toBeVisible();
     await expect(modal.getByLabel("Instance Name")).toHaveValue("second");
@@ -945,14 +1178,14 @@ test.describe("new instance and the picker", () => {
     await expect(modal).toHaveCount(0);
   });
 
-  test("a failed switch keeps the picker on the shown instance", async ({ app }) => {
+  test("a failed switch stays on the shown instance", async ({ app }) => {
     const { page } = app;
     app.on("GET /api/instances", ["testinst", "other"]);
     app.on("POST /api/instances/other/switch", apiError(500, "chem_orc.yml is read-only"));
     await app.open();
-    await page.getByLabel("Selected instance").selectOption("other");
+    await app.switchTo("other");
     await expect(toasts(page).getByText("Could not switch to other: chem_orc.yml is read-only")).toBeVisible();
-    await expect(page.getByLabel("Selected instance")).toHaveValue("testinst");
+    await expect(page.getByRole("group", { name: "testinst", exact: true })).toBeVisible();
     expect(app.sent("POST", "/api/instances/other/switch")).toHaveLength(1);
   });
 
@@ -965,8 +1198,10 @@ test.describe("new instance and the picker", () => {
       return apiError(400, "gone is not an instance");
     });
     await app.open();
-    await page.getByLabel("Selected instance").selectOption("gone");
+    await app.switchTo("gone");
     await expect(toasts(page).getByText("Could not switch to gone: gone is not an instance")).toBeVisible();
-    await expect(page.getByLabel("Selected instance").locator("option", { hasText: "gone" })).toHaveCount(0);
+    // one instance is left: nothing to switch to
+    await expect(page.getByRole("button", { name: "New instance", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Switch instance", exact: true })).toHaveCount(0);
   });
 });

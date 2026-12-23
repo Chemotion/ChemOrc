@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { errorText, reportError, reportHttpError } from "./http-error.js";
+import { errorText, readJSON, reportError, reportHttpError } from "./http-error.js";
 import { createUsersState } from "../state/users.svelte.js";
 
 const body409 = JSON.stringify({ status: "busy", error: "busy", operation: "upgrade" });
@@ -64,5 +64,15 @@ describe("a module with a parsed-body handler", () => {
       Promise.resolve(new Response(JSON.stringify({ error: "nope" }), { status: 500 })));
     await users.deleteUser("inst");
     expect(error).toBe("nope");
+  });
+});
+
+describe("readJSON", () => {
+  it("gives the parsed body", async () => {
+    expect(await readJSON(new Response('{"a":1}'))).toEqual({ a: 1 });
+  });
+  it("turns a body that is not JSON into a readable error, not a parse exception", async () => {
+    const res = new Response("<html>Bad gateway</html>", { status: 502 });
+    await expect(readJSON(res)).rejects.toThrow(/could not be read \(HTTP 502\)/);
   });
 });

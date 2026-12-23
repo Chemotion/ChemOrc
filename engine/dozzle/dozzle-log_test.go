@@ -11,7 +11,6 @@ import (
 	"github.com/Chemotion/chemOrc/core"
 	"github.com/Chemotion/chemOrc/core/coretest"
 	"github.com/Chemotion/chemOrc/engine/config"
-	"github.com/chigopher/pathlib"
 )
 
 // dozzleLogTestSetup puts the work folder in a temp dir and returns its
@@ -21,7 +20,7 @@ func dozzleLogTestSetup(t *testing.T) string {
 	coretest.WithTestHome(t)
 	dir := t.TempDir()
 	origWorkDir, origConf, origFS := core.WorkDir, core.Conf, config.DefaultConfigsFS
-	core.WorkDir = *pathlib.NewPath(dir)
+	core.WorkDir = dir
 	core.Conf = core.NewSafeViper()
 	config.DefaultConfigsFS = fstest.MapFS{
 		"payload/compose/dozzle.yml": &fstest.MapFile{Data: []byte(dozzleComposeTestTemplate)},
@@ -74,7 +73,7 @@ func TestConfigureDozzleWritesTheLogContainer(t *testing.T) {
     command: ["tail", "-n", "200", "-F", "/chemorc/chem_orc.log"]
     volumes:
       - type: bind
-        source: '` + dir + `'
+        source: '` + filepath.Join(dir, core.LogFolder) + `'
         target: /chemorc
         read_only: true
     labels:
@@ -84,7 +83,7 @@ func TestConfigureDozzleWritesTheLogContainer(t *testing.T) {
 	if string(got) != want {
 		t.Errorf("compose file:\n%s\nwant:\n%s", got, want)
 	}
-	// the work folder is mounted, not the file: tail -F then follows the
+	// the log folder is mounted, not the file or the work folder: tail -F then follows the
 	// name across a rotation (a single-file mount stays on the old inode)
 	if strings.Contains(string(got), "target: /chemorc/chem_orc.log") {
 		t.Error("the log file is mounted by itself")
@@ -93,7 +92,8 @@ func TestConfigureDozzleWritesTheLogContainer(t *testing.T) {
 
 func TestConfigureDozzleLogContainerKeepsItsFileAndTheInstallationLabel(t *testing.T) {
 	dir := dozzleLogTestSetup(t)
-	logFile := filepath.Join(dir, core.LogFilename)
+	logFile := filepath.Join(dir, core.LogFolder, core.LogFilename)
+	_ = os.MkdirAll(filepath.Dir(logFile), core.LogFolderMode)
 	if err := os.WriteFile(logFile, []byte("a log line\n"), 0600); err != nil {
 		t.Fatal(err)
 	}

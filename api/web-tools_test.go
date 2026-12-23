@@ -9,12 +9,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/Chemotion/chemOrc/core"
+	"github.com/Chemotion/chemOrc/core/coretest"
 	"github.com/Chemotion/chemOrc/engine/dozzle"
 	"github.com/Chemotion/chemOrc/engine/glances"
 	"github.com/Chemotion/chemOrc/engine/goaccess"
@@ -52,9 +54,36 @@ func postTool(t *testing.T, path, body string) (int, string) {
 
 // Without a port the first free one is taken, then the one it has is kept;
 // without anonymize the addresses stay shortened, or as they were set.
+// markProxySetUp makes the reverse proxy count as set up.
+func markProxySetUp(t *testing.T) {
+	t.Helper()
+	path := core.ProxyCompanion.ComposePath()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("services: {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Without a reverse proxy the Network Dashboard is not set up: there is no
+// log to read. The answer says why.
+func TestConfigureGoAccessNeedsAProxy(t *testing.T) {
+	t.Cleanup(apiTestSetup(t))
+	fakeToolStatus(t, "")
+	code, body := postTool(t, "/api/system/goaccess/configure", `{}`)
+	if code != http.StatusBadRequest || !strings.Contains(body, "needs a reverse proxy") {
+		t.Fatalf("%d %s", code, body)
+	}
+	if goaccess.Tool.Configured() {
+		t.Error("set up without a proxy")
+	}
+}
+
 func TestConfigureGoAccessKeepsWhatIsNotGiven(t *testing.T) {
 	t.Cleanup(apiTestSetup(t))
 	calls := fakeToolStatus(t, "")
+	markProxySetUp(t)
 	if code, body := postTool(t, "/api/system/goaccess/configure", `{}`); code != http.StatusOK {
 		t.Fatalf("%d %s", code, body)
 	}
@@ -97,6 +126,7 @@ func TestConfigureARunningToolRestartsIt(t *testing.T) {
 	}
 	defer ln.Close()
 	port := ln.Addr().(*net.TCPAddr).Port
+	markProxySetUp(t)
 	if err := goaccess.Configure(port, true); err != nil {
 		t.Fatal(err)
 	}
@@ -116,6 +146,7 @@ func TestNetworkDashboardPage(t *testing.T) {
 	if res, body := toolGet(t, page, true); res.StatusCode != http.StatusNotFound || !strings.Contains(body, "not configured") {
 		t.Errorf("not configured: %d %q", res.StatusCode, body)
 	}
+	markProxySetUp(t)
 	if err := goaccess.Configure(apiFreePort(t), true); err != nil {
 		t.Fatal(err)
 	}
@@ -130,17 +161,17 @@ func TestNetworkDashboardPage(t *testing.T) {
 	if res, body := toolGet(t, page, true); res.StatusCode != http.StatusOK || !strings.Contains(body, "Waiting for a reverse proxy") {
 		t.Errorf("no visits: %d %q", res.StatusCode, body)
 	}
-	if err := os.WriteFile(core.ProxyCompanion.Dir().Join("logs", "access.log").String(), []byte("visit\n"), 0o600); err != nil {
+	if err := os.WriteFile(core.JoinPath(core.ProxyCompanion.Dir(), "logs", "access.log"), []byte("visit\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, body := toolGet(t, page, true); !strings.Contains(body, "is starting") {
 		t.Errorf("no page yet: %q", body)
 	}
-	if err := os.WriteFile(core.GoAccessCompanion.Dir().Join("report", "index.html").String(), []byte(`<p>visits</p>{"url": "ws://chemorc.invalid/goaccess/ws"}`), 0o600); err != nil {
+	if err := os.WriteFile(core.JoinPath(core.GoAccessCompanion.Dir(), "report", "index.html"), []byte(`<p>visits</p>{"url": "ws://chemorc.invalid/goaccess/ws"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	res, body := toolGet(t, page, true)
-	if res.StatusCode != http.StatusOK || !strings.Contains(body, "<p>visits</p>") || !strings.Contains(body, "location.hostname") || !strings.Contains(body, "?key="+goaccessSocketKey) {
+	if res.StatusCode != http.StatusOK || !strings.Contains(body, "<p>visits</p>") || !strings.Contains(body, "location.hostname") || !strings.Contains(body, "?key="+goaccessSocketKey()) || !strings.Contains(res.Header.Get("Content-Security-Policy"), "allow-downloads") {
 		t.Errorf("page: %d %q", res.StatusCode, body)
 	}
 	// built from the access log: it runs sandboxed, apart from the dashboard
@@ -158,7 +189,7 @@ func TestNetworkDashboardPage(t *testing.T) {
 func TestNetworkDashboardSocketOrigin(t *testing.T) {
 	origins := make(chan string, 2)
 	tool := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		origins <- r.URL.Path + " " + r.Header.Get("Origin") + r.Header.Get("Cookie")
+		origins <- r.URL.Path + " " + r.Header.Get("Origin") + r.Header.Get("Cookie") + r.URL.RawQuery
 		conn, rw, err := http.NewResponseController(w).Hijack()
 		if err != nil {
 			return
@@ -207,12 +238,30 @@ func TestNetworkDashboardSocketOrigin(t *testing.T) {
 	if code := upgradeAt(goaccess.SocketPath+"?key=wrong", "null", ""); code == http.StatusSwitchingProtocols {
 		t.Error("a wrong key got in")
 	}
-	if code := upgradeAt(goaccess.SocketPath+"?key="+goaccessSocketKey, "null", ""); code != http.StatusSwitchingProtocols {
+	key := goaccessSocketKey()
+	if code := upgradeAt(goaccess.SocketPath+"?key="+key, "null", ""); code != http.StatusSwitchingProtocols {
 		t.Fatalf("the sandboxed page with its key: %d, want 101", code)
 	}
-	<-origins
+	if got := <-origins; strings.Contains(got, key) {
+		t.Errorf("the key reached the tool: %q", got)
+	}
+	// once the dashboard's token has expired, the key opens nothing either
+	issued := tokenIssuedAt
+	tokenIssuedAt = time.Now().Add(-2 * TokenTTL)
+	if code := upgradeAt(goaccess.SocketPath+"?key="+key, "null", ""); code == http.StatusSwitchingProtocols {
+		t.Error("the key worked after the token expired")
+	}
+	tokenIssuedAt = issued
+	// a new token makes a new key
+	SetToken(APIToken + "-renewed")
+	if goaccessSocketKey() == key {
+		t.Error("the key stayed the same with a new token")
+	}
+	if code := upgradeAt(goaccess.SocketPath+"?key="+key, "null", ""); code == http.StatusSwitchingProtocols {
+		t.Error("the old key worked with the new token")
+	}
 	// the key opens that socket only
-	if code := upgradeAt("/dozzle/api/events/stream?key="+goaccessSocketKey, "null", ""); code == http.StatusSwitchingProtocols {
+	if code := upgradeAt("/dozzle/api/events/stream?key="+goaccessSocketKey(), "null", ""); code == http.StatusSwitchingProtocols {
 		t.Error("the key opened another tool")
 	}
 }
@@ -280,6 +329,7 @@ func TestToolsAndProxyKeepTheirPortsApart(t *testing.T) {
 // settings, read back by the status, and never offered to a tool.
 func TestTraefikDashboardPortThroughTheAPI(t *testing.T) {
 	t.Cleanup(apiTestSetup(t))
+	coretest.AllPortsFree(t) // the proxy's ports are named; the machine may use them
 	fakeToolStatus(t, "")
 	if code, body := postTool(t, "/api/system/glances/configure", `{}`); code != http.StatusOK {
 		t.Fatalf("%d %s", code, body)

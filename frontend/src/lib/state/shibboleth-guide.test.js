@@ -123,7 +123,8 @@ describe("the guide", () => {
     expect(idp.open).toBe(true);
     expect(proxy.open).toBe(false);
     expect(screen.getByText("Register the instance with the IdP").closest("details").open).toBe(false);
-    expect(screen.getByText(/can take days|take days/)).toBeInTheDocument();
+    const info = screen.getByRole("button", { name: "About Shibboleth sign-in" });
+    expect(document.getElementById(info.getAttribute("aria-describedby")).textContent).toMatch(/take days/);
   });
 
   it("checks the IdP first, shows its report, and only then offers to use it", async () => {
@@ -159,6 +160,21 @@ describe("the guide", () => {
     const card = await screen.findByRole("dialog", { name: "Change the Proxy to Apache" });
     await fireEvent.click(within(card).getByRole("button", { name: "Cancel" }));
     expect(posts.some((p) => p.url.endsWith("/shibboleth/idp"))).toBe(false);
+  });
+
+  it("does not turn a Traefik proxy into Apache, and shows the server's reason", async () => {
+    proxyStatus = { ...proxyStatus, type: "traefik" };
+    const reason = "chemOrc changes the reverse proxy from nginx to Traefik or Apache only, not from traefik to apache.";
+    answers.post = { "/shibboleth/idp/check": () => reply(report), "/shibboleth/idp": () => reply({ error: reason }, false, 400) };
+    await open();
+    await fireEvent.input(await screen.findByLabelText("Address of the metadata"), { target: { value: "https://idp.example.org/md" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Check" }));
+    await screen.findByText("Example University");
+    expect(screen.queryByText(/it becomes an Apache/)).not.toBeInTheDocument();
+    expect(screen.getByText(/does not become an Apache: remove the proxy first/)).toBeInTheDocument();
+    await fireEvent.click(screen.getByRole("button", { name: "Use this IdP" }));
+    expect(await screen.findByText(reason)).toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "Change the Proxy to Apache" })).not.toBeInTheDocument();
   });
 
   it("says why a federation's file is refused and offers nothing to use", async () => {
@@ -538,5 +554,13 @@ describe("the three Apaches", () => {
       expect(within(step).getByText("Shown once your Apache answers.")).toBeInTheDocument();
       expect(within(step).queryByRole("button", { name: /Copy the entity ID/ })).not.toBeInTheDocument();
     });
+  });
+});
+
+describe("choosing the IdP's metadata file", () => {
+  it("does nothing when the dialog gave no file", async () => {
+    const settings = createSettingsState({ backendUrl: "", notify: { setLoading() {}, setError() {}, setSuccess() {} } });
+    await expect(settings.shibbolethGuide.chooseIdpFile(undefined)).resolves.toBeUndefined();
+    expect(settings.shibbolethGuide.idpFile).toEqual({ name: "", content: "" });
   });
 });

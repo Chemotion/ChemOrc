@@ -88,11 +88,11 @@ func TestResticGoldenArgv(t *testing.T) {
 	origZBoth := core.ZBoth
 	defer func() { core.ZBoth = origZBoth }()
 	core.ZBoth = zerolog.New(os.Stderr).With().Timestamp().Logger()
-	core.Conf.SetConfigFile(core.WorkDir.Join(core.DefaultConfigFilepath).String())
+	core.Conf.SetConfigFile(core.WorkPath(core.DefaultConfigFilepath))
 	core.Conf.Set(core.JoinKey(core.InstancesWord, "inst1", "name"), "inst1-123")
 	// a password full of shell metacharacters must be no problem at all
 	evilPass := `pa ss'"$(boom)|;` + "`tick`"
-	core.Conf.Set(core.JoinKey(core.InstancesWord, "inst1", "resticPassword"), evilPass)
+	coretest.SetArchivePassword(t, "inst1-123", evilPass)
 
 	var passFile, passContent string
 	var passMode os.FileMode
@@ -162,7 +162,7 @@ line`,
 
 	for _, evil := range corpus {
 		calls, restore := captureArgv("nil")
-		UserExists("inst1", evil)
+		_, _ = UserExists("inst1", evil)
 		if len(*calls) != 1 {
 			restore()
 			t.Fatalf("expected 1 call for %q, got %d", evil, len(*calls))

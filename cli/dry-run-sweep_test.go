@@ -14,8 +14,9 @@ import (
 	"github.com/Chemotion/chemOrc/core"
 	"github.com/Chemotion/chemOrc/engine"
 	"github.com/Chemotion/chemOrc/engine/backup"
+	"github.com/Chemotion/chemOrc/engine/goaccess"
 	"github.com/Chemotion/chemOrc/engine/history"
-	"github.com/chigopher/pathlib"
+	"github.com/spf13/cobra"
 )
 
 // dryRunSweepCase is how the dry-run sweep runs one command: the arguments
@@ -36,58 +37,106 @@ type dryRunSweepCase struct {
 	say []string
 	// notSay is what it must not print (a claim that the change happened).
 	notSay []string
+	// running makes the instances and the plug-ins count as running once
+	// prepare has run: the follow-ups of a change to a running one (a
+	// restart) are then offered.
+	running bool
+	// notAsk is what the interactive dry run must not ask (a part of a
+	// question): nothing changes, so there is nothing to confirm, restart
+	// or switch off afterwards.
+	notAsk []string
+}
+
+// askedPrompter records the questions asked of the interactive dry run.
+type askedPrompter struct {
+	Prompter
+	mu    sync.Mutex
+	asked []string
+}
+
+func (a *askedPrompter) note(msg string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.asked = append(a.asked, msg)
+}
+
+func (a *askedPrompter) Confirm(msg string, def bool) (bool, error) {
+	a.note(msg)
+	return a.Prompter.Confirm(msg, def)
+}
+
+func (a *askedPrompter) String(msg string, validate func(string) error, suggestions ...string) (string, error) {
+	a.note(msg)
+	return a.Prompter.String(msg, validate, suggestions...)
+}
+
+func (a *askedPrompter) Select(msg string, options []string) (string, error) {
+	a.note(msg)
+	return a.Prompter.Select(msg, options)
 }
 
 // dryRunSweepTable has an entry for every command of the command tree
 // (testdata/command_tree.txt). A command without one fails the sweep, so a
 // new command gets swept, or says why not, from the day it is added.
 var dryRunSweepTable = map[string]dryRunSweepCase{
-	"gui":                                   {skip: "starts the dashboard server and waits for it; the API's per-request dry-run has its own tests"},
-	"gui connect":                           {skip: "opens an SSH tunnel to the dashboard on another host and waits on it; nothing on this machine changes"},
-	"gui headless":                          {skip: "starts the dashboard server and waits for it; the API's per-request dry-run has its own tests"},
-	"instance":                              {},
-	"instance backup":                       {},
-	"instance backup archive":               {},
-	"instance backup encryption":            {},
-	"instance backup encryption key":        {prepare: sweepEncryptionOn},
-	"instance backup encryption key export": {args: []string{"--output", "key-export.txt"}, prepare: sweepEncryptionOn},
-	"instance backup encryption off":        {prepare: sweepEncryptionOn},
-	"instance backup encryption on":         {args: []string{"--i-understand-key-loss"}},
-	"instance backup encryption status":     {},
-	"instance backup list":                  {},
-	"instance backup prune":                 {args: []string{"--force"}, prepare: sweepSnapshotTaken},
-	"instance backup restore":               {args: []string{"--new-name", "restoredinst", "--keep-backups", "--drop-schedules"}, prepare: sweepSnapshotTaken},
-	"instance backup schedule":              {args: []string{"--snapshot", "daily"}, say: []string{"[DRY-RUN] Would update the backup schedule"}},
-	"instance backup snapshot":              {},
-	"instance check":                        {},
-	"instance check backups":                {prepare: sweepSnapshotTaken},
-	"instance check log-dump":               {},
-	"instance check logs":                   {args: []string{"--tail", "5"}},
-	"instance check status":                 {},
-	"instance new duplicate":                {},
-	"instance new duplicate local":          {args: []string{"--name", "copyinst"}},
-	"instance new duplicate remote":         {args: []string{"remotehost", "--remote-address", "http://remotehost:4000", "--remote-dir", "/srv/chemorc", "--remote-name", "copyinst"}},
-	"instance maintain files":               {},
-	"instance maintain files in":            {args: []string{"sweep-input.txt", "shared/sweep-input.txt", "--name", "testinst"}, say: []string{"[DRY-RUN] Would copy sweep-input.txt"}},
-	"instance maintain files out":           {args: []string{"shared/sweep-output.txt", "sweep-output.txt", "--name", "testinst"}},
-	"instance maintain":                     {},
-	"instance maintain console":             {},
-	"instance maintain console psql":        {skip: "an interactive console in the container, attached to the terminal; it changes nothing by itself"},
-	"instance maintain console rails":       {skip: "an interactive console in the container, attached to the terminal; it changes nothing by itself"},
-	"instance maintain console shell":       {skip: "an interactive console in the container, attached to the terminal; it changes nothing by itself"},
-	"instance maintain remove":              {args: []string{"--name", "otherinst", "--force"}},
-	"instance maintain reset":               {say: []string{"[DRY-RUN] would take the containers of testinst down"}, notSay: []string{"Successfully reset"}},
-	"instance settings":                     {},
-	"instance settings address":             {args: []string{"http://chemotion.example.org:4000"}},
-	"instance settings archives":            {},
-	"instance settings archives local":      {},
-	"instance settings archives set":        {args: []string{"--location", "s3:https://s3.example.org/bucket/sweep", "--credentials-file", "sweep-credentials.env"}, say: []string{"[DRY-RUN] would try the archive location"}, notSay: []string{"are kept at"}},
-	"instance settings archives show":       {},
-	"instance settings archives test":       {args: []string{"--location", "s3:https://s3.example.org/bucket/sweep", "--credentials-file", "sweep-credentials.env"}},
-	"instance settings config":              {},
-	"instance settings config delete":       {args: []string{"config/spectra.yml", "--key", "chemspectra"}},
-	"instance settings config list":         {},
-	"instance settings config set":          {args: []string{"config/spectra.yml", "--key", "chemspectra.url", "--value", "http://spectra:4000/"}, say: []string{"[DRY-RUN] Would set configuration key chemspectra.url"}},
+	"gui":                                             {skip: "starts the dashboard server and waits for it; the API's per-request dry-run has its own tests"},
+	"gui connect":                                     {skip: "opens an SSH tunnel to the dashboard on another host and waits on it; nothing on this machine changes"},
+	"gui headless":                                    {skip: "starts the dashboard server and waits for it; the API's per-request dry-run has its own tests"},
+	"instance":                                        {},
+	"instance backup":                                 {},
+	"instance backup archive":                         {},
+	"instance backup encryption":                      {},
+	"instance backup encryption key":                  {prepare: sweepEncryptionOn},
+	"instance backup encryption key export":           {args: []string{"--output", "key-export.txt"}, prepare: sweepEncryptionOn},
+	"instance backup encryption off":                  {prepare: sweepEncryptionOn},
+	"instance backup encryption on":                   {args: []string{"--i-understand-key-loss"}},
+	"instance backup encryption status":               {},
+	"instance backup list":                            {},
+	"instance backup prune":                           {args: []string{"--force"}, prepare: sweepSnapshotTaken},
+	"instance backup restore":                         {args: []string{"--new-name", "restoredinst", "--keep-backups", "--drop-schedules"}, prepare: sweepSnapshotTaken},
+	"instance backup schedule":                        {args: []string{"--snapshot", "daily"}, say: []string{"[DRY-RUN] Would update the backup schedule"}},
+	"instance backup snapshot":                        {},
+	"instance check":                                  {},
+	"instance check backups":                          {prepare: sweepSnapshotTaken},
+	"instance check log-dump":                         {},
+	"instance check logs":                             {args: []string{"--tail", "5"}},
+	"instance check status":                           {},
+	"instance new duplicate":                          {},
+	"instance new duplicate local":                    {args: []string{"--name", "copyinst"}},
+	"instance new duplicate remote":                   {args: []string{"remotehost", "--remote-address", "http://remotehost:4000", "--remote-dir", "/srv/chemorc", "--remote-name", "copyinst"}},
+	"instance maintain files":                         {},
+	"instance maintain files in":                      {args: []string{"sweep-input.txt", "shared/sweep-input.txt", "--name", "testinst"}, say: []string{"[DRY-RUN] Would copy sweep-input.txt"}},
+	"instance maintain files out":                     {args: []string{"shared/sweep-output.txt", "sweep-output.txt", "--name", "testinst"}},
+	"instance maintain":                               {},
+	"instance maintain console":                       {},
+	"instance maintain console psql":                  {skip: "an interactive console in the container, attached to the terminal; it changes nothing by itself"},
+	"instance maintain console rails":                 {skip: "an interactive console in the container, attached to the terminal; it changes nothing by itself"},
+	"instance maintain console shell":                 {skip: "an interactive console in the container, attached to the terminal; it changes nothing by itself"},
+	"instance maintain remove":                        {args: []string{"--name", "otherinst", "--force"}},
+	"instance maintain reset":                         {say: []string{"[DRY-RUN] would take the containers of testinst down"}, notSay: []string{"Successfully reset"}},
+	"instance settings":                               {},
+	"instance settings address":                       {args: []string{"http://chemotion.example.org:4000"}},
+	"instance settings backups":                       {},
+	"instance settings backups archives":              {},
+	"instance settings backups archives both":         {},
+	"instance settings backups archives folder":       {args: []string{"--move"}, argsFrom: sweepFolderOutside("sweep-archives"), say: []string{"[DRY-RUN] would move"}},
+	"instance settings backups archives local":        {},
+	"instance settings backups archives remote-only":  {},
+	"instance settings backups archives set":          {args: []string{"--location", "s3:https://s3.example.org/bucket/sweep", "--storage-logins-file", "sweep-credentials.env"}, say: []string{"[DRY-RUN] would try the archive location"}, notSay: []string{"are kept at"}},
+	"instance settings backups archives show":         {},
+	"instance settings backups archives test":         {args: []string{"--location", "s3:https://s3.example.org/bucket/sweep", "--storage-logins-file", "sweep-credentials.env"}},
+	"instance settings backups snapshots":             {},
+	"instance settings backups snapshots both":        {},
+	"instance settings backups snapshots folder":      {args: []string{"--move"}, argsFrom: sweepFolderOutside("sweep-snapshots"), say: []string{"[DRY-RUN] would move"}},
+	"instance settings backups snapshots local":       {},
+	"instance settings backups snapshots remote-only": {},
+	"instance settings backups snapshots set":         {args: []string{"--location", "s3:https://s3.example.org/bucket/sweep-snapshots", "--storage-logins-file", "sweep-credentials.env", "--keep-local"}, say: []string{"[DRY-RUN] would try the snapshot location"}, notSay: []string{"from now on"}},
+	"instance settings backups snapshots show":        {},
+	"instance settings backups snapshots test":        {args: []string{"--location", "s3:https://s3.example.org/bucket/sweep-snapshots", "--storage-logins-file", "sweep-credentials.env"}},
+	"instance settings config":                        {},
+	"instance settings config delete":                 {running: true, args: []string{"config/spectra.yml", "--key", "chemspectra"}},
+	"instance settings config list":                   {},
+	"instance settings config set":                    {args: []string{"config/spectra.yml", "--key", "chemspectra.url", "--value", "http://spectra:4000/"}, say: []string{"[DRY-RUN] Would set configuration key chemspectra.url"}},
 	"instance settings config test-mail": {args: []string{"--to", "me@example.org"}, say: []string{"[DRY-RUN] Would send a test e-mail to me@example.org"},
 		prepare: func(t *testing.T) {
 			sweepRun(t, "instance", "settings", "config", "set", ".env", "--key", "SMTP_ADDRESS", "--value", "smtp.example.org")
@@ -97,21 +146,22 @@ var dryRunSweepTable = map[string]dryRunSweepCase{
 	"instance settings networks per-link":        {},
 	"instance settings networks shared":          {},
 	"instance settings patch":                    {},
-	"instance settings patch add":                {args: []string{"sweep-patch"}},
+	"instance settings patch add":                {running: true, args: []string{"sweep-patch"}},
 	"instance settings patch available":          {args: []string{"--from", "sweep-feed"}, prepare: sweepFeedCopy},
 	"instance settings patch list":               {},
-	"instance settings patch reset":              {},
-	"instance settings patch revert":             {args: []string{"0123456789abcdef0123456789abcdef01234567"}},
+	"instance settings patch reset":              {running: true},
+	"instance settings patch revert":             {running: true, args: []string{"0123456789abcdef0123456789abcdef01234567"}},
 	"instance settings privileges":               {},
 	"instance settings privileges minimal":       {},
 	"instance settings privileges standard":      {},
 	"instance settings services":                 {},
+	"instance settings services address":         {args: []string{"ketchersvc", "https://ketcher.example.org"}, say: []string{"[DRY-RUN] Would let the ELN of testinst get ketchersvc from https://ketcher.example.org/render"}},
 	"instance settings services disable":         {args: []string{"ketchersvc"}, say: []string{"[DRY-RUN] Would mark service ketchersvc disabled"}},
 	"instance settings services enable":          {args: []string{"ketchersvc"}, say: []string{"[DRY-RUN] Would mark service ketchersvc enabled"}},
 	"instance settings services list":            {},
 	"instance settings services rollback":        {args: []string{"ketchersvc", "--unsupported"}, prepare: sweepServiceChanged},
 	"instance settings services version":         {args: []string{"ketchersvc", "complat/chemotion:ketchersvc-4.0.0", "--unsupported"}},
-	"instance upgrade":                           {},
+	"instance upgrade":                           {running: true, notAsk: []string{"start the instance now"}},
 	"instance users":                             {},
 	"instance users create":                      {args: []string{"--email", "new@example.com", "--firstname", "New", "--lastname", "User", "--abbreviation", "NU", "--password=Sweep-Password-1"}, say: []string{"[DRY-RUN] Would create a user in testinst"}},
 	"instance users delete":                      {args: []string{"--email", "test@example.com"}, say: []string{"[DRY-RUN] Would delete a user of testinst"}},
@@ -154,35 +204,40 @@ var dryRunSweepTable = map[string]dryRunSweepCase{
 	"system maintain parcel import":              {args: []string{"sweep-parcel.tar", "--name", "parcelinst"}},
 	"system maintain parcel load":                {args: []string{"sweep-parcel.tar"}},
 	"system maintain parcel request":             {args: []string{"--name", "testinst", "--out", "sweep-request.yml"}},
-	"system maintain parcel upgrade":             {args: []string{"sweep-parcel.tar"}},
-	"system maintain support-bundle":             {args: []string{"--output", "sweep-bundle.tar.gz"}},
-	"system maintain uninstall":                  {},
+	"system maintain parcel upgrade":             {args: []string{"sweep-parcel.tar"}, notAsk: []string{"start the instance now"}},
+	"system maintain support-bundle":             {args: []string{"--output", "sweep-bundle.zip"}},
+	"system maintain credentials":                {},
+	"system maintain credentials status":         {},
+	"system maintain credentials copy":           {args: []string{"--output", "sweep-credentials"}},
+	"system maintain credentials acknowledge":    {},
+	"system maintain credentials forget":         {skip: "needs an entry of a removed instance; covered by its own test"},
+	"system maintain uninstall":                  {notAsk: []string{"Also switch off completion", "Also remove the", "to confirm uninstallation"}},
 	"system maintain update":                     {args: []string{"--force"}},
 	"instance new":                               {},
 	"instance new fresh":                         {args: []string{"--name", "freshinst", "--address", "http://localhost:4200"}},
 	"instance new from-backup":                   {args: []string{"--name", "restored", "--address", "http://localhost:4300", "--use", "sweep-compose.yml"}, prepare: sweepSnapshotTaken, argsFrom: sweepSnapshotFiles},
 	"system plugins":                             {},
 	"system plugins dozzle":                      {},
-	"system plugins dozzle configure":            {args: []string{"--port", "8090"}, say: []string{"[DRY-RUN] Would pull the images of Dozzle"}},
+	"system plugins dozzle configure":            {running: true, prepare: sweepDozzleConfigured, args: []string{"--port", "8095"}, say: []string{"[DRY-RUN] Would pull the images of Dozzle"}},
 	"system plugins dozzle start":                {prepare: sweepDozzleConfigured, say: []string{"[DRY-RUN] Would start the Dozzle service"}},
 	"system plugins dozzle status":               {prepare: sweepDozzleConfigured},
 	"system plugins goaccess":                    {},
-	"system plugins goaccess configure":          {args: []string{"--port", "8091"}, say: []string{"[DRY-RUN] Would configure the Network Dashboard"}},
+	"system plugins goaccess configure":          {running: true, args: []string{"--port", "8097"}, prepare: sweepGoAccessConfigured, say: []string{"[DRY-RUN] Would configure the Network Dashboard"}},
 	"system plugins goaccess start":              {prepare: sweepGoAccessConfigured, say: []string{"[DRY-RUN] Would start the Network Dashboard service"}},
 	"system plugins goaccess status":             {prepare: sweepGoAccessConfigured},
 	"system plugins goaccess stop":               {prepare: sweepGoAccessConfigured, say: []string{"[DRY-RUN] Would stop the Network Dashboard service"}},
 	"system plugins glances":                     {},
-	"system plugins glances configure":           {args: []string{"--port", "8092"}, say: []string{"[DRY-RUN] Would configure the System Dashboard"}},
+	"system plugins glances configure":           {running: true, prepare: sweepGlancesConfigured, args: []string{"--port", "8096"}, say: []string{"[DRY-RUN] Would configure the System Dashboard"}},
 	"system plugins glances start":               {prepare: sweepGlancesConfigured, say: []string{"[DRY-RUN] Would start the System Dashboard service"}},
 	"system plugins glances status":              {prepare: sweepGlancesConfigured},
 	"system plugins glances stop":                {prepare: sweepGlancesConfigured, say: []string{"[DRY-RUN] Would stop the System Dashboard service"}},
 	"system plugins dozzle stop":                 {prepare: sweepDozzleConfigured, say: []string{"[DRY-RUN] Would stop the Dozzle service"}},
 	"system plugins proxy":                       {},
-	"system plugins proxy configure":             {args: []string{"--type", "traefik", "--http-port", "8088"}},
+	"system plugins proxy configure":             {running: true, prepare: sweepProxyConfigured, args: []string{"--type", "traefik", "--http-port", "8089"}},
 	"system plugins proxy start":                 {prepare: sweepProxyConfigured, say: []string{"[DRY-RUN] Would start the proxy service"}},
 	"system plugins proxy status":                {prepare: sweepProxyConfigured},
 	"system plugins proxy stop":                  {prepare: sweepProxyConfigured, say: []string{"[DRY-RUN] Would stop the proxy service"}},
-	"system plugins proxy remove":                {prepare: sweepProxyConfigured, say: []string{"[DRY-RUN] Would stop the", "reverse proxy, move its folder aside"}},
+	"system plugins proxy remove":                {running: true, prepare: sweepProxyConfigured, say: []string{"[DRY-RUN] Would stop the", "reverse proxy, move its folder aside"}},
 	"system telemetry":                           {},
 	"system telemetry disable":                   {prepare: sweepTelemetryOn, say: []string{"[DRY-RUN] Would send the withdrawal notice"}},
 	"system telemetry enable":                    {say: []string{"[DRY-RUN] Would turn telemetry on"}},
@@ -192,7 +247,7 @@ var dryRunSweepTable = map[string]dryRunSweepCase{
 	"system telemetry status":                    {},
 	"system plugins sign-in shibboleth":          {},
 	"system plugins sign-in shibboleth apache":   {args: []string{"own"}},
-	"system plugins sign-in shibboleth app-id":   {args: []string{"eln-one"}},
+	"system plugins sign-in shibboleth app-id":   {args: []string{"eln-one"}, say: []string{"[DRY-RUN] Would change the applicationId of testinst to eln-one"}, notSay: []string{"%!"}},
 	"system plugins sign-in shibboleth check":    {},
 	"system plugins sign-in shibboleth idp":      {args: []string{"https://idp.example.org/metadata"}},
 	"system plugins sign-in shibboleth register": {args: []string{"--state", "sent"}},
@@ -214,7 +269,7 @@ func sweepCommandPaths(t *testing.T) []string {
 		t.Fatal(err)
 	}
 	var paths []string
-	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(string(data)), "\n") {
 		if i := strings.Index(line, " ["); i > 0 {
 			paths = append(paths, line[:i])
 		}
@@ -300,9 +355,9 @@ func sweepSetup(t *testing.T, effects *sweepEffects) func() {
 	origTransport := http.DefaultTransport
 	http.DefaultTransport = sweepTransport{effects}
 	origDownload := core.DownloadFile
-	core.DownloadFile = func(fileURL, location string) (pathlib.Path, error) {
+	core.DownloadFile = func(fileURL, location string) (string, error) {
 		effects.add("download: %s into %s", fileURL, location)
-		return pathlib.Path{}, errors.New("no network in the dry-run sweep")
+		return "", errors.New("no network in the dry-run sweep")
 	}
 	origSSH, origSCP := sshTunnelCommand, scpCommand
 	sshTunnelCommand = func(name string, arg ...string) *exec.Cmd {
@@ -418,6 +473,9 @@ func sweepOne(t *testing.T, path string, entry dryRunSweepCase, quiet bool) {
 		entry.prepare(t)
 	}
 	effects.take() // what the real runs of the preparation did
+	if entry.running {
+		testRunningState = true
+	}
 	args := append(strings.Fields(path), entry.args...)
 	if entry.argsFrom != nil {
 		args = append(args, entry.argsFrom(t)...)
@@ -435,6 +493,9 @@ func sweepOne(t *testing.T, path string, entry dryRunSweepCase, quiet bool) {
 	before := sweepSnapshot(t, work)
 	startupArgs = func() []string { return args }
 	defer func() { startupArgs = func() []string { return os.Args[1:] } }()
+	asked := &askedPrompter{Prompter: prompter}
+	prompter = asked
+	defer func() { prompter = asked.Prompter }()
 	var out string
 	func() {
 		defer func() {
@@ -452,7 +513,7 @@ func sweepOne(t *testing.T, path string, entry dryRunSweepCase, quiet bool) {
 		t.Logf("`%s` output:\n%s", strings.Join(args, " "), out)
 	}
 	if !quiet {
-		for _, line := range strings.Split(out, "\n") {
+		for line := range strings.SplitSeq(out, "\n") {
 			if claim := sweepClaim(line); claim != "" {
 				t.Errorf("`%s` claims %q under --dry-run, though nothing happened: %s", strings.Join(args, " "), claim, strings.TrimSpace(line))
 			}
@@ -460,6 +521,16 @@ func sweepOne(t *testing.T, path string, entry dryRunSweepCase, quiet bool) {
 		for _, want := range entry.say {
 			if !strings.Contains(out, want) {
 				t.Errorf("`%s` did not say %q under --dry-run; output:\n%s", strings.Join(args, " "), want, out)
+			}
+		}
+		for _, question := range asked.asked {
+			if os.Getenv("SWEEP_DEBUG") != "" {
+				t.Logf("`%s` asked %q", strings.Join(args, " "), question)
+			}
+			for _, bad := range entry.notAsk {
+				if strings.Contains(question, bad) {
+					t.Errorf("`%s` asked %q under --dry-run, though nothing changes", strings.Join(args, " "), question)
+				}
 			}
 		}
 		for _, bad := range entry.notSay {
@@ -556,6 +627,12 @@ func sweepServiceChanged(t *testing.T) {
 
 // sweepSnapshotFiles names the database dump and data archive of the
 // snapshot sweepSnapshotTaken took.
+// sweepFolderOutside gives --path a folder name outside the work folder
+// (a chosen backup folder can't be inside it).
+func sweepFolderOutside(name string) func(t *testing.T) []string {
+	return func(t *testing.T) []string { return []string{"--path", filepath.Join(t.TempDir(), name)} }
+}
+
 func sweepSnapshotFiles(t *testing.T) []string {
 	t.Helper()
 	var db string
@@ -591,6 +668,7 @@ func sweepHistoryOn(t *testing.T) {
 }
 
 func sweepGoAccessConfigured(t *testing.T) {
+	sweepProxyFiles(t)
 	sweepRun(t, "system", "plugins", "goaccess", "configure", "--port", "8091", "-q")
 }
 
@@ -600,6 +678,19 @@ func sweepGlancesConfigured(t *testing.T) {
 
 func sweepDozzleConfigured(t *testing.T) {
 	sweepRun(t, "system", "plugins", "dozzle", "configure", "--port", "8090", "-q")
+}
+
+// sweepProxyFiles makes the reverse proxy count as set up without setting
+// one up: what the Network Dashboard needs before its first setup.
+func sweepProxyFiles(t *testing.T) {
+	t.Helper()
+	path := core.ProxyCompanion.ComposePath()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("services: {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func sweepProxyConfigured(t *testing.T) {
@@ -648,10 +739,10 @@ func sweepSnapshot(t *testing.T, root string) map[string]string {
 }
 
 // sweepLogFile reports whether rel is chemOrc's log or one of its rotated
-// files: the only thing a dry run writes in the work folder.
+// files, in the log folder: the only thing a dry run writes in the work folder.
 func sweepLogFile(rel string) bool {
-	base := filepath.Base(rel)
-	return filepath.Dir(rel) == "." && (strings.HasPrefix(base, strings.TrimSuffix(core.LogFilename, ".log")+".") && strings.Contains(base, ".log"))
+	rel = filepath.ToSlash(rel)
+	return rel == core.LogFolder || strings.HasPrefix(rel, core.LogFolder+"/")
 }
 
 // sweepDiff lists the paths created, changed or removed between two
@@ -690,4 +781,53 @@ func sweepClaim(line string) string {
 		}
 	}
 	return ""
+}
+
+// Under --dry-run nothing changed, so a change that would need a restart
+// offers none: not even for a running instance, the case the sweep's
+// stand-in docker does not reach.
+func TestDryRunOffersNoRestart(t *testing.T) {
+	teardown := testSetup(t)
+	defer teardown()
+	core.Conf.Set(core.JoinKey(core.StateWord, "dry-run"), true)
+	t.Cleanup(func() { core.Conf.Set(core.JoinKey(core.StateWord, "dry-run"), false) })
+	ask := &askedPrompter{Prompter: prompter}
+	prompter = ask
+	defer func() { prompter = ask.Prompter }()
+
+	if err := offerConfigRestart("testinst", true, true); err != nil {
+		t.Error(err)
+	}
+	if err := offerCompletionOff(); err != nil {
+		t.Error(err)
+	}
+	cmd := &cobra.Command{}
+	cmd.Flags().Bool("restart", false, "")
+	if err := afterPatchChange(cmd, "testinst"); err != nil {
+		t.Error(err)
+	}
+	if err := offerInstanceRestart("apache", "traefik"); err != nil {
+		t.Error(err)
+	}
+	if len(ask.asked) != 0 {
+		t.Errorf("a dry run asked %q", ask.asked)
+	}
+}
+
+// The Network Dashboard needs a reverse proxy: it says so before it asks
+// anything.
+func TestGoAccessConfigureAsksNothingWithoutAProxy(t *testing.T) {
+	teardown := testSetup(t)
+	defer teardown()
+	ask := &askedPrompter{Prompter: prompter}
+	prompter = ask
+	defer func() { prompter = ask.Prompter }()
+	rootCmd.SetArgs([]string{"system", "plugins", "goaccess", "configure"})
+	err := rootCmd.Execute()
+	if !errors.Is(err, goaccess.ErrNeedsProxy) {
+		t.Errorf("err %v, want the need of a proxy", err)
+	}
+	if len(ask.asked) != 0 {
+		t.Errorf("asked %q before saying so", ask.asked)
+	}
 }

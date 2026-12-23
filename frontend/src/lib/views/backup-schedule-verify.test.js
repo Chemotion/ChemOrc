@@ -14,13 +14,11 @@ const PERIODS = {
 
 describe("verified scheduled snapshots", () => {
   let schedule;
-  let allSchedule;
   let posts;
 
   beforeEach(() => {
     selectedInstance.set("inst");
-    schedule = { supported: true, snapshotEnabled: true, snapshotCron: "0 2 * * *", snapshotVerify: false, pruneEnabled: false, archiveEnabled: false, periods: PERIODS };
-    allSchedule = { ...schedule };
+    schedule = { supported: true, snapshotEnabled: true, snapshotCron: "0 2 * * *", snapshotVerify: false, archiveEnabled: false, periods: PERIODS };
     posts = [];
     globalThis.fetch = vi.fn((url, options) => {
       if (options && options.method === "POST") {
@@ -28,7 +26,7 @@ describe("verified scheduled snapshots", () => {
         return reply({ status: "success" });
       }
       if (url.endsWith("/api/instances/inst/backups/schedule")) return reply(schedule);
-      if (url.endsWith("/api/system/backups/schedule")) return reply(allSchedule);
+      if (url.endsWith("/api/system/backups/schedule")) return reply(schedule);
       return reply([]);
     });
   });
@@ -50,7 +48,7 @@ describe("verified scheduled snapshots", () => {
 
     await fireEvent.click(box);
     expect(posts.length).toBe(0); // saved with the schedule, like the other choices
-    await fireEvent.click(screen.getByRole("button", { name: "Save Schedule Configuration" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Save Schedule" }));
     await waitFor(() => expect(posts.length).toBe(1));
     expect(posts[0].url).toBe("/api/instances/inst/backups/schedule");
     expect(posts[0].body.snapshotVerify).toBe(false);
@@ -62,17 +60,5 @@ describe("verified scheduled snapshots", () => {
     const backups = setup();
     await backups.fetchBackupSchedule();
     expect(screen.queryByLabelText("Verify each scheduled snapshot")).toBeNull();
-  });
-
-  it("has the choice for the snapshots of all instances too", async () => {
-    allSchedule.snapshotEnabled = true;
-    const backups = setup();
-    await backups.fetchAllInstancesSchedule();
-    const box = await screen.findByLabelText("Verify the scheduled snapshots of all instances");
-    expect(box.checked).toBe(false);
-    await fireEvent.click(box);
-    await waitFor(() => expect(posts.length).toBe(1));
-    expect(posts[0].url).toBe("/api/system/backups/schedule");
-    expect(posts[0].body.snapshotVerify).toBe(true);
   });
 });

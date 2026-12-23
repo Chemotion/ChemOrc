@@ -22,8 +22,8 @@ func TestStructuredConfigAPI(t *testing.T) {
 
 	server := NewServer()
 
-	instDir := core.WorkDir.Join(core.InstancesWord, "testinst-12345")
-	if err := instDir.MkdirAll(); err != nil {
+	instDir := core.JoinPath(core.WorkDir, core.InstancesWord, "testinst-12345")
+	if err := core.MkdirAllDefault(instDir); err != nil {
 		t.Fatalf("failed to create instDir: %v", err)
 	}
 

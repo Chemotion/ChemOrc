@@ -11,7 +11,7 @@ func TestSchedulePeriodsTableDrivesTheCLI(t *testing.T) {
 	for job, periods := range core.SchedulePeriods {
 		for period, want := range periods {
 			enabled, cron := false, ""
-			if err := applyPeriod(job, period, &enabled, &cron); err != nil || !enabled || cron != want {
+			if err := applyPeriod(job, job, period, &enabled, &cron); err != nil || !enabled || cron != want {
 				t.Errorf("applyPeriod(%s, %s) = %v %q, %v; want %q", job, period, enabled, cron, err, want)
 			}
 			if got := describeJob(job, true, want); got != period+" ("+want+")" {

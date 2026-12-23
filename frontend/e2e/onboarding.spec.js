@@ -2,18 +2,21 @@ import { test, expect } from "@playwright/test";
 import { mockApi, defaultState } from "./mocks.js";
 
 // The "Getting started" page of an installation with no instance yet: it
-// opens by itself, its steps are answered one by one, the Network Dashboard
-// waits for a reverse proxy, and the page is gone once an instance exists.
+// opens by itself with the first instance as its first step; once that is
+// made (its images download in the background) the optional steps are
+// answered one by one, a plugin is queued behind the instance, the Network
+// Dashboard appears with a reverse proxy, and the last part follows the setup
+// until "Open the instance" ends the page.
 // The shared mocks answer everything else; these routes (registered later,
 // so tried first) make the installation empty and keep the onboarding.
-test("the Getting started page before the first instance", async ({ page }) => {
+test("the Getting started page: the first instance, then the optional steps while it downloads", async ({ page }) => {
   await mockApi(page, defaultState());
-  const server = { history: "pending", glances: "done", proxy: "pending", dozzle: "pending", goaccess: "blocked", telemetry: "pending" };
+  const server = { history: "pending", glances: "done", proxy: "pending", dozzle: "pending", telemetry: "pending" };
   const plugins = ["glances", "proxy", "dozzle", "goaccess"];
   const posts = [];
   let instances = [];
-  let releaseDozzle;
-  const dozzleGate = new Promise((r) => (releaseDozzle = r));
+  let jobs = {};
+  let setup = { state: "downloading", start: false };
   const extra = {
     proxy: {
       choices: [
@@ -26,6 +29,7 @@ test("the Getting started page before the first instance", async ({ page }) => {
   const answer = () => ({
     status: "success",
     message: "ok",
+    toolJobs: jobs,
     onboarding: {
       show: instances.length === 0,
       offer: true,
@@ -35,7 +39,6 @@ test("the Getting started page before the first instance", async ({ page }) => {
       steps: Object.keys(server).map((name) => ({
         name,
         state: server[name],
-        reason: server[name] === "blocked" ? "Needs a reverse proxy: choose one above." : "",
         title: `${name} title`,
         text: `${name} explained`,
         cost: `${name} costs`,
@@ -51,16 +54,24 @@ test("the Getting started page before the first instance", async ({ page }) => {
   });
   await page.route("**/api/**", async (route) => {
     const path = new URL(route.request().url()).pathname;
+    const method = route.request().method();
     const json = (body) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
-    if (path === "/api/instances" && route.request().method() === "GET" && instances.length === 0) return json([]);
-    if (path === "/api/instances/selected/name" && instances.length === 0) return json({ selected: "" });
+    if (path === "/api/instances" && method === "GET" && instances.length === 0) return json([]);
+    if (path === "/api/instances" && method === "GET") return json(instances);
+    if (path === "/api/instances" && method === "POST") {
+      posts.push(`instance=${JSON.stringify(route.request().postDataJSON())}`);
+      instances = ["alpha"];
+      return json({ message: "Instance created successfully", name: "alpha", state: "waiting" });
+    }
+    if (path === "/api/instances/selected/name") return json({ selected: instances[0] || "" });
+    if (path === "/api/instances/alpha/setup") return json(setup);
     if (path === "/api/system/onboarding") return json(answer());
     const m = path.match(/^\/api\/system\/onboarding\/(\w+)$/);
     if (m) {
-      const { choice } = route.request().postDataJSON();
-      posts.push(`${m[1]}=${choice}`);
-      if (m[1] === "dozzle") await dozzleGate;
-      server[m[1]] = choice === "do" ? "done" : "skipped";
+      const { choice, background } = route.request().postDataJSON();
+      posts.push(`${m[1]}=${choice}${background ? "+background" : ""}`);
+      if (background) jobs = { ...jobs, [m[1]]: { state: "waiting" } };
+      else server[m[1]] = choice === "do" ? "done" : "skipped";
       return json(answer());
     }
     return route.fallback();
@@ -70,43 +81,52 @@ test("the Getting started page before the first instance", async ({ page }) => {
   const start = page.getByTestId("getting-started");
   const nav = page.getByRole("navigation", { name: "Main" });
   await expect(start).toBeVisible();
-  await expect(nav.getByRole("button").first()).toHaveText("Getting started");
-  await expect(start.getByRole("button", { name: "Create your first instance" })).toBeEnabled();
+  await expect(nav.getByRole("button", { name: "Getting started" })).toBeVisible();
+  // before the instance: it is the only step
+  await expect(page.getByTestId("onboarding-step-history")).toHaveCount(0);
+  await start.getByRole("button", { name: "Create your first instance" }).click();
+  const modal = page.getByRole("dialog", { name: "Configure New Instance" });
+  await modal.getByLabel("Instance Name").fill("alpha");
+  await modal.getByLabel("Web Access Address").fill("http://alpha.example.org");
+  await modal.getByRole("button", { name: /Create/ }).click();
+
+  // made: the page stays, with the optional steps after it and the setup below
+  await expect(page.getByTestId("onboarding-step-instance")).toHaveAttribute("data-state", "done");
+  await expect(page.getByTestId("onboarding-finish")).toContainText("Downloading the images of alpha");
+  expect(posts[0]).toContain('"background":true');
 
   const history = page.getByTestId("onboarding-step-history");
   await history.getByRole("button", { name: "Skip" }).click();
   await expect(history).toHaveAttribute("data-state", "skipped");
 
+  // a plugin is answered at once and queued behind the instance
   const dozzle = page.getByTestId("onboarding-step-dozzle");
   await dozzle.getByRole("button", { name: "Start dozzle" }).click();
-  await expect(dozzle.getByRole("status")).toContainText("Loading…");
-  releaseDozzle();
-  await expect(dozzle).toHaveAttribute("data-state", "done");
+  await expect(dozzle.getByRole("status")).toContainText("starts when the instance is set up");
+  await expect(page.getByTestId("finish-job-dozzle")).toContainText("waits until the instance is set up");
 
   const network = page.getByTestId("onboarding-step-goaccess");
-  await expect(network.getByRole("button", { name: "Start goaccess" })).toBeDisabled();
+  await expect(network).toHaveCount(0);
   await page.getByTestId("onboarding-step-proxy").getByRole("button", { name: "Set up Traefik" }).click();
   await expect(page.getByText("Reverse Proxy Settings")).toBeVisible();
   await expect(page.locator("#proxy-type")).toHaveValue("traefik");
   server.proxy = "done";
-  server.goaccess = "pending";
+  server.goaccess = "pending"; // the step appears with a proxy
   await nav.getByRole("button", { name: "Getting started" }).click();
   await expect(network.getByRole("button", { name: "Start goaccess" })).toBeEnabled();
+  await network.getByRole("button", { name: "Skip" }).click();
 
   await page.getByTestId("onboarding-step-telemetry").getByRole("button", { name: "No, thank you" }).click();
-  expect(posts).toEqual(["history=skip", "dozzle=do", "telemetry=skip"]);
+  expect(posts.slice(1)).toEqual(["history=skip", "dozzle=do+background", "goaccess=skip", "telemetry=skip"]);
 
-  // the Instance page has its own empty state; once there is an instance,
-  // the page is gone
-  await nav.getByRole("button", { name: /^Instance/ }).click();
-  await expect(page.getByTestId("no-instance")).toBeVisible();
-  await page.getByTestId("no-instance").getByRole("button", { name: "+ New Instance" }).click();
-  await expect(page.getByRole("dialog", { name: "Configure New Instance" })).toBeVisible();
-  await page.getByRole("dialog", { name: "Configure New Instance" }).getByRole("button", { name: "Cancel" }).click();
-  await expect(page.getByRole("dialog")).toHaveCount(0);
-  instances = ["alpha"];
-  await page.reload();
+  // the instance is set up and the plugin up: the last part says so
+  setup = { state: "none", start: false };
+  server.dozzle = "done";
+  jobs = {};
+  await expect(page.getByTestId("finish-done")).toContainText("alpha is set up and stays off until you turn it on", { timeout: 10000 });
+  await expect(page.getByTestId("finish-job-dozzle")).toHaveCount(0);
+
+  await page.getByTestId("onboarding-finish").getByRole("button", { name: "Open the instance" }).click();
   await expect(nav.getByRole("button", { name: "Getting started" })).toHaveCount(0);
   await expect(nav.getByRole("button").first()).toContainText("Instance");
-  await expect(start).toHaveCount(0);
 });

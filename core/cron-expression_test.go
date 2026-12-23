@@ -33,3 +33,16 @@ func TestValidateCronExpressionChecksEachField(t *testing.T) {
 		}
 	}
 }
+
+// A control character would split the crontab line the expression is written
+// into, so that what follows runs as a job of its own.
+func TestParseCronExpressionRefusesControlCharacters(t *testing.T) {
+	for _, cron := range []string{"0\n* * * * *", "0 0 * * *\n", "0 0 * *\t*", "0 0 * * *\r", "0 0 * * \x00*"} {
+		if err := ValidateCronExpression(cron); err == nil {
+			t.Errorf("%q was accepted", cron)
+		}
+	}
+	if err := ValidateCronExpression("0 2 * * *"); err != nil {
+		t.Errorf("a plain expression was refused: %v", err)
+	}
+}

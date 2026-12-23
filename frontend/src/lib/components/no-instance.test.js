@@ -18,7 +18,7 @@ describe("the empty state of a page that needs an instance", () => {
   it("offers no button where the page has no way to create one", () => {
     instances.set(["alpha"]);
     render(NoInstance, { purpose: "to manage its users" });
-    expect(screen.getByText(/Choose an instance in the picker/)).toBeInTheDocument();
+    expect(screen.getByText(/Choose an instance with the button beside the title/)).toBeInTheDocument();
     expect(screen.queryByRole("button")).toBeNull();
   });
 });

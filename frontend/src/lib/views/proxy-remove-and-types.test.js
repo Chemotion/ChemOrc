@@ -76,6 +76,18 @@ describe('proxy types, removal and containers of your own', () => {
     expect(options()).toEqual(['nginx', 'traefik', 'apache']);
   });
 
+  it('asks again for the Network Dashboard\'s state once the proxy is gone', async () => {
+    await setup('nginx');
+    answers['/api/system/proxy/remove'] = reply({ status: 'success', restartInstances: [] });
+    delete status.configured;
+    await fireEvent.click(screen.getByRole('button', { name: 'Remove Proxy' }));
+    await waitFor(() => expect(calls.some((c) => c.path === '/api/system/proxy/remove')).toBe(true));
+    await waitFor(() => {
+      const removed = calls.findIndex((c) => c.path === '/api/system/proxy/remove');
+      expect(calls.slice(removed).some((c) => c.path === '/api/system/goaccess/status')).toBe(true);
+    });
+  });
+
   it('removes nothing when the question is declined', async () => {
     await setup('nginx');
     ask.mockReset().mockResolvedValue(false);

@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Chemotion/chemOrc/core/coretest"
 	"github.com/Chemotion/chemOrc/engine/proxy"
 )
 
@@ -62,8 +63,9 @@ func TestProxyCertificateRoutes(t *testing.T) {
 	if code, body := call("POST", "/api/system/proxy/certificate/check", map[string]string{"certificate": cert}); code != http.StatusBadRequest {
 		t.Errorf("without a key: %d %s", code, body)
 	}
+	ports := coretest.FreePorts(t, 2)
 	configure := func(sslType string) (int, string) {
-		return call("POST", "/api/system/proxy/configure", map[string]any{"proxyType": "nginx", "httpPort": 18080, "httpsPort": 18443, "sslType": sslType, "certificate": files})
+		return call("POST", "/api/system/proxy/configure", map[string]any{"proxyType": "nginx", "httpPort": ports[0], "httpsPort": ports[1], "sslType": sslType, "certificate": files})
 	}
 	if code, body := configure("none"); code != http.StatusBadRequest {
 		t.Errorf("a certificate without HTTPS: %d %s", code, body)

@@ -45,6 +45,9 @@ func TestELNGuardRefusesBelowMinimum(t *testing.T) {
 		{"GET", "/api/instances/testinst/patches"},
 		{"POST", "/api/instances/testinst/backups/schedule"},
 		{"POST", "/api/instances/testinst/backups/retention"},
+		{"GET", "/api/instances/testinst/backups/encryption"},
+		{"GET", "/api/instances/testinst/backups/location"},
+		{"POST", "/api/instances/testinst/backups/folder"},
 	} {
 		rec := elnGuardRequest(t, r[0], r[1])
 		if rec.Code != http.StatusPreconditionFailed {
@@ -67,6 +70,7 @@ func TestELNGuardRefusesBelowMinimum(t *testing.T) {
 		{"POST", "/api/instances/testinst/parcel/upgrade"},
 		{"GET", "/api/instances/testinst/backups"},
 		{"GET", "/api/instances/testinst/backups/retention"},
+		{"GET", "/api/instances/testinst/backups/folder"},
 		{"GET", "/api/instances/testinst/logs"},
 	} {
 		if rec := elnGuardRequest(t, r[0], r[1]); rec.Code == http.StatusPreconditionFailed {

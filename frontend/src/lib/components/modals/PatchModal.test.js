@@ -106,10 +106,10 @@ describe('PatchModal', () => {
     expect(screen.getByText(/1 local patch\(es\) — check compatibility yourself/)).toBeInTheDocument();
   });
 
-  it('says that no patches are published yet', async () => {
+  it('says that no patches are available when none are published', async () => {
     feedAnswer = { instance: 'testinst', eln: '4.0.2', source: '', generated: '0001-01-01T00:00:00Z', localPatches: [], lines: [], notPublished: true };
     render(PatchModal, { show: true, instanceName: 'testinst' });
-    expect(await screen.findByText('No patches published yet.')).toBeInTheDocument();
+    expect(await screen.findByText('No patches available for ELN 4.0.2.')).toBeInTheDocument();
     expect(screen.queryByText(/index of/)).not.toBeInTheDocument();
   });
 

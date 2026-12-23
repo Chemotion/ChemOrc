@@ -11,7 +11,6 @@ import (
 	"testing"
 
 	"github.com/Chemotion/chemOrc/core"
-	"github.com/chigopher/pathlib"
 )
 
 // engine stands in for Docker and says what it runs on.
@@ -33,7 +32,7 @@ func TestConfigure(t *testing.T) {
 	origDir, origConf := core.WorkDir, core.Conf
 	t.Cleanup(func() { core.WorkDir, core.Conf = origDir, origConf })
 	dir := t.TempDir()
-	core.WorkDir = *pathlib.NewPath(dir)
+	core.WorkDir = dir
 	core.Conf = core.NewSafeViper()
 	engine(t, "Docker Desktop [name=seccomp,profile=unconfined]\n", nil)
 
@@ -90,7 +89,7 @@ func TestConfigureOnTheMachineItself(t *testing.T) {
 	}
 	origDir, origConf, origMounts := core.WorkDir, core.Conf, mountInfo
 	t.Cleanup(func() { core.WorkDir, core.Conf, mountInfo = origDir, origConf, origMounts })
-	core.WorkDir = *pathlib.NewPath(t.TempDir())
+	core.WorkDir = t.TempDir()
 	core.Conf = core.NewSafeViper()
 	mountInfo = filepath.Join(t.TempDir(), "mountinfo")
 	engine(t, "Debian GNU/Linux 13 (trixie) [name=apparmor name=seccomp,profile=builtin name=cgroupns]\n", nil)
@@ -145,7 +144,7 @@ func TestHiddenFileSystems(t *testing.T) {
 	_, line, _ := strings.Cut(settings(true), "[fs]\nhide=")
 	line, _, _ = strings.Cut(line, "\n")
 	hidden := func(mount string) bool {
-		for _, p := range strings.Split(line, ",") {
+		for p := range strings.SplitSeq(line, ",") {
 			if regexp.MustCompile("(?i)^(?:" + p + ")$").MatchString(mount) {
 				return true
 			}

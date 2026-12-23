@@ -40,7 +40,7 @@ func TestInstanceRemoveWithBackups(t *testing.T) {
 	setup := func(t *testing.T) (instanceDir string) {
 		core.Conf.Set(core.JoinKey(core.InstancesWord, "otherinst", "name"), "otherinst-56789")
 		core.Conf.Set(core.JoinKey(core.InstancesWord, "otherinst", "port"), 4001)
-		instanceDir = core.WorkDir.Join(core.InstancesWord, "otherinst-56789").String()
+		instanceDir = core.WorkPath(core.InstancesWord, "otherinst-56789")
 		backups := filepath.Join(instanceDir, core.InstanceBackupFolder)
 		if err := os.MkdirAll(backups, 0o700); err != nil {
 			t.Fatal(err)
@@ -51,7 +51,7 @@ func TestInstanceRemoveWithBackups(t *testing.T) {
 		return instanceDir
 	}
 	keptFolders := func() []string {
-		matches, _ := filepath.Glob(filepath.Join(core.WorkDir.Join(core.InstancesWord).String(), "otherinst-56789"+core.RemovedFolderInfix+"*"))
+		matches, _ := filepath.Glob(filepath.Join(core.WorkPath(core.InstancesWord), "otherinst-56789"+core.RemovedFolderInfix+"*"))
 		return matches
 	}
 
@@ -86,6 +86,30 @@ func TestInstanceRemoveWithBackups(t *testing.T) {
 		}
 		if got := keptFolders(); len(got) != 1 {
 			t.Errorf("backups kept in %v, want one folder", got)
+		}
+	})
+	t.Run("asked and agreed: the logins of a remote place stay, and the answer says so", func(t *testing.T) {
+		defer testSetup(t)()
+		setup(t)
+		if err := core.UpdateInstanceCredentials("otherinst-56789", "test", func(c *core.InstanceCredentials) error {
+			c.Places = map[string]core.CredentialsPlace{core.BackupKindArchive: {Location: "s3:https://s3.example.org/b/other"}}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		prompter = stubPrompter{confirmFn: func() bool { return true }, stringFn: func() string { return "otherinst" }}
+		out, err := runEncCLI(t, "instance", "maintain", "remove", "--name", "otherinst", "--force", "--with-backups")
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, _ := core.ReadCredentials()
+		if len(c.Instances) != 1 {
+			t.Fatalf("credentials = %+v", c.Instances)
+		}
+		for key := range c.Instances {
+			if !strings.HasPrefix(key, "otherinst-56789"+core.RemovedFolderInfix) || !strings.Contains(out, "For the backups of otherinst that stay, the logins of the remote places") || !strings.Contains(out, key) {
+				t.Errorf("key %q, output %q", key, out)
+			}
 		}
 	})
 }

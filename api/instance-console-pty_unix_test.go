@@ -24,12 +24,12 @@ import (
 // console is given are sent on the returned channel.
 func stubConsole(t *testing.T, script string) chan []string {
 	t.Helper()
-	dir := core.WorkDir.Join(core.InstancesWord, core.GetInternalName("testinst"))
-	if err := dir.MkdirAll(); err != nil {
+	dir := core.JoinPath(core.WorkDir, core.InstancesWord, core.GetInternalName("testinst"))
+	if err := core.MkdirAllDefault(dir); err != nil {
 		t.Fatal(err)
 	}
 	for _, file := range []string{core.ComposeFilename, core.OrcComposeFilename} {
-		if err := dir.Join(file).WriteFile([]byte("services: {}\n")); err != nil {
+		if err := core.WriteFileDefault(core.JoinPath(dir, file), []byte("services: {}\n")); err != nil {
 			t.Fatal(err)
 		}
 	}

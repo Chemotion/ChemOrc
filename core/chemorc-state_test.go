@@ -106,23 +106,39 @@ func TestWriteStateSectionConcurrentWritesDontLoseUpdates(t *testing.T) {
 
 	const n = 20
 	done := make(chan error, n)
-	for i := 0; i < n; i++ {
+	for i := range n {
 		go func(i int) {
 			section := ToSprintf("section_%d", i)
 			done <- WriteStateSection(section, map[string]any{"i": i})
 		}(i)
 	}
-	for i := 0; i < n; i++ {
+	for range n {
 		if err := <-done; err != nil {
 			t.Fatalf("writeStateSection failed: %v", err)
 		}
 	}
 
 	sections := ReadStateSections()
-	for i := 0; i < n; i++ {
+	for i := range n {
 		section := ToSprintf("section_%d", i)
 		if _, ok := sections[section]; !ok {
 			t.Errorf("expected %s to survive %d concurrent writers, but it's missing (lost update)", section, n)
 		}
+	}
+}
+
+func TestWriteStateSectionKeepsACopyOfUnparsableFile(t *testing.T) {
+	home := withTestHome(t)
+	path := filepath.Join(home, ChemOrcStateFilename)
+	bad := "gui_state: [unclosed\n  : :\n"
+	if err := os.WriteFile(path, []byte(bad), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteStateSection("dozzle_state", map[string]any{"port": 1}); err != nil {
+		t.Fatal(err)
+	}
+	kept, err := os.ReadFile(path + CorruptStateSuffix)
+	if err != nil || string(kept) != bad {
+		t.Fatalf("the unreadable file was not kept: %q, %v", kept, err)
 	}
 }

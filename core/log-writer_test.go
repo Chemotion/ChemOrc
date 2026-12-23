@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rs/zerolog"
 )
@@ -186,6 +187,31 @@ func TestRotatingLogKeepsWritingWhenRenameFails(t *testing.T) {
 	}
 }
 
+// A rotation that failed once is tried again in the same process after a
+// while, not given up for good.
+func TestRotatingLogRetriesAfterARenameFailure(t *testing.T) {
+	path := filepath.Join(t.TempDir(), LogFilename)
+	origRename, origNow := renameFile, logNow
+	t.Cleanup(func() { renameFile, logNow = origRename, origNow })
+	now := time.Now()
+	logNow = func() time.Time { return now }
+	renameFile = func(_, _ string) error { return errors.New("the process cannot access the file") }
+	w := openTestLog(t, path, 50, 3)
+	for n := range 3 {
+		w.Write([]byte(fmt.Sprintf("%-29d\n", n)))
+	}
+	renameFile = origRename
+	w.Write([]byte(fmt.Sprintf("%-29d\n", 3)))
+	if _, err := os.Stat(path + ".1.gz"); err == nil {
+		t.Fatal("rotated again before the retry time")
+	}
+	now = now.Add(LogRotateRetry + time.Second)
+	w.Write([]byte(fmt.Sprintf("%-29d\n", 4)))
+	if _, err := os.Stat(path + ".1.gz"); err != nil {
+		t.Errorf("no rotation after the retry time: %v", err)
+	}
+}
+
 // TestRotatingLogHelperProcess is run as a separate process by
 // TestRotatingLogTwoProcesses; it does nothing in a normal test run.
 func TestRotatingLogHelperProcess(t *testing.T) {
@@ -252,4 +278,77 @@ func TestRotatingLogDoesNotRecreateADeletedLog(t *testing.T) {
 	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the deleted log was created again (err %v)", err)
 	}
+}
+
+// Writers that start together on a log over the limit rotate it once: the one
+// that comes second finds the fresh file and leaves it.
+func TestRotatingLogConcurrentStartRotatesOnce(t *testing.T) {
+	for round := range 20 {
+		path := filepath.Join(t.TempDir(), LogFilename)
+		if err := os.WriteFile(path, []byte(strings.Repeat("y", 200)+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		start := make(chan struct{})
+		done := make(chan *rotatingLogWriter, 8)
+		for range 8 {
+			go func() {
+				<-start
+				w, err := openRotatingLog(path, 100, 5, nil)
+				if err != nil {
+					t.Error(err)
+				}
+				done <- w
+			}()
+		}
+		close(start)
+		for range 8 {
+			if w := <-done; w != nil {
+				_ = w.Close()
+			}
+		}
+		for _, name := range []string{path + ".2", path + ".2" + LogGzipSuffix} {
+			if _, err := os.Stat(name); err == nil {
+				t.Fatalf("round %d: %s exists: the log was rotated more than once", round, filepath.Base(name))
+			}
+		}
+	}
+}
+
+// A file that could not be reopened after a rotation is not kept as the
+// writer's file: it is closed.
+func TestRotatingLogDropsTheFileWhenReopenFails(t *testing.T) {
+	if os.Geteuid() == 0 || runtime.GOOS == "windows" {
+		t.Skip("needs a directory the user can't write to")
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, LogFilename)
+	w := openTestLog(t, path, 100, 3)
+	w.Write([]byte(strings.Repeat("a", 90) + "\n"))
+	orig := renameFile
+	t.Cleanup(func() { renameFile = orig; _ = os.Chmod(dir, 0o700) })
+	renameFile = func(from, to string) error {
+		err := orig(from, to)
+		if from == path {
+			// the new file can't be created once the old one is moved
+			_ = os.Chmod(dir, 0o500)
+		}
+		return err
+	}
+	w.Write([]byte(strings.Repeat("b", 90) + "\n")) // rotates, then can't create the new file
+	if w.file != nil {
+		t.Error("the writer still holds the closed file after a failed reopen")
+	}
+}
+
+// A log folder whose mode can't be set does not stop a writer that has no
+// one to warn.
+func TestRotatingLogWithoutWarnSurvivesAFolderMode(t *testing.T) {
+	orig := chmodLogFolder
+	t.Cleanup(func() { chmodLogFolder = orig })
+	chmodLogFolder = func(string, os.FileMode) error { return os.ErrPermission }
+	w, err := openRotatingLog(filepath.Join(t.TempDir(), "logs", "x.log"), 100, 2, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = w.Close()
 }

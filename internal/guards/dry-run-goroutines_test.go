@@ -14,6 +14,7 @@ import (
 var plainGoStatementsInCore = map[string]int{
 	"engine/telemetry.go":            2, // the monthly report at the start of a command (Windows), and waiting for it
 	"engine/backup/psql-restrict.go": 1, // copies a dump stream line by line
+	"engine/backup/rdkit-mols.go":    1, // copies a dump stream line by line
 	"core/dry-run-scope.go":          2, // core.Go itself
 	"core/terminal-output_unix.go":   2, // the size of a terminal, and copying what a command draws on it
 }

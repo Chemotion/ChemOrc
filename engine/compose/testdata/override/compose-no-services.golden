@@ -1,0 +1,34 @@
+=== error
+=== files
+compose.orc.yml: -rw-------
+compose.override.yml: -rw-------
+.env: -rw-------
+shared/log: dtrwxrwxrwx
+=== commands
+docker volume inspect g-1_a --format {{index .Labels "net.chemotion.cli.project"}}|{{index .Labels "net.chemotion.orc.installation"}}|{{index .Labels "net.chemotion.orc.managed"}}
+=== log
+{"choice":"minimal","decision":"privileges","file":"compose.orc.yml","instance":"g","level":"debug","message":"g: minimal privileges in compose.orc.yml for ","services":[]}
+=== shown
+debug|g: minimal privileges in compose.orc.yml for 
+=== compose.orc.yml
+# written by hand
+name: g-1
+x-mine: kept
+services: {}
+networks:
+  mine: {}
+  chemotion:
+    labels:
+      - net.chemotion.orc.project=g-1
+      - net.chemotion.orc.managed=true
+volumes:
+  chemotion_app:
+    name: stale
+    driver: local
+  gone:
+    name: g-1_gone
+  a:
+    name: g-1_a
+    labels:
+      - net.chemotion.orc.project=g-1
+      - net.chemotion.orc.managed=true

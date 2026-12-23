@@ -9,7 +9,7 @@ import (
 	"github.com/Chemotion/chemOrc/core/coretest"
 	"github.com/Chemotion/chemOrc/engine/backup"
 	composepkg "github.com/Chemotion/chemOrc/engine/compose"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 // newSecretShape is what GetNewPassword returns: 32 random bytes in URL-safe
@@ -52,12 +52,12 @@ func TestWriteOverrideComposeSecrets(t *testing.T) {
 	coretest.CoreTestFixture(t)
 	core.Conf.Set(core.JoinKey(core.InstancesWord, "sec", "name"), "sec-123")
 	core.Conf.Set(core.JoinKey(core.InstancesWord, "sec", "accessAddress"), "http://localhost:4000")
-	dir := core.WorkDir.Join(core.InstancesWord, "sec-123")
-	if err := dir.MkdirAll(); err != nil {
+	dir := core.JoinPath(core.WorkDir, core.InstancesWord, "sec-123")
+	if err := core.MkdirAllDefault(dir); err != nil {
 		t.Fatal(err)
 	}
 	compose := "services:\n  eln:\n    image: complat/chemotion:eln-4.0.2\n  converter:\n    image: complat/chemotion-converter-app:latest\n"
-	if err := dir.Join(core.ComposeFilename).WriteFile([]byte(compose)); err != nil {
+	if err := core.WriteFileDefault(core.JoinPath(dir, core.ComposeFilename), []byte(compose)); err != nil {
 		t.Fatal(err)
 	}
 	details := map[string]string{"name": "sec-123", "accessAddress": "http://localhost:4000"}
@@ -75,7 +75,7 @@ func TestWriteOverrideComposeSecrets(t *testing.T) {
 
 	old := "services:\n  eln:\n    environment:\n      - SECRET_KEY_BASE=1a2b3c4d5e6f7a8b9c0d1e2f\n      - OTP_SECRET_KEY=oldotp\n" +
 		"  converter:\n    environment:\n      - SECRET_KEY=oldconv\n"
-	if err := dir.Join(core.OrcComposeFilename).WriteFile([]byte(old)); err != nil {
+	if err := core.WriteFileDefault(core.JoinPath(dir, core.OrcComposeFilename), []byte(old)); err != nil {
 		t.Fatal(err)
 	}
 	if err := composepkg.WriteOverrideCompose("sec", details); err != nil {

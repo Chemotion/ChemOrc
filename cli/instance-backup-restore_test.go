@@ -9,6 +9,7 @@ import (
 	"github.com/Chemotion/chemOrc/core"
 	"github.com/Chemotion/chemOrc/core/coretest"
 	"github.com/Chemotion/chemOrc/engine"
+	"github.com/Chemotion/chemOrc/engine/backup"
 )
 
 // restoreFixture writes, for testinst, a full snapshot at 20260101-120000 and
@@ -16,17 +17,17 @@ import (
 // returns the options it was called with (nil when it wasn't).
 func restoreFixture(t *testing.T) **engine.ReplaceOptions {
 	t.Helper()
-	dir := core.WorkDir.Join(core.InstancesWord, "testinst-12345", core.InstanceBackupFolder)
-	if err := dir.MkdirAll(); err != nil {
+	dir := core.JoinPath(core.WorkDir, core.InstancesWord, "testinst-12345", core.InstanceBackupFolder)
+	if err := core.MkdirAllDefault(dir); err != nil {
 		t.Fatal(err)
 	}
 	full, dbOnly := "testinst-12345-4.0.2-20260101-120000", "testinst-12345-4.0.2-20260101-130000"
 	for _, f := range []string{full + core.SnapshotDBSuffix, full + core.SnapshotDataSuffix, dbOnly + core.SnapshotDBSuffix} {
-		if err := dir.Join(f).WriteFile([]byte("x")); err != nil {
+		if err := core.WriteFileDefault(core.JoinPath(dir, f), []byte("x")); err != nil {
 			t.Fatal(err)
 		}
 	}
-	coretest.WriteFullSetParts(t, dir.Join(full).String())
+	coretest.WriteFullSetParts(t, core.JoinPath(dir, full))
 	var got *engine.ReplaceOptions
 	orig := replaceInstance
 	t.Cleanup(func() { replaceInstance = orig })
@@ -118,18 +119,18 @@ func TestRestoreInteractiveNameConsent(t *testing.T) {
 // restoreTestSnapshot writes a full snapshot set (s.*) for testinst.
 func restoreTestSnapshot(t *testing.T) {
 	t.Helper()
-	backupDir := core.WorkDir.Join(core.InstancesWord, "testinst-12345", core.InstanceBackupFolder)
-	if err := backupDir.MkdirAll(); err != nil {
+	backupDir := core.JoinPath(core.WorkDir, core.InstancesWord, "testinst-12345", core.InstanceBackupFolder)
+	if err := core.MkdirAllDefault(backupDir); err != nil {
 		t.Fatal(err)
 	}
 	var buf bytes.Buffer
 	gw := gzip.NewWriter(&buf)
 	_, _ = gw.Write([]byte("--\n-- PostgreSQL database dump\n--\nSELECT 1;\n--\n-- PostgreSQL database dump complete\n--\n"))
 	_ = gw.Close()
-	if err := backupDir.Join("s.sql.gz").WriteFile(buf.Bytes()); err != nil {
+	if err := core.WriteFileDefault(core.JoinPath(backupDir, "s.sql.gz"), buf.Bytes()); err != nil {
 		t.Fatal(err)
 	}
-	if err := backupDir.Join("s.data.tar.gz").WriteFile([]byte("data")); err != nil {
+	if err := core.WriteFileDefault(core.JoinPath(backupDir, "s.data.tar.gz"), []byte("data")); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -166,16 +167,18 @@ func stubStartInstance(t *testing.T) *[]string {
 // `instance new from-backup` makes a new, stopped instance: the same offer.
 func TestInstanceRestoreOffersStart(t *testing.T) {
 	for _, tc := range []struct {
-		name      string
-		args      []string
-		answer    bool
-		wantAsked bool
-		wantStart bool
+		name       string
+		args       []string
+		answer     bool
+		noTerminal bool
+		wantAsked  bool
+		wantStart  bool
 	}{
-		{"answer yes", nil, true, true, true},
-		{"answer no", nil, false, true, false},
-		{"quiet", []string{"--quiet"}, true, false, false},
-		{"quiet with --start", []string{"--quiet", "--start"}, true, false, true},
+		{name: "answer yes", answer: true, wantAsked: true, wantStart: true},
+		{name: "answer no", wantAsked: true},
+		{name: "nobody can answer", answer: true, noTerminal: true},
+		{name: "quiet", args: []string{"--quiet"}, answer: true},
+		{name: "quiet with --start", args: []string{"--quiet", "--start"}, answer: true, wantStart: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			teardown := testSetup(t)
@@ -184,12 +187,16 @@ func TestInstanceRestoreOffersStart(t *testing.T) {
 			started := stubStartInstance(t)
 			asked := false
 			prompter = startPrompter{start: tc.answer, asked: &asked}
-			dir := core.WorkDir.Join(core.InstancesWord, "testinst-12345", core.InstanceBackupFolder)
+			answersTyped(t)
+			if tc.noTerminal {
+				stdinIsTerminal = func() bool { return false }
+			}
+			dir := core.JoinPath(core.WorkDir, core.InstancesWord, "testinst-12345", core.InstanceBackupFolder)
 
 			var err error
 			captureOutput(func() {
 				rootCmd.SetArgs(append([]string{"instance", "new", "from-backup", "--name", "restored", "--use", "embedded", "--address", "http://localhost:4001",
-					"--db", dir.Join("s.sql.gz").String(), "--data", dir.Join("s.data.tar.gz").String()}, tc.args...))
+					"--db", core.JoinPath(dir, "s.sql.gz"), "--data", core.JoinPath(dir, "s.data.tar.gz")}, tc.args...))
 				err = rootCmd.Execute()
 			})
 			if err != nil {
@@ -202,5 +209,44 @@ func TestInstanceRestoreOffersStart(t *testing.T) {
 				t.Errorf("started %q, want start=%t", got, tc.wantStart)
 			}
 		})
+	}
+}
+
+// A target that starts more than one snapshot stamp or archive ID is
+// refused with the candidates; a whole stamp or one match is taken.
+func TestPickRestoreTargetRefusesAmbiguity(t *testing.T) {
+	snaps := []backup.SnapshotInfo{
+		{TimestampStr: "20260101-120000", Full: true},
+		{TimestampStr: "20260101-130000", Full: true},
+		{TimestampStr: "20260202-100000", Full: false},
+		{TimestampStr: "abcd0001-000000", Full: true},
+	}
+	archives := []backup.ResticSnapshotInfo{{ID: "abcd1234deadbeef"}, {ID: "abcd9999deadbeef"}, {ID: "77777777deadbeef"}}
+	_, _, err := pickRestoreTarget("20260101", snaps, archives)
+	if err == nil || !strings.Contains(err.Error(), "20260101-120000") || !strings.Contains(err.Error(), "20260101-130000") {
+		t.Errorf("two snapshots: %v", err)
+	}
+	_, _, err = pickRestoreTarget("abcd", snaps, archives)
+	if err == nil || !strings.Contains(err.Error(), "snapshot abcd0001-000000") || !strings.Contains(err.Error(), "archive abcd1234deadbeef") || !strings.Contains(err.Error(), "archive abcd9999deadbeef") {
+		t.Errorf("a snapshot and two archives: %v", err)
+	}
+	_, _, err = pickRestoreTarget("abcd1", snaps, archives)
+	if err != nil {
+		t.Errorf("one archive: %v", err)
+	}
+	if stamp, id, err := pickRestoreTarget("20260101-12", snaps, archives); err != nil || stamp != "20260101-120000" || id != "" {
+		t.Errorf("one snapshot: %q %q %v", stamp, id, err)
+	}
+	if _, id, err := pickRestoreTarget("7777", snaps, archives); err != nil || id != "77777777deadbeef" {
+		t.Errorf("an archive: %q %v", id, err)
+	}
+	if stamp, _, err := pickRestoreTarget("20260101-130000", snaps, archives); err != nil || stamp != "20260101-130000" {
+		t.Errorf("a whole stamp: %q %v", stamp, err)
+	}
+	if _, _, err := pickRestoreTarget("20260202", snaps, archives); err == nil || !strings.Contains(err.Error(), "database-only") && !strings.Contains(err.Error(), "full") {
+		t.Errorf("a snapshot that isn't full: %v", err)
+	}
+	if _, _, err := pickRestoreTarget("zzzz", snaps, archives); err == nil {
+		t.Error("nothing matches")
 	}
 }

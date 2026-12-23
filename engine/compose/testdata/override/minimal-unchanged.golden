@@ -1,0 +1,133 @@
+=== error
+=== files
+compose.orc.yml: -rw-------
+compose.override.yml: -rw-------
+.env: -rw-------
+shared/log: dtrwxrwxrwx
+=== commands
+docker volume inspect g-1_chemotion_app --format {{index .Labels "net.chemotion.cli.project"}}|{{index .Labels "net.chemotion.orc.installation"}}|{{index .Labels "net.chemotion.orc.managed"}}
+docker volume inspect g-1_chemotion_data --format {{index .Labels "net.chemotion.cli.project"}}|{{index .Labels "net.chemotion.orc.installation"}}|{{index .Labels "net.chemotion.orc.managed"}}
+docker volume inspect g-1_chemotion_db --format {{index .Labels "net.chemotion.cli.project"}}|{{index .Labels "net.chemotion.orc.installation"}}|{{index .Labels "net.chemotion.orc.managed"}}
+docker volume inspect g-1_chemotion_spectra --format {{index .Labels "net.chemotion.cli.project"}}|{{index .Labels "net.chemotion.orc.installation"}}|{{index .Labels "net.chemotion.orc.managed"}}
+=== log
+{"choice":"compose.yml","decision":"port binding","instance":"g","level":"info","message":"The port of g is published as compose.yml says: no proxy routes it","reason":"no proxy routes the instance"}
+{"choice":"default","decision":"service image","eln_version":"4.0.2","instance":"g","level":"info","matrix":"embedded","message":"The services of g run the images of compose.yml","services":["dbupgrade","db","msconvert","spectra","worker","eln","ketchersvc","converter","pdftext","indigo_service"]}
+{"choice":"minimal","decision":"privileges","file":"compose.orc.yml","instance":"g","level":"debug","message":"g: minimal privileges in compose.orc.yml for dbupgrade, db, msconvert, spectra, worker, eln, ketchersvc, converter, indigo_service","services":["dbupgrade","db","msconvert","spectra","worker","eln","ketchersvc","converter","indigo_service"]}
+{"choice":"shared","decision":"networks","instance":"g","level":"info","message":"The services of g share the network of compose.yml","reason":"the default; per-link is opt-in"}
+=== shown
+debug|g: minimal privileges in compose.orc.yml for dbupgrade, db, msconvert, spectra, worker, eln, ketchersvc, converter, indigo_service
+=== compose.orc.yml
+name: g-1
+services:
+  dbupgrade:
+    labels:
+      - net.chemotion.orc.project=g-1
+      - net.chemotion.orc.managed=true
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    security_opt: ["no-new-privileges:true"]
+  db:
+    labels:
+      - net.chemotion.orc.project=g-1
+      - net.chemotion.orc.managed=true
+    cap_drop: [ALL]
+    cap_add: [DAC_OVERRIDE, SETGID, SETUID]
+    security_opt: ["no-new-privileges:true"]
+  msconvert:
+    labels:
+      - net.chemotion.orc.project=g-1
+      - net.chemotion.orc.managed=true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+  spectra:
+    labels:
+      - net.chemotion.orc.project=g-1
+      - net.chemotion.orc.managed=true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+  worker:
+    labels:
+      - net.chemotion.orc.project=g-1
+      - net.chemotion.orc.managed=true
+    healthcheck:
+      start_period: 1h
+    environment:
+      - PUBLIC_URL=http://localhost:4000
+      - SECRET_KEY_BASE=auZ4P0-96RtuuItzpI7SR9vliC4leWg0MsG_xSVFSt0=
+      - OTP_SECRET_KEY=DNhydNZwhMqvDg02yEltt_71X-DhJXUKpgjV4g_8LRI=
+    volumes:
+      - ./shared/log:/chemotion/app/log
+    cap_drop: [ALL]
+    cap_add: [DAC_OVERRIDE]
+    security_opt: ["no-new-privileges:true"]
+  eln:
+    labels:
+      - net.chemotion.orc.project=g-1
+      - net.chemotion.orc.managed=true
+      - dev.dozzle.url=http://localhost:4000
+    healthcheck:
+      start_period: 1h
+    environment:
+      - PUBLIC_URL=http://localhost:4000
+      - SECRET_KEY_BASE=auZ4P0-96RtuuItzpI7SR9vliC4leWg0MsG_xSVFSt0=
+      - OTP_SECRET_KEY=DNhydNZwhMqvDg02yEltt_71X-DhJXUKpgjV4g_8LRI=
+    volumes:
+      - ./shared/log:/chemotion/app/log
+      - ./backup:/backup
+    cap_drop: [ALL]
+    cap_add: [DAC_OVERRIDE]
+    security_opt: ["no-new-privileges:true"]
+  ketchersvc:
+    labels:
+      - net.chemotion.orc.project=g-1
+      - net.chemotion.orc.managed=true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+  converter:
+    labels:
+      - net.chemotion.orc.project=g-1
+      - net.chemotion.orc.managed=true
+    environment:
+      - SECRET_KEY=EvSkZU76K9EeOp6X4uIw4e5jWsyooeLXZ2Zj89QVckc=
+    extra_hosts:
+      - www.w3.org:127.0.0.1
+    cap_drop: [ALL]
+    cap_add: [DAC_OVERRIDE]
+    security_opt: ["no-new-privileges:true"]
+  pdftext:
+    labels:
+      - net.chemotion.orc.project=g-1
+      - net.chemotion.orc.managed=true
+  indigo_service:
+    labels:
+      - net.chemotion.orc.project=g-1
+      - net.chemotion.orc.managed=true
+    cap_drop: [ALL]
+    cap_add: [DAC_OVERRIDE]
+    security_opt: ["no-new-privileges:true"]
+networks:
+  chemotion:
+    labels:
+      - net.chemotion.orc.project=g-1
+      - net.chemotion.orc.managed=true
+volumes:
+  chemotion:
+    name: g-1_chemotion_app
+    labels:
+      - net.chemotion.orc.project=g-1
+      - net.chemotion.orc.managed=true
+  chemotion_data:
+    name: g-1_chemotion_data
+    labels:
+      - net.chemotion.orc.project=g-1
+      - net.chemotion.orc.managed=true
+  chemotion_db:
+    name: g-1_chemotion_db
+    labels:
+      - net.chemotion.orc.project=g-1
+      - net.chemotion.orc.managed=true
+  spectra:
+    name: g-1_chemotion_spectra
+    labels:
+      - net.chemotion.orc.project=g-1
+      - net.chemotion.orc.managed=true

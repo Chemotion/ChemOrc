@@ -70,3 +70,16 @@ func TestInactiveUsers(t *testing.T) {
 		t.Error("0 must keep everyone")
 	}
 }
+
+// The admin account a new ELN comes with is marked while it is unchanged:
+// its e-mail (any case) and its abbreviation both still the defaults.
+func TestParseUserStatsMarksTheDefaultAdmin(t *testing.T) {
+	out := `[{"email":"ELN-admin@kit.edu","abbr":"ADM","has_space":false},{"email":"eln-admin@kit.edu","abbr":"ME","has_space":false},{"email":"a@example.org","abbr":"ADM","has_space":false}]`
+	stats, err := ParseUserStats(out, statsNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !stats[0].DefaultAdmin || stats[1].DefaultAdmin || stats[2].DefaultAdmin {
+		t.Errorf("marked: %v %v %v, want only the first", stats[0].DefaultAdmin, stats[1].DefaultAdmin, stats[2].DefaultAdmin)
+	}
+}

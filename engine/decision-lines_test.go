@@ -52,11 +52,11 @@ func TestInstallationKeyDecisions(t *testing.T) {
 	t.Cleanup(func() { core.ExecCommand = origExec })
 	core.ExecCommand = func(io.Reader, string, ...string) ([]byte, error) { return nil, nil }
 	buf, _ := coretest.CaptureLog(t)
-	configPath := core.WorkDir.Join(core.DefaultConfigFilepath)
-	if err := configPath.WriteFile([]byte("cli_state:\n  version: 3.0.0\n")); err != nil {
+	configPath := core.JoinPath(core.WorkDir, core.DefaultConfigFilepath)
+	if err := core.WriteFileDefault(configPath, []byte("cli_state:\n  version: 3.0.0\n")); err != nil {
 		t.Fatal(err)
 	}
-	core.Conf.SetConfigFile(configPath.String())
+	core.Conf.SetConfigFile(configPath)
 	if _, err := CheckInstallation(InstallationAtStart); err != nil {
 		t.Fatal(err)
 	}

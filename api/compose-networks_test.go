@@ -31,11 +31,11 @@ func networksRequest(t *testing.T, method, body string) (int, networksResponse) 
 func TestNetworksAPI(t *testing.T) {
 	for _, running := range []bool{false, true} {
 		teardown := apiTestSetup(t)
-		instDir := core.WorkDir.Join(core.InstancesWord, "testinst-12345")
-		if err := instDir.MkdirAll(); err != nil {
+		instDir := core.JoinPath(core.WorkDir, core.InstancesWord, "testinst-12345")
+		if err := core.MkdirAllDefault(instDir); err != nil {
 			t.Fatal(err)
 		}
-		if err := instDir.Join(core.ComposeFilename).WriteFile([]byte("services:\n  db:\n    image: d\n  eln:\n    image: e\n")); err != nil {
+		if err := core.WriteFileDefault(core.JoinPath(instDir, core.ComposeFilename), []byte("services:\n  db:\n    image: d\n  eln:\n    image: e\n")); err != nil {
 			t.Fatal(err)
 		}
 		apiTestRunningState = running
@@ -47,7 +47,7 @@ func TestNetworksAPI(t *testing.T) {
 		if code != http.StatusOK || res.Mode != core.NetworksPerLink || !res.Changed || res.RestartNeeded != running {
 			t.Errorf("POST per-link (running %t): %d %+v", running, code, res)
 		}
-		orc, _ := os.ReadFile(instDir.Join(core.OrcComposeFilename).String())
+		orc, _ := os.ReadFile(core.JoinPath(instDir, core.OrcComposeFilename))
 		if !strings.Contains(string(orc), "link-eln-worker-db:") {
 			t.Errorf("no link networks:\n%s", orc)
 		}

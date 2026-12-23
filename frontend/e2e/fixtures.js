@@ -13,6 +13,30 @@ export function dialog(page, heading) {
   return page.locator(".modal-card").filter({ has: page.getByRole("heading", { name: heading }) });
 }
 
+// openNewInstance opens the New instance dialog from the square button beside
+// the side bar's title and returns it: the one place that knows where that
+// button is. From the second instance on it opens the list of them first.
+export async function openNewInstance(page) {
+  await page.getByRole("button", { name: /^(New|Switch) instance$/ }).click();
+  const inList = page.getByRole("group", { name: "Instances", exact: true }).getByRole("button", { name: "New instance", exact: true });
+  if (await inList.isVisible()) await inList.click();
+  return dialog(page, "Configure New Instance");
+}
+
+// openSettings unfolds one setting of the Backups page: "schedule", "places",
+// "kept" or "encryption".
+export async function openSettings(page, id) {
+  await page.locator(`#settings-${id} > summary`).click();
+}
+
+// openService opens a service on the Services page and returns its line.
+export async function openService(page, name) {
+  await page.getByRole("button", { name: "Services", exact: true }).click();
+  const line = page.getByTestId(`service-${name}`);
+  await line.getByRole("button", { name: `Details of ${name}` }).click();
+  return line;
+}
+
 // the toasts at the top of the page (success and error messages)
 export function toasts(page) {
   return page.locator(".floating-toasts");
@@ -58,9 +82,10 @@ export const test = base.extend({
           (c) => c.method === method && (path instanceof RegExp ? path.test(c.path) : c.path === path)
         );
       },
-      // everything but the reads: what a click on a control caused
+      // everything but the reads: what a click on a control caused (the
+      // check of an address while it is typed asks, it changes nothing)
       writes() {
-        return state.calls.filter((c) => c.method !== "GET");
+        return state.calls.filter((c) => c.method !== "GET" && c.path !== "/api/system/address-check");
       },
       // answers the next question (AskDialog.svelte); returns the texts it showed
       answer(accept, text) {
@@ -92,13 +117,18 @@ export const test = base.extend({
         });
         return () => page.evaluate(() => window.__copied);
       },
+      // switches with the button beside the side bar's title
+      async switchTo(name) {
+        await page.getByRole("button", { name: "Switch instance", exact: true }).click();
+        await page.getByRole("group", { name: "Instances" }).getByRole("button", { name, exact: true }).click();
+      },
       forget() {
         state.calls.length = 0;
       },
       // opens the dashboard on the Instance page of "testinst"
       async open(pageName) {
         await page.goto("/");
-        await expect(page.getByRole("button", { name: "Instance (testinst)" })).toBeVisible();
+        await expect(page.getByRole("group", { name: "testinst", exact: true })).toBeVisible();
         // the start-up reads are over once the workspace files and the
         // operation state were asked (the last two steps of the start)
         await expect.poll(() => state.calls.some((c) => c.path === "/api/workspace/files")).toBe(true);

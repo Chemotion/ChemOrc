@@ -26,15 +26,13 @@ func TestSafeViper_ConcurrentReadsDontBlock(t *testing.T) {
 
 	start := time.Now()
 	var wg sync.WaitGroup
-	for i := 0; i < readers; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range readers {
+		wg.Go(func() {
 			c.WithReadLock(func(v *viper.Viper) {
 				_ = v.GetString("key")
 				time.Sleep(readDelay)
 			})
-		}()
+		})
 	}
 	wg.Wait()
 	elapsed := time.Since(start)
@@ -68,7 +66,7 @@ func TestSafeViper_WriteExcludesReadsAndWrites(t *testing.T) {
 
 	const iterations = 500
 	var wg sync.WaitGroup
-	for i := 0; i < iterations; i++ {
+	for i := range iterations {
 		wg.Add(2)
 		go func(n int) {
 			defer wg.Done()

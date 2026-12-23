@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 
@@ -87,7 +88,7 @@ func TestProxyConfigureSSLTypeSelfSigned(t *testing.T) {
 	if !strings.Contains(output, "Successfully configured nginx reverse proxy") {
 		t.Errorf("expected success message, got: %s", output)
 	}
-	certPath := core.WorkDir.Join("proxy", "ssl", "cert.pem").String()
+	certPath := core.WorkPath("proxy", "ssl", "cert.pem")
 	if !core.ExistingFile(certPath) {
 		t.Errorf("expected a self-signed certificate to be generated at %s", certPath)
 	}
@@ -156,8 +157,28 @@ func TestProxyConfigureSSLTypeCustomFallsBackToSelfSigned(t *testing.T) {
 	if !strings.Contains(output, "Successfully configured nginx reverse proxy") {
 		t.Errorf("expected success message, got: %s", output)
 	}
-	certPath := core.WorkDir.Join("proxy", "ssl", "cert.pem").String()
+	certPath := core.WorkPath("proxy", "ssl", "cert.pem")
 	if !core.ExistingFile(certPath) {
 		t.Errorf("expected a fallback self-signed certificate at %s", certPath)
+	}
+}
+
+// The question for a proxy port refuses an instance's port at once, as the
+// check before configuring does.
+func TestProxyPortValidateRefusesAnInstancePort(t *testing.T) {
+	teardown := testSetup(t)
+	defer teardown()
+	insts, err := core.GetInstances()
+	if err != nil || len(insts) == 0 {
+		t.Fatalf("instances: %v, %v", insts, err)
+	}
+	var given string
+	var port int
+	for g, inst := range insts {
+		given, port = g, int(inst.Port)
+		break
+	}
+	if err := proxyPortValidate(nil)(strconv.Itoa(port)); err == nil || !strings.Contains(err.Error(), "the instance "+given) {
+		t.Errorf("port %d of %s: %v", port, given, err)
 	}
 }

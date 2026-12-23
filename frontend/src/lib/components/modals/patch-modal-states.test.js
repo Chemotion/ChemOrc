@@ -22,8 +22,8 @@ describe("PatchModal states", () => {
     render(PatchModal, { show: true, instanceName: "i" });
     expect(await screen.findByRole("status")).toHaveTextContent("Loading…");
     d.resolve(new Response(JSON.stringify(list), { status: 200 }));
-    expect(await screen.findByText(/No patches: the instance runs/)).toBeInTheDocument();
-    expect(await screen.findByText("No feed patches for this ELN version.")).toBeInTheDocument();
+    expect(await screen.findByText("No patches applied.")).toBeInTheDocument();
+    expect(await screen.findByText("No patches available for ELN 4.0.2.")).toBeInTheDocument();
   });
 
   it("a failed list is not 'No patches'; Try again reads it", async () => {
@@ -34,10 +34,10 @@ describe("PatchModal states", () => {
     });
     render(PatchModal, { show: true, instanceName: "i" });
     expect(await screen.findByText(/The patches could not be listed\. instance down/)).toBeInTheDocument();
-    expect(screen.queryByText(/No patches:/)).toBeNull();
+    expect(screen.queryByText("No patches applied.")).toBeNull();
     fail = false;
     await fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-    expect(await screen.findByText(/No patches: the instance runs/)).toBeInTheDocument();
+    expect(await screen.findByText("No patches applied.")).toBeInTheDocument();
   });
 
   it("a failed feed shows its error with Try again", async () => {
@@ -50,6 +50,6 @@ describe("PatchModal states", () => {
     expect(await screen.findByText(/The patch feed could not be read\. no feed/)).toBeInTheDocument();
     fail = false;
     await fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-    expect(await screen.findByText("No feed patches for this ELN version.")).toBeInTheDocument();
+    expect(await screen.findByText("No patches available for ELN 4.0.2.")).toBeInTheDocument();
   });
 });

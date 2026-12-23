@@ -28,7 +28,7 @@ func captureLog(t *testing.T) (*bytes.Buffer, *[]string) {
 func logLines(t *testing.T, buf *bytes.Buffer) []map[string]any {
 	t.Helper()
 	var lines []map[string]any
-	for _, raw := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
+	for raw := range strings.SplitSeq(strings.TrimSpace(buf.String()), "\n") {
 		if raw == "" {
 			continue
 		}
@@ -111,12 +111,52 @@ func TestFatalKeepsItsCause(t *testing.T) {
 	if !errors.Is(err, sentinel) {
 		t.Errorf("errors.Is lost the cause through the fatal: %v", err)
 	}
-	var got *OpError
-	if !errors.As(err, &got) || got.ExitCode != 2 {
+	if got, ok := errors.AsType[*OpError](err); !ok || got.ExitCode != 2 {
 		t.Errorf("errors.As lost the OpError through the fatal: %v", err)
 	}
 	if err.Error() != "Failed to stop stg3b: stopping: compose down failed: lock held" {
 		t.Errorf("fatal text = %q", err.Error())
+	}
+}
+
+// LogFatal writes the log line the way the other helpers' lines are
+// written: a secret in the message or the cause is not in the log.
+func TestLogFatalRedactsTheLog(t *testing.T) {
+	buf, _ := captureLog(t)
+	func() {
+		defer func() { _ = recover() }()
+		LogFatal(errors.New("login failed with PASSWORD=FATALfake01"), "Could not sign in with token=FATALfake02")
+	}()
+	if out := buf.String(); strings.Contains(out, "FATALfake") {
+		t.Errorf("a secret reached the log: %s", out)
+	}
+}
+
+// What LogFatal shows the interface and raises is redacted as the log is,
+// while the cause stays whole for errors.Is and As.
+func TestLogFatalRedactsTheInterfaceAndTheFatalText(t *testing.T) {
+	_, notified := captureLog(t)
+	cause := errors.New("login failed with PASSWORD=FATALfake01")
+	var err error
+	func() {
+		defer func() { err = FatalToError(recover()) }()
+		LogFatal(cause, "Could not sign in with token=FATALfake02")
+	}()
+	if err == nil {
+		t.Fatal("LogFatal did not raise a fatal")
+	}
+	if strings.Contains(err.Error(), "FATALfake") {
+		t.Errorf("a secret is in the fatal text: %s", err.Error())
+	}
+	if shown := strings.Join(*notified, "\n"); strings.Contains(shown, "FATALfake") {
+		t.Errorf("a secret reached the interface: %s", shown)
+	}
+	if !errors.Is(err, cause) {
+		t.Error("the cause is not kept")
+	}
+	LogWarn(errors.New("PASSWORD=WARNfake03"), "warn")
+	if shown := strings.Join(*notified, "\n"); strings.Contains(shown, "WARNfake") {
+		t.Errorf("a secret in a warning's cause reached the interface: %s", shown)
 	}
 }
 

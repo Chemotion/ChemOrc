@@ -41,6 +41,18 @@ describe("the outgoing addresses panel", () => {
     expect(screen.getByText(/contacts the listed addresses once/)).toBeInTheDocument();
   });
 
+  it("lists each group collapsed, with its count, and opens it on a click", async () => {
+    globalThis.fetch = vi.fn(() => json(list));
+    render(AddressesPanel);
+    await screen.findByText("pubchem.ncbi.nlm.nih.gov");
+    const groups = screen.getAllByTestId("address-group");
+    expect(groups).toHaveLength(2);
+    for (const g of groups) expect(g).not.toHaveAttribute("open");
+    expect(within(groups[0]).getByText("(2)")).toBeInTheDocument();
+    await fireEvent.click(within(groups[0]).getByText("The ELN's containers (eln and worker)"));
+    expect(groups[0]).toHaveAttribute("open");
+  });
+
   it("says it failed, with the error, and retries", async () => {
     let fail = true;
     globalThis.fetch = vi.fn(() => (fail ? json({ error: "no luck" }, 500) : json(list)));
@@ -72,6 +84,10 @@ describe("the outgoing addresses panel", () => {
     expect(results[3]).toHaveTextContent("Blocked or not reachable");
     expect(results[3]).toHaveTextContent("name not found");
     expect(screen.getByTestId("addresses-summary")).toHaveTextContent("1 reachable");
+    // the collapsed headings say how many of their addresses were not reached
+    const groups = screen.getAllByTestId("address-group");
+    expect(groups[0].querySelector("summary")).toHaveTextContent("(2 · 1 not reached)");
+    expect(groups[1].querySelector("summary")).toHaveTextContent("(2 · 1 not reached)");
     const post = globalThis.fetch.mock.calls.find(([, init]) => init?.method === "POST");
     expect(post[0]).toBe("/api/system/addresses/test");
     expect(JSON.parse(post[1].body)).toEqual({ instance: "testinst" });

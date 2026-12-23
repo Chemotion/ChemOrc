@@ -29,7 +29,7 @@ func TestSnapshotRefusedWithoutFreeSpace(t *testing.T) {
 // The estimate counts the instance folder without its backups.
 func TestEstimateSnapshotBytes(t *testing.T) {
 	internal := coretest.DuplicateTestSetup(t, "spaceest")
-	dir := core.WorkDir.Join(core.InstancesWord, internal).String()
+	dir := core.WorkPath(core.InstancesWord, internal)
 	before := estimateSnapshotBytes("spaceest", true)
 	if err := os.WriteFile(filepath.Join(dir, "big.bin"), make([]byte, 4096), 0644); err != nil {
 		t.Fatal(err)
@@ -42,5 +42,27 @@ func TestEstimateSnapshotBytes(t *testing.T) {
 	}
 	if after := estimateSnapshotBytes("spaceest", true); after != before+4096 {
 		t.Errorf("estimate %d -> %d, want +4096 (backups left out)", before, after)
+	}
+}
+
+// An encrypted set is written beside its plain file, so it needs room for
+// both: free space that is enough for a plain snapshot is not for one that
+// is encrypted.
+func TestSnapshotSpaceHasHeadroomForEncryption(t *testing.T) {
+	internal := coretest.DuplicateTestSetup(t, "spaceenc")
+	dir := core.WorkPath(core.InstancesWord, internal)
+	if err := os.WriteFile(filepath.Join(dir, "big.bin"), make([]byte, 1<<20), 0644); err != nil {
+		t.Fatal(err)
+	}
+	orig := core.FreeSpace
+	t.Cleanup(func() { core.FreeSpace = orig })
+	enough := core.WithMargin(estimateSnapshotBytes("spaceenc", true)) + 1
+	core.FreeSpace = func(string) (uint64, error) { return enough, nil }
+	if err := requireSnapshotSpace("spaceenc", "a snapshot", dir, true); err != nil {
+		t.Fatalf("a plain snapshot should fit: %v", err)
+	}
+	core.Conf.Set(core.JoinKey(encryptionConfKey("spaceenc"), "enabled"), true)
+	if err := requireSnapshotSpace("spaceenc", "a snapshot", dir, true); err == nil {
+		t.Fatal("an encrypted snapshot needs room for the plain and the encrypted copy")
 	}
 }

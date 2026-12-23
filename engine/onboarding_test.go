@@ -22,7 +22,7 @@ func onboardingFixture(t *testing.T) map[string]bool {
 	t.Helper()
 	coretest.CoreTestFixture(t)
 	coretest.WithTestHome(t)
-	core.Conf.SetConfigFile(core.WorkDir.Join(core.DefaultConfigFilepath).String())
+	core.Conf.SetConfigFile(core.WorkPath(core.DefaultConfigFilepath))
 	if err := core.WriteConfig(true); err != nil {
 		t.Fatal(err)
 	}
@@ -68,12 +68,8 @@ func TestOnboardingFreshFolderOffersEveryStep(t *testing.T) {
 	var names []string
 	for _, s := range o.Steps {
 		names = append(names, s.Name)
-		want := core.OnboardingPending
-		if s.Name == core.OnboardingGoAccess {
-			want = core.OnboardingBlocked // no reverse proxy yet
-		}
-		if s.State != want {
-			t.Errorf("%s: state %q, want %s", s.Name, s.State, want)
+		if s.State != core.OnboardingPending {
+			t.Errorf("%s: state %q, want pending", s.Name, s.State)
 		}
 		if plugin := s.Name != core.OnboardingHistory && s.Name != core.OnboardingTelemetry; s.Plugin != plugin {
 			t.Errorf("%s: plugin %t", s.Name, s.Plugin)
@@ -82,8 +78,12 @@ func TestOnboardingFreshFolderOffersEveryStep(t *testing.T) {
 			t.Errorf("%s lacks an explanation: %+v", s.Name, s)
 		}
 	}
-	if !slices.Equal(names, OnboardingSteps) || !slices.Equal(names, []string{"history", "glances", "proxy", "dozzle", "goaccess", "telemetry"}) {
-		t.Errorf("steps %v, want %v", names, OnboardingSteps)
+	// the Network Dashboard reads the proxy's log: no step until there is a proxy
+	if !slices.Equal(names, []string{"history", "glances", "proxy", "dozzle", "telemetry"}) {
+		t.Errorf("steps %v", names)
+	}
+	if !slices.Equal(OnboardingSteps, []string{"history", "glances", "proxy", "dozzle", "goaccess", "telemetry"}) {
+		t.Errorf("the steps in order: %v", OnboardingSteps)
 	}
 	if !o.Show || o.Welcome == "" || o.FirstInstance == "" {
 		t.Errorf("the page: %+v", o)
@@ -120,8 +120,8 @@ func TestOnboardingAnswersPersistAndEndIt(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// the Network Dashboard, still blocked, doesn't keep it open; the page
-	// stays until there is an instance
+	// the Network Dashboard, not offered without a proxy, doesn't keep it
+	// open; the page stays until there is an instance
 	o := OnboardingStatus()
 	if o.Offer || !o.Show || o.Reason != "every step is answered" {
 		t.Errorf("answered: offer %t, show %t (%s)", o.Offer, o.Show, o.Reason)
@@ -166,7 +166,7 @@ func TestOnboardingDerivedStates(t *testing.T) {
 	if err := RecordOnboarding(core.OnboardingDozzle, core.OnboardingSkipped, "test"); err != nil {
 		t.Fatal(err)
 	}
-	if err := core.DozzleCompanion.Dir().MkdirAll(); err != nil {
+	if err := core.MkdirAllDefault(core.DozzleCompanion.Dir()); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(core.DozzleCompanion.ComposePath(), []byte("services: {}\n"), 0o644); err != nil {
@@ -180,11 +180,11 @@ func TestOnboardingDerivedStates(t *testing.T) {
 	core.Conf.Set(core.JoinKey(core.HistoryWord, "enabled"), false)
 	OnboardingGitCheck = func() error { return errors.New("git is not installed") }
 	o := OnboardingStatus()
-	if o.Step(core.OnboardingHistory) != nil || len(o.Steps) != len(OnboardingSteps)-1 {
+	if o.Step(core.OnboardingHistory) != nil || len(o.Steps) != len(OnboardingSteps)-2 {
 		t.Errorf("no git: the history step is left out, not offered or counted: %+v", o.Steps)
 	}
 	OnboardingGitCheck = func() error { return nil }
-	if h := OnboardingStatus().Step(core.OnboardingHistory); h == nil || h.State != core.OnboardingPending || len(OnboardingStatus().Steps) != len(OnboardingSteps) {
+	if h := OnboardingStatus().Step(core.OnboardingHistory); h == nil || h.State != core.OnboardingPending || len(OnboardingStatus().Steps) != len(OnboardingSteps)-1 {
 		t.Errorf("git ok: the history step is offered: %+v", h)
 	}
 	OnboardingGitCheck = func() error { return errors.New("git is not installed") }
@@ -303,16 +303,19 @@ func TestOnboardingStartTool(t *testing.T) {
 	}
 }
 
-// The Network Dashboard waits for a reverse proxy, and can be had once
-// there is one.
+// The Network Dashboard is not offered without a reverse proxy, and can be
+// had once there is one.
 func TestOnboardingNetworkDashboardNeedsAProxy(t *testing.T) {
 	onboardingFixture(t)
 	fail := false
 	onboardingToolCalls(t, &fail)
+	if got := OnboardingStatus().Step(core.OnboardingGoAccess); got != nil {
+		t.Errorf("without a proxy there is no step: %+v", got)
+	}
 	if _, err := OnboardingStartTool(core.OnboardingGoAccess); err == nil || !strings.Contains(err.Error(), "reverse proxy") {
 		t.Errorf("without a proxy: %v", err)
 	}
-	if err := core.ProxyCompanion.Dir().MkdirAll(); err != nil {
+	if err := core.MkdirAllDefault(core.ProxyCompanion.Dir()); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(core.ProxyCompanion.ComposePath(), []byte("services: {}\n"), 0o644); err != nil {

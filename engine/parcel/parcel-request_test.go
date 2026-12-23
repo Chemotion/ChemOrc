@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -13,8 +14,7 @@ import (
 	"github.com/Chemotion/chemOrc/core"
 	"github.com/Chemotion/chemOrc/core/coretest"
 	"github.com/Chemotion/chemOrc/engine/config"
-	"github.com/chigopher/pathlib"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 // requestEmbeddedCompose is the compose file built into this chemOrc in
@@ -81,11 +81,11 @@ func requestFixture(t *testing.T) *requestDocker {
 	}
 	core.Conf.Set(core.JoinKey(core.InstancesWord, "air", "name"), "air-1")
 	core.Conf.Set(core.JoinKey(core.InstancesWord, "air", "image"), "c:eln-4.0.0")
-	dir := core.WorkDir.Join(core.InstancesWord, "air-1")
-	if err := dir.MkdirAll(); err != nil {
+	dir := core.WorkPath(core.InstancesWord, "air-1")
+	if err := core.MkdirAllDefault(dir); err != nil {
 		t.Fatal(err)
 	}
-	if err := dir.Join(core.ComposeFilename).WriteFile([]byte(requestOldCompose)); err != nil {
+	if err := core.WriteFileDefault(core.JoinPath(dir, core.ComposeFilename), []byte(requestOldCompose)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -126,7 +126,7 @@ func TestWriteParcelRequest(t *testing.T) {
 	core.SetServiceModel("air", "ketchersvc", core.ServiceModel{Enabled: false})
 	logBuf, _ := coretest.CaptureLog(t)
 
-	out := pathlib.NewPath(t.TempDir()).Join("air" + core.ParcelRequestSuffix).String()
+	out := filepath.Join(t.TempDir(), "air"+core.ParcelRequestSuffix)
 	req, err := WriteParcelRequest("air", "", "", out)
 	if err != nil {
 		t.Fatal(err)
@@ -194,7 +194,7 @@ func TestWriteParcelRequestCurrentVersion(t *testing.T) {
 func TestWriteParcelRequestDryRunWritesNothing(t *testing.T) {
 	requestFixture(t)
 	core.Conf.Set(core.JoinKey(core.StateWord, "dry-run"), true)
-	out := pathlib.NewPath(t.TempDir()).Join("r.yml").String()
+	out := filepath.Join(t.TempDir(), "r.yml")
 	if _, err := WriteParcelRequest("air", "", "", out); err != nil {
 		t.Fatal(err)
 	}
@@ -210,7 +210,7 @@ func writeRequest(t *testing.T, req ParcelRequest) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	path := pathlib.NewPath(t.TempDir()).Join("r.yml").String()
+	path := filepath.Join(t.TempDir(), "r.yml")
 	if err := os.WriteFile(path, content, 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -225,7 +225,7 @@ func TestExportRequestParcel(t *testing.T) {
 	d.platform = core.PlatformLinuxArm64
 	req := ParcelRequest{ChemOrcVersion: core.VersionCLI, Instance: "air", ElnVersion: "4.0.0", TargetElnVersion: core.LatestForThisCLIRelease,
 		Platform: core.PlatformLinuxArm64, Services: map[string]string{"eln": "c:eln-4.0.2", "worker": "c:eln-4.0.2", "db": "c:db-4.0.2", "ketcher": "c:ketcher-4.0.2"}}
-	out := pathlib.NewPath(t.TempDir()).Join("p.tar").String()
+	out := filepath.Join(t.TempDir(), "p.tar")
 	if err := ExportRequestParcel(writeRequest(t, req), out, ""); err != nil {
 		t.Fatal(err)
 	}
@@ -253,7 +253,7 @@ func TestExportRequestParcelRefusesOtherVersion(t *testing.T) {
 	d := requestFixture(t)
 	req := ParcelRequest{ChemOrcVersion: "0.0.1-other", Instance: "air", TargetElnVersion: core.LatestForThisCLIRelease,
 		Platform: core.PlatformLinuxAmd64, Services: map[string]string{"eln": "c:eln-4.0.2"}}
-	out := pathlib.NewPath(t.TempDir()).Join("p.tar").String()
+	out := filepath.Join(t.TempDir(), "p.tar")
 	err := ExportRequestParcel(writeRequest(t, req), out, "")
 	if err == nil || !strings.Contains(err.Error(), "0.0.1-other") || !strings.Contains(err.Error(), core.VersionCLI) {
 		t.Fatalf("expected a refusal naming both versions, got %v", err)
@@ -277,7 +277,7 @@ func TestExportRequestParcelRefusesOtherVersion(t *testing.T) {
 func TestExportParcelRefusesImageOfOtherPlatform(t *testing.T) {
 	d := requestFixture(t)
 	d.images = map[string]string{"c:db-" + core.LatestForThisCLIRelease: core.PlatformLinuxArm64}
-	out := pathlib.NewPath(t.TempDir()).Join("p.tar").String()
+	out := filepath.Join(t.TempDir(), "p.tar")
 	err := ExportParcel("embedded", out, core.PlatformLinuxAmd64, "")
 	if err == nil || !strings.Contains(err.Error(), "c:db-"+core.LatestForThisCLIRelease) || !strings.Contains(err.Error(), core.PlatformLinuxArm64) {
 		t.Fatalf("expected a platform mismatch naming the image, got %v", err)
@@ -298,7 +298,7 @@ func TestExportParcelPlatform(t *testing.T) {
 	for _, image := range core.HelperImages {
 		d.images[image] = core.PlatformLinuxArm64
 	}
-	out := pathlib.NewPath(t.TempDir()).Join("p.tar").String()
+	out := filepath.Join(t.TempDir(), "p.tar")
 	if err := ExportParcel("embedded", out, core.PlatformLinuxArm64, ""); err != nil {
 		t.Fatal(err)
 	}
@@ -318,14 +318,14 @@ func TestExportParcelPlatform(t *testing.T) {
 	}
 
 	d.pulls = nil
-	out2 := pathlib.NewPath(t.TempDir()).Join("p.tar").String()
+	out2 := filepath.Join(t.TempDir(), "p.tar")
 	if err := ExportImageParcel("c:x-1", out2, "", ""); err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(d.pulls, []string{"pull --platform " + core.PlatformLinuxArm64 + " c:x-1"}) {
 		t.Errorf("the engine's platform is not the default: %v", d.pulls)
 	}
-	if err := ExportParcel("embedded", pathlib.NewPath(t.TempDir()).Join("p.tar").String(), "linux/s390x", ""); err == nil {
+	if err := ExportParcel("embedded", filepath.Join(t.TempDir(), "p.tar"), "linux/s390x", ""); err == nil {
 		t.Error("an unsupported platform was taken")
 	}
 }
@@ -335,7 +335,7 @@ func TestExportParcelPlatform(t *testing.T) {
 func TestVerifyParcelRefusesOtherPlatform(t *testing.T) {
 	d := requestFixture(t)
 	d.platform = core.PlatformLinuxArm64
-	out := pathlib.NewPath(t.TempDir()).Join("p.tar").String()
+	out := filepath.Join(t.TempDir(), "p.tar")
 	if err := ExportImageParcel("c:x-1", out, "", ""); err != nil {
 		t.Fatal(err)
 	}
@@ -344,7 +344,7 @@ func TestVerifyParcelRefusesOtherPlatform(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), core.PlatformLinuxArm64) || !strings.Contains(err.Error(), core.PlatformLinuxAmd64) {
 		t.Fatalf("expected a refusal naming both platforms, got %v", err)
 	}
-	if entries, _ := os.ReadDir(core.WorkDir.String()); slices.ContainsFunc(entries, func(e os.DirEntry) bool { return strings.HasSuffix(e.Name(), ".parcel-images.tar") }) {
+	if entries, _ := os.ReadDir(core.WorkDir); slices.ContainsFunc(entries, func(e os.DirEntry) bool { return strings.HasSuffix(e.Name(), ".parcel-images.tar") }) {
 		t.Error("the extracted images were left behind")
 	}
 
@@ -360,7 +360,7 @@ func TestVerifyParcelRefusesOtherPlatform(t *testing.T) {
 
 func writeFile(t *testing.T, content []byte) string {
 	t.Helper()
-	p := pathlib.NewPath(t.TempDir()).Join("f").String()
+	p := filepath.Join(t.TempDir(), "f")
 	if err := os.WriteFile(p, content, 0644); err != nil {
 		t.Fatal(err)
 	}

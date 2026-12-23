@@ -3,6 +3,8 @@ package config
 import (
 	"errors"
 	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -42,7 +44,7 @@ func stubImage(t *testing.T, files map[string]string) *imageStub {
 
 func pulledIn(t *testing.T, internal, name string) string {
 	t.Helper()
-	b, err := os.ReadFile(core.WorkDir.Join(core.InstancesWord, internal, core.PullinFolder, name).String())
+	b, err := os.ReadFile(core.WorkPath(core.InstancesWord, internal, core.PullinFolder, name))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,11 +53,11 @@ func pulledIn(t *testing.T, internal, name string) string {
 
 func writePulled(t *testing.T, internal, name, content string) {
 	t.Helper()
-	p := core.WorkDir.Join(core.InstancesWord, internal, core.PullinFolder, name)
-	if err := p.Parent().MkdirAll(); err != nil {
+	p := core.WorkPath(core.InstancesWord, internal, core.PullinFolder, name)
+	if err := core.MkdirAllDefault(filepath.Dir(p)); err != nil {
 		t.Fatal(err)
 	}
-	if err := p.WriteFile([]byte(content)); err != nil {
+	if err := core.WriteFileDefault(p, []byte(content)); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -139,8 +141,8 @@ func TestSetStructuredConfig_ImageUnreadable(t *testing.T) {
 	if _, err := SetStructuredConfigValue("alpha", "spectra", "chemspectra.url", "x", ""); err == nil || !strings.Contains(err.Error(), "no docker") {
 		t.Errorf("err = %v", err)
 	}
-	p := core.WorkDir.Join(core.InstancesWord, "alpha-123", core.PullinFolder, "config/spectra.yml")
-	if ok, _ := p.Exists(); ok {
+	p := core.WorkPath(core.InstancesWord, "alpha-123", core.PullinFolder, "config/spectra.yml")
+	if ok, _ := core.PathExists(p); ok {
 		t.Error("a pulled-in copy was written")
 	}
 }
@@ -160,8 +162,8 @@ func TestDeleteInstanceConfig_RestoresTheImagesFile(t *testing.T) {
 	if len(img.restores) != 1 || img.restores[0] != (restoreCall{"config/spectra.yml", image, true}) {
 		t.Errorf("restores = %+v", img.restores)
 	}
-	p := core.WorkDir.Join(core.InstancesWord, "alpha-123", core.PullinFolder, "config/spectra.yml")
-	if ok, _ := p.Exists(); ok {
+	p := core.WorkPath(core.InstancesWord, "alpha-123", core.PullinFolder, "config/spectra.yml")
+	if ok, _ := core.PathExists(p); ok {
 		t.Error("pulled-in copy still there")
 	}
 	if recs := core.Conf.GetStringSlice(recordKey("alpha", "spectra")); len(recs) != 0 {
@@ -183,7 +185,7 @@ func TestDeleteInstanceConfig_RestoresTheImagesFile(t *testing.T) {
 	if err := DeleteInstanceConfig("alpha", "config/converter.yml"); err == nil {
 		t.Error("a failed restore reported success")
 	}
-	if ok, _ := core.WorkDir.Join(core.InstancesWord, "alpha-123", core.PullinFolder, "config/converter.yml").Exists(); !ok {
+	if ok, _ := core.PathExists(core.WorkPath(core.InstancesWord, "alpha-123", core.PullinFolder, "config/converter.yml")); !ok {
 		t.Error("pulled-in copy removed although the restore failed")
 	}
 }
@@ -368,5 +370,56 @@ func TestDeleteLastRecordRemovesEmptyParents(t *testing.T) {
 	}
 	if !core.Conf.IsSet(core.JoinKey(core.InstancesWord, "alpha", "name")) {
 		t.Error("the instance went with it")
+	}
+}
+
+// A set that can't be recorded leaves neither the copy nor the record.
+func TestSetStructuredConfig_NotRecordedLeavesNothing(t *testing.T) {
+	coretest.SpectraConfigTestFixture(t, "alpha", "alpha-123", "")
+	stubImage(t, map[string]string{"config/spectra.yml": fixture(t, "spectra-image-4.0.2.yml")})
+	core.Conf.SetConfigFile(filepath.Join(core.WorkDir, "missing-folder", core.DefaultConfigFilepath))
+
+	if _, err := SetStructuredConfigValue("alpha", "spectra", "chemspectra.url", "http://spectra.example.org:4000/", ""); err == nil {
+		t.Fatal("expected the failed write to be an error")
+	}
+	if _, err := os.Stat(core.WorkPath(core.InstancesWord, "alpha-123", core.PullinFolder, "config/spectra.yml")); err == nil {
+		t.Error("the copy was left behind")
+	}
+	if recs := core.Conf.GetStringSlice(recordKey("alpha", "spectra")); len(recs) != 0 {
+		t.Errorf("a record stayed in memory: %q", recs)
+	}
+}
+
+// A pulled-in copy holds passwords and keys: only its owner may read it, a
+// new file and an old one the host user made readable by all alike.
+func TestWritePulledInKeepsTheFileOwnerOnly(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no file modes")
+	}
+	coretest.SpectraConfigTestFixture(t, "alpha", "alpha-123", "")
+	for _, name := range []string{".env", "config/database.yml"} {
+		if err := writePulledIn("alpha", name, "A=1\n"); err != nil {
+			t.Fatal(err)
+		}
+		p := core.WorkPath(core.InstancesWord, "alpha-123", core.PullinFolder, name)
+		info, err := os.Stat(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm() != 0o600 {
+			t.Errorf("a new %s: mode %v, want 0600", name, info.Mode().Perm())
+		}
+		if err := os.Chmod(p, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := writePulledIn("alpha", name, "A=2\n"); err != nil {
+			t.Fatal(err)
+		}
+		if info, err = os.Stat(p); err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm() != 0o600 {
+			t.Errorf("a rewritten %s: mode %v, want 0600", name, info.Mode().Perm())
+		}
 	}
 }

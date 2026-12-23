@@ -12,7 +12,7 @@ import (
 // the first (e.g. both binding the same port, or corrupting shared state).
 func TestAcquireGUILockRejectsConcurrentSecondHolder(t *testing.T) {
 	coreTestFixture(t)
-	Conf.SetConfigFile(WorkDir.Join(DefaultConfigFilepath).String())
+	Conf.SetConfigFile(WorkPath(DefaultConfigFilepath))
 
 	first, err := AcquireGUILock()
 	if err != nil {
@@ -42,7 +42,7 @@ func TestAcquireGUILockRejectsConcurrentSecondHolder(t *testing.T) {
 // a cosmetic rename that had no dedicated test at all before this.
 func TestAcquireGUILockUsesChemOrcLockFilename(t *testing.T) {
 	coreTestFixture(t)
-	Conf.SetConfigFile(WorkDir.Join(DefaultConfigFilepath).String())
+	Conf.SetConfigFile(WorkPath(DefaultConfigFilepath))
 
 	lock, err := AcquireGUILock()
 	if err != nil {
@@ -50,7 +50,7 @@ func TestAcquireGUILockUsesChemOrcLockFilename(t *testing.T) {
 	}
 	defer lock.Unlock()
 
-	expectedPath := WorkDir.Join(".chem_orc.lock").String()
+	expectedPath := WorkPath(".chem_orc.lock")
 	if !ExistingFile(expectedPath) {
 		t.Errorf("expected the lock file at %s", expectedPath)
 	}

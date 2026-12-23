@@ -15,7 +15,7 @@ func TestDroppedConfigFilesAreRefusedByTheAPI(t *testing.T) {
 	teardown := apiTestSetup(t)
 	defer teardown()
 	server := NewServer()
-	if err := core.WorkDir.Join(core.InstancesWord, "testinst-12345").MkdirAll(); err != nil {
+	if err := core.MkdirAllDefault(core.JoinPath(core.WorkDir, core.InstancesWord, "testinst-12345")); err != nil {
 		t.Fatal(err)
 	}
 	dropped := map[string]string{

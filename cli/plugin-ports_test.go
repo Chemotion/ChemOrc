@@ -65,3 +65,18 @@ func TestProxyConfigureDashboardPort(t *testing.T) {
 		t.Errorf("without the flag: %d (%v), want 24531 kept", proxy.TraefikDashboardPort(), err)
 	}
 }
+
+// A port flag that is no port is refused, not replaced by the default.
+func TestProxyConfigureRefusesInvalidPorts(t *testing.T) {
+	defer testSetup(t)()
+	for _, flag := range []string{"--http-port", "--https-port"} {
+		for _, port := range []string{"0", "-1", "70000"} {
+			if _, err := runEncCLI(t, "--quiet", "system", "plugins", "proxy", "configure", "--type=nginx", flag+"="+port); err == nil || !strings.Contains(err.Error(), "between 1 and") {
+				t.Errorf("%s=%s: %v", flag, port, err)
+			}
+		}
+	}
+	if proxy.ProxyConfigured() {
+		t.Error("the proxy was configured for a refused port")
+	}
+}

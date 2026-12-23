@@ -25,7 +25,7 @@ vi.mock("xterm", () => ({
 vi.mock("xterm-addon-fit", () => ({ FitAddon: class { fit() {} } }));
 
 import TerminalView from "./TerminalView.svelte";
-import { selectedInstance, selectedInstanceStatus } from "../state/app-state.js";
+import { selectedInstance, selectedInstanceStatus, instances } from "../state/app-state.js";
 
 class FakeSocket {
   static OPEN = 1;
@@ -50,6 +50,7 @@ describe("TerminalView", () => {
     origWebSocket = globalThis.WebSocket;
     globalThis.WebSocket = FakeSocket;
     FakeSocket.all = [];
+    instances.set(["testinst", "other"]);
     selectedInstance.set("testinst");
     selectedInstanceStatus.set("Up");
   });
@@ -76,6 +77,16 @@ describe("TerminalView", () => {
     selectedInstanceStatus.set("Exited");
     await tick();
     expect(FakeSocket.all.some((s) => s.closed)).toBe(true);
+    unmount();
+  });
+
+  it("closes the consoles of an instance that was removed", async () => {
+    const { unmount } = render(TerminalView, { visible: true });
+    await tick();
+    expect(FakeSocket.all.length).toBe(1);
+    instances.set(["other"]);
+    await tick();
+    expect(FakeSocket.all.every((s) => s.closed)).toBe(true);
     unmount();
   });
 });

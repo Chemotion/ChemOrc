@@ -66,8 +66,7 @@ func TestHoldInterrupt_TheOperationUndoesItself(t *testing.T) {
 		return Interrupted()
 	}
 	err := operation()
-	var interrupted *InterruptedError
-	if !errors.As(err, &interrupted) || interrupted.ExitCode() != ExitCodeSignalBase+int(syscall.SIGTERM) {
+	if interrupted, ok := errors.AsType[*InterruptedError](err); !ok || interrupted.ExitCode() != ExitCodeSignalBase+int(syscall.SIGTERM) {
 		t.Fatalf("got %v, want an InterruptedError for SIGTERM", err)
 	}
 	if !undone {
@@ -88,8 +87,7 @@ func TestHoldInterrupt_NamesTheInterruptBehindAFailedStep(t *testing.T) {
 		send(os.Interrupt)
 		return failed
 	}()
-	var interrupted *InterruptedError
-	if !errors.As(err, &interrupted) || !errors.Is(err, failed) || strings.Count(err.Error(), "interrupted") != 1 {
+	if _, ok := errors.AsType[*InterruptedError](err); !ok || !errors.Is(err, failed) || strings.Count(err.Error(), "interrupted") != 1 {
 		t.Fatalf("got %v, want the interrupt and the failed step", err)
 	}
 }

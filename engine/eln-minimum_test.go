@@ -2,11 +2,11 @@ package engine
 
 import (
 	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/Chemotion/chemOrc/core"
-	"github.com/chigopher/pathlib"
 )
 
 // A compose file with an eln image below ELN 4 creates no instance: nothing
@@ -19,15 +19,15 @@ func TestInstanceCreateRefusesBelowMinimum(t *testing.T) {
 		t.Fatalf("docker must not be called for a refused ELN, got %v", args)
 		return nil
 	}
-	composePath := pathlib.NewPath(t.TempDir()).Join("old-compose.yml")
-	if err := composePath.WriteFile([]byte("services:\n  eln:\n    image: complat/chemotion:eln-3.1.5\n    ports:\n      - \"4000:4000\"\n")); err != nil {
+	composePath := filepath.Join(t.TempDir(), "old-compose.yml")
+	if err := core.WriteFileDefault(composePath, []byte("services:\n  eln:\n    image: complat/chemotion:eln-3.1.5\n    ports:\n      - \"4000:4000\"\n")); err != nil {
 		t.Fatal(err)
 	}
-	err := InstanceCreate(map[string]string{"givenName": "old", "name": "old-abc12", "accessAddress": "http://localhost", "use": composePath.String()})
+	err := InstanceCreate(map[string]string{"givenName": "old", "name": "old-abc12", "accessAddress": "http://localhost", "use": composePath})
 	if !errors.Is(err, core.ErrELNBelowMinimum) || !strings.Contains(err.Error(), "3.1.5") {
 		t.Fatalf("InstanceCreate = %v, want a refusal of ELN 3.1.5", err)
 	}
-	if exists, _ := workDir.Join(core.InstancesWord, "old-abc12").Exists(); exists {
+	if exists, _ := core.PathExists(core.JoinPath(workDir, core.InstancesWord, "old-abc12")); exists {
 		t.Error("an instance folder was made for a refused ELN")
 	}
 	if core.Conf.IsSet(core.JoinKey(core.InstancesWord, "old")) {
@@ -40,7 +40,7 @@ func TestInstanceCreateRefusesBelowMinimum(t *testing.T) {
 func TestInstanceUpgradeRefusesTargetBelowMinimum(t *testing.T) {
 	fx := upgradeTestSetup(t)
 	upgradeTestStubVirtualizer(t, "")
-	if err := fx.newComposeSource.WriteFile([]byte("services:\n  eln:\n    image: complat/chemotion:eln-3.1.5\n    ports:\n      - \"4000:4000\"\n")); err != nil {
+	if err := core.WriteFileDefault(fx.newComposeSource, []byte("services:\n  eln:\n    image: complat/chemotion:eln-3.1.5\n    ports:\n      - \"4000:4000\"\n")); err != nil {
 		t.Fatal(err)
 	}
 	pulls := 0
@@ -50,7 +50,7 @@ func TestInstanceUpgradeRefusesTargetBelowMinimum(t *testing.T) {
 		}
 		return nil
 	}
-	err := InstanceUpgrade(fx.givenName, fx.newComposeSource.String(), true)
+	err := InstanceUpgrade(fx.givenName, fx.newComposeSource, true)
 	if !errors.Is(err, core.ErrELNBelowMinimum) {
 		t.Fatalf("InstanceUpgrade = %v, want a refusal", err)
 	}

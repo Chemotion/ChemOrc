@@ -13,6 +13,7 @@ describe("the Advanced page", () => {
   beforeEach(() => {
     globalThis.fetch = vi.fn((url) => {
       if (url === "/api/system/addresses") return reply({ addresses: [], airgapped: false });
+      if (url === "/api/system/cleanup/images") return reply({ tracked: [], untracked: [] });
       if (url === "/api/system/history") return reply({ enabled: false, repoExists: false, entries: [] });
       return reply([]);
     });
@@ -37,20 +38,19 @@ describe("the Advanced page", () => {
     expect(cleanup.compareDocumentPosition(screen.getByTestId("addresses-panel")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it("has one Cleanup block with the three steps of system maintain cleanup, in its order", () => {
+  it("has one Cleanup block with the two steps of system maintain cleanup, in its order", () => {
     render(AdvancedView, { settings, tools });
     const cleanup = screen.getByTestId("cleanup-panel");
     expect(within(cleanup).getByRole("heading", { name: "Cleanup" })).toBeInTheDocument();
     const steps = within(cleanup).getAllByTestId("cleanup-step");
     expect(steps.map((s) => s.querySelector("h4").textContent)).toEqual([
       "1. Stale Docker resources",
-      "2. Retired instances",
-      "3. Unused Chemotion images"
+      "2. Retired instances"
     ]);
-    // each step keeps its own scan control
-    expect(within(steps[0]).getByRole("button", { name: "Scan Stale Resources" })).toBeInTheDocument();
+    // one Scan for the stale resources, images included; it runs as the page opens
+    expect(within(steps[0]).getAllByRole("button", { name: /^Scan/ }).map((b) => b.textContent.trim())).toEqual(["Scanning Stale Resources"]);
+    expect(within(steps[0]).getByTestId("image-cleanup")).toBeInTheDocument();
     expect(within(steps[1]).getByRole("button", { name: "Scan Retired" })).toBeInTheDocument();
-    expect(within(steps[2]).getByRole("button", { name: "Scan Images" })).toBeInTheDocument();
     // the three old panels are gone: no other cleanup headings
     expect(screen.queryByText("Stale Docker Resources Cleanup")).not.toBeInTheDocument();
     expect(screen.queryByText("Unused Chemotion Images")).not.toBeInTheDocument();

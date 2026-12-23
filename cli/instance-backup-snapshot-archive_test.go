@@ -17,18 +17,18 @@ func TestManageArchiveCLI(t *testing.T) {
 
 	// an instance whose eln mounts a data volume, and an executor that writes
 	// the database dump the archive picks up
-	instDir := core.WorkDir.Join(core.InstancesWord, "testinst-12345")
-	if err := instDir.Join("backup").MkdirAll(); err != nil {
+	instDir := core.JoinPath(core.WorkDir, core.InstancesWord, "testinst-12345")
+	if err := core.MkdirAllDefault(core.JoinPath(instDir, "backup")); err != nil {
 		t.Fatal(err)
 	}
-	if err := instDir.Join(core.ComposeFilename).WriteFile([]byte("services:\n  eln:\n    volumes:\n      - chemotion_data:/chemotion/data/\n")); err != nil {
+	if err := core.WriteFileDefault(core.JoinPath(instDir, core.ComposeFilename), []byte("services:\n  eln:\n    volumes:\n      - chemotion_data:/chemotion/data/\n")); err != nil {
 		t.Fatal(err)
 	}
 	origCallVirtualizerDir := core.CallVirtualizerDir
 	defer func() { core.CallVirtualizerDir = origCallVirtualizerDir }()
 	core.CallVirtualizerDir = func(dir string, args []string) error {
 		if strings.Contains(strings.Join(args, " "), "chemotion backup") {
-			_ = instDir.Join("backup", "backup-2026-12-03T10-00.sql.gz").WriteFile(archiveTestDump())
+			_ = core.WriteFileDefault(core.JoinPath(instDir, "backup", "backup-2026-12-03T10-00.sql.gz"), archiveTestDump())
 		}
 		return origCallVirtualizerDir(dir, args)
 	}

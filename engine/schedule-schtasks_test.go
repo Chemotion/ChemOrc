@@ -70,7 +70,7 @@ func TestWorkFolderJobsOnTheTaskScheduler(t *testing.T) {
 	}
 
 	// a clean uninstall takes whatever else is left in the folder
-	if n, err := core.RemoveCronJobsInFolder(core.WorkDir.String()); err != nil || n != 1 || len(f.Names()) != 0 {
+	if n, err := core.RemoveCronJobsInFolder(core.WorkDir); err != nil || n != 1 || len(f.Names()) != 0 {
 		t.Errorf("RemoveCronJobsInFolder = %d, %v; tasks left %v", n, err, f.Names())
 	}
 }

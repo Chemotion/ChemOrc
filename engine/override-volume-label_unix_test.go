@@ -38,13 +38,13 @@ func TestWriteOverrideComposeVolumeInspectLogLevel(t *testing.T) {
 
 			core.Conf.Set(core.JoinKey(core.InstancesWord, "fresh", "name"), "fresh-123")
 			core.Conf.Set(core.JoinKey(core.InstancesWord, "fresh", "accessAddress"), "http://localhost:4000")
-			instDir := core.WorkDir.Join(core.InstancesWord, "fresh-123")
-			if err := instDir.MkdirAll(); err != nil {
+			instDir := core.JoinPath(core.WorkDir, core.InstancesWord, "fresh-123")
+			if err := core.MkdirAllDefault(instDir); err != nil {
 				t.Fatal(err)
 			}
 			compose := "services:\n  eln:\n    image: complat/chemotion:eln-4.0.2\n" +
 				"volumes:\n  chemotion_app:\n    name: chemotion_app\n  chemotion_data:\n    name: chemotion_data\n"
-			if err := os.WriteFile(instDir.Join(core.ComposeFilename).String(), []byte(compose), 0o644); err != nil {
+			if err := os.WriteFile(core.JoinPath(instDir, core.ComposeFilename), []byte(compose), 0o644); err != nil {
 				t.Fatal(err)
 			}
 			if err := composepkg.WriteOverrideCompose("fresh", map[string]string{"name": "fresh-123", "accessAddress": "http://localhost:4000"}); err != nil {
@@ -70,7 +70,7 @@ func TestWriteOverrideComposeVolumeInspectLogLevel(t *testing.T) {
 			if !tc.wantWarn && (warns != 0 || debugs == 0) {
 				t.Errorf("got %d volume warning(s) and %d debug line(s), want none and some:\n%s", warns, debugs, buf)
 			}
-			raw, _ := os.ReadFile(instDir.Join(core.OrcComposeFilename).String())
+			raw, _ := os.ReadFile(core.JoinPath(instDir, core.OrcComposeFilename))
 			if !strings.Contains(string(raw), "net.chemotion.orc.project=fresh-123") {
 				t.Errorf("the volumes lack chemOrc's label:\n%s", raw)
 			}

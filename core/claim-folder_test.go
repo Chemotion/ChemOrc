@@ -34,7 +34,7 @@ func TestClaimFolder(t *testing.T) {
 
 	OwnedByCurrentUser = func(string) (bool, error) { return false, nil }
 	ClaimFolder(backup)
-	want := ToSprintf("docker run --rm -v %s:/claim %s sh -c chown -Rh %d:%d /claim/'backup'", dir, ImageBusybox, os.Getuid(), os.Getgid())
+	want := ToSprintf("docker run --rm -v %s:/claim %s sh -c chown -Rh %d:%d /claim", backup, ImageBusybox, os.Getuid(), os.Getgid())
 	if len(calls) != 1 || calls[0] != want {
 		t.Errorf("claimFolder ran %q; want [%q]", calls, want)
 	}
@@ -64,7 +64,7 @@ func TestClaimFolderContents(t *testing.T) {
 	calls := 0
 	ExecCommand = func(_ io.Reader, _ string, args ...string) ([]byte, error) {
 		calls++
-		if joined := strings.Join(args, " "); !strings.Contains(joined, "chown -Rh") || !strings.Contains(joined, "/claim/'archive'") {
+		if joined := strings.Join(args, " "); !strings.Contains(joined, "chown -Rh") || !strings.Contains(joined, repo+":/claim") {
 			t.Errorf("ran %s", joined)
 		}
 		return nil, nil
@@ -78,5 +78,41 @@ func TestClaimFolderContents(t *testing.T) {
 	ClaimFolderContents(repo)
 	if calls != 1 {
 		t.Errorf("%d containers for a folder with a foreign file, want 1", calls)
+	}
+}
+
+// A link to a folder is never handed over: the chown runs as root and would
+// follow it out of the work folder. A folder is made enterable and writable
+// by its new owner when it is claimed to be deleted.
+func TestClaimFolderTreeNotThroughALink(t *testing.T) {
+	dir := t.TempDir()
+	real := filepath.Join(dir, "real")
+	link := filepath.Join(dir, "link")
+	if err := os.Mkdir(real, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(real, link); err != nil {
+		t.Skip("no symlinks here:", err)
+	}
+	origExec, origOwned := ExecCommand, OwnedByCurrentUser
+	t.Cleanup(func() { ExecCommand, OwnedByCurrentUser = origExec, origOwned })
+	OwnedByCurrentUser = func(string) (bool, error) { return false, nil }
+	var calls []string
+	ExecCommand = func(stdin io.Reader, name string, args ...string) ([]byte, error) {
+		calls = append(calls, strings.Join(args, " "))
+		return nil, nil
+	}
+	if err := ClaimFolderTree(link); err != nil || len(calls) != 0 {
+		t.Errorf("ClaimFolderTree of a link: %v, %q", err, calls)
+	}
+	if err := ClaimFolderErr(link); err != nil || len(calls) != 0 {
+		t.Errorf("ClaimFolderErr of a link: %v, %q", err, calls)
+	}
+	ClaimFolderContents(link)
+	if len(calls) != 0 {
+		t.Errorf("ClaimFolderContents of a link: %q", calls)
+	}
+	if err := ClaimFolderTree(real); err != nil || len(calls) != 1 || !strings.Contains(calls[0], "chmod u+rwx") {
+		t.Errorf("ClaimFolderTree of a folder: %v, %q", err, calls)
 	}
 }

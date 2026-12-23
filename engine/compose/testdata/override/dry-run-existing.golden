@@ -1,0 +1,97 @@
+=== error
+=== files
+compose.orc.yml: -rw-------
+compose.override.yml: none
+.env: none
+shared/log: none
+=== commands
+docker volume inspect g-1_chemotion_app --format {{index .Labels "net.chemotion.cli.project"}}|{{index .Labels "net.chemotion.orc.installation"}}|{{index .Labels "net.chemotion.orc.managed"}}
+docker volume inspect g-1_chemotion_data --format {{index .Labels "net.chemotion.cli.project"}}|{{index .Labels "net.chemotion.orc.installation"}}|{{index .Labels "net.chemotion.orc.managed"}}
+docker volume inspect g-1_chemotion_db --format {{index .Labels "net.chemotion.cli.project"}}|{{index .Labels "net.chemotion.orc.installation"}}|{{index .Labels "net.chemotion.orc.managed"}}
+docker volume inspect g-1_chemotion_spectra --format {{index .Labels "net.chemotion.cli.project"}}|{{index .Labels "net.chemotion.orc.installation"}}|{{index .Labels "net.chemotion.orc.managed"}}
+=== log
+{"level":"info","message":"[DRY-RUN] WriteOverrideCompose would create ./instances/g-1/shared/log"}
+{"level":"info","message":"[DRY-RUN] would make sure ./instances/g-1 has .env and compose.override.yml"}
+{"choice":"compose.yml","decision":"port binding","instance":"g","level":"info","message":"The port of g is published as compose.yml says: no proxy routes it","reason":"no proxy routes the instance"}
+{"choice":"default","decision":"service image","eln_version":"4.0.2","instance":"g","level":"info","matrix":"embedded","message":"The services of g run the images of compose.yml","services":["dbupgrade","db","msconvert","spectra","worker","eln","ketchersvc","converter","pdftext","indigo_service"]}
+{"choice":"minimal","decision":"privileges","file":"compose.orc.yml","instance":"g","level":"info","message":"g: minimal privileges in compose.orc.yml for dbupgrade, db, msconvert, spectra, worker, eln, ketchersvc, converter","services":["dbupgrade","db","msconvert","spectra","worker","eln","ketchersvc","converter"]}
+{"choice":"per-link","decision":"networks","instance":"g","level":"info","message":"dbupgrade of g gets no network","networks":[],"reason":"it calls no service and needs no internet","service":"dbupgrade"}
+{"choice":"per-link","decision":"networks","instance":"g","level":"info","message":"db of g joins link-eln-worker-db","networks":["link-eln-worker-db"],"reason":"link-eln-worker-db: called by eln, worker","service":"db"}
+{"choice":"per-link","decision":"networks","instance":"g","level":"info","message":"msconvert of g joins link-spectra-msconvert","networks":["link-spectra-msconvert"],"reason":"link-spectra-msconvert: called by spectra","service":"msconvert"}
+{"choice":"per-link","decision":"networks","instance":"g","level":"info","message":"spectra of g joins link-eln-worker-spectra, link-spectra-msconvert","networks":["link-eln-worker-spectra","link-spectra-msconvert"],"reason":"link-eln-worker-spectra: called by eln, worker; link-spectra-msconvert: calls msconvert","service":"spectra"}
+{"choice":"per-link","decision":"networks","instance":"g","level":"info","message":"worker of g joins egress-eln-worker, link-eln-worker-db, link-eln-worker-ketchersvc, link-eln-worker-spectra, link-eln-worker-converter","networks":["egress-eln-worker","link-eln-worker-db","link-eln-worker-ketchersvc","link-eln-worker-spectra","link-eln-worker-converter"],"reason":"egress-eln-worker: the internet; link-eln-worker-db: calls db; link-eln-worker-ketchersvc: calls ketchersvc; link-eln-worker-spectra: calls spectra; link-eln-worker-converter: calls converter","service":"worker"}
+{"choice":"per-link","decision":"networks","instance":"g","level":"info","message":"eln of g joins egress-eln-worker, link-eln-worker-db, link-eln-worker-ketchersvc, link-eln-worker-spectra, link-eln-worker-converter","networks":["egress-eln-worker","link-eln-worker-db","link-eln-worker-ketchersvc","link-eln-worker-spectra","link-eln-worker-converter"],"reason":"egress-eln-worker: the internet; link-eln-worker-db: calls db; link-eln-worker-ketchersvc: calls ketchersvc; link-eln-worker-spectra: calls spectra; link-eln-worker-converter: calls converter","service":"eln"}
+{"choice":"per-link","decision":"networks","instance":"g","level":"info","message":"ketchersvc of g joins link-eln-worker-ketchersvc","networks":["link-eln-worker-ketchersvc"],"reason":"link-eln-worker-ketchersvc: called by eln, worker","service":"ketchersvc"}
+{"choice":"per-link","decision":"networks","instance":"g","level":"info","message":"converter of g joins link-eln-worker-converter","networks":["link-eln-worker-converter"],"reason":"link-eln-worker-converter: called by eln, worker","service":"converter"}
+{"error":"stubbed docker command failed: exit status 1","level":"warn","message":"Could not look at the volume g-1_chemotion_spectra; it gets chemOrc's label."}
+{"level":"info","message":"[DRY-RUN] WriteOverrideCompose would write ./instances/g-1/compose.orc.yml"}
+=== shown
+info|[DRY-RUN] WriteOverrideCompose would create ./instances/g-1/shared/log
+info|[DRY-RUN] would make sure ./instances/g-1 has .env and compose.override.yml
+info|g: minimal privileges in compose.orc.yml for dbupgrade, db, msconvert, spectra, worker, eln, ketchersvc, converter
+warn|Could not look at the volume g-1_chemotion_spectra; it gets chemOrc's label: stubbed docker command failed: exit status 1
+info|[DRY-RUN] WriteOverrideCompose would write ./instances/g-1/compose.orc.yml
+=== compose.orc.yml
+# written by hand
+name: old-name
+include:
+  - compose.db.yml
+x-mine: kept
+services:
+  executor:
+    image: old:executor
+  eln:
+    environment:
+      - SECRET_KEY_BASE=kept-secret=with-equals
+      - OTP_SECRET_KEY=kept-otp
+      - PUBLIC_URL=https://kept.example.org
+      - NOVALUE
+    labels:
+      - stale=1
+    ports: !override
+      - "127.0.0.1:9:9"
+    networks:
+      chemorc-proxy:
+        aliases:
+          - old
+    image: old:eln
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    depends_on: !override
+      - db
+    mem_limit: 2g
+  worker:
+    depends_on: !override
+      - db
+  converter:
+    environment:
+      - SECRET_KEY=kept-converter
+  db:
+    image: old:db
+    environment:
+      - MINE=1
+    cap_add: [CHOWN]
+  dbupgrade:
+    image: old:dbupgrade
+  pdftext: !reset null
+  indigo_service: !override null
+  ketchersvc:
+    network_mode: none
+    networks:
+      link-old: {}
+    depends_on:
+      - eln
+networks:
+  chemorc-proxy:
+    name: old-proxy
+    external: true
+  link-old:
+    internal: true
+  egress-old: {}
+  mine: {}
+volumes:
+  chemotion_app:
+    name: stale
+    driver: local
+  gone:
+    name: g-1_gone

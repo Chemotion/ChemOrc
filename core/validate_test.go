@@ -161,3 +161,32 @@ func TestAddressValidateRefusesBadHosts(t *testing.T) {
 		}
 	}
 }
+
+// An address is scheme, host and an optional port: no path (a trailing / is
+// fine), and an IPv6 address in one pair of brackets.
+func TestAddressValidateHostAndPortOnly(t *testing.T) {
+	for _, good := range []string{"http://localhost/", "https://eln.example.org/", "http://[::1]:4000", "https://[2001:db8::1]"} {
+		if err := AddressValidate(good); err != nil {
+			t.Errorf("%q refused: %v", good, err)
+		}
+	}
+	for _, bad := range []string{"http://host/../../evil", "https://eln.example.org/chemotion", "http://[[::1]]", "http://[[::1]]:4000", "http://[127.0.0.1]", "http://localhost:4000/x"} {
+		if AddressValidate(bad) == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}
+
+// SplitAddress takes an IPv6 address apart at the port, not at its colons.
+func TestSplitAddressIPv6(t *testing.T) {
+	proto, host, port := SplitAddress("http://[::1]:4000")
+	if proto != "http" || host != "[::1]" || port != 4000 {
+		t.Errorf("got %s, %s, %d", proto, host, port)
+	}
+	if _, host, port := SplitAddress("https://[2001:db8::1]"); host != "[2001:db8::1]" || port != 0 {
+		t.Errorf("without a port: %s, %d", host, port)
+	}
+	if _, host, port := SplitAddress("https://eln.example.org/"); host != "eln.example.org" || port != 0 {
+		t.Errorf("a trailing slash: %s, %d", host, port)
+	}
+}

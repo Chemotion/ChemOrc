@@ -68,4 +68,19 @@ describe("settings actions", () => {
     expect(notes.error[0]).toMatch(/ended without a result/);
     expect(notes.success).toEqual([]);
   });
+
+  it("a reset drops the certificate files and what the sign-in guides hold", async () => {
+    const file = new File(["KEY"], "eln.key");
+    file.text ??= () => Promise.resolve("KEY");
+    globalThis.fetch = vi.fn(() => Promise.resolve(new Response(JSON.stringify({ error: "no" }), { status: 400 })));
+    await settings.proxyCertificate.choose("key", file);
+    expect(settings.proxyCertificate.chosen).toBe(true);
+    await settings.oidcGuide.show();
+    settings.oidcGuide.setOpen?.("x", true);
+    settings.reset();
+    expect(settings.proxyCertificate.chosen).toBe(false);
+    expect(settings.oidcGuide.open).toBe(false);
+    expect(settings.oidcGuide.guide).toBe(null);
+    expect(settings.shibbolethGuide.open).toBe(false);
+  });
 });

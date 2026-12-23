@@ -18,8 +18,8 @@ func TestRestoreUndoesAFailedBuild(t *testing.T) {
 	t.Cleanup(testSetup(t))
 	core.Conf.Set(core.JoinKey(core.InstancesWord, "testinst", "image"), "complat/chemotion:eln-4.0.2")
 	_ = core.Conf.WriteConfig()
-	dir := core.WorkDir.Join(core.InstancesWord, "testinst-12345")
-	if err := dir.MkdirAll(); err != nil {
+	dir := core.JoinPath(core.WorkDir, core.InstancesWord, "testinst-12345")
+	if err := core.MkdirAllDefault(dir); err != nil {
 		t.Fatal(err)
 	}
 	for name, content := range map[string]string{
@@ -27,7 +27,7 @@ func TestRestoreUndoesAFailedBuild(t *testing.T) {
 		core.OrcComposeFilename:   "services:\n  eln:\n    environment:\n      - PUBLIC_URL=http://localhost:4000\n",
 		core.AdminComposeFilename: "",
 	} {
-		if err := dir.Join(name).WriteFile([]byte(content)); err != nil {
+		if err := core.WriteFileDefault(core.JoinPath(dir, name), []byte(content)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -42,7 +42,7 @@ func TestRestoreUndoesAFailedBuild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	setsBefore, _ := os.ReadDir(dir.Join(core.InstanceBackupFolder).String())
+	setsBefore, _ := os.ReadDir(core.JoinPath(dir, core.InstanceBackupFolder))
 	// the restore runs as a new process would: chem_orc.yml read from the
 	// file, nothing Set yet (testSetup's values are Set, which hid the bug)
 	if err := core.Conf.Reload(); err != nil {
@@ -69,11 +69,11 @@ func TestRestoreUndoesAFailedBuild(t *testing.T) {
 	if cronAfter, _ := core.ReadCrontab(); cronAfter != cronBefore {
 		t.Errorf("crontab after the undo:\n%s\nwas\n%s", cronAfter, cronBefore)
 	}
-	setsAfter, _ := os.ReadDir(dir.Join(core.InstanceBackupFolder).String())
+	setsAfter, _ := os.ReadDir(core.JoinPath(dir, core.InstanceBackupFolder))
 	if len(setsAfter) != len(setsBefore) {
 		t.Errorf("backup folder: %d files, was %d", len(setsAfter), len(setsBefore))
 	}
-	entries, _ := os.ReadDir(core.WorkDir.Join(core.InstancesWord).String())
+	entries, _ := os.ReadDir(core.WorkPath(core.InstancesWord))
 	for _, e := range entries {
 		if e.Name() != "testinst-12345" {
 			t.Errorf("left in instances/: %s", e.Name())

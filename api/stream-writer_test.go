@@ -21,7 +21,7 @@ func TestStreamWriterOutlivesTheClient(t *testing.T) {
 	fw := &flushingWriter{writer: client}
 	var tail capture
 	out := io.MultiWriter(fw, &tail) // as CallVirtualizerDir chains it
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		if n, err := out.Write([]byte("Downloading 4.2MB\n")); err != nil || n != 18 {
 			t.Fatalf("write %d: n=%d err=%v", i, n, err)
 		}

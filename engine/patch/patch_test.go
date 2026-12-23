@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -35,11 +36,11 @@ func patchTestSetup(t *testing.T, f *patchFake) (instanceDir string) {
 	// the record of local patches is written to chem_orc.yml
 	core.Conf.Set("version", "3.0")
 	core.Conf.Set(core.JoinKey(core.StateWord, "version"), core.VersionCLI)
-	core.Conf.SetConfigFile(core.WorkDir.Join(core.DefaultConfigFilepath).String())
+	core.Conf.SetConfigFile(core.WorkPath(core.DefaultConfigFilepath))
 	if err := core.Conf.WriteConfig(); err != nil {
 		t.Fatal(err)
 	}
-	instanceDir = core.WorkDir.Join(core.InstancesWord, "inst1-123").String()
+	instanceDir = core.WorkPath(core.InstancesWord, "inst1-123")
 	if err := os.MkdirAll(instanceDir, 0755); err != nil {
 		t.Fatal(err)
 	}
@@ -58,12 +59,12 @@ func patchTestSetup(t *testing.T, f *patchFake) (instanceDir string) {
 		if strings.Contains(joined, "ps --status running --services") {
 			return []byte(f.running), nil
 		}
-		i := strings.Index(joined, "chemotion patch ")
-		if i < 0 {
+		_, after, ok := strings.Cut(joined, "chemotion patch ")
+		if !ok {
 			t.Fatalf("unexpected command: %s", joined)
 		}
 		f.calls = append(f.calls, args)
-		sub := strings.Fields(joined[i+len("chemotion patch "):])[0]
+		sub := strings.Fields(after)[0]
 		if sub == "add" {
 			_ = filepath.WalkDir(filepath.Join(dir, core.PatchStagingFolder), func(p string, d os.DirEntry, err error) error {
 				if err == nil && !d.IsDir() {
@@ -85,9 +86,9 @@ func patchTestSetup(t *testing.T, f *patchFake) (instanceDir string) {
 // lastCall is the last `chemotion patch <sub>` argv the fake saw (a change
 // is followed by a list that updates the record of local patches).
 func (f *patchFake) lastCall(sub string) []string {
-	for i := len(f.calls) - 1; i >= 0; i-- {
-		if strings.Contains(strings.Join(f.calls[i], " "), "chemotion patch "+sub) {
-			return f.calls[i]
+	for _, v := range slices.Backward(f.calls) {
+		if strings.Contains(strings.Join(v, " "), "chemotion patch "+sub) {
+			return v
 		}
 	}
 	return nil
@@ -236,6 +237,12 @@ func TestAddPatchFromRepo(t *testing.T) {
 		{"", []string{sha}},
 		{"ext::sh -c evil", []string{sha}},
 		{"file:///etc", []string{sha}},
+		{"/etc/passwd", []string{sha}},
+		{"./repo", []string{sha}},
+		{"../repo.git", []string{sha}},
+		{"repo.git", []string{sha}},
+		{"https://example.org/eln.git\n--x", []string{sha}},
+		{"https://example.org/a b", []string{sha}},
 	} {
 		if _, err := AddPatchFromRepo("inst1", tc.url, tc.shas, false); err == nil {
 			t.Errorf("AddPatchFromRepo(%q, %v) succeeded, want an error", tc.url, tc.shas)
@@ -491,5 +498,19 @@ func TestParsePatchListFoldsRepeatedPatches(t *testing.T) {
 	}
 	if list.Patches[1].Reverted || list.Applied() != 1 {
 		t.Errorf("search = %+v applied=%d", list.Patches[1], list.Applied())
+	}
+}
+
+// The remote addresses the container may fetch from.
+func TestPatchRemoteRepoForms(t *testing.T) {
+	for _, ok := range []string{"https://example.org/eln.git", "ssh://git@example.org/x/eln.git", "git@example.org:x/eln.git", "git://example.org/eln.git", "https://user@example.org:8443/eln"} {
+		if !patchRemoteRepo.MatchString(ok) {
+			t.Errorf("%q was refused", ok)
+		}
+	}
+	for _, bad := range []string{"/etc/passwd", "./repo", "-x@y:z", "ssh://-oProxyCommand=x/y", "git@-host:x", "ext::sh -c x", "file:///x", "https://", "git@host:", "https://example.org/a\x01b", "git@example.org:x/a\x7fb", "https://example.org/a\u0000"} {
+		if patchRemoteRepo.MatchString(bad) {
+			t.Errorf("%q was accepted", bad)
+		}
 	}
 }

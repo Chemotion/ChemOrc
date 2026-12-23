@@ -21,48 +21,69 @@ describe("settings areas: loading, empty, failed", () => {
   });
   afterEach(() => (globalThis.fetch = orig));
 
+  // answers per path, so that one half of the scan can fail alone
+  const routes = (answers) =>
+    vi.fn((url) => {
+      const { data, status } = answers[url.replace("/api/system/cleanup/", "")] || { data: [] };
+      return json(data, status);
+    });
+  const volume = { data: [{ Type: "volume", ID: "v1", Name: "v1", Instance: "i", LabelKey: "k" }] };
+  const noImages = { data: { tracked: [], untracked: [] } };
+  const oneImage = { data: { tracked: [{ id: "sha256:a", refs: ["ptrxyz/chemotion:eln-2.0"], size: 1, reason: "r" }], untracked: [] } };
+  const down = (error) => ({ data: { error }, status: 500 });
+
   it("stale resources: Loading…, then a table, then clean", async () => {
     const d = defer();
-    globalThis.fetch = vi.fn(() => d.promise);
+    globalThis.fetch = vi.fn((url) => (url.endsWith("/stale") ? d.promise : json(noImages.data)));
     render(CleanupPanel, { settings });
-    const step = screen.getAllByTestId("cleanup-step")[0];
+    const step = screen.getByTestId("resource-cleanup");
     expect(within(step).getByRole("status")).toHaveTextContent("Loading…");
-    expect(within(step).queryByText(/Your system is clean/)).toBeNull();
-    d.resolve(new Response(JSON.stringify([{ Type: "volume", Name: "v1", Instance: "i", LabelKey: "k" }]), { status: 200 }));
+    expect(within(step).queryByText(/No stale containers/)).toBeNull();
+    d.resolve(new Response(JSON.stringify(volume.data), { status: 200 }));
     expect(await within(step).findByText("v1")).toBeInTheDocument();
-    globalThis.fetch = vi.fn(() => json([]));
+    globalThis.fetch = routes({});
     await settings.fetchStaleResources();
-    expect(await within(step).findByText(/Your system is clean/)).toBeInTheDocument();
+    expect(await within(step).findByText(/No stale containers, volumes or networks found/)).toBeInTheDocument();
   });
 
   it("stale resources: a failure is not 'clean', and Try again reads it", async () => {
-    let fail = true;
-    globalThis.fetch = vi.fn(() => (fail ? json({ error: "docker down" }, 500) : json([])));
+    globalThis.fetch = routes({ stale: down("docker down"), images: noImages });
     render(CleanupPanel, { settings });
-    const step = screen.getAllByTestId("cleanup-step")[0];
+    const step = screen.getByTestId("resource-cleanup");
     expect(await within(step).findByText(/The scan failed\. docker down/)).toBeInTheDocument();
-    expect(within(step).queryByText(/Your system is clean/)).toBeNull();
-    fail = false;
+    expect(within(step).queryByText(/No stale containers/)).toBeNull();
+    globalThis.fetch = routes({});
     await fireEvent.click(within(step).getByRole("button", { name: "Try again" }));
-    expect(await within(step).findByText(/Your system is clean/)).toBeInTheDocument();
+    expect(await within(step).findByText(/No stale containers, volumes or networks found/)).toBeInTheDocument();
   });
 
-  it("retired and images: ask to scan first, then loading, empty and failed", async () => {
-    globalThis.fetch = vi.fn((url) => (url.includes("/stale") ? json([]) : json([])));
+  it("retired instances: ask to scan first, then say there are none", async () => {
+    globalThis.fetch = routes({ images: noImages });
     render(CleanupPanel, { settings });
     expect(screen.getByTestId("retired-cleanup")).toHaveTextContent("Scan to list the retired instances.");
-    expect(screen.getByTestId("image-cleanup")).toHaveTextContent("Scan to list the images.");
     await settings.fetchRetiredInstances();
     expect(await screen.findByText("No retired instances.")).toBeInTheDocument();
+  });
 
-    globalThis.fetch = vi.fn(() => json({ error: "no docker" }, 500));
-    await settings.fetchImageCandidates();
-    expect(await within(screen.getByTestId("image-cleanup")).findByText(/The scan failed\. no docker/)).toBeInTheDocument();
-    expect(screen.getByTestId("image-cleanup")).not.toHaveTextContent("No unused Chemotion images found.");
+  it("images: a failure shows beside the stale resources, and Try again reads them", async () => {
+    globalThis.fetch = routes({ stale: volume, images: down("no docker") });
+    render(CleanupPanel, { settings });
+    const images = screen.getByTestId("image-cleanup");
+    expect(await within(images).findByText(/The scan failed\. no docker/)).toBeInTheDocument();
+    expect(images).not.toHaveTextContent("No unused Chemotion images found.");
+    expect(await within(screen.getByTestId("resource-cleanup")).findByText("v1")).toBeInTheDocument();
 
-    globalThis.fetch = vi.fn(() => json({ tracked: [], untracked: [] }));
-    await fireEvent.click(within(screen.getByTestId("image-cleanup")).getByRole("button", { name: "Try again" }));
-    expect(await screen.findByText("No unused Chemotion images found.")).toBeInTheDocument();
+    globalThis.fetch = routes({ images: noImages });
+    await fireEvent.click(within(images).getByRole("button", { name: "Try again" }));
+    expect(await within(images).findByText("No unused Chemotion images found.")).toBeInTheDocument();
+    expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("stale resources: a failure shows beside the images", async () => {
+    globalThis.fetch = routes({ stale: down("volume ls failed"), images: oneImage });
+    render(CleanupPanel, { settings });
+    expect(await within(screen.getByTestId("resource-cleanup")).findByText(/The scan failed\. volume ls failed/)).toBeInTheDocument();
+    expect(await within(screen.getByTestId("image-cleanup")).findByRole("checkbox", { name: "ptrxyz/chemotion:eln-2.0" })).toBeChecked();
   });
 
   it("telemetry: Loading…, then the state; a failure offers Try again", async () => {

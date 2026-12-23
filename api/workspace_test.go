@@ -15,17 +15,13 @@ import (
 // explorer neither lists nor reads nor changes their file.
 func TestWorkspaceHidesArchiveCredentials(t *testing.T) {
 	defer apiTestSetup(t)()
-	orig, _ := os.Getwd()
-	if err := os.Chdir(core.WorkDir.String()); err != nil {
+	t.Chdir(core.WorkDir)
+	dir := core.JoinPath(core.WorkDir, core.InstancesWord, "testinst", core.InstanceArchiveFolder)
+	if err := core.MkdirAllDefault(dir); err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = os.Chdir(orig) }()
-	dir := core.WorkDir.Join(core.InstancesWord, "testinst", core.InstanceArchiveFolder)
-	if err := dir.MkdirAll(); err != nil {
-		t.Fatal(err)
-	}
-	for _, f := range []string{core.ArchiveLocationFilename, "config"} {
-		if err := dir.Join(f).WriteFile([]byte("my-secret")); err != nil {
+	for _, f := range []string{("x" + core.SnapshotSecretsSuffix), "config"} {
+		if err := core.WriteFileDefault(core.JoinPath(dir, f), []byte("my-secret")); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -38,10 +34,10 @@ func TestWorkspaceHidesArchiveCredentials(t *testing.T) {
 		return rec
 	}
 	list := call("GET", "/api/workspace/files", "").Body.String()
-	if !strings.Contains(list, core.ArchiveLocationFilename+`","isDir":false,"size":9,"secret":true`) || !strings.Contains(list, "archive/config") || strings.Contains(list, "my-secret") {
+	if !strings.Contains(list, ("x"+core.SnapshotSecretsSuffix)+`","isDir":false,"size":9,"secret":true`) || !strings.Contains(list, "archive/config") || strings.Contains(list, "my-secret") {
 		t.Errorf("the listing: %s", list)
 	}
-	path := "/api/workspace/file?path=instances/testinst/archive/" + core.ArchiveLocationFilename
+	path := "/api/workspace/file?path=instances/testinst/archive/" + ("x" + core.SnapshotSecretsSuffix)
 	// shown: how to see it in a terminal, never what it holds
 	if rec := call("GET", path, ""); rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "my-secret") || !strings.Contains(rec.Body.String(), "cat '") || !strings.Contains(rec.Body.String(), `"secret":true`) {
 		t.Errorf("GET: %d %s", rec.Code, rec.Body.String())
@@ -51,16 +47,37 @@ func TestWorkspaceHidesArchiveCredentials(t *testing.T) {
 	}
 }
 
+// The credentials file is listed as a secret; its view says how to copy it
+// and how to see it in a terminal, never what it holds; it is never saved.
+func TestWorkspaceHidesTheCredentialsFile(t *testing.T) {
+	defer apiTestSetup(t)()
+	t.Chdir(core.WorkDir)
+	if err := os.WriteFile(core.CredentialsPath(), []byte("version: 1\n# my-secret\n"), core.CredentialsFileMode); err != nil {
+		t.Fatal(err)
+	}
+	list := apiJSON(t, "GET", "/api/workspace/files", nil).Body.String()
+	if !strings.Contains(list, core.CredentialsFilename+`","isDir":false,"size":23,"secret":true`) || strings.Contains(list, "my-secret") {
+		t.Errorf("the listing: %s", list)
+	}
+	path := "/api/workspace/file?path=" + core.CredentialsFilename
+	if rec := apiJSON(t, "GET", path, nil); rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "my-secret") ||
+		!strings.Contains(rec.Body.String(), "cat '") || !strings.Contains(rec.Body.String(), "maintain credentials copy") {
+		t.Errorf("GET: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := doRequest(t, "POST", path, `{"content":"x"}`); rec.Code != http.StatusBadRequest {
+		t.Errorf("POST: %d %s", rec.Code, rec.Body.String())
+	}
+	if content, _ := os.ReadFile(core.CredentialsPath()); !strings.Contains(string(content), "my-secret") {
+		t.Error("the file was changed")
+	}
+}
+
 // chem_orc.yml and its debug copy are shown with their secrets redacted (the
 // installation's private key, passwords), and what is shown can't be saved
 // back over the file.
 func TestWorkspaceShowsConfigFilesRedactedAndReadOnly(t *testing.T) {
 	defer apiTestSetup(t)()
-	orig, _ := os.Getwd()
-	if err := os.Chdir(core.WorkDir.String()); err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = os.Chdir(orig) }()
+	t.Chdir(core.WorkDir)
 	const body = "version: \"3.0\"\ninstallation:\n  seed: PLANTEDSEEDVALUE\nsomething:\n  restic_password: PLANTEDPASSWORD\n  note: kept\n"
 	server := NewServer()
 	for _, name := range []string{"chem_orc.yml", "chem_orc.debug.yml"} {
@@ -95,25 +112,21 @@ func TestWorkspaceShowsConfigFilesRedactedAndReadOnly(t *testing.T) {
 // holds a secret as it is, and leaves a private file private when saved.
 func TestWorkspaceRefusesLinksHidesSecretsKeepsModes(t *testing.T) {
 	defer apiTestSetup(t)()
-	orig, _ := os.Getwd()
-	if err := os.Chdir(core.WorkDir.String()); err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = os.Chdir(orig) }()
-	inst := core.WorkDir.Join(core.InstancesWord, "testinst")
-	if err := inst.Join("shared", "backup").MkdirAll(); err != nil {
+	t.Chdir(core.WorkDir)
+	inst := core.JoinPath(core.WorkDir, core.InstancesWord, "testinst")
+	if err := core.MkdirAllDefault(core.JoinPath(inst, "shared", "backup")); err != nil {
 		t.Fatal(err)
 	}
 	outside := filepath.Join(t.TempDir(), "planted")
-	if err := os.Symlink(outside, inst.Join("shared", "dangling").String()); err != nil {
+	if err := os.Symlink(outside, core.JoinPath(inst, "shared", "dangling")); err != nil {
 		t.Fatal(err)
 	}
-	for _, f := range []string{"backup-261215-010101" + core.SnapshotSecretsSuffix, core.ResticPasswordFilename, "k" + core.BackupKeyFileSuffix} {
-		if err := inst.Join("shared", "backup", f).WriteFile([]byte("my-secret")); err != nil {
+	for _, f := range []string{"backup-261215-010101" + core.SnapshotSecretsSuffix, ("x" + core.SnapshotSecretsSuffix), "k" + core.BackupKeyFileSuffix} {
+		if err := core.WriteFileDefault(core.JoinPath(inst, "shared", "backup", f), []byte("my-secret")); err != nil {
 			t.Fatal(err)
 		}
 	}
-	private := inst.Join("shared", "private.txt").String()
+	private := core.JoinPath(inst, "shared", "private.txt")
 	if err := os.WriteFile(private, []byte("a"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -132,12 +145,12 @@ func TestWorkspaceRefusesLinksHidesSecretsKeepsModes(t *testing.T) {
 		t.Errorf("the link's target was created: %v", err)
 	}
 	list := call("GET", "/api/workspace/files", "").Body.String()
-	for _, f := range []string{core.SnapshotSecretsSuffix, core.ResticPasswordFilename, core.BackupKeyFileSuffix} {
+	for _, f := range []string{core.SnapshotSecretsSuffix, ("x" + core.SnapshotSecretsSuffix), core.BackupKeyFileSuffix} {
 		if !strings.Contains(list, f+`","isDir":false,"size":9,"secret":true`) {
 			t.Errorf("the listing doesn't mark %s as secret: %s", f, list)
 		}
 	}
-	if rec := call("GET", "/api/workspace/file?path=instances/testinst/shared/backup/"+core.ResticPasswordFilename, ""); rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "my-secret") || !strings.Contains(rec.Body.String(), "cat '") {
+	if rec := call("GET", "/api/workspace/file?path=instances/testinst/shared/backup/"+("x"+core.SnapshotSecretsSuffix), ""); rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "my-secret") || !strings.Contains(rec.Body.String(), "cat '") {
 		t.Errorf("the archive password: %d %s", rec.Code, rec.Body.String())
 	}
 	if rec := call("POST", "/api/workspace/file?path=instances/testinst/shared/private.txt", `{"content":"b"}`); rec.Code != http.StatusOK {
@@ -145,5 +158,89 @@ func TestWorkspaceRefusesLinksHidesSecretsKeepsModes(t *testing.T) {
 	}
 	if info, err := os.Stat(private); err != nil || info.Mode().Perm() != 0o600 {
 		t.Errorf("mode after the save: %v %v", info.Mode(), err)
+	}
+}
+
+// A folder of an instance that is a link back to the work folder opens no way
+// to the files at its top: none is created there, and the configuration
+// behind it is judged as the configuration (shown redacted, never saved).
+func TestWorkspaceLinkToWorkFolderReachesNothingAtTheTop(t *testing.T) {
+	defer apiTestSetup(t)()
+	t.Chdir(core.WorkDir)
+	const body = "version: \"3.0\"\nsomething:\n  restic_password: PLANTEDPASSWORD\n"
+	if err := os.WriteFile(core.DefaultConfigFilepath, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	inst := core.JoinPath(core.WorkDir, core.InstancesWord, "a")
+	if err := core.MkdirAllDefault(inst); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join("..", ".."), core.JoinPath(inst, "link")); err != nil {
+		t.Skip("no symlinks here:", err)
+	}
+	server := NewServer()
+	call := func(method, path, content string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, path, strings.NewReader(content))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		server.ServeHTTP(rec, req)
+		return rec
+	}
+	if rec := call("POST", "/api/workspace/file?path=instances/a/link/evil.txt", `{"content":"x"}`); rec.Code == http.StatusOK {
+		t.Errorf("a file was created at the top of the work folder: %d", rec.Code)
+	}
+	if _, err := os.Lstat("evil.txt"); !os.IsNotExist(err) {
+		t.Errorf("evil.txt exists: %v", err)
+	}
+	if rec := call("GET", "/api/workspace/file?path=instances/a/link/chem_orc.yml", ""); strings.Contains(rec.Body.String(), "PLANTED") {
+		t.Errorf("the configuration was read unredacted through a link: %s", rec.Body.String())
+	}
+	if rec := call("POST", "/api/workspace/file?path=instances/a/link/chem_orc.yml", `{"content":"x"}`); rec.Code == http.StatusOK {
+		t.Errorf("the configuration was saved through a link: %d", rec.Code)
+	}
+	if data, _ := os.ReadFile(core.DefaultConfigFilepath); string(data) != body {
+		t.Errorf("chem_orc.yml changed: %q", data)
+	}
+}
+
+// A credential file answers with how to see it only when it exists, as a
+// regular file, below instances/ and not behind a link.
+func TestWorkspaceCredentialHintOnlyForARealFile(t *testing.T) {
+	defer apiTestSetup(t)()
+	t.Chdir(core.WorkDir)
+	dir := core.JoinPath(core.WorkDir, core.InstancesWord, "a", core.InstanceArchiveFolder)
+	if err := core.MkdirAllDefault(dir); err != nil {
+		t.Fatal(err)
+	}
+	server := NewServer()
+	rec := httptest.NewRecorder()
+	server.ServeHTTP(rec, httptest.NewRequest("GET", "/api/workspace/file?path=instances/a/archive/"+("x"+core.SnapshotSecretsSuffix), nil))
+	if rec.Code == http.StatusOK || strings.Contains(rec.Body.String(), "cat '") {
+		t.Errorf("a hint for a file that doesn't exist: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+// The log is shown but never saved over: the logger appends to it and the
+// audit trail must stay what was written.
+func TestWorkspaceLogsAreReadOnly(t *testing.T) {
+	defer apiTestSetup(t)()
+	t.Chdir(core.WorkDir)
+	if err := os.MkdirAll(core.LogFolder, core.LogFolderMode); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{core.LogFolder + "/" + core.LogFilename, "old.log"} {
+		if err := os.WriteFile(name, []byte("kept\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		rec := apiJSON(t, "GET", "/api/workspace/file?path="+name, nil)
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "kept") || !strings.Contains(rec.Body.String(), `"readOnly":"`) {
+			t.Errorf("GET %s: %d %s", name, rec.Code, rec.Body.String())
+		}
+		if rec := doRequest(t, "POST", "/api/workspace/file?path="+name, `{"content":"x"}`); rec.Code != http.StatusForbidden {
+			t.Errorf("saving %s: %d", name, rec.Code)
+		}
+		if data, _ := os.ReadFile(name); string(data) != "kept\n" {
+			t.Errorf("%s changed: %q", name, data)
+		}
 	}
 }

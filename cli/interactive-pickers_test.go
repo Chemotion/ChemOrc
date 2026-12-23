@@ -50,7 +50,10 @@ func TestPatchRevertPicksFromThePatchesInEffect(t *testing.T) {
 // the one chosen; quiet mode needs the path.
 func TestWorkspaceViewPicksAFile(t *testing.T) {
 	defer testSetup(t)()
-	if err := os.WriteFile("chem_orc.log", []byte("a log line\n"), 0o600); err != nil {
+	if err := os.MkdirAll(core.LogFolder, core.LogFolderMode); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(core.LogDisplayName, []byte("a log line\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile("notes.txt", []byte("not offered"), 0o600); err != nil {
@@ -60,7 +63,7 @@ func TestWorkspaceViewPicksAFile(t *testing.T) {
 	prompter = stubPrompter{selectFn: func(options []string) string {
 		offered = options
 		for _, o := range options {
-			if o == "chem_orc.log" {
+			if o == core.LogDisplayName {
 				return o
 			}
 		}

@@ -3,6 +3,7 @@ package engine
 import (
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -11,7 +12,6 @@ import (
 	"github.com/Chemotion/chemOrc/core/coretest"
 	"github.com/Chemotion/chemOrc/engine/config"
 	"github.com/Chemotion/chemOrc/engine/parcel"
-	"github.com/chigopher/pathlib"
 )
 
 // parcelCheckDocker fakes Docker for the parcel checks of import, upgrade
@@ -26,7 +26,7 @@ type parcelCheckDocker struct {
 func parcelCheckFixture(t *testing.T) *parcelCheckDocker {
 	t.Helper()
 	coretest.CoreTestFixture(t)
-	core.Conf.SetConfigFile(core.WorkDir.Join(core.DefaultConfigFilepath).String())
+	core.Conf.SetConfigFile(core.WorkPath(core.DefaultConfigFilepath))
 	origFS := config.DefaultConfigsFS
 	t.Cleanup(func() { config.DefaultConfigsFS = origFS })
 	config.DefaultConfigsFS = fstest.MapFS{"payload/compose.yml": &fstest.MapFile{Data: []byte(parcelTestComposeBody)}}
@@ -34,11 +34,11 @@ func parcelCheckFixture(t *testing.T) *parcelCheckDocker {
 	// the instance "air" runs the embedded compose file's services
 	core.Conf.Set(core.JoinKey(core.InstancesWord, "air", "name"), "air-1")
 	core.Conf.Set(core.JoinKey(core.InstancesWord, "air", "image"), "test/chemotion:eln-4.0.0")
-	dir := core.WorkDir.Join(core.InstancesWord, "air-1")
-	if err := dir.MkdirAll(); err != nil {
+	dir := core.JoinPath(core.WorkDir, core.InstancesWord, "air-1")
+	if err := core.MkdirAllDefault(dir); err != nil {
 		t.Fatal(err)
 	}
-	if err := dir.Join(core.ComposeFilename).WriteFile([]byte(parcelTestComposeBody)); err != nil {
+	if err := core.WriteFileDefault(core.JoinPath(dir, core.ComposeFilename), []byte(parcelTestComposeBody)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -76,11 +76,11 @@ func requestParcel(t *testing.T, services map[string]string, target string) stri
 	if err != nil {
 		t.Fatal(err)
 	}
-	reqPath := pathlib.NewPath(t.TempDir()).Join("r.yml").String()
+	reqPath := filepath.Join(t.TempDir(), "r.yml")
 	if err := os.WriteFile(reqPath, content, 0644); err != nil {
 		t.Fatal(err)
 	}
-	out := pathlib.NewPath(t.TempDir()).Join("p.tar").String()
+	out := filepath.Join(t.TempDir(), "p.tar")
 	if err := parcel.ExportRequestParcel(reqPath, out, ""); err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +127,7 @@ func TestUpgradeFromParcelRefusesMissingImageAndOtherTarget(t *testing.T) {
 func TestParcelConsumersRefuseOtherPlatform(t *testing.T) {
 	d := parcelCheckFixture(t)
 	d.platform = core.PlatformLinuxArm64
-	p := pathlib.NewPath(t.TempDir()).Join("p.tar").String()
+	p := filepath.Join(t.TempDir(), "p.tar")
 	if err := parcel.ExportParcel("embedded", p, "", ""); err != nil {
 		t.Fatal(err)
 	}
@@ -151,7 +151,7 @@ func TestParcelConsumersRefuseOtherPlatform(t *testing.T) {
 // import (every image is in it) and is loaded.
 func TestImportParcelFullParcelPassesImageCheck(t *testing.T) {
 	d := parcelCheckFixture(t)
-	p := pathlib.NewPath(t.TempDir()).Join("p.tar").String()
+	p := filepath.Join(t.TempDir(), "p.tar")
 	if err := parcel.ExportParcel("embedded", p, "", ""); err != nil {
 		t.Fatal(err)
 	}

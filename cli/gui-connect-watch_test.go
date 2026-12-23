@@ -33,7 +33,7 @@ func TestWatchRemoteGUI(t *testing.T) {
 				a := c.answers[min(i, len(c.answers)-1)]
 				i++
 				return a.status, a.err
-			}, time.Millisecond, c.limit)
+			}, time.Millisecond, c.limit, nil)
 			if c.want == "" && err != nil || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
 				t.Errorf("err = %v, want %q", err, c.want)
 			}
@@ -41,7 +41,7 @@ func TestWatchRemoteGUI(t *testing.T) {
 	}
 	done := make(chan struct{})
 	close(done)
-	if err := watchRemoteGUI(done, func() (int, error) { return 0, down.err }, time.Millisecond, time.Hour); err != nil {
+	if err := watchRemoteGUI(done, func() (int, error) { return 0, down.err }, time.Millisecond, time.Hour, nil); err != nil {
 		t.Errorf("the user left: %v", err)
 	}
 }

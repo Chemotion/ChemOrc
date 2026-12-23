@@ -17,9 +17,9 @@ const secretsTestOverride = "services:\n" +
 // A snapshot with a dump stores the instance's keys next to it, private.
 func TestTakeSnapshot_StoresSecrets(t *testing.T) {
 	internal := coretest.DuplicateTestSetup(t, "snapkeys")
-	_ = core.WorkDir.Join(core.InstancesWord, internal, core.ComposeFilename).WriteFile([]byte(coretest.SecretsTestCompose))
-	override := core.WorkDir.Join(core.InstancesWord, internal, core.OrcComposeFilename)
-	if err := override.WriteFile([]byte(secretsTestOverride)); err != nil {
+	_ = core.WriteFileDefault(core.WorkPath(core.InstancesWord, internal, core.ComposeFilename), []byte(coretest.SecretsTestCompose))
+	override := core.WorkPath(core.InstancesWord, internal, core.OrcComposeFilename)
+	if err := core.WriteFileDefault(override, []byte(secretsTestOverride)); err != nil {
 		t.Fatal(err)
 	}
 	set, err := TakeSnapshot("snapkeys", core.PortionDB)

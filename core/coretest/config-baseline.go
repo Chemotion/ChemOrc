@@ -57,7 +57,7 @@ func ConfigBaselineFixture(t *testing.T) string {
 	origCurrentInstance := core.CurrentInstance
 	t.Cleanup(func() { core.CurrentInstance = origCurrentInstance })
 
-	cfgPath := core.WorkDir.Join(core.DefaultConfigFilepath).String()
+	cfgPath := core.WorkPath(core.DefaultConfigFilepath)
 	if err := os.WriteFile(cfgPath, []byte(BaselineConfigYAML), 0644); err != nil {
 		t.Fatalf("failed to write baseline %s: %v", core.DefaultConfigFilepath, err)
 	}

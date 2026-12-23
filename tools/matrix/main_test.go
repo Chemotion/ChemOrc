@@ -4,7 +4,7 @@ import (
 	"reflect"
 	"testing"
 
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 func parse(t *testing.T, s string) *composeFile {
@@ -33,5 +33,19 @@ func TestEnvDifferences(t *testing.T) {
 	}
 	if d := envDifferences(ours, ours); len(d) != 0 {
 		t.Errorf("same files differ: %q", d)
+	}
+}
+
+func TestCutImageTag(t *testing.T) {
+	for ref, want := range map[string][3]string{
+		"example.org/app:1.2":               {"example.org/app", "1.2", "true"},
+		"registry.example.org:5000/app:1.2": {"registry.example.org:5000/app", "1.2", "true"},
+		"registry.example.org:5000/app":     {"registry.example.org:5000/app", "", "false"},
+		"app":                               {"app", "", "false"},
+	} {
+		image, tag, ok := cutImageTag(ref)
+		if image != want[0] || tag != want[1] || (want[2] == "true") != ok {
+			t.Errorf("%s: got %q %q %v", ref, image, tag, ok)
+		}
 	}
 }

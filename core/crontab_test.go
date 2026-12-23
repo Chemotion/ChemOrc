@@ -47,6 +47,7 @@ func TestRemoveInstanceCronJobs(t *testing.T) {
 	}
 	cron := BuildCronBlock("main-1", "SNAPSHOT", "0 2 * * *", cronLine("/w", "a")) +
 		BuildCronBlock("main-1", "ARCHIVE", "0 4 * * *", cronLine("/w", "b")) +
+		BuildCronBlock("main-1", "PRUNE", "0 5 * * *", cronLine("/w", "d")) +
 		BuildCronBlock("main-10", "SNAPSHOT", "0 2 * * *", cronLine("/w", "c"))
 	writes := 0
 	defer SetCrontabMocksForTest(

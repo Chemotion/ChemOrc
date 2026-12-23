@@ -27,7 +27,7 @@ func newChangeFixture(t *testing.T) *changeFixture {
 	t.Helper()
 	f := &changeFixture{present: map[string]bool{}}
 	f.dir = imagesInstance(t, false)
-	core.Conf.SetConfigFile(core.WorkDir.Join(core.DefaultConfigFilepath).String())
+	core.Conf.SetConfigFile(core.WorkPath(core.DefaultConfigFilepath))
 	if err := core.WriteConfig(true); err != nil {
 		t.Fatal(err)
 	}
@@ -359,8 +359,8 @@ func TestListServiceDetails_LinksAndOrder(t *testing.T) {
 }
 
 func TestParseServiceStates(t *testing.T) {
-	got := parseServiceStates("eln\trunning\tUp 3 minutes (healthy)\nspectra\trunning\tUp 1 second (health: starting)\nworker\texited\tExited (1) 2 seconds ago\n")
-	if got["eln"] != (ServiceRuntime{"running", "healthy"}) || got["spectra"].Health != "starting" || got["worker"].State != "exited" {
+	got := parseServiceStates("eln\trunning\tUp 3 minutes (healthy)\tc0ffee\nspectra\trunning\tUp 1 second (health: starting)\nworker\texited\tExited (1) 2 seconds ago\n")
+	if got["eln"] != (ServiceRuntime{"running", "healthy", "c0ffee"}) || got["spectra"].Health != "starting" || got["worker"].State != "exited" {
 		t.Errorf("%+v", got)
 	}
 }

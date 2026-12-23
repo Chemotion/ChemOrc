@@ -7,8 +7,23 @@
 export const SCHEDULE_PERIODS = {
   snapshot: { hourly: "0 * * * *", daily: "0 2 * * *", weekly: "0 2 * * 0", monthly: "0 2 1 * *" },
   archive: { hourly: "30 * * * *", daily: "0 3 * * *", weekly: "0 3 * * 0", monthly: "0 3 1 * *" },
-  prune: { hourly: "45 * * * *", daily: "0 4 * * *", weekly: "0 4 * * 0", monthly: "0 4 1 * *" }
+  prune: { hourly: "45 * * * *", daily: "0 4 * * *", weekly: "0 4 * * 0", monthly: "0 4 1 * *" },
+  prune_snapshot_remote: { hourly: "50 * * * *", daily: "15 4 * * *", weekly: "15 4 * * 0", monthly: "15 4 1 * *" },
+  prune_archive_local: { hourly: "55 * * * *", daily: "30 4 * * *", weekly: "30 4 * * 0", monthly: "30 4 1 * *" },
+  prune_archive_remote: { hourly: "58 * * * *", daily: "45 4 * * *", weekly: "45 4 * * 0", monthly: "45 4 1 * *" }
 };
+// core.SchedulePruneJobs and core.SchedulePruneDefaults, as a schedule answer carries them
+export const PRUNE_TABLES = {
+  pruneJobs: { "snapshot-local": "prune", "snapshot-remote": "prune_snapshot_remote", "archive-local": "prune_archive_local", "archive-remote": "prune_archive_remote" },
+  pruneDefaults: { "snapshot-local": "daily", "snapshot-remote": "daily", "archive-local": "weekly", "archive-remote": "weekly" }
+};
+// noPrunes is a schedule's prunes with none on.
+export const noPrunes = () => ({
+  "snapshot-local": { enabled: false, cron: "" },
+  "snapshot-remote": { enabled: false, cron: "" },
+  "archive-local": { enabled: false, cron: "" },
+  "archive-remote": { enabled: false, cron: "" }
+});
 
 // What GET .../env-settings answers: the settings of the .env form with the
 // values in `state.envValues` (a small part of the server's catalogue).
@@ -175,6 +190,8 @@ export function defaultState() {
     envValues: { SMTP_ADDRESS: "smtp.example.org", SMTP_PASSWORD: "secret", MY_OWN: "x" },
     instancesStatus: 200,
     proxyStatus: "Stopped",
+    // set once a proxy configuration has been saved
+    proxyConfigured: false,
     dozzleStatus: "Stopped",
     validToken: "acid-zoom-crane-jolt",
     spectraEnabled: false,
@@ -219,10 +236,9 @@ export function defaultState() {
       snapshotEnabled: true,
       snapshotCron: "0 2 * * *",
       snapshotVerify: false,
-      pruneEnabled: false,
-      pruneCron: "0 4 * * *",
       archiveEnabled: false,
-      archiveCron: "0 3 * * *"
+      archiveCron: "0 3 * * *",
+      prunes: noPrunes()
     },
     address: "http://localhost:4000",
     privileges: "standard",
@@ -309,6 +325,9 @@ export async function mockApi(page, state) {
       if (method === "POST") return json({ message: "created" });
       return json(["user1@example.com"]);
     }
+    if (path === "/api/system/rootful-docker") {
+      return json({ rootful: false, accepted: false, risk: "", warning: "", guideUrl: "https://docs.docker.com/engine/security/rootless/" });
+    }
     if (path === "/api/system/info") {
       return json({
         cliVersion: "3.1.2",
@@ -318,8 +337,22 @@ export async function mockApi(page, state) {
         dockerVersion: "20.10.12",
         disk: { total: "100.0 GiB", free: "50.0 GiB" },
         memory: { total: "16.0 GiB", free: "8.0 GiB" },
-        cronFailures: state.cronFailures || []
+        cronFailures: state.cronFailures || [],
+        localAddress: "http://localhost",
+        defaultAdmin: { email: "eln-admin@example.org" }
       });
+    }
+    if (path === "/api/system/chemorc-update" && method === "GET") {
+      return json({ current: "3.1.2", latest: "3.1.2", available: false, airgapped: false, checkFailed: false });
+    }
+    if (path === "/api/system/optional-services") {
+      return json([
+        { name: "spectra", purpose: "Shows spectra and predicts NMR spectra" },
+        { name: "pdftext", purpose: "Reads the text of safety data sheets (PDF)" }
+      ]);
+    }
+    if (/^\/api\/instances\/[^/]+\/setup$/.test(path)) {
+      return json(state.setup || { state: "none", start: false });
     }
     if (path === "/api/system/compose-sources") {
       return json({
@@ -341,36 +374,76 @@ export async function mockApi(page, state) {
       ];
       return route.fulfill({ status: 200, contentType: "text/plain", body: lines.join("\n") + "\n" });
     }
+    if (path === "/api/instances/testinst/backups" && method === "GET" && url.searchParams.get("type") === "remote-snapshot") {
+      return json([{ id: "feedface01", stamp: "20261210-050000", time: "2026-12-10T05:00:00Z", full: true, keep: true, reason: "newest", elnVersion: "4.0.2" }]);
+    }
+    if (path === "/api/instances/testinst/backups" && method === "GET" && url.searchParams.get("type") === "remote-archive") {
+      return json([{ id: "c0ffee0123456789", time: "2026-12-10T03:30:00Z", hostname: "chemorc-testinst-12345", keep: true, reason: "newest" }]);
+    }
     if (path === "/api/instances/testinst/backups" && method === "GET") {
       return json([
         { timestampStr: "2026-01-01 02:00:00", elnVersion: "1.0", keep: true, reason: "within retention" }
       ]);
     }
+    if (path.startsWith("/api/instances/testinst/backups/folder")) {
+      // the folder on this computer of each kind; a move is confirmed first
+      const posted = method === "POST" ? route.request().postDataJSON() : null;
+      const kind = url.searchParams.get("kind") || (posted && posted.kind) || "archive";
+      const own = `/work/instances/testinst-12345/${kind === "snapshot" ? "backup" : "archive"}`;
+      state.folders = state.folders || {};
+      const folder = () => ({ kind, folder: state.folders[kind] || own, default: own, chosen: !!state.folders[kind], bytes: 1536, size: "1.5 KiB", network: "" });
+      if (method === "GET") return json(folder());
+      const to = posted.path || own;
+      const change = { kind, from: folder().folder, to, default: !posted.path, entries: 3, bytes: 1536, size: "1.5 KiB", warnings: [], message: `This moves 1.5 KiB (3 files and folders) of the ${kind}s of testinst from ${folder().folder} to ${to}.` };
+      if (path.endsWith("/check")) return json(change);
+      if (!posted.move) return json({ error: change.message, confirm: "move", change }, 409);
+      state.folders[kind] = posted.path;
+      return json({ folder: folder(), change });
+    }
     if (path.startsWith("/api/instances/testinst/backups/location")) {
+      // the snapshots and the archives each have a place (?kind= or the
+      // body's kind; the archives are the default)
+      const posted = method === "POST" ? route.request().postDataJSON() : null;
+      const kind = url.searchParams.get("kind") || (posted && posted.kind) || "archive";
+      const snap = kind === "snapshot";
+      const where = () => (snap ? state.snapshotLocation || "" : state.archiveLocation);
       const place = () => ({
-        location: state.archiveLocation,
-        folder: "/work/instances/testinst-12345/archive",
-        set: state.archiveLocation ? ["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"] : [],
+        kind,
+        location: where(),
+        local: snap ? !!state.snapshotLocal : !!state.archiveLocal,
+        folder: snap ? "/work/instances/testinst-12345/backup" : "/work/instances/testinst-12345/archive",
+        set: where() ? ["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"] : [],
         hasKeyFile: false,
-        folderArchives: !!state.archiveLocation,
+        folderArchives: !snap && !!state.archiveLocation && !state.archiveLocal,
         backends: [
           {
             scheme: "s3",
             title: "S3 storage",
             example: "s3:https://s3.example.org/my-bucket/my-eln",
             variables: [
-              { name: "AWS_ACCESS_KEY_ID", label: "Access key", required: true },
-              { name: "AWS_SECRET_ACCESS_KEY", label: "Secret key", secret: true, required: true }
+              { name: "AWS_ACCESS_KEY_ID", label: "Access Key ID", required: true, hint: "AWS, MinIO, Backblaze B2 or Wasabi: the key ID." },
+              { name: "AWS_SECRET_ACCESS_KEY", label: "Secret Access Key", secret: true, required: true, hint: "Shown once when the key is created." }
             ]
           },
           { scheme: "sftp", title: "SFTP server", example: "sftp://backup@server.example.org//backups/eln", keyFile: "The private SSH key", keyFileRequired: true, variables: [] }
         ]
       });
-      const body = method === "POST" ? route.request().postDataJSON() : null;
+      const body = posted;
       state.locationCalls.push({ method, path, body });
       if (method === "GET") return json(place());
       if (method === "DELETE") {
-        state.archiveLocation = "";
+        // kept only there, the backups there are the only copies: the
+        // request must say it leaves them
+        if (where() && !(snap ? state.snapshotLocal : state.archiveLocal) && url.searchParams.get("leaveOnlyCopies") !== "true") {
+          return json({ error: `The ${kind}s of testinst are kept only at ${where()}: those are the only copies.`, confirm: "leaveOnlyCopies" }, 409);
+        }
+        if (snap) state.snapshotLocation = "";
+        else state.archiveLocation = "";
+        return json(place());
+      }
+      if (path.endsWith("/local")) {
+        if (snap) state.snapshotLocal = body.local;
+        else state.archiveLocal = body.local;
         return json(place());
       }
       if (path.endsWith("/test")) {
@@ -379,13 +452,19 @@ export async function mockApi(page, state) {
       if (state.locationOthers.length && !body.takeOver) {
         return json({ error: "the location holds the archives of another instance", confirm: "takeOver", others: state.locationOthers }, 409);
       }
-      state.archiveLocation = body.location;
+      if (snap) {
+        state.snapshotLocation = body.location;
+        state.snapshotLocal = !!body.local;
+      } else {
+        state.archiveLocation = body.location;
+        state.archiveLocal = !!body.local;
+      }
       return json({ place: place(), check: { exists: true, archives: 3, others: state.locationOthers, message: "ok" } });
     }
     if (path === "/api/system/recovery/storages" && method === "GET") {
       return json({
         backends: [
-          { scheme: "s3", title: "S3 storage", example: "s3:https://s3.example.org/my-bucket/my-eln", variables: [{ name: "AWS_SECRET_ACCESS_KEY", label: "Secret key", secret: true, required: true }] }
+          { scheme: "s3", title: "S3 storage", example: "s3:https://s3.example.org/my-bucket/my-eln", variables: [{ name: "AWS_SECRET_ACCESS_KEY", label: "Secret Access Key", secret: true, required: true }] }
         ]
       });
     }
@@ -409,16 +488,20 @@ export async function mockApi(page, state) {
         state.schedule = body;
         return json({ status: "success" });
       }
-      return json({ ...state.schedule, periods: SCHEDULE_PERIODS });
+      return json({ ...state.schedule, periods: SCHEDULE_PERIODS, ...PRUNE_TABLES });
     }
-    if (path === "/api/instances/testinst/services/spectra/toggle") {
-      state.spectraEnabled = !state.spectraEnabled;
-      return json({ message: "toggled" });
+    if (path === "/api/instances/testinst/services/spectra/source") {
+      const { source, address } = route.request().postDataJSON();
+      state.spectraEnabled = source === "here";
+      return json({ source, address });
+    }
+    if (path === "/api/system/help-links") {
+      return json({ gettingStarted: "https://docs.example.org/start", elnDocs: "https://docs.example.org/eln", chemOrcDocs: "https://docs.example.org/chemorc", helpdesk: "https://help.example.org" });
     }
     if (path === "/api/instances/testinst/services") {
       return json([
-        { name: "eln", enabled: true },
-        { name: "spectra", enabled: state.spectraEnabled, optional: true, file: "config/spectra.yml" }
+        { name: "eln", enabled: true, source: "here" },
+        { name: "spectra", enabled: state.spectraEnabled, source: state.spectraEnabled ? "here" : "off", runtime: { state: state.spectraEnabled ? "running" : "" }, optional: true, file: "config/spectra.yml", purpose: "Shows spectra and predicts NMR spectra" }
       ]);
     }
     if (path === "/api/instances/testinst/config/spectra") {
@@ -443,7 +526,7 @@ export async function mockApi(page, state) {
     if (path === "/api/instances/testinst/configs") {
       return json([
         { name: "config/spectra.yml", kind: "spectra", exists: true, template: "production:\n  # spectra\n" },
-        { name: ".env", kind: "env", exists: false }
+        { name: ".env", kind: "env", exists: false, purpose: "Environment settings of the ELN" }
       ]);
     }
     if (path === "/api/instances/testinst/address") {
@@ -452,7 +535,12 @@ export async function mockApi(page, state) {
         state.address = body.address;
         return json({ address: state.address, changed, restartNeeded: changed && state.instanceStatus === "Up", message: `Address set to ${state.address}.` });
       }
-      return json({ address: state.address });
+      return json({ address: state.address, routed: !!state.proxyConfigured && !state.noProxy, noProxy: !!state.noProxy });
+    }
+    if (path === "/api/instances/testinst/proxy-routing" && method === "POST") {
+      const changed = !!state.noProxy === !!body.routed;
+      state.noProxy = !body.routed;
+      return json({ address: state.address, routed: body.routed, noProxy: state.noProxy, changed, restartNeeded: changed && state.instanceStatus === "Up", message: "Saved." });
     }
     if (path === "/api/instances/testinst/health") {
       return json(state.health || { up: true, running: 9, services: 9, jobs: { waiting: 0, running: 0, failingCount: 0 }, problems: [] });
@@ -474,7 +562,7 @@ export async function mockApi(page, state) {
       return json({ mode: state.networks });
     }
     if (path === "/api/instances/testinst/backups/encryption") {
-      return json({ enabled: false, algorithm: "", recipient: "", keyId: "", keyStored: false, keyPath: "", format: "age", warning: "Lose the key and the encrypted backups are unreadable." });
+      return json({ enabled: false, algorithm: "", recipient: "", keyId: "", keyStored: false, keyFile: "", format: "age", warning: "Lose the key and the encrypted backups are unreadable." });
     }
     if (path === "/api/instances/testinst/backups/retention") {
       return json({
@@ -489,11 +577,11 @@ export async function mockApi(page, state) {
         snapshotEnabled: false,
         snapshotCron: "",
         snapshotVerify: false,
-        pruneEnabled: false,
-        pruneCron: "",
         archiveEnabled: false,
         archiveCron: "",
-        periods: SCHEDULE_PERIODS
+        prunes: noPrunes(),
+        periods: SCHEDULE_PERIODS,
+        ...PRUNE_TABLES
       });
     }
     if (path === "/api/system/telemetry") {
@@ -608,8 +696,16 @@ export async function mockApi(page, state) {
     if (path === "/api/instances/testinst/sign-in/oidc/test") {
       return json({ checks: [{ title: "The provider's description", ok: true, text: "The provider at login.example.org describes itself as the ELN needs it." }, { title: "The button in the ELN", ok: false, text: "the ELN shows none. Switch the sign-in on and restart the instance" }] });
     }
+    if (path === "/api/instances/testinst/parcel-request/targets") {
+      return json({ targets: [] });
+    }
+    if (path === "/api/system/address-check" && method === "POST") {
+      const a = String(body.address || "");
+      const publicHost = !/^(https?:\/\/)?(localhost|127\.0\.0\.1)([:/]|$)/i.test(a);
+      return json(/\s/.test(a) ? { ok: false, reason: "The address must not contain spaces." } : { ok: true, reason: "", publicHost });
+    }
     if (path === "/api/system/proxy/status") {
-      return json({ status: state.proxyStatus, defaultSSLEmail: "default@example.com" });
+      return json({ status: state.proxyStatus, defaultSSLEmail: "default@example.com", ...(state.proxyConfigured ? { configured: { proxyType: "nginx", httpPort: 80, httpsPort: 443, sslType: "none" } } : {}) });
     }
     if (path === "/api/system/proxy/start") {
       state.shibbolethProxyTodo = false;
@@ -621,9 +717,11 @@ export async function mockApi(page, state) {
       return json({ message: "stopped" });
     }
     if (path === "/api/system/proxy/remove") {
+      state.proxyConfigured = false;
       return json({ status: "success", restartInstances: [] });
     }
     if (path === "/api/system/proxy/configure") {
+      state.proxyConfigured = true;
       return json({ message: "configured" });
     }
     if (path === "/api/system/dozzle/status") {
@@ -669,12 +767,18 @@ export async function mockApi(page, state) {
         summary: "1 reachable, 1 blocked or not reachable, 0 with a certificate that is not the host's own, 0 to try in a browser, 0 not tested"
       });
     }
+    if (path === "/api/system/credentials/kept") {
+      return json({ kept: [], credentials: { exists: false, unsaved: false, version: "", filename: "chem_orc.credentials", warning: "" } });
+    }
     if (path === "/api/system/history") {
       if (state.historyEntries) return json({ enabled: true, repoExists: true, entries: state.historyEntries });
       return json({ enabled: false, repoExists: false, entries: [] });
     }
     if (path === "/api/system/cleanup/stale") {
       return json([]);
+    }
+    if (path === "/api/system/cleanup/images") {
+      return json({ tracked: [], untracked: [], kept: [] });
     }
     if (path.startsWith("/api/workspace/file")) {
       if (method === "POST") return json({ message: "File saved successfully" });
@@ -686,8 +790,8 @@ export async function mockApi(page, state) {
 
 // The answer of a streamed operation (the instance's power, reset, removal,
 // creation): the output lines, then the closing {"status": ...} line.
-export function streamOk(message, lines = []) {
-  const end = JSON.stringify({ status: "success", message });
+export function streamOk(message, lines = [], data = {}) {
+  const end = JSON.stringify({ status: "success", message, ...data });
   return { __answer: true, text: [...lines, end].join("\n") + "\n" };
 }
 
