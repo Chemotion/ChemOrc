@@ -60,7 +60,7 @@ func (p *pgDumpProbe) Write(b []byte) (int, error) {
 // must end with pg_dump's completion comment (a dump cut short while it was
 // being written can still be a valid gzip stream, but has no trailer).
 func VerifyPgDump(path string) error {
-	f, err := OpenSetFile(path)
+	f, err := openSetFile(path)
 	if err != nil {
 		return core.ToError("cannot open it: %w", err)
 	}
@@ -70,6 +70,11 @@ func VerifyPgDump(path string) error {
 		return core.ToError("it is not a gzip file: %w", err)
 	}
 	defer gz.Close()
+	return verifyPgDumpStream(gz)
+}
+
+// verifyPgDumpStream is VerifyPgDump's check of the decompressed dump gz.
+func verifyPgDumpStream(gz io.Reader) error {
 	probe := &pgDumpProbe{}
 	if _, err := io.Copy(probe, gz); err != nil {
 		return core.ToError("it does not decompress completely (corrupt or truncated): %w", err)
@@ -147,7 +152,7 @@ func RestoreDBFromFile(givenName, backupFilePath string) (err error) {
 	if name == "" {
 		return fmt.Errorf("instance name is invalid")
 	}
-	instanceDir := core.WorkDir.Join(core.InstancesWord, name).String()
+	instanceDir := core.WorkPath(core.InstancesWord, name)
 	backupFilename := filepath.Base(backupFilePath)
 
 	// Verify before destroy: the whole file, not just its gzip header.
@@ -164,8 +169,8 @@ func RestoreDBFromFile(givenName, backupFilePath string) (err error) {
 	}
 
 	// Update/correct compose.orc.yml before starting if compose.yml exists
-	composePath := core.WorkDir.Join(core.InstancesWord, name, core.ComposeFilename)
-	if exists, _ := composePath.Exists(); exists {
+	composePath := core.WorkPath(core.InstancesWord, name, core.ComposeFilename)
+	if exists, _ := core.PathExists(composePath); exists {
 		accessAddr := ""
 		if inst, errInst := core.GetInstance(givenName); errInst == nil {
 			accessAddr = inst.AccessAddress
@@ -202,7 +207,7 @@ func RestoreDBFromFile(givenName, backupFilePath string) (err error) {
 
 	// Wait for db ready
 	dbReady := false
-	for i := 0; i < 15; i++ {
+	for range 15 {
 		_, err := core.ExecCommandDir(instanceDir, nil, core.Virtualizer, "compose", "exec", "-T", core.ServiceDB, "pg_isready", "-U", "postgres")
 		if err == nil {
 			dbReady = true
@@ -251,6 +256,15 @@ func RestoreDBFromFile(givenName, backupFilePath string) (err error) {
 		filtered := dropRestrictLines(gzReader)
 		defer filtered.Close()
 		dump = filtered
+	}
+	// rdkit.mols is rebuilt from the samples afterwards (rebuildRdkitMols): a
+	// row of it RDKit can't read back would otherwise stop the whole restore
+	if version := core.GetELNVersion(givenName); rdkitMolsRebuilt(version) {
+		core.LogDecision(givenName, "rdkit.mols rows").Str("choice", "left out").Str("eln", version).
+			Msg("The dump's rows of rdkit.mols are left out; the table is rebuilt from the samples after the restore.")
+		withoutMols := dropRdkitMolsRows(dump)
+		defer withoutMols.Close()
+		dump = withoutMols
 	}
 	core.LogInfo("Restoring database from %s (one transaction: on any error nothing changes)...", backupFilename)
 	stdin := inOneTransaction(io.MultiReader(strings.NewReader(restoreSchemaResetSQL+"\n"), dump))

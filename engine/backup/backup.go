@@ -4,18 +4,18 @@ import (
 	"archive/tar"
 	"compress/gzip"
 	"errors"
-	"flag"
 	"io"
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
+	"testing"
 	"time"
 
 	"github.com/Chemotion/chemOrc/core"
 	"github.com/Chemotion/chemOrc/engine/compose"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 // SnapshotSet is one snapshot of an instance: the absolute paths of its
@@ -40,9 +40,6 @@ type SnapshotSet struct {
 	// Compose holds the instance's compose files and `docker compose
 	// config` (SnapshotComposeSuffix).
 	Compose string
-	// ResticPassword is a copy of the archive's password
-	// (SnapshotResticPasswordSuffix), when the instance has an archive.
-	ResticPassword string
 	// Logs holds the tails of the containers' logs (SnapshotLogsSuffix),
 	// when the instance has containers.
 	Logs string
@@ -64,22 +61,20 @@ func (set SnapshotSet) Full() bool {
 
 // files are the set's files, "" for a part it doesn't hold.
 func (set SnapshotSet) files() []string {
-	return []string{set.DB, set.Data, set.Folder, set.Settings, set.Secrets, set.Installation, set.Compose, set.ResticPassword, set.Logs, set.Manifest}
+	return []string{set.DB, set.Data, set.Folder, set.Settings, set.Secrets, set.Installation, set.Compose, set.Logs, set.Manifest}
 }
 
 // parts are the fields of the set's data files (all but the manifest),
 // to be filled in or renamed.
 func (set *SnapshotSet) parts() []*string {
-	return []*string{&set.DB, &set.Data, &set.Folder, &set.Settings, &set.Secrets, &set.Installation, &set.Compose, &set.ResticPassword, &set.Logs}
+	return []*string{&set.DB, &set.Data, &set.Folder, &set.Settings, &set.Secrets, &set.Installation, &set.Compose, &set.Logs}
 }
 
-// InstanceSnapshot takes a snapshot of an instance (see TakeSnapshot).
+// InstanceSnapshot takes a snapshot of an instance (see TakeSnapshot). A
+// full one goes to the remote place of its snapshots too, when they have
+// one: the set taken here is sent, never a second one (sendPending).
 func InstanceSnapshot(givenName, portion string) (err error) {
-	done := core.ActionStart("snapshot", givenName)
-	defer func() { done(err, recover()) }()
-	// Dry-run safe: TakeSnapshot returns before touching anything under --dry-run.
-	_, err = TakeSnapshot(givenName, portion)
-	return err
+	return instanceSnapshot(givenName, portion, false)
 }
 
 // The snapshot before eln and worker get another image.
@@ -91,27 +86,50 @@ func init() {
 }
 
 // InstanceSnapshotVerified takes a snapshot (see InstanceSnapshot) and reads
-// it through at once (VerifySnapshot). A set found damaged is an error, so
-// that a scheduled run is recorded as failed; the damaged set is kept, and
-// listed with its result.
+// it through at once (VerifySnapshot), before it is sent anywhere. A set
+// found damaged is an error, so that a scheduled run is recorded as failed;
+// the damaged set is kept here, not sent, and listed with its result.
 func InstanceSnapshotVerified(givenName, portion string) (err error) {
-	if core.DryRun() {
-		return InstanceSnapshot(givenName, portion)
-	}
+	return instanceSnapshot(givenName, portion, !core.DryRun())
+}
+
+// takeSnapshot is TakeSnapshot; a seam for tests.
+var takeSnapshot = TakeSnapshot
+
+// instanceSnapshot takes the snapshot of a run: into the backup folder,
+// read through first when verify, then, when it is full, sent to the remote
+// place of the snapshots with whatever an earlier run could not send. A
+// database-only dump, for manual use, stays here.
+func instanceSnapshot(givenName, portion string, verify bool) (err error) {
 	done := core.ActionStart("snapshot", givenName)
 	defer func() { done(err, recover()) }()
-	set, err := TakeSnapshot(givenName, portion)
+	full, err := snapshotPortions(portion)
 	if err != nil {
 		return err
 	}
-	res, err := verifySnapshot(givenName, set.Stamp)
-	if err != nil {
+	// Dry-run safe: TakeSnapshot returns before touching anything under --dry-run.
+	set, err := takeSnapshot(givenName, portion)
+	if err != nil || core.DryRun() {
+		if err == nil && full {
+			if p, errPlace := PlaceOf(givenName, core.BackupKindSnapshot); errPlace == nil && p.Location != "" {
+				core.LogInfo("[DRY-RUN] would send the snapshot of %s to %s%s", givenName, p.Location, map[bool]string{true: "", false: " and remove it here"}[p.Local])
+			}
+		}
 		return err
 	}
-	if !res.OK {
-		return core.ToError("snapshot %s of %s was taken but failed its verification: %s", set.Stamp, givenName, res.Reason)
+	if verify {
+		res, err := verifySnapshot(givenName, set.Stamp)
+		if err != nil {
+			return err
+		}
+		if !res.OK {
+			return core.ToError("snapshot %s of %s was taken but failed its verification: %s", set.Stamp, givenName, res.Reason)
+		}
 	}
-	return nil
+	if !full {
+		return nil
+	}
+	return sendPending(givenName, set.Stamp)
 }
 
 // snapshotPortions says whether a snapshot portion is the full one.
@@ -147,6 +165,9 @@ func TakeSnapshot(givenName, portion string) (set SnapshotSet, err error) {
 		return set, err
 	}
 	wantDB, wantData := true, full
+	if err := CheckBackupMount(givenName); err != nil {
+		return set, err
+	}
 
 	destFolder := core.InstanceBackupDir(name)
 	if core.DryRun() {
@@ -223,21 +244,11 @@ func TakeSnapshot(givenName, portion string) (set SnapshotSet, err error) {
 		set.Installation = dest
 	}
 
-	// A copy of the archive's password: the archive can't be opened without
-	// it, and a set may be all that is left of an instance.
-	if pass := ArchivePassword(givenName); pass != "" {
-		dest := filepath.Join(destFolder, prefix+core.SnapshotResticPasswordSuffix)
-		if err := writeNewPrivateFile(dest, []byte(pass+"\n")); err != nil {
-			return set, core.ToError("could not write the copy of the archive password to %s: %w", dest, err)
-		}
-		set.ResticPassword = dest
-	}
-
 	// The compose files as they are, and what Compose made of them: a new
 	// instance made from this set takes the admin's file and the ELN release
 	// from here, an in-place restore compares the admin's file.
 	composeDest := filepath.Join(destFolder, prefix+core.SnapshotComposeSuffix)
-	if err := WriteComposeArchive(givenName, core.WorkDir.Join(core.InstancesWord, name).String(), composeDest); err != nil {
+	if err := WriteComposeArchive(givenName, core.WorkPath(core.InstancesWord, name), composeDest); err != nil {
 		return set, core.ToError("could not write the compose files to %s: %w", composeDest, err)
 	}
 	set.Compose = composeDest
@@ -280,13 +291,13 @@ func TakeSnapshot(givenName, portion string) (set SnapshotSet, err error) {
 // earlier runs by listing the folder before and after.
 func snapshotDBAndData(givenName string, wantDB, wantData bool, prefix string, set *SnapshotSet) error {
 	name := core.GetInternalName(givenName)
-	instanceDir := core.WorkDir.Join(core.InstancesWord, name).String()
+	instanceDir := core.WorkPath(core.InstancesWord, name)
 
 	// Update/correct compose.orc.yml first, if compose.yml exists: it may
 	// move the /backup mount (a folder taken over from chemCLI still has
 	// chemCLI's), and the container writes where the files say when it runs.
-	composePath := core.WorkDir.Join(core.InstancesWord, name, core.ComposeFilename)
-	if exists, _ := composePath.Exists(); exists {
+	composePath := core.WorkPath(core.InstancesWord, name, core.ComposeFilename)
+	if exists, _ := core.PathExists(composePath); exists {
 		accessAddr := ""
 		if inst, errInst := core.GetInstance(givenName); errInst == nil {
 			accessAddr = inst.AccessAddress
@@ -382,8 +393,8 @@ func snapshotDBAndData(givenName string, wantDB, wantData bool, prefix string, s
 			newData = append(newData, f)
 		}
 	}
-	sort.Strings(newDB)
-	sort.Strings(newData)
+	slices.Sort(newDB)
+	slices.Sort(newData)
 
 	pick := func(kind string, want bool, found []string) (string, error) {
 		switch {
@@ -522,12 +533,19 @@ func moveIntoSnapshot(src, dest string) error {
 	if _, err := os.Lstat(dest); err == nil {
 		return core.ToError("%s already exists", dest)
 	}
+	// a link (or anything but a file) is not followed: what it names is
+	// not a backup
+	if info, err := os.Lstat(src); err != nil {
+		return err
+	} else if !info.Mode().IsRegular() {
+		return core.ToError("%s is not a regular file", src)
+	}
 	if owned, err := core.OwnedByCurrentUser(src); err == nil && owned {
 		if err := os.Rename(src, dest); err == nil {
 			return os.Chmod(dest, core.SnapshotFileMode)
 		}
 	}
-	tmp := filepath.Join(filepath.Dir(dest), ".copying-"+filepath.Base(dest))
+	tmp := filepath.Join(filepath.Dir(dest), core.CopyingFilePrefix+filepath.Base(dest))
 	if err := core.CopyFileMode(src, tmp, core.SnapshotFileMode); err != nil {
 		_ = os.Remove(tmp)
 		return err
@@ -552,7 +570,8 @@ func moveIntoSnapshot(src, dest string) error {
 func claimFiles(dir string, names []string) {
 	var foreign []string
 	for _, n := range names {
-		if owned, err := core.OwnedByCurrentUser(filepath.Join(dir, n)); err == nil && !owned {
+		// one that can't even be looked at is someone else's too
+		if owned, err := core.OwnedByCurrentUser(filepath.Join(dir, n)); (err == nil && !owned) || (err != nil && !os.IsNotExist(err)) {
 			foreign = append(foreign, n)
 		}
 	}
@@ -566,13 +585,17 @@ func claimFiles(dir string, names []string) {
 			quoted[i] = core.ShellQuoteArg(n)
 		}
 		files := strings.Join(quoted, " ")
-		script := core.ToSprintf("cd /claim && chown %d:%d %s && chmod %o %s", os.Getuid(), os.Getgid(), files, core.SnapshotFileMode, files)
+		// only files: chown and chmod would follow a link
+		script := core.ToSprintf("cd /claim && for f in %s; do if [ -f \"$f\" ] && [ ! -L \"$f\" ]; then chown -h %d:%d -- \"$f\" && chmod %o -- \"$f\" || exit 1; fi; done", files, os.Getuid(), os.Getgid(), core.SnapshotFileMode)
 		if err := core.CallVirtualizer([]string{"run", "--rm", "-v", absDir + ":/claim", core.ImageBusybox, "sh", "-c", script}); err != nil {
 			core.LogWarn(err, "Could not hand %s in %s over to the current user; copying them instead.", strings.Join(foreign, ", "), dir)
 		}
 	}
 	for _, n := range names {
 		p := filepath.Join(dir, n)
+		if info, err := os.Lstat(p); err != nil || !info.Mode().IsRegular() {
+			continue // os.Chmod follows a link
+		}
 		if owned, err := core.OwnedByCurrentUser(p); err == nil && owned {
 			if err := os.Chmod(p, core.SnapshotFileMode); err != nil {
 				core.LogWarn(err, "Could not make %s private to the current user", p)
@@ -593,7 +616,7 @@ func removeSnapshotStamp(dir, name, stamp string) {
 	}
 	re := SnapshotFileRegexp(name)
 	for _, e := range entries {
-		base := strings.TrimPrefix(strings.TrimPrefix(e.Name(), ".partial-"), ".copying-")
+		base := strings.TrimPrefix(strings.TrimPrefix(e.Name(), core.PartialFilePrefix), core.CopyingFilePrefix)
 		if e.IsDir() {
 			continue
 		}
@@ -609,10 +632,13 @@ func removeSnapshotStamp(dir, name, stamp string) {
 // name in the same folder, keeping the suffix (VerifyBackupFile goes by it)
 // and matching no snapshot or backup-script pattern.
 func partialPath(dest string) string {
-	return filepath.Join(filepath.Dir(dest), ".partial-"+filepath.Base(dest))
+	return filepath.Join(filepath.Dir(dest), core.PartialFilePrefix+filepath.Base(dest))
 }
 
 var BypassBackupVerificationInTests = true
+
+// openSetFile is OpenSetFile; a variable so that a test can count the opens.
+var openSetFile = OpenSetFile
 
 // VerifyBackupFile verifies that a backup file is complete: a readable gzip
 // stream throughout, and then by kind. A database dump (".sql.gz") must be
@@ -621,10 +647,10 @@ var BypassBackupVerificationInTests = true
 // a valid gzip of an empty or cut-off dump. A ".tar.gz" must be a valid tar
 // holding at least one entry.
 func VerifyBackupFile(filePath string) error {
-	if BypassBackupVerificationInTests && flag.Lookup("test.v") != nil {
+	if BypassBackupVerificationInTests && testing.Testing() {
 		return nil
 	}
-	f, err := OpenSetFile(filePath)
+	f, err := openSetFile(filePath)
 	if err != nil {
 		return err
 	}
@@ -639,7 +665,7 @@ func VerifyBackupFile(filePath string) error {
 
 	switch {
 	case strings.HasSuffix(kind, core.SnapshotDBSuffix):
-		return VerifyPgDump(filePath) // the same check RestoreDB makes before it changes anything
+		return verifyPgDumpStream(gr) // the same check RestoreDB makes before it changes anything
 	case strings.HasSuffix(kind, ".tar.gz"):
 		tr := tar.NewReader(gr)
 		entries := 0
@@ -669,13 +695,62 @@ func VerifyBackupFile(filePath string) error {
 }
 
 // GetBackupMountPath is the host folder the eln service mounts at /backup
-// (elnMount): the instance's backup folder, which compose.orc.yml mounts
-// there (BackupMountSource), also when no compose file says so yet.
+// (elnMount): the instance's snapshot folder, which compose.orc.yml mounts
+// there (core.BackupMountSourceOf), also when no compose file says so yet.
 func GetBackupMountPath(instanceDir string) string {
 	if source, err := elnMount(instanceDir, core.BackupMountTarget); err == nil && source != "" {
 		return source
 	}
-	return core.BackupMountSource
+	return core.BackupMountSourceOf(filepath.Base(instanceDir))
+}
+
+// CheckBackupMount refuses an instance whose compose.override.yml (the
+// admin's file) mounts something at /backup of the eln service itself:
+// chemOrc mounts the snapshot folder there, and with the admin's mount
+// winning the dumps would go where chemOrc doesn't look. The folder is
+// chosen with chemOrc's setting instead.
+func CheckBackupMount(givenName string) error {
+	name, err := core.InternalName(givenName)
+	if err != nil {
+		return err
+	}
+	path := core.WorkPath(core.InstancesWord, name, core.AdminComposeFilename)
+	if !core.ExistingFile(path) {
+		return nil
+	}
+	doc, err := core.ReadYamlNode(path)
+	if errors.Is(err, io.EOF) {
+		return nil
+	}
+	if err != nil {
+		return core.ToError("failed to read %s: %w", path, err)
+	}
+	if len(doc.Content) == 0 {
+		return nil
+	}
+	volumes := core.FindMapValue(core.FindMapValue(core.FindMapValue(doc.Content[0], "services"), core.PrimaryService), "volumes")
+	if volumes == nil || volumes.Kind != yaml.SequenceNode {
+		return nil
+	}
+	for _, item := range volumes.Content {
+		if src, dst := volumeEntry(item); dst != "" && strings.TrimSuffix(dst, "/") == core.BackupMountTarget {
+			entry := item.Value
+			if item.Kind != yaml.ScalarNode {
+				entry = src + ":" + dst
+			}
+			folder := src
+			if !filepath.IsAbs(folder) {
+				if abs, errAbs := filepath.Abs(filepath.Join(core.WorkPath(core.InstancesWord, name), folder)); errAbs == nil {
+					folder = abs
+				}
+			}
+			core.LogDecision(givenName, "backup mount").Str("choice", "refuse").Str("file", path).Str("entry", entry).
+				Msg("The admin's compose file mounts /backup itself; chemOrc mounts the snapshot folder there.")
+			return core.ToError("%s of %s mounts %s itself (services.%s.volumes: %s), where %s mounts the snapshot folder. Remove that line from %s; to keep the snapshots in %s, choose it with `instance settings backups snapshots folder --path %s`",
+				core.AdminComposeFilename, givenName, core.BackupMountTarget, core.PrimaryService, entry, core.NameCLI, path, folder, core.ShellQuoteArg(folder))
+		}
+	}
+	return nil
 }
 
 // eachComposeFile calls read with the top node of every compose file of the
@@ -727,12 +802,20 @@ func serviceMount(instanceDir, service, target string) (source string, err error
 	return source, err
 }
 
-// volumeEntry is the source and target of a service's volume entry, in its
+// VolumeEntry is the source and target of a service's volume entry, in its
 // short ("src:dst[:mode]") or long form (source:, target:).
+func VolumeEntry(item *yaml.Node) (source, target string) { return volumeEntry(item) }
+
+// volumeEntry is VolumeEntry.
 func volumeEntry(item *yaml.Node) (source, target string) {
 	switch item.Kind {
 	case yaml.ScalarNode:
-		if parts := strings.Split(item.Value, ":"); len(parts) >= 2 {
+		parts := strings.Split(item.Value, ":")
+		// a Windows path starts with a drive letter: C:\eln\backups:/backup
+		if len(parts) >= 3 && len(parts[0]) == 1 && strings.HasPrefix(parts[1], `\`) {
+			parts = append([]string{parts[0] + ":" + parts[1]}, parts[2:]...)
+		}
+		if len(parts) >= 2 {
 			return parts[0], parts[1]
 		}
 	case yaml.MappingNode:
@@ -761,7 +844,7 @@ func composeVolumeName(instanceDir, key string) (name string, err error) {
 // answer pg_isready. The one-off eln containers run with --no-deps, so the
 // caller starts db and waits for it first.
 func waitDBReady(instanceDir string) error {
-	for i := 0; i < 15; i++ {
+	for range 15 {
 		if _, err := core.ExecCommandDir(instanceDir, nil, core.Virtualizer, "compose", "exec", "-T", core.ServiceDB, "pg_isready", "-U", "postgres"); err == nil {
 			return nil
 		}

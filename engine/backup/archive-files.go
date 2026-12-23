@@ -212,7 +212,7 @@ func ReadComposeArchive(path string) (map[string][]byte, error) {
 
 // setSuffixes are the suffixes of a snapshot set's files, longest first.
 var setSuffixes = []string{
-	".data" + core.SnapshotDataSuffix, core.SnapshotResticPasswordSuffix, core.SnapshotSettingsSuffix, core.SnapshotFolderSuffix,
+	".data" + core.SnapshotDataSuffix, core.SnapshotSettingsSuffix, core.SnapshotFolderSuffix,
 	core.SnapshotComposeSuffix, core.SnapshotLogsSuffix, core.SnapshotDataSuffix, core.SnapshotInstallationSuffix, core.SnapshotSecretsSuffix, core.SnapshotDBSuffix,
 	core.BackupManifestSuffix,
 }

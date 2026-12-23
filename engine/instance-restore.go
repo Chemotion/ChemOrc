@@ -24,13 +24,16 @@ const (
 )
 
 // settingsCarried are the keys of a settings file InstanceRestore puts into
-// the new instance's section of chem_orc.yml after creating it; its name,
+// the new instance's section of chem_orc.yml after creating it (the
+// retention of its backups among them: the sets brought along are pruned
+// by the rules they were kept by); its name,
 // address, port and image are the new instance's own, and its services and
-// networks and privileges go in through the details (applySettingsDetails).
+// networks, privileges and proxy routing go in through the details
+// (applySettingsDetails).
 // settingsCarriedSameAddress go only to an instance at the same address:
 // the Shibboleth id names it, and the IdP knows it by its address.
 var (
-	settingsCarried            = []string{"config", core.LocalPatchesKey}
+	settingsCarried            = []string{"config", core.LocalPatchesKey, core.ShibbolethEnabledKey, core.BackupRetentionKey, core.BackupRetentionPlacesKey}
 	settingsCarriedSameAddress = []string{"shibboleth_app_id", core.ShibbolethRegistrationKey}
 )
 
@@ -79,9 +82,10 @@ func readRestoreSettings(details map[string]string, db string) (map[string]any, 
 	return settings, nil
 }
 
-// applySettingsDetails puts the service model and the networks setting of a
-// settings file into details, for InstanceCreate; they win over what the
-// set's compose.orc.yml says (prepareCopiedCompose).
+// applySettingsDetails puts the service model, the networks and privileges
+// settings and the proxy routing (carryRoutingDetail) of a settings file
+// into details, for InstanceCreate; they win over what the set's
+// compose.orc.yml says (prepareCopiedCompose).
 func applySettingsDetails(details map[string]string, settings map[string]any) {
 	if services, ok := settings["services"].(map[string]any); ok && len(services) > 0 {
 		if encoded, err := json.Marshal(services); err == nil {
@@ -94,14 +98,41 @@ func applySettingsDetails(details map[string]string, settings map[string]any) {
 	if privileges, ok := settings["privileges"].(string); ok && privileges != "" {
 		details[DetailPrivileges] = privileges
 	}
+	carryRoutingDetail(details, settings)
+}
+
+// carryRoutingDetail keeps the new instance out of the reverse proxy when
+// the settings say so and it has the address they were taken at: the choice
+// was made for that address. A caller that gives DetailNoProxy decides
+// itself. It goes in through the details, not after the creation, because
+// compose.orc.yml (PUBLIC_URL) follows it.
+func carryRoutingDetail(details map[string]string, settings map[string]any) {
+	if noProxy, _ := settings[core.NoProxyKey].(bool); !noProxy || details[DetailNoProxy] != "" {
+		return
+	}
+	givenName := details["givenName"]
+	if !settingsOfAddress(settings, details["accessAddress"]) {
+		core.LogDecision(givenName, "proxy routing").Str("choice", "not carried").Str("reason", "another address").
+			Msgf("The instance of the backup was kept out of the reverse proxy; %s has another address, so that is not carried.", givenName)
+		return
+	}
+	details[DetailNoProxy] = "true"
+	core.LogDecision(givenName, "proxy routing").Str("choice", "carried").Str("reason", "the same address").
+		Msgf("%s is kept out of the reverse proxy, as the instance of the backup was at this address.", givenName)
+}
+
+// settingsOfAddress says whether the settings were taken at accessAddress.
+func settingsOfAddress(settings map[string]any, accessAddress string) bool {
+	old, _ := settings["accessaddress"].(string)
+	return old != "" && old == accessAddress
 }
 
 // carryEncryption gives the new instance givenName the backup encryption
 // record of its settings (record) when the key it names is in this work
-// folder's keys folder; without the key there, its snapshots would be
+// folder's credentials file; without the key there, its snapshots would be
 // encrypted to a key nobody here holds, so the record is left out (one
 // decision line either way). It reports whether it set the record.
-func carryEncryption(givenName string, record any) bool {
+func carryEncryption(givenName, internal string, record any) bool {
 	section, ok := record.(map[string]any)
 	if !ok {
 		return false
@@ -112,9 +143,14 @@ func carryEncryption(givenName string, record any) bool {
 	if recipient == "" || keyID == "" {
 		return false
 	}
-	if backup.StoredKeyPath(keyID) == "" {
-		core.LogDecision(givenName, "backup encryption").Str("choice", "not carried").Str("key_id", keyID).Str("reason", "its key is not in this work folder").
-			Msgf("%s does not take over the backup encryption of the backup (key %s is not in %s); switch it on with `instance backup encryption on` if wanted.", givenName, keyID, backup.BackupKeysDir())
+	// the new instance keeps a copy of the key in its own entry
+	if known, err := backup.ShareKey(internal, keyID); err != nil || !known {
+		reason := "its key is not here"
+		if err != nil {
+			reason = err.Error()
+		}
+		core.LogDecision(givenName, "backup encryption").Str("choice", "not carried").Str("key_id", keyID).Str("reason", reason).
+			Msgf("%s does not take over the backup encryption of the backup (key %s: %s); switch it on with `instance backup encryption on` if wanted.", givenName, keyID, reason)
 		return false
 	}
 	algorithm, _ := section["algorithm"].(string)
@@ -127,10 +163,10 @@ func carryEncryption(givenName string, record any) bool {
 // applySettingsCarried puts settingsCarried of a settings file into the
 // new instance's section of chem_orc.yml, and settingsCarriedSameAddress
 // when it has the address the settings were taken at.
-func applySettingsCarried(givenName, accessAddress string, settings map[string]any) error {
+func applySettingsCarried(givenName, internal, accessAddress string, settings map[string]any) error {
 	changed := false
 	keys := settingsCarried
-	if old, _ := settings["accessaddress"].(string); old != "" && old == accessAddress {
+	if settingsOfAddress(settings, accessAddress) {
 		keys = append(append([]string{}, keys...), settingsCarriedSameAddress...)
 	}
 	for _, key := range keys {
@@ -139,7 +175,7 @@ func applySettingsCarried(givenName, accessAddress string, settings map[string]a
 			changed = true
 		}
 	}
-	if carryEncryption(givenName, settings[core.BackupEncryptionKey]) {
+	if carryEncryption(givenName, internal, settings[core.BackupEncryptionKey]) {
 		changed = true
 	}
 	if !changed {
@@ -237,7 +273,7 @@ func InstanceRestore(details map[string]string, db string, data string, folder s
 	}
 	// The compose files of the backup's own instance: its ELN release and
 	// the admin's file (prepareCopiedCompose).
-	scratch, err := os.MkdirTemp(core.WorkDir.String(), ".restore-compose-")
+	scratch, err := os.MkdirTemp(core.WorkDir, ".restore-compose-")
 	if err != nil {
 		return core.ToError("cannot prepare the compose files: %w", err)
 	}
@@ -252,7 +288,7 @@ func InstanceRestore(details map[string]string, db string, data string, folder s
 	}
 	core.LogInfo("Successfully created a new production instance. Now restoring the backup into it")
 	givenName, name := details["givenName"], details["name"]
-	instanceDir := core.WorkDir.Join(core.InstancesWord, name).String()
+	instanceDir := core.WorkPath(core.InstancesWord, name)
 	defer func() {
 		if err == nil {
 			return
@@ -261,10 +297,12 @@ func InstanceRestore(details map[string]string, db string, data string, folder s
 		// a new instance has no backups of its own to keep
 		if _, errRemove := RemoveInstance(givenName, true, true); errRemove != nil {
 			err = core.ToError("%w; removing the partially-created instance %s also failed: %w", err, givenName, errRemove)
+		} else {
+			ForgetSelectedInstance(givenName) // creation may have selected it
 		}
 	}()
 
-	if err := applySettingsCarried(givenName, details["accessAddress"], settings); err != nil {
+	if err := applySettingsCarried(givenName, name, details["accessAddress"], settings); err != nil {
 		return core.ToError("Restoration process failed: could not carry the settings: %w", err)
 	}
 

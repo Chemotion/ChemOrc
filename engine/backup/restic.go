@@ -1,13 +1,17 @@
 package backup
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"io"
+	"io/fs"
+	"net"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -23,10 +27,17 @@ type ResticSnapshotInfo struct {
 	Paths    []string  `json:"paths"`
 	Hostname string    `json:"hostname"`
 	Username string    `json:"username"`
+	Tags     []string  `json:"tags,omitempty"`
 	// Keep and Reason: whether the instance's retention keeps the archive,
 	// and why (markArchives); set by ResticSnapshots.
 	Keep   bool   `json:"keep"`
 	Reason string `json:"reason"`
+	// Where the archive is (core.BackupWhere*), as the listing that
+	// returned it knows; "" when it can't tell.
+	Where string `json:"where"`
+	// Key is the same for an archive and its copy at another place, which
+	// has an ID of its own (archiveKey).
+	Key string `json:"key"`
 }
 
 // markArchives marks, in archives (newest first), which ones the retention r
@@ -48,17 +59,29 @@ func markArchives(archives []ResticSnapshotInfo, now time.Time, r Retention) {
 
 // resticRepoDir is the host folder of an instance's restic repository.
 func resticRepoDir(name string) string {
-	return core.WorkDir.Join(core.InstancesWord, name, core.InstanceArchiveFolder).String()
+	return core.InstanceArchiveDir(name)
 }
 
-// resticRepoExists reports whether the instance already has a restic
-// repository: `restic init` writes the repository's "config" file. One
-// elsewhere was made, or found, when its location was saved.
+// resticRepoExists reports whether the instance already has the restic
+// repository its archives are made in: `restic init` writes the
+// repository's "config" file. One elsewhere, when the archives are kept
+// only there, was made, or found, when its location was saved.
 func resticRepoExists(name string) bool {
-	if _, elsewhere := readArchiveLocation(resticRepoDir(name)); elsewhere {
+	if l, elsewhere := readPlace(name, core.BackupKindArchive); elsewhere && (l == nil || !l.Local) {
 		return true
 	}
 	return core.ExistingFile(filepath.Join(resticRepoDir(name), "config"))
+}
+
+// archivePrimaryLocation is the place the archives of the instance folder
+// name are made at: nil for its archive folder, also when they are copied to
+// a remote place from there.
+func archivePrimaryLocation(name string) (*RemotePlace, error) {
+	l, err := placeIn(name, core.BackupKindArchive)
+	if l != nil && l.Local {
+		return nil, nil
+	}
+	return l, err
 }
 
 // resticCopyPrivate streams src to a new owner-only (0600) file dst: a database
@@ -90,76 +113,66 @@ func resticIsDir(path string) bool {
 	return err == nil && info.IsDir()
 }
 
-// ArchivePasswordPath is the private copy of an instance's archive password
-// in its archive folder (ResticPasswordFilename).
-func ArchivePasswordPath(givenName string) string {
-	return filepath.Join(resticRepoDir(core.GetInternalName(givenName)), core.ResticPasswordFilename)
-}
-
-// readPasswordFile reads a password file: its first line.
-func readPasswordFile(path string) (string, error) {
-	content, err := os.ReadFile(path)
-	if err != nil {
-		return "", err
-	}
-	pass, _, _ := strings.Cut(string(content), "\n")
-	return strings.TrimSpace(pass), nil
-}
-
-// ArchivePassword is the instance's archive password, from chem_orc.yml or
-// else from the copy in its archive folder (backups moved in from another
-// instance bring it there); "" when it has none.
+// ArchivePassword is the instance's archive password, from the credentials
+// file (core.CredentialsFilename); "" when it has none.
 func ArchivePassword(givenName string) string {
-	if pass := core.Conf.GetString(core.JoinKey(core.InstancesWord, givenName, core.ResticPasswordKey)); pass != "" {
-		return pass
+	name := core.InternalNameOrEmpty(givenName)
+	if name == "" {
+		return ""
 	}
-	pass, _ := readPasswordFile(ArchivePasswordPath(givenName))
-	return pass
+	return archivePasswordOf(name)
 }
 
-// GetResticPassword returns the instance's restic repository password:
-// chem_orc.yml's, else the copy in the archive folder, which then goes into
-// chem_orc.yml. A missing password is generated (and saved before it is
-// used, in chem_orc.yml and in the archive folder) only when create is set
-// AND no repository exists yet: a new password can never open an existing
-// repository, so regenerating it would orphan every archive in it. The
-// archive folder's copy is kept in step with chem_orc.yml.
+// archivePasswordOf is the archive password of the instance folder name.
+func archivePasswordOf(name string) string {
+	c, err := core.ReadCredentials()
+	if err != nil {
+		core.LogDebugErr(err, "No archive password of %s", name)
+		return ""
+	}
+	return c.Of(name).ArchivePassword
+}
+
+// SetArchivePasswordOf makes pass the archive password of the instance
+// folder name in the credentials file.
+func SetArchivePasswordOf(name, pass string) error {
+	return core.UpdateInstanceCredentials(name, "archive password", func(c *core.InstanceCredentials) error {
+		c.ArchivePassword = pass
+		return nil
+	})
+}
+
+// GetResticPassword returns the instance's restic repository password, from
+// the credentials file. A missing password is generated (and saved there
+// before it is used) only when create is set AND no repository exists yet:
+// a new password can never open an existing repository, so regenerating it
+// would orphan every archive in it.
 func GetResticPassword(givenName string, create bool) (string, error) {
-	key := core.JoinKey(core.InstancesWord, givenName, core.ResticPasswordKey)
 	name := core.GetInternalName(givenName)
-	if pass := ArchivePassword(givenName); pass != "" {
-		if core.Conf.GetString(key) == "" && !core.DryRun() {
-			core.Conf.Set(key, pass)
-			if err := core.WriteConfig(false); err != nil {
-				return "", core.ToError("could not save the archive password of %s (from %s) to %s: %w", givenName, ArchivePasswordPath(givenName), core.Conf.ConfigFileUsed(), err)
-			}
-			core.LogDecision(givenName, "archive password").Str("choice", "archive folder").Str("reason", "chem_orc.yml had none").
-				Msgf("Took the archive password of %s from %s.", givenName, ArchivePasswordPath(givenName))
-		}
-		if err := keepArchivePasswordCopy(givenName, pass); err != nil {
-			core.LogWarn(err, "Could not keep the copy of the archive password of %s in %s", givenName, ArchivePasswordPath(givenName))
-		}
+	if pass := archivePasswordOf(name); pass != "" {
 		return pass, nil
 	}
+	if _, err := core.ReadCredentials(); err != nil {
+		return "", core.ToError("the archive password of %s can't be read: %w", givenName, err)
+	}
+	if core.DryRun() {
+		// nothing is run with it, and nothing is saved
+		return "dry-run-password", nil
+	}
 	if resticRepoExists(name) {
-		return "", core.ToError("the restic archive repository %s exists, but neither %s (key %s) nor %s holds its password. A new password cannot open the existing archives: put the original one back (every snapshot set holds a copy, *%s). To start a new repository instead, move %s away first", resticRepoDir(name), core.Conf.ConfigFileUsed(), key, ArchivePasswordPath(givenName), core.SnapshotResticPasswordSuffix, resticRepoDir(name))
+		return "", core.ToError("the restic archive repository %s exists, but %s holds no password of %s. A new password cannot open the existing archives: put your copy of %s back. To start a new repository instead, move %s away first", resticRepoDir(name), core.CredentialsPath(), name, core.CredentialsFilename, resticRepoDir(name))
 	}
 	if !create {
 		return "", core.ToError("instance %s has no restic archive repository yet", givenName)
 	}
 	pass := core.GetNewPassword()
-	core.Conf.Set(key, pass)
-	if err := core.WriteConfig(false); err != nil {
-		// never initialise a repository whose password is not saved
-		core.Conf.Set(key, "")
-		return "", core.ToError("could not save the new restic repository password to %s: %w", core.Conf.ConfigFileUsed(), err)
-	}
-	if err := keepArchivePasswordCopy(givenName, pass); err != nil {
-		return "", core.ToError("could not keep the new archive password in %s: %w", ArchivePasswordPath(givenName), err)
+	// never initialise a repository whose password is not saved
+	if err := SetArchivePasswordOf(name, pass); err != nil {
+		return "", core.ToError("could not save the new restic repository password: %w", err)
 	}
 	core.LogInfo("%s", ArchivePasswordNotice(givenName, true))
 	// the password is the key of the archive: the same rule as encrypted sets
-	core.LogWarn(nil, "%s", core.BackupKeyLossWarning)
+	core.LogWarn(nil, "%s", core.CredentialsLossWarning)
 	return pass, nil
 }
 
@@ -170,75 +183,8 @@ func ArchivePasswordNotice(givenName string, made bool) string {
 	if made {
 		when = "Made the password of the new archive of " + givenName + "; it is"
 	}
-	return core.ToSprintf("%s kept in %s and, as a private file, in %s; every snapshot set holds a copy (*%s). "+
-		"It is needed to open the archive: keep it with every copy of the archive you make.",
-		when, core.DefaultConfigFilepath, ArchivePasswordPath(givenName), core.SnapshotResticPasswordSuffix)
-}
-
-// keepArchivePasswordCopy makes the archive folder's copy of the password
-// hold pass (owner-only); nothing when it does, or under --dry-run.
-func keepArchivePasswordCopy(givenName, pass string) error {
-	if core.DryRun() {
-		return nil
-	}
-	path := ArchivePasswordPath(givenName)
-	if current, err := readPasswordFile(path); err == nil && current == pass {
-		return nil
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-		return err
-	}
-	return writePrivateFile(path, []byte(pass+"\n"))
-}
-
-// SaveArchivePassword writes the archive password of givenName
-// (ArchivePassword) into dir as ResticPasswordFilename, readable by the owner
-// only, replacing an older copy. Nothing when the instance has none.
-func SaveArchivePassword(givenName, dir string) error {
-	pass := ArchivePassword(givenName)
-	if pass == "" {
-		return nil
-	}
-	return writePrivateFile(filepath.Join(dir, core.ResticPasswordFilename), []byte(pass+"\n"))
-}
-
-// WriteArchivePasswordFile writes pass as the password file
-// (ResticPasswordFilename) of the archive folder dir, owner-only: a
-// recovered archive that came without its own copy gets one.
-func WriteArchivePasswordFile(dir, pass string) error {
-	return writePrivateFile(filepath.Join(dir, core.ResticPasswordFilename), []byte(pass+"\n"))
-}
-
-// ReadArchivePasswordFile reads a password file (ResticPasswordFilename,
-// or a set's copy, which may be encrypted): its first line.
-func ReadArchivePasswordFile(path string) (string, error) {
-	content, err := ReadSetFile(path)
-	if err != nil {
-		return "", err
-	}
-	pass, _, _ := strings.Cut(string(content), "\n")
-	return strings.TrimSpace(pass), nil
-}
-
-// writePrivateFile writes content to path, owner-only, through a temporary
-// file renamed into place: an existing file is replaced whole or not at all.
-func writePrivateFile(path string, content []byte) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".partial-*") // created 0600
-	if err != nil {
-		return err
-	}
-	_, err = tmp.Write(content)
-	if errClose := tmp.Close(); err == nil {
-		err = errClose
-	}
-	if err == nil {
-		err = os.Rename(tmp.Name(), path)
-	}
-	if err != nil {
-		_ = os.Remove(tmp.Name())
-		return err
-	}
-	return os.Chmod(path, core.PrivateFileMode)
+	return core.ToSprintf("%s kept in %s, and nowhere else. It is needed to open the archive: keep a copy of that file apart from the backups.",
+		when, core.CredentialsPath())
 }
 
 // resticPasswordFile writes the password to a fresh owner-only (0600) file in
@@ -248,9 +194,10 @@ func writePrivateFile(path string, content []byte) error {
 // chem_orc.log in debug mode. In dry-run mode no file is written.
 func resticPasswordFile(dir, password string) (path string, remove func(), err error) {
 	if core.DryRun() {
-		return filepath.Join(dir, ".restic-password-dry-run"), func() {}, nil
+		return filepath.Join(dir, core.ResticPasswordScratchPrefix+"dry-run"), func() {}, nil
 	}
-	f, err := os.CreateTemp(dir, ".restic-password-*") // created 0600
+	removeSecretLeftovers()
+	f, err := os.CreateTemp(dir, core.ResticPasswordScratchPrefix+"*") // created 0600
 	if err != nil {
 		return "", nil, core.ToError("failed to create the restic password file: %w", err)
 	}
@@ -295,7 +242,7 @@ func runRestic(givenName string, createRepo bool, resticArgs []string, customMou
 	if err != nil {
 		return "", err
 	}
-	location, err := archiveLocationIn(repoDir)
+	location, err := archivePrimaryLocation(name)
 	if err != nil {
 		return "", err
 	}
@@ -419,7 +366,10 @@ func ResticBackup(givenName string) (err error) {
 	if name == "" {
 		return core.ToError("invalid instance name")
 	}
-	instanceDir := core.WorkDir.Join(core.InstancesWord, name).String()
+	if err := CheckBackupMount(givenName); err != nil {
+		return err
+	}
+	instanceDir := core.WorkPath(core.InstancesWord, name)
 
 	dataSource, isVolume, err := resticDataSource(instanceDir, name)
 	if err != nil {
@@ -432,7 +382,8 @@ func ResticBackup(givenName string) (err error) {
 	}
 
 	// an archive kept elsewhere takes only the dump here
-	_, elsewhere := readArchiveLocation(resticRepoDir(name))
+	primary, _ := archivePrimaryLocation(name)
+	elsewhere := primary != nil
 	if err := requireSnapshotSpace(givenName, "an archive of "+givenName, resticRepoDir(name), !elsewhere); err != nil {
 		return err
 	}
@@ -440,12 +391,22 @@ func ResticBackup(givenName string) (err error) {
 	if err := ensureResticRepoInitialized(givenName); err != nil {
 		return core.ToError("failed to initialize restic repository: %w", err)
 	}
+	if elsewhere && !core.DryRun() {
+		// before the dump, not after it
+		repo, err := InstanceResticRepo(givenName)
+		if err == nil {
+			err = repo.answers()
+		}
+		if err != nil {
+			return core.ToError("no archive of %s was made: %w", givenName, err)
+		}
+	}
 
 	// 1. A database dump, written by a one-off eln container into the /backup mount
 	core.LogInfo("Creating database dump before archiving...")
 	backupDir := resticDumpDir(instanceDir)
 	if !core.DryRun() {
-		if err := os.MkdirAll(backupDir, 0755); err != nil {
+		if err := ensurePrivateFolder(backupDir); err != nil {
 			return core.ToError("failed to create backup directory on host: %w", err)
 		}
 	}
@@ -511,7 +472,7 @@ func ResticBackup(givenName string) (err error) {
 	// and the compose files with `docker compose config`, as in a snapshot
 	// set, from a private file that goes again afterwards
 	if !core.DryRun() {
-		scratch, errScratch := os.MkdirTemp(core.InstanceBackupDir(name), ".archive-compose-")
+		scratch, errScratch := os.MkdirTemp(core.InstanceBackupDir(name), core.ArchiveComposeScratchPrefix)
 		if errScratch != nil {
 			return core.ToError("could not prepare the compose files for the archive: %w", errScratch)
 		}
@@ -607,6 +568,82 @@ cd /stage/archive/data && tar -czf "/out/$1" .
 cd /stage/archive/instance && tar -czf "/out/$2" .
 `
 
+// archiveStageReadByHost are the entries of a restored archive that chemOrc
+// reads on the host, relative to the staging folder: the folders on the way
+// and the files copied into a snapshot set. The instance folder itself is
+// (its own entry only, so its files can be looked at); its content and the
+// data are packed as root, in a container, and keep the owners they were
+// archived with.
+var archiveStageReadByHost = []string{
+	".",
+	strings.TrimPrefix(core.ResticArchiveRoot, "/"),
+	strings.TrimPrefix(core.ResticArchiveInstance, "/"),
+	strings.TrimPrefix(path.Dir(core.ResticArchiveDBDump), "/"),
+	strings.TrimPrefix(core.ResticArchiveDBDump, "/"),
+	strings.TrimPrefix(core.ResticArchiveSettings, "/"),
+	strings.TrimPrefix(core.ResticArchiveSecrets, "/"),
+	strings.TrimPrefix(core.ResticArchiveCompose, "/"),
+	strings.TrimPrefix(core.ResticArchiveInstallation, "/"),
+	strings.TrimPrefix(core.ResticArchiveLogs, "/"),
+}
+
+// claimStageScript hands the entries named as arguments, in the staging
+// folder at /stage, to the user $1:$2, one by one and without following
+// links; entries the archive doesn't hold are passed over.
+const claimStageScript = `set -e
+owner="$1:$2"; shift 2
+cd /stage
+for f in "$@"; do
+  if [ -e "$f" ] || [ -L "$f" ]; then chown -h "$owner" "$f"; fi
+done
+`
+
+// ensurePrivateFolder makes dir if it isn't there, and private to the current
+// user when it is theirs: a folder that was there already, with a wider mode,
+// would show the database dump put into it. One of another user can't be
+// changed here and is left as it is.
+func ensurePrivateFolder(dir string) error {
+	if err := os.MkdirAll(dir, core.PrivateFolderMode); err != nil {
+		return err
+	}
+	if err := os.Chmod(dir, core.PrivateFolderMode); err != nil && !errors.Is(err, fs.ErrPermission) {
+		return err
+	}
+	return nil
+}
+
+// claimArchiveStage hands the entries of archiveStageReadByHost that are
+// another user's to the current user, in one short container. Under
+// rootless Docker restic's files already are the user's, and nothing runs.
+// A failure is returned: the set can't be made from files the user can't
+// read.
+func claimArchiveStage(stageDir string) error {
+	if core.DryRun() || os.Getuid() < 0 {
+		return nil
+	}
+	var foreign []string
+	for _, rel := range archiveStageReadByHost {
+		owned, err := core.OwnedByCurrentUser(filepath.Join(stageDir, filepath.FromSlash(rel)))
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil || !owned {
+			foreign = append(foreign, rel)
+		}
+	}
+	if len(foreign) == 0 {
+		return nil
+	}
+	args := []string{"run", "--rm", "-v", stageDir + ":/stage", core.ImageBusybox, "sh", "-c", claimStageScript, "sh",
+		strconv.Itoa(os.Getuid()), strconv.Itoa(os.Getgid())}
+	if err := core.CallVirtualizer(append(args, foreign...)); err != nil {
+		return core.ToError("could not hand %s to the current user: %w", strings.Join(foreign, ", "), err)
+	}
+	core.LogDecision("", "folder owner").Str("folder", stageDir).Str("choice", "current user").
+		Msgf("Handed %d entries of the restored archive to the current user.", len(foreign))
+	return nil
+}
+
 // findResticSnapshot is the archive in repo whose ID starts with id.
 func findResticSnapshot(repo ResticRepo, id string) (ResticSnapshotInfo, error) {
 	if !resticSnapshotIDPattern.MatchString(id) {
@@ -640,7 +677,7 @@ type ResticRepo struct {
 	Password string
 	// Location is where it is when that is not Dir; Dir then is the folder
 	// where its SSH host keys are kept, unless ReadOnly.
-	Location *ArchiveLocation
+	Location *RemotePlace
 	// ReadOnly: the repository is mounted read-only and restic runs with
 	// --no-lock: it isn't chemOrc's to change (not even by restic's lock),
 	// and may sit on read-only media.
@@ -650,6 +687,21 @@ type ResticRepo struct {
 // resticWritingCommands are the restic commands chemOrc uses that leave new
 // files in a repository.
 var resticWritingCommands = []string{"init", "backup", "forget"}
+
+// resticReadingCommands are those that change nothing in a repository.
+var resticReadingCommands = []string{"snapshots", "ls", "dump", "restore", "check", "stats", "cat"}
+
+// sshHostKeyChanged is what ssh prints when a server's host key is not the
+// one in known_hosts.
+const sshHostKeyChanged = "REMOTE HOST IDENTIFICATION HAS CHANGED"
+
+// RemotePlaceError is a failure of restic at a remote place: the place did
+// not answer or refused (login, host key, address, bucket). It is no fault of
+// chemOrc; its message is the sentence for the admin.
+type RemotePlaceError struct{ Err error }
+
+func (e *RemotePlaceError) Error() string { return e.Err.Error() }
+func (e *RemotePlaceError) Unwrap() error { return e.Err }
 
 // InstanceResticRepo is the repository of givenName, with its password
 // (GetResticPassword: it is never made here).
@@ -662,7 +714,7 @@ func InstanceResticRepo(givenName string) (ResticRepo, error) {
 	if err != nil {
 		return ResticRepo{}, err
 	}
-	location, err := archiveLocationIn(resticRepoDir(name))
+	location, err := archivePrimaryLocation(name)
 	if err != nil {
 		return ResticRepo{}, err
 	}
@@ -688,7 +740,14 @@ func (r ResticRepo) Run(resticArgs []string, customMounts []string) (string, err
 // process holds the operation lock, so no other chemOrc operation can be the
 // one that holds the repository.
 func (r ResticRepo) run(seconds int, resticArgs []string, customMounts []string) (string, error) {
-	out, err := r.runOnce(seconds, resticArgs, customMounts)
+	return r.runContext(context.Background(), seconds, resticArgs, customMounts)
+}
+
+// runContext is run, ended once ctx is done: the docker run is killed (the
+// container stays bounded by seconds) and its files removed before it
+// returns.
+func (r ResticRepo) runContext(ctx context.Context, seconds int, resticArgs []string, customMounts []string) (string, error) {
+	out, err := r.runOnce(ctx, seconds, resticArgs, customMounts)
 	if err == nil || r.ReadOnly || len(resticArgs) == 0 || resticArgs[0] == "unlock" || !resticLocked(out) {
 		return out, err
 	}
@@ -697,10 +756,10 @@ func (r ResticRepo) run(seconds int, resticArgs []string, customMounts []string)
 	}
 	core.LogDecision(r.Label, "restic lock").Str("choice", "unlock").Str("reason", "the repository is locked").
 		Msgf("The archive of %s is locked; removing stale locks (restic unlock) and trying again.", r.Label)
-	if _, errUnlock := r.runOnce(seconds, []string{"unlock"}, nil); errUnlock != nil {
+	if _, errUnlock := r.runOnce(ctx, seconds, []string{"unlock"}, nil); errUnlock != nil {
 		return out, core.ToError("%w; removing stale locks failed too: %w", err, errUnlock)
 	}
-	out, err = r.runOnce(seconds, resticArgs, customMounts)
+	out, err = r.runOnce(ctx, seconds, resticArgs, customMounts)
 	if err != nil && resticLocked(out) {
 		return out, core.ToError("%w; the repository is still locked after removing stale locks: another restic may be working on it", err)
 	}
@@ -714,13 +773,16 @@ func resticLocked(output string) bool {
 }
 
 // runOnce runs restic once (see run).
-func (r ResticRepo) runOnce(seconds int, resticArgs []string, customMounts []string) (string, error) {
+func (r ResticRepo) runOnce(ctx context.Context, seconds int, resticArgs []string, customMounts []string) (string, error) {
 	if r.Location != nil && core.Airgapped() {
 		return "", core.ToError("this installation is air-gapped, and the archives of %s are elsewhere (%s)", r.Label, r.Location.Location)
 	}
+	if r.Location != nil && len(resticArgs) > 0 && !slices.Contains(resticReadingCommands, resticArgs[0]) {
+		defer ForgetSharedListings() // what the place holds may have changed
+	}
 	// the password file sits in the work folder, which Docker Desktop shares
 	// anyway; not in the instance folder, which an archive reads
-	passFile, removePassFile, err := resticPasswordFile(core.WorkDir.String(), r.Password)
+	passFile, removePassFile, err := resticPasswordFile(core.WorkDir, r.Password)
 	if err != nil {
 		return "", err
 	}
@@ -728,7 +790,7 @@ func (r ResticRepo) runOnce(seconds int, resticArgs []string, customMounts []str
 
 	cmdArgs := []string{"run", "--rm"}
 	where := "/repo"
-	var options []string
+	var options, locationDocker []string
 	if r.Location == nil {
 		mount := core.ToSprintf("%s:/repo", resticAbs(r.Dir))
 		if r.ReadOnly {
@@ -742,6 +804,7 @@ func (r ResticRepo) runOnce(seconds int, resticArgs []string, customMounts []str
 		}
 		defer remove()
 		cmdArgs, where, options = append(cmdArgs, dockerArgs...), r.Location.Location, resticOptions
+		locationDocker = dockerArgs
 	}
 	cmdArgs = append(cmdArgs, "-v", core.ToSprintf("%s:%s:ro", resticAbs(passFile), core.ResticPasswordMount))
 	cmdArgs = append(cmdArgs, customMounts...)
@@ -758,19 +821,116 @@ func (r ResticRepo) runOnce(seconds int, resticArgs []string, customMounts []str
 
 	// argv execution: paths with spaces are passed as literal arguments,
 	// never parsed by a shell
-	res, err := core.ExecCommand(nil, core.Virtualizer, cmdArgs...)
+	res, err := core.ExecCommandContext(ctx, nil, core.Virtualizer, cmdArgs...)
+	if err != nil && ctx.Err() != nil {
+		// ended on purpose: the caller gave up on the answer
+		core.LogDebugErr(err, "restic was ended for %s: %s", r.Label, strings.Join(resticArgs, " "))
+		return "", core.ToError("restic was ended: %w", ctx.Err())
+	}
 	if err != nil {
 		res = []byte(r.Location.hide(string(res)))
 		output := core.RedactSecrets(strings.TrimSpace(string(res)))
 		core.LogWarn(err, "restic command failed for %s: %s (output: %s)", r.Label, strings.Join(resticArgs, " "), output)
-		return string(res), core.ToError("restic command failed: %w (output: %s)", err, output)
+		if r.Location != nil && (strings.Contains(output, sshHostKeyChanged) || (!placeAway(output, err) && r.probeHostKeyChanged(locationDocker, options))) {
+			return string(res), &RemotePlaceError{core.ToError("the server of %s shows another host key than the one learned when the place was set, so chemOrc does not connect to it. If the server was replaced on purpose, set the place again: it learns the new key. Otherwise ask the server's administrator", r.Location.Location)}
+		}
+		failed := core.ToError("restic command failed: %w (output: %s)", err, output)
+		if r.Location != nil {
+			return string(res), &RemotePlaceError{failed}
+		}
+		return string(res), failed
 	}
 	return string(res), nil
 }
 
+// probeHostKeyChanged asks, after a failure at an SFTP place that did not
+// show ssh's own warning (restic sometimes loses it: "file already closed"),
+// a plain ssh call with the same key and known hosts whether the server's
+// host key changed. Nothing else is tried: ssh stops at the host key.
+func (r ResticRepo) probeHostKeyChanged(dockerArgs, resticOptions []string) bool {
+	// a read-only place is opened without known hosts: nothing to tell
+	if r.Location == nil || r.ReadOnly || !strings.HasPrefix(r.Location.Location, "sftp:") {
+		return false
+	}
+	var sshArgs []string
+	for _, o := range resticOptions {
+		if args, ok := strings.CutPrefix(o, "sftp.args="); ok {
+			sshArgs = strings.Fields(args)
+		}
+	}
+	authority, port := sftpTarget(r.Location.Location)
+	if authority == "" || len(sshArgs) == 0 {
+		return false
+	}
+	args := append([]string{"run", "--rm"}, dockerArgs...)
+	args = append(args, "--entrypoint", "ssh", core.ImageRestic)
+	args = append(args, sshArgs...)
+	args = append(args, "-o", "BatchMode=yes", "-o", "ConnectTimeout=10")
+	if port != "" {
+		args = append(args, "-p", port)
+	}
+	args = append(args, authority, "true")
+	out, _ := core.ExecCommand(nil, core.Virtualizer, args...)
+	changed := strings.Contains(string(out), sshHostKeyChanged)
+	core.LogDebug("host key probe for %s: changed=%t", r.Label, changed)
+	return changed
+}
+
+// sftpTarget is the user@host and the port ("" for ssh's own) of an SFTP
+// location, in either of restic's forms (sftp://user@host:port//path and
+// sftp:user@host:/path); an IPv6 address loses its brackets, as ssh wants.
+func sftpTarget(location string) (authority, port string) {
+	rest := strings.TrimPrefix(location, "sftp:")
+	rest, urlForm := strings.CutPrefix(rest, "//")
+	user, host := "", rest
+	// a user is named before the host: before its path, or (scp form)
+	// before the colon that starts the path
+	seps := "/["
+	if !urlForm {
+		seps += ":"
+	}
+	if at, sep := strings.Index(rest, "@"), strings.IndexAny(rest, seps); at >= 0 && (sep < 0 || at < sep) {
+		user, host = rest[:at+1], rest[at+1:]
+	}
+	if strings.HasPrefix(host, "[") {
+		end := strings.Index(host, "]")
+		if end <= 1 { // none, or no address in it
+			return "", ""
+		}
+		addr, after := host[1:end], host[end+1:]
+		if urlForm {
+			if p, ok := strings.CutPrefix(after, ":"); ok {
+				port, _, _ = strings.Cut(p, "/")
+			}
+		}
+		return user + addr, port
+	}
+	if urlForm {
+		host, _, _ = strings.Cut(host, "/")
+		if h, p, err := net.SplitHostPort(host); err == nil {
+			host, port = h, p
+		}
+	} else {
+		host, _, _ = strings.Cut(host, ":")
+	}
+	if host == "" {
+		return "", ""
+	}
+	return user + host, port
+}
+
 // Snapshots lists the archives in the repository, newest first.
+// It takes no lock (a read-only repository runs with --no-lock anyway): a
+// listing only reads, and works while another host prunes a shared one.
 func (r ResticRepo) Snapshots() ([]ResticSnapshotInfo, error) {
-	res, err := r.Run([]string{"snapshots", "--json"}, nil)
+	if err := r.answers(); err != nil {
+		return nil, err
+	}
+	args := []string{"snapshots", "--json"}
+	if !r.ReadOnly {
+		args = append(args, "--no-lock")
+	}
+	res, err := r.Run(args, nil)
 	if err != nil {
 		return nil, core.ToError("failed to run restic snapshots: %w", err)
 	}
@@ -778,7 +938,7 @@ func (r ResticRepo) Snapshots() ([]ResticSnapshotInfo, error) {
 	if err != nil {
 		return nil, err
 	}
-	sort.Slice(list, func(i, j int) bool { return list[i].Time.After(list[j].Time) })
+	slices.SortFunc(list, func(a, b ResticSnapshotInfo) int { return b.Time.Compare(a.Time) })
 	return list, nil
 }
 
@@ -839,7 +999,7 @@ type ArchiveSetTarget struct {
 // repository's password. The staging folder goes afterwards; a failure
 // leaves no partial set. It returns the set's stamp.
 func ArchiveToSet(repo ResticRepo, snapshotID string, target ArchiveSetTarget) (stamp string, err error) {
-	instances, err := filepath.Abs(core.WorkDir.Join(core.InstancesWord).String())
+	instances, err := filepath.Abs(core.WorkPath(core.InstancesWord))
 	if err != nil {
 		return "", err
 	}
@@ -878,7 +1038,9 @@ func ArchiveToSet(repo ResticRepo, snapshotID string, target ArchiveSetTarget) (
 	}
 	// restic ran as root and kept the owners of the machine that made the
 	// archive: this user may be another one
-	core.ClaimFolderContents(stageDir)
+	if err = claimArchiveStage(stageDir); err != nil {
+		return "", core.ToError("could not read the restored archive %s: %w", shortResticID(snap.ID), err)
+	}
 	staged := filepath.Join(stageDir, filepath.FromSlash(core.ResticArchiveRoot))
 	stagedDump := filepath.Join(stageDir, filepath.FromSlash(core.ResticArchiveDBDump))
 	switch {
@@ -942,12 +1104,6 @@ func ArchiveToSet(repo ResticRepo, snapshotID string, target ArchiveSetTarget) (
 	if !core.ExistingFile(prefix + core.SnapshotSettingsSuffix) {
 		return "", core.ToError("restic archive %s carries no settings and cannot be restored", shortResticID(snap.ID))
 	}
-	if pass := repo.Password; pass != "" {
-		if err = writeNewPrivateFile(prefix+core.SnapshotResticPasswordSuffix, []byte(pass+"\n")); err != nil {
-			return "", err
-		}
-		written = append(written, prefix+core.SnapshotResticPasswordSuffix)
-	}
 	dataFile, folderFile := filepath.Base(prefix+core.SnapshotDataSuffix), filepath.Base(prefix+core.SnapshotFolderSuffix)
 	backupAbs, _ := filepath.Abs(destFolder)
 	written = append(written, prefix+core.SnapshotDataSuffix, prefix+core.SnapshotFolderSuffix)
@@ -987,8 +1143,24 @@ func ResticSnapshots(givenName string) ([]ResticSnapshotInfo, error) {
 	if err != nil {
 		return nil, err
 	}
-	markArchives(archives, time.Now(), RetentionOf(givenName))
+	_, r := archiveRetention(givenName)
+	markArchives(archives, time.Now(), r)
+	where := core.BackupWhereHere
+	if !KeptLocally(givenName, core.BackupKindArchive) {
+		where = core.BackupWhereThere // made there
+	}
+	for i := range archives {
+		archives[i].Where = where
+	}
 	return archives, nil
+}
+
+// keyed sets the Key of each listed archive.
+func keyed(list []ResticSnapshotInfo) []ResticSnapshotInfo {
+	for i := range list {
+		list[i].Key = archiveKey(list[i])
+	}
+	return list
 }
 
 // parseResticSnapshots reads `restic snapshots --json` output. Docker writes
@@ -998,19 +1170,25 @@ func ResticSnapshots(givenName string) ([]ResticSnapshotInfo, error) {
 func parseResticSnapshots(out string) ([]ResticSnapshotInfo, error) {
 	list := []ResticSnapshotInfo{}
 	if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &list); err == nil {
-		return list, nil
+		return keyed(newestFirst(list)), nil
 	}
-	for _, line := range strings.Split(out, "\n") {
+	for line := range strings.SplitSeq(out, "\n") {
 		line = strings.TrimSpace(line)
 		if !strings.HasPrefix(line, "[") {
 			continue
 		}
 		list = []ResticSnapshotInfo{}
 		if err := json.Unmarshal([]byte(line), &list); err == nil {
-			return list, nil
+			return keyed(newestFirst(list)), nil
 		}
 	}
 	return nil, core.ToError("could not read the restic snapshot list: %s", strings.TrimSpace(out))
+}
+
+// newestFirst sorts archives, which restic lists oldest first.
+func newestFirst(list []ResticSnapshotInfo) []ResticSnapshotInfo {
+	slices.SortStableFunc(list, func(a, b ResticSnapshotInfo) int { return b.Time.Compare(a.Time) })
+	return list
 }
 
 // ResticInstallationKeys reads the installation key copies
@@ -1030,7 +1208,7 @@ func ResticInstallationKeys(givenName string, accept func(id string) bool) (keys
 		}
 		// docker may have written its own lines (an image pull) first
 		var lines []string
-		for _, line := range strings.Split(out, "\n") {
+		for line := range strings.SplitSeq(out, "\n") {
 			if core.InstallationFileLine(line) {
 				lines = append(lines, line)
 			}
@@ -1047,22 +1225,40 @@ func ResticInstallationKeys(givenName string, accept func(id string) bool) (keys
 	return keys
 }
 
-// ResticPrune removes the archives past the instance's retention, by the
-// rules that prune its snapshots (the newest archive is always kept): the
+// ResticPrune removes the archives on this computer past the retention of
+// their place, by the rules that prune the snapshots (the newest archive is always kept): the
 // archives are listed and marked, and those marked PRUNE are forgotten
 // (`restic forget <ids> --prune`). Without a repository there is nothing to
 // prune, and none is created; with nothing marked, restic is not asked to
-// forget anything.
-func ResticPrune(givenName string) (err error) {
+// forget anything. With a remote place too, an archive not copied there yet
+// is kept (keepUncopiedArchives); unsent are their short ids.
+func ResticPrune(givenName string) (unsent []string, err error) {
+	if !KeptLocally(givenName, core.BackupKindArchive) {
+		core.LogDecision(givenName, "archive prune").Str("choice", "nothing").Str("reason", "kept only at the remote place").
+			Msgf("The archives of %s are kept only at their remote place: there are none on this computer to prune (the prune of the remote place prunes them).", givenName)
+		return nil, nil
+	}
+	return pruneArchiveRepo(givenName, true)
+}
+
+// pruneArchiveRepo prunes the repository the archives of givenName are made
+// in (see ResticPrune): the archive folder, or the remote place when they
+// are kept only there. keepUncopied: the archives are copied to a remote
+// place too, and those not there yet are kept.
+func pruneArchiveRepo(givenName string, keepUncopied bool) (unsent []string, err error) {
 	done := core.ActionStart("archive prune", givenName)
 	defer func() { done(err, recover()) }()
 	if !resticRepoExists(core.GetInternalName(givenName)) {
 		core.LogInfo("Instance %s has no restic archives; nothing to prune.", givenName)
-		return nil
+		return nil, nil
 	}
 	archives, err := ResticSnapshots(givenName)
 	if err != nil {
-		return err
+		return nil, err
+	}
+	if _, elsewhere := readPlace(core.GetInternalName(givenName), core.BackupKindArchive); keepUncopied && elsewhere &&
+		slices.ContainsFunc(archives, func(a ResticSnapshotInfo) bool { return !a.Keep }) {
+		unsent = keepUncopiedArchives(givenName, archives)
 	}
 	var forget []string
 	for _, a := range archives {
@@ -1070,16 +1266,60 @@ func ResticPrune(givenName string) (err error) {
 			forget = append(forget, a.ID)
 		}
 	}
-	r := RetentionOf(givenName)
+	place, r := archiveRetention(givenName)
 	if len(forget) == 0 {
-		core.LogDecision(givenName, "archive prune").Str("choice", "nothing").Int("archives", len(archives)).
+		core.LogDecision(givenName, "archive prune").Str("choice", "nothing").Str("place", place).Int("archives", len(archives)).
 			Msgf("All %d restic archive(s) of %s are within the retention (%d days, %d weekly, %d monthly); nothing to forget.", len(archives), givenName, r.KeepDays, r.KeepWeekly, r.KeepMonthly)
-		return nil
+		return unsent, nil
 	}
-	core.LogDecision(givenName, "archive prune").Str("choice", "forget").Strs("ids", forget).Int("kept", len(archives)-len(forget)).
+	core.LogDecision(givenName, "archive prune").Str("choice", "forget").Str("place", place).Strs("ids", forget).Int("kept", len(archives)-len(forget)).
 		Msgf("Pruning restic archives of %s: forgetting %d of %d, by the retention (%d days, %d weekly, %d monthly).", givenName, len(forget), len(archives), r.KeepDays, r.KeepWeekly, r.KeepMonthly)
 	_, err = RunResticCommand(givenName, append(append([]string{"forget"}, forget...), "--prune"), nil)
-	return err
+	return unsent, err
+}
+
+// keepUncopiedArchives keeps, among archives (here, marked by the retention
+// here), those past it that are not at the remote place of givenName's
+// archives yet and that the place's retention would take: the copy there
+// (copyPendingArchives) has not reached them, so the one here is the only
+// one. The place is read within whereTimeout; when it can't be read, every
+// archive the place would take stays. It returns their short ids.
+func keepUncopiedArchives(givenName string, archives []ResticSnapshotInfo) (kept []string) {
+	repo, err := RemotePlaceRepo(givenName, core.BackupKindArchive)
+	var there []ResticSnapshotInfo
+	if err == nil {
+		there, err = repo.snapshotsWithin(whereTimeout)
+	}
+	if err != nil {
+		whereNotChecked(givenName, core.BackupKindArchive, err)
+		there = nil
+	}
+	pending := map[string]bool{}
+	for _, id := range pendingArchives(archives, there, time.Now(), PlaceRetention(givenName, core.PlaceName(core.BackupKindArchive, core.BackupPlaceRemote))) {
+		pending[id] = true
+	}
+	for i := range archives {
+		if a := &archives[i]; !a.Keep && pending[a.ID] {
+			a.Keep, a.Reason = true, unsentArchiveReason+a.Reason
+			kept = append(kept, shortResticID(a.ID))
+		}
+	}
+	if len(kept) > 0 {
+		core.LogDecision(givenName, "archive prune").Str("choice", "kept").Strs("not_yet_copied", kept).Bool("place_read", err == nil).Str("reason", "not yet at the remote place, the only copy").
+			Msgf("Kept %d archive(s) of %s past the retention: they are not yet at the remote place, the only copy.", len(kept), givenName)
+	}
+	return kept
+}
+
+// unsentArchiveReason starts the reason of an archive kept past the
+// retention because it is not yet at the remote place.
+const unsentArchiveReason = "Kept until copied: not yet at the remote place, this is the only copy; "
+
+// UncopiedArchivesWarning says that archives of givenName (short ids) are
+// kept past the retention because they did not reach the remote place.
+func UncopiedArchivesWarning(givenName string, ids []string) string {
+	return core.ToSprintf("%d archive(s) of %s are older than the retention and kept here because they are not yet at the remote place, the only copy (%s): copying them there has been failing. Check the remote place and the log of the archive runs.",
+		len(ids), givenName, strings.Join(ids, ", "))
 }
 
 // shortResticID is the first 8 characters of a restic snapshot id, as

@@ -4,7 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 
@@ -22,8 +22,6 @@ type SnapshotInfo struct {
 	FolderFile   string    `json:"folderFile,omitempty"`
 	SettingsFile string    `json:"settingsFile,omitempty"`
 	SecretsFile  string    `json:"secretsFile,omitempty"`
-	// a copy of the archive's password (SnapshotResticPasswordSuffix)
-	ResticPasswordFile string `json:"resticPasswordFile,omitempty"`
 	// Full: the set holds everything a restore needs (SnapshotSet.Full);
 	// a database-only set is listed, but not restorable.
 	Full bool `json:"full"`
@@ -36,9 +34,13 @@ type SnapshotInfo struct {
 	// the compose files and `docker compose config` (SnapshotComposeSuffix)
 	ComposeFile string `json:"composeFile,omitempty"`
 	// the tails of the containers' logs (SnapshotLogsSuffix)
-	LogsFile   string `json:"logsFile,omitempty"`
-	Keep       bool   `json:"keep"`
-	Reason     string `json:"reason"`
+	LogsFile string `json:"logsFile,omitempty"`
+	Keep     bool   `json:"keep"`
+	Reason   string `json:"reason"`
+	// Unsent: a full set kept past the retention because the snapshots are
+	// kept only at the remote place and it is not there yet, so it is the
+	// only copy (GetSnapshotsInfo).
+	Unsent     bool   `json:"unsent"`
 	ELNVersion string `json:"elnVersion,omitempty"`
 	// the plain manifest of an encrypted set (BackupManifestSuffix)
 	ManifestFile string `json:"manifestFile,omitempty"`
@@ -51,22 +53,27 @@ type SnapshotInfo struct {
 	// Verified: the result of the last `instance backup verify` of this
 	// set; nil when it never was.
 	Verified *VerifyResult `json:"verified,omitempty"`
+	// Where the set is (core.BackupWhere*): GetSnapshotsInfo says "here";
+	// MarkSnapshotsWhere looks at the remote place; "" when that could
+	// not be read.
+	Where string `json:"where"`
 }
 
 // files are the names of the set's files, "" for a part it doesn't hold.
 func (s SnapshotInfo) files() []string {
-	return []string{s.DBFile, s.DataFile, s.FolderFile, s.SettingsFile, s.SecretsFile, s.InstallationFile, s.ComposeFile, s.ResticPasswordFile, s.LogsFile, s.ManifestFile}
+	return []string{s.DBFile, s.DataFile, s.FolderFile, s.SettingsFile, s.SecretsFile, s.InstallationFile, s.ComposeFile, s.LogsFile, s.ManifestFile}
 }
 
 // SnapshotFileRegexp matches the files of an instance's snapshot sets,
-// "<name>-<elnVersion>-<YYYYMMDD-HHMMSS><suffix>[.age]", capturing the version
+// "<name>-<elnVersion>-<YYYYMMDD-HHMMSS><suffix>[.age]" (sets of the first
+// pre-releases have a two-digit year, YYMMDD-HHMMSS: still read), capturing the version
 // (optional; it may itself contain "-", e.g. "4.0.2-rc1"), the stamp, the
 // suffix without its leading dot and, for an encrypted file, the
 // BackupEncryptedSuffix. The stamp is anchored to the end, so the version
 // is whatever lies between the name and the stamp. An encrypted set's
 // manifest (BackupManifestSuffix) is one of its files.
 func SnapshotFileRegexp(name string) *regexp.Regexp {
-	return regexp.MustCompile(core.ToSprintf(`^%s-(?:([A-Za-z0-9._+-]+)-)?([0-9]{8}-[0-9]{6})\.(data\.data\.tar\.gz|data\.tar\.gz|sql\.gz|folder\.tar\.gz|settings\.yml|secrets\.env|installation\.yml|compose\.tar\.gz|logs\.tar\.gz|restic-password\.txt|%s)(%s)?$`,
+	return regexp.MustCompile(core.ToSprintf(`^%s-(?:([A-Za-z0-9._+-]+)-)?([0-9]{8}-[0-9]{6}|[0-9]{6}-[0-9]{6})\.(data\.data\.tar\.gz|data\.tar\.gz|sql\.gz|folder\.tar\.gz|settings\.yml|secrets\.env|installation\.yml|compose\.tar\.gz|logs\.tar\.gz|%s)(%s)?$`,
 		regexp.QuoteMeta(name), regexp.QuoteMeta(strings.TrimPrefix(core.BackupManifestSuffix, ".")), regexp.QuoteMeta(core.BackupEncryptedSuffix)))
 }
 
@@ -82,6 +89,11 @@ func GetSnapshotsInfo(givenName string) ([]SnapshotInfo, error) {
 		return nil, err
 	}
 	markRetention(backups, time.Now(), RetentionOf(givenName))
+	if keptOnlyThere(name, core.BackupKindSnapshot) {
+		// every set here waits to be sent, unless the place would never
+		// take it: the place is not read for a list
+		keepUnsent(givenName, backups, nil, false)
+	}
 	records := VerifyRecords(givenName)
 	for i := range backups {
 		if r, ok := records[verifyKey(VerifyKindSnapshot, backups[i].TimestampStr)]; ok {
@@ -93,6 +105,7 @@ func GetSnapshotsInfo(givenName string) ([]SnapshotInfo, error) {
 		if backups[i].Encrypted && backups[i].KeyID != "" {
 			backups[i].KeyPresent = HaveKey(backups[i].KeyID)
 		}
+		backups[i].Where = core.BackupWhereHere
 	}
 	return backups, nil
 }
@@ -127,8 +140,10 @@ func SnapshotsIn(dir, name string) ([]SnapshotInfo, error) {
 		info, exists := groupsMap[stamp]
 		if !exists {
 			t, err := time.ParseInLocation(core.FileStampLayout, stamp, time.Local)
-			if err != nil {
-				continue
+			if err != nil { // a set of the first pre-releases: two-digit year
+				if t, err = time.ParseInLocation(core.ChemCLIBackupStampLayout, stamp, time.Local); err != nil {
+					continue
+				}
 			}
 			info = &SnapshotInfo{
 				TimestampStr: stamp,
@@ -159,8 +174,6 @@ func SnapshotsIn(dir, name string) ([]SnapshotInfo, error) {
 			info.FolderFile = file.Name()
 		case "settings.yml":
 			info.SettingsFile = file.Name()
-		case "restic-password.txt":
-			info.ResticPasswordFile = file.Name()
 		case "logs.tar.gz":
 			info.LogsFile = file.Name()
 		case strings.TrimPrefix(core.BackupManifestSuffix, "."):
@@ -187,8 +200,8 @@ func SnapshotsIn(dir, name string) ([]SnapshotInfo, error) {
 	}
 
 	// Sort backups newest first (descending time)
-	sort.Slice(backups, func(i, j int) bool {
-		return backups[i].Time.After(backups[j].Time)
+	slices.SortFunc(backups, func(a, b SnapshotInfo) int {
+		return b.Time.Compare(a.Time)
 	})
 	if backups == nil {
 		backups = []SnapshotInfo{}
@@ -196,9 +209,81 @@ func SnapshotsIn(dir, name string) ([]SnapshotInfo, error) {
 	return backups, nil
 }
 
+// keptOnlyThere reports whether the backups of kind of the instance whose
+// internal name is name are kept only at their remote place; also when the
+// place can't be read, so that nothing here is taken for a copy.
+func keptOnlyThere(name, kind string) bool {
+	l, elsewhere := readPlace(name, kind)
+	return elsewhere && (l == nil || !l.Local)
+}
+
+// unsentReason begins the reason of a set keepUnsent keeps.
+const unsentReason = "Kept until sent: not yet at the remote place, this is the only copy; "
+
+// keepUnsent keeps the full sets of backups (GetSnapshotsInfo, newest
+// first) that the retention here would drop, that are not yet at the
+// remote place, and that the place's retention takes among the sets there
+// (pendingSets): they wait to be sent, and here is the only copy, so no
+// prune here may take them. there are the sets at the place, read whether
+// it was read: unread, any set may not be there yet. A set that is there,
+// and one the place's retention would never take (the catch-up never sends
+// it), follow the retention here; one kept before (Unsent) goes back to it.
+// It returns the stamps of the outdated sets: dropped here, never sent.
+func keepUnsent(givenName string, backups []SnapshotInfo, there []RemoteSet, read bool) (outdated []string) {
+	sent := map[string]bool{}
+	for _, s := range there {
+		sent[s.Stamp] = true
+	}
+	waiting := map[string]bool{}
+	r := PlaceRetention(givenName, core.PlaceName(core.BackupKindSnapshot, core.BackupPlaceRemote))
+	for _, s := range pendingSets(backups, there, time.Now(), r) {
+		waiting[s.TimestampStr] = true
+	}
+	for i := range backups {
+		b := &backups[i]
+		switch {
+		case !b.Full:
+		case read && sent[b.TimestampStr], !waiting[b.TimestampStr]:
+			if b.Unsent {
+				b.Keep, b.Unsent = false, false
+				b.Reason = strings.TrimPrefix(b.Reason, unsentReason)
+			}
+			if !b.Keep && !sent[b.TimestampStr] {
+				outdated = append(outdated, b.TimestampStr)
+			}
+		case !b.Keep:
+			b.Keep, b.Unsent = true, true
+			b.Reason = unsentReason + b.Reason
+		}
+	}
+	return outdated
+}
+
+// UnsentWarning says that sets of givenName (stamps) are kept past the
+// retention because they did not reach the remote place.
+func UnsentWarning(givenName string, stamps []string) string {
+	return core.ToSprintf("%d snapshot set(s) of %s are older than the retention and kept here because they are not yet at the remote place, the only copy (%s): sending them there has been failing. Check the remote place and the log of the snapshot runs.",
+		len(stamps), givenName, strings.Join(stamps, ", "))
+}
+
+// UnsentStamps are the stamps of the sets kept only because they are not
+// yet at the remote place (SnapshotInfo.Unsent).
+func UnsentStamps(sets []SnapshotInfo) []string {
+	var stamps []string
+	for _, s := range sets {
+		if s.Unsent {
+			stamps = append(stamps, s.TimestampStr)
+		}
+	}
+	return stamps
+}
+
 // markRetention marks, in backups (newest first), which sets the retention r
 // keeps at now, and why. The newest full (restorable) set is always kept,
 // whatever r says, so a prune never leaves an instance without one.
+// Full sets share the weekly and monthly places among themselves, and the
+// other sets (database-only dumps) theirs: a dump never takes the place of
+// a full set.
 //
 // Weeks and months are those of the calendar, not counted back from now: a
 // set stays in its week and month as it grows old. With counted ones every
@@ -207,7 +292,7 @@ func SnapshotsIn(dir, name string) ([]SnapshotInfo, error) {
 func markRetention(backups []SnapshotInfo, now time.Time, r Retention) {
 	weekCounts := make(map[string]int)
 	monthKept := make(map[string]bool)
-	monthsKept := 0
+	monthsKept := make(map[bool]int)
 
 	for idx := range backups {
 		b := &backups[idx]
@@ -219,6 +304,8 @@ func markRetention(backups []SnapshotInfo, now time.Time, r Retention) {
 		year, weekNum := b.Time.ISOWeek()
 		week := core.ToSprintf("week %d of %d", weekNum, year)
 		month := b.Time.Format("2006-01")
+		// the keys of the places count full sets apart from the others
+		weekKey, monthKey := core.ToSprintf("%v %s", b.Full, week), core.ToSprintf("%v %s", b.Full, month)
 
 		switch {
 		case ageDays < r.KeepDays:
@@ -226,32 +313,32 @@ func markRetention(backups []SnapshotInfo, now time.Time, r Retention) {
 			b.Reason = core.ToSprintf("Within the last %d days", r.KeepDays)
 		case ageDays < core.RetentionWeeklyUntilDays:
 			switch {
-			case weekCounts[week] < r.KeepWeekly:
+			case weekCounts[weekKey] < r.KeepWeekly:
 				b.Keep = true
 				b.Reason = core.ToSprintf("Weekly retention (%s)", week)
-				weekCounts[week]++
-			case r.KeepWeekly == 0 && r.KeepMonthly > 0 && !monthKept[month]:
+				weekCounts[weekKey]++
+			case r.KeepWeekly == 0 && r.KeepMonthly > 0 && !monthKept[monthKey]:
 				// no weekly one lasts until the monthly ones begin
 				b.Keep = true
 				b.Reason = core.ToSprintf("Kept to become the monthly one of %s", month)
-				monthKept[month] = true
+				monthKept[monthKey] = true
 			default:
 				b.Keep = false
 				b.Reason = core.ToSprintf("Exceeds weekly limit of %d (%s)", r.KeepWeekly, week)
 			}
 		default:
 			switch {
-			case monthKept[month]:
+			case monthKept[monthKey]:
 				b.Keep = false
 				b.Reason = core.ToSprintf("Exceeds monthly limit of 1 (%s)", month)
-			case monthsKept >= r.KeepMonthly:
+			case monthsKept[b.Full] >= r.KeepMonthly:
 				b.Keep = false
 				b.Reason = core.ToSprintf("Older than the %d monthly snapshots kept (%s)", r.KeepMonthly, month)
 			default:
 				b.Keep = true
 				b.Reason = core.ToSprintf("Monthly retention (%s)", month)
-				monthKept[month] = true
-				monthsKept++
+				monthKept[monthKey] = true
+				monthsKept[b.Full]++
 			}
 		}
 	}
@@ -320,24 +407,45 @@ func SnapshotSetIn(dir string, s SnapshotInfo) SnapshotSet {
 		return filepath.Join(dir, f)
 	}
 	return SnapshotSet{Stamp: s.TimestampStr, Dir: dir, DB: path(s.DBFile), Data: path(s.DataFile), Folder: path(s.FolderFile), Settings: path(s.SettingsFile),
-		Secrets: path(s.SecretsFile), Installation: path(s.InstallationFile), Compose: path(s.ComposeFile), ResticPassword: path(s.ResticPasswordFile), Logs: path(s.LogsFile),
+		Secrets: path(s.SecretsFile), Installation: path(s.InstallationFile), Compose: path(s.ComposeFile), Logs: path(s.LogsFile),
 		Manifest: path(s.ManifestFile)}
 }
 
-// PruneSnapshots deletes older snapshots that exceed the retention limits.
-// Under --dry-run it only counts what it would delete.
-func PruneSnapshots(givenName string) (int, error) {
+// PruneSnapshots deletes older snapshots that exceed the retention limits,
+// and gives the stamps of the sets kept past them only because they are not
+// yet at the remote place (keepUnsent). Under --dry-run it only counts what
+// it would delete.
+func PruneSnapshots(givenName string) (deletedCount int, unsent []string, err error) {
 	name := core.InternalNameOrEmpty(givenName)
 	if name == "" {
-		return 0, core.ToError("invalid instance name")
+		return 0, nil, core.ToError("invalid instance name")
 	}
 	snapshots, err := GetSnapshotsInfo(givenName)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
+	}
+	if _, elsewhere := readPlace(name, core.BackupKindSnapshot); elsewhere && slices.ContainsFunc(snapshots, func(s SnapshotInfo) bool { return s.Full && (!s.Keep || s.Unsent) }) {
+		// a full set the retention here drops may not be at the place yet:
+		// a look there, bounded; when it can't be read, every set that the
+		// place would take stays
+		there, err := snapshotsAtPlace(givenName, readWithin)
+		outdated := keepUnsent(givenName, snapshots, there, err == nil)
+		if len(outdated) > 0 {
+			core.LogDecision(givenName, "snapshot prune").Str("choice", "prune").Strs("outdated", outdated).Str("reason", "the remote place's retention would never take them").
+				Msgf("%d snapshot set(s) of %s are not at the remote place, and its retention would never take them: they follow the retention here.", len(outdated), givenName)
+		}
+	}
+	if unsent = UnsentStamps(snapshots); len(unsent) > 0 && core.DryRun() {
+		// the place was not read: these may well be there
+		core.LogDecision(givenName, "snapshot prune").Str("choice", "kept").Strs("may_not_be_sent", unsent).Str("reason", ErrPlaceNotReadDryRun.Error()).
+			Msgf("[DRY-RUN] %d snapshot set(s) of %s past the retention are counted as kept: the remote place is not read, so whether they are there is not known.", len(unsent), givenName)
+		unsent = nil
+	} else if len(unsent) > 0 {
+		core.LogDecision(givenName, "snapshot prune").Str("choice", "kept").Strs("not_yet_sent", unsent).Str("reason", "not yet at the remote place, the only copy").
+			Msgf("Kept %d snapshot set(s) of %s past the retention: they are not yet at the remote place, the only copy.", len(unsent), givenName)
 	}
 
-	deletedCount := 0
-	backupDir := core.WorkDir.Join(core.InstancesWord, name, core.InstanceBackupFolder)
+	backupDir := core.InstanceBackupDir(name)
 	for _, b := range snapshots {
 		if b.Keep {
 			continue
@@ -346,7 +454,7 @@ func PruneSnapshots(givenName string) (int, error) {
 			if f == "" {
 				continue
 			}
-			filePath := backupDir.Join(f).String()
+			filePath := core.JoinPath(backupDir, f)
 			if core.DryRun() {
 				core.LogInfo("[DRY-RUN] would delete %s", filePath)
 				deletedCount++
@@ -355,9 +463,9 @@ func PruneSnapshots(givenName string) (int, error) {
 			if err := os.Remove(filePath); err == nil {
 				deletedCount++
 			} else if !os.IsNotExist(err) {
-				return deletedCount, err
+				return deletedCount, unsent, err
 			}
 		}
 	}
-	return deletedCount, nil
+	return deletedCount, unsent, nil
 }
