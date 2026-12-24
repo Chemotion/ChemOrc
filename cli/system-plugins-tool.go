@@ -17,9 +17,10 @@ import (
 // stop and with configure, whose settings are the tool's own.
 func webToolCmd(t *webtool.Tool, short, setup string, configure *cobra.Command) *cobra.Command {
 	root := &cobra.Command{
-		Use:   t.Companion.Name,
-		Args:  cobra.NoArgs,
-		Short: short,
+		Use:         t.Companion.Name,
+		Annotations: traits(readOnly),
+		Args:        cobra.NoArgs,
+		Short:       short,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			question := "Select " + t.Title + " action:"
 			if !t.Configured() {
@@ -53,9 +54,10 @@ func webToolCmd(t *webtool.Tool, short, setup string, configure *cobra.Command) 
 		},
 	}
 	root.AddCommand(&cobra.Command{
-		Use:   "status",
-		Args:  cobra.NoArgs,
-		Short: "Check " + t.Title + " running status",
+		Use:         "status",
+		Annotations: traits(readOnly),
+		Args:        cobra.NoArgs,
+		Short:       "Check " + t.Title + " running status",
 		RunE: func(_ *cobra.Command, _ []string) error {
 			status, err := t.Status()
 			if err != nil {

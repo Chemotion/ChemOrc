@@ -12,9 +12,10 @@ import (
 )
 
 var parcelAdvancedRootCmd = &cobra.Command{
-	Use:   "parcel",
-	Args:  cobra.NoArgs,
-	Short: "Build and use air-gap transfer parcels (Docker images for one instance); Beta",
+	Use:         "parcel",
+	Annotations: traits(readOnly),
+	Args:        cobra.NoArgs,
+	Short:       "Build and use air-gap transfer parcels (Docker images for one instance); Beta",
 	Long: `Build and use air-gap transfer parcels: the Docker images of one instance, carried to a host
 without internet access. The air-gap features are Beta: expect rough edges, and test a parcel
 on a spare instance before you rely on it.`,
@@ -32,9 +33,10 @@ on a spare instance before you rely on it.`,
 }
 
 var parcelRequestCmd = &cobra.Command{
-	Use:   "request",
-	Args:  cobra.NoArgs,
-	Short: "Write a parcel request: the images one instance of this host needs",
+	Use:         "request",
+	Annotations: traits(usesInstance),
+	Args:        cobra.NoArgs,
+	Short:       "Write a parcel request: the images one instance of this host needs",
 	Long: `Write a parcel request on the air-gapped host: a small YAML file that names the
 chemOrc version, the instance, its services that run with their exact images
 (pins of ` + "`instance settings services version`" + ` included), the target ELN version and
@@ -46,7 +48,7 @@ The target ELN version is this chemOrc's own (for ` + "`parcel upgrade`" + `) un
 --eln-version names the version the instance runs now (to bring back its images
 with ` + "`parcel load`" + `). The file holds no secrets.`,
 	RunE: func(cmd *cobra.Command, _ []string) error {
-		givenName, err := getTargetInstance(cmd)
+		givenName, err := targetInstance(cmd)
 		if err != nil {
 			if quietMode() || flagChanged(cmd, "name") {
 				return err
@@ -161,9 +163,10 @@ carries the helper images chemOrc runs itself (snapshots, archives, file copies)
 }
 
 var parcelImportCmd = &cobra.Command{
-	Use:   "import <parcel-file>",
-	Args:  cobra.MaximumNArgs(1),
-	Short: "Create a new instance from an air-gap parcel",
+	Use:         "import <parcel-file>",
+	Annotations: traits(namesNewInstance),
+	Args:        cobra.MaximumNArgs(1),
+	Short:       "Create a new instance from an air-gap parcel",
 	RunE: func(cmd *cobra.Command, args []string) error {
 		parcelPath, err := resolvePositionalOrPrompt(args, 0, "Enter the path to the parcel file:")
 		if err != nil {
@@ -221,9 +224,10 @@ var parcelImportCmd = &cobra.Command{
 }
 
 var parcelUpgradeCmd = &cobra.Command{
-	Use:   "upgrade <parcel-file>",
-	Args:  cobra.MaximumNArgs(1),
-	Short: "Upgrade an existing instance from an air-gap parcel",
+	Use:         "upgrade <parcel-file>",
+	Annotations: traits(usesInstance),
+	Args:        cobra.MaximumNArgs(1),
+	Short:       "Upgrade an existing instance from an air-gap parcel",
 	Long: `Upgrade an existing instance with the images of an air-gap parcel; no network
 is used. A running instance is turned off for the upgrade, after the parcel is
 verified and its images are loaded (a parcel that fails verification leaves the
@@ -239,7 +243,7 @@ started again with --start (interactively, chemOrc asks).`,
 			return toError("cannot use parcel file %q: %w", parcelPath, err)
 		}
 
-		givenName, err := getTargetInstance(cmd)
+		givenName, err := targetInstance(cmd)
 		if err != nil {
 			return err
 		}

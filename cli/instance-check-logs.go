@@ -10,9 +10,10 @@ import (
 )
 
 var logInstanceRootCmd = &cobra.Command{
-	Use:   "logs",
-	Args:  cobra.NoArgs,
-	Short: "Get logs of an instance of " + core.NameCLI,
+	Use:         "logs",
+	Annotations: traits(readOnly, belowMinimum),
+	Args:        cobra.NoArgs,
+	Short:       "Get logs of an instance of " + core.NameCLI,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		if quietMode() {
 			return toError("logs cannot be printed in quiet mode")
@@ -57,14 +58,14 @@ var logInstanceRootCmd = &cobra.Command{
 			args = append(args, "--until", flagVal(cmd, "until"))
 		}
 		follow := core.ToBool(flagVal(cmd, "follow"))
-		engine.InstanceLog(core.CurrentInstance, args, &logOf, follow)
-		return nil
+		return engine.InstanceLog(core.CurrentInstance, args, &logOf, follow)
 	},
 }
 
 var logDumpCmd = &cobra.Command{
-	Use:   "log-dump",
-	Short: "Dump all logs of an instance into a timestamped archive file",
+	Use:         "log-dump",
+	Annotations: traits(readOnly, belowMinimum),
+	Short:       "Dump all logs of an instance into a timestamped archive file",
 	Long: "Dump all logs of an instance into a timestamped archive file (logs-<instance>-<time>.tar.gz) in the current folder: " +
 		"the containers' output, the ELN's own log files, and " + core.NameCLI + "'s log " + core.LogDisplayName + " with its rotated files. " +
 		core.LogDisplayName + " covers every instance of this work folder, not only the dumped one, so the archive is readable only by you: " +

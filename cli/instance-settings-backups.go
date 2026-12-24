@@ -50,8 +50,9 @@ var (
 // settingsBackupsCmd is the menu of `instance settings backups`: where each
 // kind of backup is kept.
 var settingsBackupsCmd = &cobra.Command{
-	Use:   "backups",
-	Short: "Keep the snapshots and the archives of an instance on this computer, at a remote place, or both",
+	Use:         "backups",
+	Annotations: traits(readOnly),
+	Short:       "Keep the snapshots and the archives of an instance on this computer, at a remote place, or both",
 	Long: "Snapshots (full copies, each restored in one step) and archives (the incremental, encrypted restic history) each have a place of their own: " +
 		"this computer, one remote place (an S3 bucket, an SFTP server and others restic knows), or both.",
 	Args: cobra.NoArgs,
@@ -369,8 +370,9 @@ func newPlaceCmds(kind string) *placeCmds {
 	kinds := kind + "s"
 	c := &placeCmds{}
 	c.menu = &cobra.Command{
-		Use:   kinds,
-		Short: "Keep the " + kinds + " of an instance on this computer, at a remote place (a bucket, another server), or both",
+		Use:         kinds,
+		Annotations: traits(readOnly),
+		Short:       "Keep the " + kinds + " of an instance on this computer, at a remote place (a bucket, another server), or both",
 		Long: "By default the " + kindWhat[kind] + " of an instance are kept in its folder. They can also, or only, be kept in an S3 bucket, on an SFTP server, a restic REST server, " +
 			"Azure, Google, Backblaze B2 or Swift, so that they survive the machine: one remote place per kind, in a restic repository opened with the instance's archive password. " +
 			"Each run of the kind writes to every place it is kept; each place has its own prune and retention (`instance backup schedule`). " +
@@ -389,10 +391,11 @@ func newPlaceCmds(kind string) *placeCmds {
 		},
 	}
 	c.show = &cobra.Command{
-		Use:   "show",
-		Short: "Show where the " + kinds + " of an instance are kept (never the logins)",
-		Args:  cobra.NoArgs,
-		RunE:  func(cmd *cobra.Command, _ []string) error { return runPlaceShow(cmd, kind) },
+		Use:         "show",
+		Annotations: traits(readOnly),
+		Short:       "Show where the " + kinds + " of an instance are kept (never the logins)",
+		Args:        cobra.NoArgs,
+		RunE:        func(cmd *cobra.Command, _ []string) error { return runPlaceShow(cmd, kind) },
 	}
 	c.set = &cobra.Command{
 		Use:   "set",
@@ -406,8 +409,9 @@ func newPlaceCmds(kind string) *placeCmds {
 		RunE: func(cmd *cobra.Command, _ []string) error { return runPlaceSet(cmd, kind) },
 	}
 	c.test = &cobra.Command{
-		Use:   "test",
-		Short: "Try a remote place for the " + kinds + " of an instance, or the one set, and change nothing",
+		Use:         "test",
+		Annotations: traits(readOnly),
+		Short:       "Try a remote place for the " + kinds + " of an instance, or the one set, and change nothing",
 		Long: "Try the location with the same input as `set` (or, without any of its flags, the location stored) and say what is there. " +
 			"Nothing is stored and nothing is written at the location.",
 		Args: cobra.NoArgs,
@@ -458,7 +462,7 @@ func addPlaceFlags(c *placeCmds, kinds string) {
 // runPlaceShow says where the backups of kind are kept (never the logins).
 func runPlaceShow(cmd *cobra.Command, kind string) error {
 	kinds := kind + "s"
-	name, err := getTargetInstance(cmd)
+	name, err := targetInstance(cmd)
 	if err != nil {
 		return err
 	}
@@ -496,7 +500,7 @@ func runPlaceShow(cmd *cobra.Command, kind string) error {
 // theirs.
 func runPlaceSet(cmd *cobra.Command, kind string) error {
 	kinds := kind + "s"
-	name, err := getTargetInstance(cmd)
+	name, err := targetInstance(cmd)
 	if err != nil {
 		return err
 	}
@@ -595,7 +599,7 @@ func confirmTakeOver(cmd *cobra.Command, name, kind string, l backup.RemotePlace
 // changes nothing.
 func runPlaceTest(cmd *cobra.Command, kind string) error {
 	kinds := kind + "s"
-	name, err := getTargetInstance(cmd)
+	name, err := targetInstance(cmd)
 	if err != nil {
 		return err
 	}
@@ -630,7 +634,7 @@ func runPlaceTest(cmd *cobra.Command, kind string) error {
 // asking first when those at the remote place are the only copies.
 func runPlaceLocal(cmd *cobra.Command, kind string) error {
 	kinds := kind + "s"
-	name, err := getTargetInstance(cmd)
+	name, err := targetInstance(cmd)
 	if err != nil {
 		return err
 	}
@@ -682,7 +686,7 @@ func runPlaceLocal(cmd *cobra.Command, kind string) error {
 // on this computer and there (local) or only there.
 func runPlaceKeepLocal(cmd *cobra.Command, kind string, local bool) error {
 	kinds := kind + "s"
-	name, err := getTargetInstance(cmd)
+	name, err := targetInstance(cmd)
 	if err != nil {
 		return err
 	}

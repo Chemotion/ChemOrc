@@ -82,7 +82,9 @@ func setUpFirstInstance(f firstInstance) error {
 		return err
 	}
 	if f.start {
-		startNewInstance(f.name)
+		if err := startNewInstance(f.name); err != nil {
+			return err
+		}
 		core.ShowDone("Your instance is created and started. It can be found at: %s", "", f.address)
 		setUpGivenAdmin(f.name, f.admin)
 		return nil

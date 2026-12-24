@@ -2111,7 +2111,7 @@ func TestCancelEndsQuietly(t *testing.T) {
 	for name, run := range map[string]func() error{
 		"prompt":                     func() error { checkPromptErr(prompt.ErrUserAborted, "selection"); return nil },
 		"download":                   func() error { return toError("could not get it: %w", core.ErrPullCancelled) },
-		"download deep in an action": func() error { core.StopCancelled(core.ErrPullCancelled); return nil },
+		"download deep in an action": func() error { return core.Stopped(core.ErrPullCancelled) },
 	} {
 		t.Run(name, func(t *testing.T) { cancelEndsQuietly(t, run) })
 	}

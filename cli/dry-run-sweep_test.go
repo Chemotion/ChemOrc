@@ -254,6 +254,12 @@ var dryRunSweepTable = map[string]dryRunSweepCase{
 	"system plugins sign-in shibboleth sign-in":  {args: []string{"--off"}},
 	"system plugins sign-in shibboleth status":   {},
 	"system plugins sign-in":                     {},
+	"system plugins alerts":                      {},
+	"system plugins alerts mail":                 {args: []string{"--to", "sweep@example.org", "--from", "orc@example.org", "--host", "smtp.example.org"}, say: []string{"[DRY-RUN] would store the e-mail of the alerts"}},
+	"system plugins alerts remove":               {args: []string{"webhook"}, prepare: sweepAlertsOn},
+	"system plugins alerts status":               {},
+	"system plugins alerts test":                 {prepare: sweepAlertsOn, say: []string{"[DRY-RUN] would send a test alert"}},
+	"system plugins alerts webhook":              {args: []string{"--url-file", "sweep-webhook.txt"}, say: []string{"[DRY-RUN] would store the webhook of the alerts"}},
 	"system plugins sign-in oidc":                {},
 	"system plugins sign-in oidc disable":        {},
 	"system plugins sign-in oidc set":            {args: []string{"--issuer", "https://login.example.org", "--client-id", "eln", "--secret-file", "sweep-credentials.env"}},
@@ -383,6 +389,7 @@ func sweepSetup(t *testing.T, effects *sweepEffects) func() {
 		"sweep-input.txt":       "a file to copy in\n",
 		"sweep-patch/fix.patch": "From 0123456789abcdef0123456789abcdef01234567 Mon Sep 17 00:00:00 2001\nSubject: [PATCH] fix\n\n---\ndiff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n",
 		"sweep-parcel.tar":      "not a real parcel\n",
+		"sweep-webhook.txt":     "https://chat.example.org/hooks/sweep\n",
 		"sweep-credentials.env": "AWS_ACCESS_KEY_ID=sweepid\nAWS_SECRET_ACCESS_KEY=sweepsecret\n",
 		"sweep-compose.yml":     compose,
 	}
@@ -699,6 +706,10 @@ func sweepProxyConfigured(t *testing.T) {
 
 func sweepTelemetryOn(t *testing.T) {
 	sweepRun(t, "system", "telemetry", "enable", "-q")
+}
+
+func sweepAlertsOn(t *testing.T) {
+	sweepRun(t, "system", "plugins", "alerts", "webhook", "--url-file", "sweep-webhook.txt", "-q")
 }
 
 // sweepReceiverSet gives the build a receiver address, so that a command

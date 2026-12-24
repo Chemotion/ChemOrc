@@ -11,9 +11,10 @@ import (
 )
 
 var systemLogCmd = &cobra.Command{
-	Use:   "log",
-	Args:  cobra.NoArgs,
-	Short: "Show " + core.NameCLI + "'s own log, filtered, without needing jq",
+	Use:         "log",
+	Annotations: traits(readOnly, startupFree),
+	Args:        cobra.NoArgs,
+	Short:       "Show " + core.NameCLI + "'s own log, filtered, without needing jq",
 	Long: "Show " + core.NameCLI + "'s own log (" + core.LogDisplayName + ", " + core.LogFolder + "/" + core.LogWarnFilename + " and their rotated, compressed files), oldest line first, " +
 		"as readable lines: time, level, message and the key fields (instance, action, outcome, duration, error, reference, op, run, iface). " +
 		"Every filter given must match: --run and --op take the ids of a reference (`reference 1a2b3c4d/5e6f7a` is --op 1a2b3c4d/5e6f7a, or --run 1a2b3c4d --op 5e6f7a); " +

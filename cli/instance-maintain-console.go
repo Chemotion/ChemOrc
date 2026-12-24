@@ -7,9 +7,10 @@ import (
 )
 
 var consoleInstanceRootCmd = &cobra.Command{
-	Use:   "console",
-	Args:  cobra.NoArgs,
-	Short: "Allow users to interact with an instance's command line interface",
+	Use:         "console",
+	Annotations: traits(readOnly),
+	Args:        cobra.NoArgs,
+	Short:       "Allow users to interact with an instance's command line interface",
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		return runMenu(cmd, labeledSubItems(cmd,
 			[2]string{"shell", "shell - a command line in the ELN container"},
@@ -23,10 +24,11 @@ var consoleInstanceRootCmd = &cobra.Command{
 // core.ConsoleTypes); the old spellings stay as its aliases.
 func newConsoleCmd(use, consoleType, short string, aliases ...string) *cobra.Command {
 	return &cobra.Command{
-		Use:     use,
-		Aliases: aliases,
-		Args:    cobra.NoArgs,
-		Short:   short,
+		Use:         use,
+		Annotations: traits(readOnly),
+		Aliases:     aliases,
+		Args:        cobra.NoArgs,
+		Short:       short,
 		RunE: func(_ *cobra.Command, _ []string) error {
 			engine.DropIntoConsole(core.CurrentInstance, consoleType)
 			return nil

@@ -1,38 +1,16 @@
 package cli
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/Chemotion/chemOrc/core"
 	"github.com/spf13/cobra"
 )
 
-// belowMinimumAllowed are the commands, among those that act on one existing
-// instance (elnGuarded), that still run on an instance whose ELN is below
-// core.MinimumELNVersion: what gets it to ELN 4 safely (upgrade, a backup
-// first, its logs if the upgrade fails) and stopping it. Removing and
-// listing instances aren't guarded at all. chemOrc installs and manages
-// ELN 4 and newer only: anything below must be upgraded to be compatible.
-var belowMinimumAllowed = map[string]bool{
-	"instance":                 true, // the menus offer only what is allowed
-	"instance check":           true,
-	"instance check logs":      true,
-	"instance check backups":   true,
-	"instance check log-dump":  true,
-	"instance backup":          true,
-	"instance backup snapshot": true,
-	"instance backup archive":  true,
-	"instance backup list":     true,
-	"instance backup prune":    true,
-	"instance upgrade":         true,
-	"instance maintain":        true,
-	"instance maintain remove": true, // removing an instance was never guarded
-	"off":                      true,
-}
-
 // elnGuarded reports whether the command at path (below the root, as
 // commandPath gives it) acts on one existing instance, and so is refused on
-// an instance below core.MinimumELNVersion unless belowMinimumAllowed. New
+// an instance below core.MinimumELNVersion unless it has belowMinimum. New
 // `instance` commands are guarded without further ado; `instance new` makes
 // a new instance and acts on none.
 func elnGuarded(path string) bool {
@@ -48,26 +26,39 @@ func elnGuarded(path string) bool {
 	return strings.HasPrefix(path, "instance ") && !strings.HasPrefix(path, "instance new ")
 }
 
-// refuseBelowMinimumELN refuses the command at path on givenName when its
-// ELN is below core.MinimumELNVersion and the command isn't one of the few
-// still allowed; nil otherwise (see core.RefuseBelowMinimumELN).
-func refuseBelowMinimumELN(path, givenName string) error {
-	if givenName == "" || !elnGuarded(path) || belowMinimumAllowed[path] {
+// refuseBelowMinimumELN refuses the command at path (below root) on
+// givenName when its ELN is below core.MinimumELNVersion and the command
+// isn't one of the few still allowed; nil otherwise (see
+// core.RefuseBelowMinimumELN).
+func refuseBelowMinimumELN(root *cobra.Command, path, givenName string) error {
+	if givenName == "" || !elnGuarded(path) || runsBelowMinimum(commandAt(root, path)) {
 		return nil
 	}
 	return core.RefuseBelowMinimumELN(givenName)
 }
 
-// elnGuardFor is the guard for cmd: the instance it acts on is the selected
-// one, or the one named by the --name flag (-n) of the commands that take
-// it; a local duplicate's --name is the new instance, which doesn't exist yet.
-func elnGuardFor(cmd *cobra.Command) error {
-	path := commandPath(cmd)
-	givenName := core.CurrentInstance
-	if path != "instance new duplicate local" && flagChanged(cmd, "name") {
-		givenName = flagVal(cmd, "name")
+// commandAt is the command at path below root, by name only; nil when there
+// is none. Unlike cobra's Find it leaves the commands' flag sets alone.
+func commandAt(root *cobra.Command, path string) *cobra.Command {
+	cmd := root
+	for name := range strings.FieldsSeq(path) {
+		i := slices.IndexFunc(cmd.Commands(), func(c *cobra.Command) bool { return c.Name() == name })
+		if i < 0 {
+			return nil
+		}
+		cmd = cmd.Commands()[i]
 	}
-	return refuseBelowMinimumELN(path, givenName)
+	return cmd
+}
+
+// elnGuardFor is the guard for cmd on the instance it is to act on. With
+// --all-instances there is no one such instance, and the selected one has no
+// say: the schedule it sets runs backups only, which every instance may have.
+func elnGuardFor(cmd *cobra.Command) error {
+	if allInstances(cmd) {
+		return nil
+	}
+	return refuseBelowMinimumELN(cmd.Root(), commandPath(cmd), namedInstance(cmd))
 }
 
 // warnBelowMinimumELN names the instances that must be upgraded before

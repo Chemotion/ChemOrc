@@ -29,10 +29,12 @@ Containers take the change when they are created again: chemOrc asks whether to 
 a running instance (--restart does it without asking, also in quiet mode).`
 
 var networksInstanceCmd = &cobra.Command{
-	Use:   "networks",
-	Short: "Put the services on one shared network (default) or on one network per link",
-	Long:  networksLong,
-	Args:  cobra.NoArgs,
+	Use: "networks",
+	// a menu: the choice is checked on its own
+	Annotations: traits(readOnly),
+	Short:       "Put the services on one shared network (default) or on one network per link",
+	Long:        networksLong,
+	Args:        cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		title := "The networks of " + core.CurrentInstance + " are " + core.InstanceNetworks(core.CurrentInstance) + ". Choose:"
 		return runMenu(cmd, labeledSubItems(cmd,
@@ -59,7 +61,7 @@ var networksPerLinkCmd = &cobra.Command{
 }
 
 func setNetworks(cmd *cobra.Command, mode string) error {
-	instanceName, err := getTargetInstance(cmd)
+	instanceName, err := targetInstance(cmd)
 	if err != nil {
 		return err
 	}
@@ -106,8 +108,7 @@ func offerRestartAfterNetworks(cmd *cobra.Command, instanceName string) error {
 		core.ZBoth.Info().Msgf("Restart needed: the services of %s join their networks after `%s restart -i %s`.", instanceName, core.CommandForCLI, instanceName)
 		return nil
 	}
-	restartInstance(instanceName)
-	return nil
+	return restartInstance(instanceName)
 }
 
 func init() {

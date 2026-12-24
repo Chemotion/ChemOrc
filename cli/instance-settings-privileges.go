@@ -31,10 +31,11 @@ Containers take the change when they are created again: chemOrc asks whether to 
 a running instance (--restart does it without asking, also in quiet mode).`
 
 var privilegesInstanceCmd = &cobra.Command{
-	Use:   "privileges",
-	Short: "Run the services with minimal Linux privileges, or with the images' own (standard)",
-	Long:  privilegesLong,
-	Args:  cobra.NoArgs,
+	Use:         "privileges",
+	Annotations: traits(readOnly),
+	Short:       "Run the services with minimal Linux privileges, or with the images' own (standard)",
+	Long:        privilegesLong,
+	Args:        cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		title := "Choose the privileges of " + core.CurrentInstance + ":"
 		if state, err := compose.ReadPrivileges(core.CurrentInstance); err == nil {
@@ -72,7 +73,7 @@ func describePrivileges(state compose.PrivilegesState) string {
 }
 
 func setPrivileges(cmd *cobra.Command, level string) error {
-	instanceName, err := getTargetInstance(cmd)
+	instanceName, err := targetInstance(cmd)
 	if err != nil {
 		return err
 	}
@@ -117,8 +118,7 @@ func offerRestartAfterPrivileges(cmd *cobra.Command, instanceName string) error 
 		core.ZBoth.Info().Msgf("Restart needed: the services of %s take the new privileges after `%s restart -i %s`.", instanceName, core.CommandForCLI, instanceName)
 		return nil
 	}
-	restartInstance(instanceName)
-	return nil
+	return restartInstance(instanceName)
 }
 
 func init() {

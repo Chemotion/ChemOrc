@@ -49,9 +49,10 @@ func printAddresses(rows []engine.AddressRow) {
 }
 
 var addressesCheckCmd = &cobra.Command{
-	Use:   "addresses",
-	Args:  cobra.NoArgs,
-	Short: "List the internet addresses the ELN, its services, browsers and chemOrc contact",
+	Use:         "addresses",
+	Annotations: traits(readOnly, usesInstance),
+	Args:        cobra.NoArgs,
+	Short:       "List the internet addresses the ELN, its services, browsers and chemOrc contact",
 	Long: `List every internet address that the ELN, its services, the users' browsers, chemOrc and Docker
 contact, with what each is for and what does not work without it. A site with a strict firewall
 allows these. Addresses that an administrator sets up (a mail server, an archive, an identity provider,
@@ -67,7 +68,7 @@ as reachable. An air-gapped installation refuses the test and contacts nothing.`
 			printAddresses(engine.OutgoingAddresses())
 			return nil
 		}
-		name, err := getTargetInstance(cmd)
+		name, err := targetInstance(cmd)
 		if err != nil {
 			return err
 		}

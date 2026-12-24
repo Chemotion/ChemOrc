@@ -16,10 +16,13 @@ import (
 // each critical feed patch an instance lacks and a line for each proxy
 // certificate that needs attention; it starts nothing.
 var checkInstallationCmd = &cobra.Command{
-	Use:    "check-installation",
-	Args:   cobra.NoArgs,
-	Hidden: true,
-	Short:  "Check this installation's identity key and its copies (run by the daily job)",
+	Use: "check-installation",
+	// the daily check writes only through WriteConfig's own lock, when free,
+	// so it runs beside the dashboard (engine.CheckInstallation)
+	Annotations: traits(readOnly),
+	Args:        cobra.NoArgs,
+	Hidden:      true,
+	Short:       "Check this installation's identity key and its copies (run by the daily job)",
 	RunE: func(_ *cobra.Command, _ []string) error {
 		res, err := engine.CheckInstallation(engine.InstallationDaily)
 		if err != nil {

@@ -10,9 +10,10 @@ import (
 
 // servicesInstanceCmd represents the services command
 var servicesInstanceCmd = &cobra.Command{
-	Use:   "services",
-	Short: "Manage modular services (enable/disable) for an instance",
-	Args:  cobra.NoArgs,
+	Use:         "services",
+	Annotations: traits(readOnly),
+	Short:       "Manage modular services (enable/disable) for an instance",
+	Args:        cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		return runMenu(cmd, subItems(cmd, "list", "enable", "disable", "address", "version", "rollback"), "Choose a services operation:")
 	},
@@ -21,11 +22,12 @@ var servicesInstanceCmd = &cobra.Command{
 // listServicesCmd lists the instance's services: on or off, the image each
 // runs and why, the matrix's other images, the pin and the container state.
 var listServicesCmd = &cobra.Command{
-	Use:   "list",
-	Short: "List the services of an instance: on/off, image, allowed versions, pin and state",
-	Args:  cobra.NoArgs,
+	Use:         "list",
+	Annotations: traits(readOnly),
+	Short:       "List the services of an instance: on/off, image, allowed versions, pin and state",
+	Args:        cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		instanceName, err := getTargetInstance(cmd)
+		instanceName, err := targetInstance(cmd)
 		if err != nil {
 			return err
 		}
@@ -169,7 +171,7 @@ to the other server (profile, secret_key) are in ` + "`instance settings config`
 ` + "`disable`" + ` keeps the address, and ` + "`enable`" + ` goes back to it.`,
 	Args: cobra.MaximumNArgs(2),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		instanceName, err := getTargetInstance(cmd)
+		instanceName, err := targetInstance(cmd)
 		if err != nil {
 			return err
 		}
@@ -250,7 +252,7 @@ services hold no data and get none. --unsupported pins an image outside the matr
 (asked interactively).`,
 	Args: cobra.MaximumNArgs(2),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		instanceName, err := getTargetInstance(cmd)
+		instanceName, err := targetInstance(cmd)
 		if err != nil {
 			return err
 		}
@@ -297,7 +299,7 @@ var rollbackServiceCmd = &cobra.Command{
 snapshot, and never put back on their own).`,
 	Args: cobra.MaximumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		instanceName, err := getTargetInstance(cmd)
+		instanceName, err := targetInstance(cmd)
 		if err != nil {
 			return err
 		}
@@ -434,7 +436,7 @@ var enableServiceCmd = &cobra.Command{
 	Short: "Enable a service for an instance",
 	Args:  cobra.MaximumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		instanceName, err := getTargetInstance(cmd)
+		instanceName, err := targetInstance(cmd)
 		if err != nil {
 			return err
 		}
@@ -475,7 +477,7 @@ var disableServiceCmd = &cobra.Command{
 	Short: "Disable a service for an instance",
 	Args:  cobra.MaximumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		instanceName, err := getTargetInstance(cmd)
+		instanceName, err := targetInstance(cmd)
 		if err != nil {
 			return err
 		}
@@ -510,29 +512,6 @@ func resolveServiceName(instanceName string, args []string) (string, error) {
 		return "", toError("service name is required in quiet mode (pass it as a positional argument)")
 	}
 	return prompter.Select("Choose a service:", names)
-}
-
-// getTargetInstance resolves the instance a manage command should act on: the
-// --name flag if given (validated), else the currently selected instance.
-func getTargetInstance(cmd *cobra.Command) (string, error) {
-	if flagChanged(cmd, "name") {
-		instanceName := flagVal(cmd, "name")
-		all := core.AllInstances()
-		if core.ElementInSlice(instanceName, &all) == -1 {
-			return "", toError("instance %s does not exist", instanceName)
-		}
-		if core.InstanceCreating(instanceName) {
-			return "", toError("the instance %s is still being created", instanceName)
-		}
-		return instanceName, nil
-	}
-	if core.CurrentInstance == "" {
-		return "", toError("no instance specified")
-	}
-	if core.InstanceCreating(core.CurrentInstance) {
-		return "", toError("the instance %s is still being created", core.CurrentInstance)
-	}
-	return core.CurrentInstance, nil
 }
 
 func init() {

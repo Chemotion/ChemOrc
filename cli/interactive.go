@@ -390,7 +390,7 @@ func runMenu(cmd *cobra.Command, items []menuItem, msg string) error {
 		return toError("`%s` requires a subcommand in quiet mode; see --help", cmd.CommandPath())
 	}
 	for {
-		choice, target, err := askMenu(items, msg)
+		choice, target, err := askMenu(cmd.Root(), items, msg)
 		if err != nil {
 			return err
 		}
@@ -408,12 +408,12 @@ func runMenu(cmd *cobra.Command, items []menuItem, msg string) error {
 
 // askMenu shows the menu and returns the choice with the argument path of
 // each entry that was offered.
-func askMenu(items []menuItem, msg string) (string, map[string][]string, error) {
+func askMenu(root *cobra.Command, items []menuItem, msg string) (string, map[string][]string, error) {
 	labels := make([]string, 0, len(items)+2)
 	styled := make([]styledOption, 0, len(items)+2)
 	target := make(map[string][]string, len(items))
 	for _, it := range items {
-		if refuseBelowMinimumELN(strings.Join(it.args, " "), core.CurrentInstance) != nil {
+		if refuseBelowMinimumELN(root, strings.Join(it.args, " "), core.CurrentInstance) != nil {
 			continue // an instance below ELN 4: offer only what it may still do
 		}
 		labels = append(labels, it.label)

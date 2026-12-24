@@ -90,7 +90,7 @@ func TestSystemLogWorksWhenStartupWouldFail(t *testing.T) {
 	if err := os.WriteFile(core.DefaultConfigFilepath, []byte("version: [not valid\n  yaml: {\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if !startupFreeCommands["system check log"] {
+	if !isStartupFree(findCommand(t, "system check log")) {
 		t.Fatal("system log is not start-up free")
 	}
 	startupArgs = func() []string { return []string{"system", "check", "log", "--since", "3d"} }

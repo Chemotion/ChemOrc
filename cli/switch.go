@@ -37,14 +37,12 @@ var switchInstanceRootCmd = &cobra.Command{
 			if givenName, err = selectInstanceOrError("switch to"); err != nil {
 				return err
 			}
-			engine.InstanceSwitch(givenName)
-			return nil
+			return engine.InstanceSwitch(givenName)
 		}
 		if err := core.InstanceValidate(givenName); err != nil {
 			return err
 		}
-		engine.InstanceSwitch(givenName)
-		return nil
+		return engine.InstanceSwitch(givenName)
 	},
 }
 

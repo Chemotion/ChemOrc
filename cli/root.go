@@ -44,6 +44,7 @@ import (
 	spinner "charm.land/huh/v2/spinner"
 	"github.com/Chemotion/chemOrc/core"
 	"github.com/Chemotion/chemOrc/engine"
+	"github.com/Chemotion/chemOrc/engine/alerts"
 	"github.com/Chemotion/chemOrc/engine/backup"
 	"github.com/Chemotion/chemOrc/engine/patch"
 	"github.com/Chemotion/chemOrc/engine/proxy"
@@ -59,11 +60,12 @@ var (
 
 // rootCmd represents the base command when called without any subcommands
 var rootCmd = &cobra.Command{
-	Use:     "", // set in init(), once CommandForCLI is known
-	Short:   "CLI for Chemotion ELN",
-	Long:    "Chemotion ELN is an Electronic Lab Notebook solution.\nDeveloped for researchers, the software aims to work for you.\nSee, " + core.WebsiteProject + ".",
-	Version: core.VersionCLI,
-	Args:    cobra.NoArgs,
+	Use:         "", // set in init(), once CommandForCLI is known
+	Annotations: traits(readOnly),
+	Short:       "CLI for Chemotion ELN",
+	Long:        "Chemotion ELN is an Electronic Lab Notebook solution.\nDeveloped for researchers, the software aims to work for you.\nSee, " + core.WebsiteProject + ".",
+	Version:     core.VersionCLI,
+	Args:        cobra.NoArgs,
 	// The following lines are the action associated with a bare application run i.e. without any arguments.
 	// With cobra.EnableTraverseRunHooks this fires for every command (root -> leaf); the menuDepth guard
 	// keeps its expensive/user-visible work to once per top-level invocation (menu re-dispatch re-enters
@@ -72,8 +74,8 @@ var rootCmd = &cobra.Command{
 		if core.CompletionRun() {
 			return nil
 		}
-		if startupFreeCommands[commandPath(cmd)] {
-			return nil // reads only its own files: see startupFreeCommands
+		if isStartupFree(cmd) {
+			return nil // reads only its own files: see startupFree
 		}
 		lastCommand = cmd
 		// Before the menuDepth guard: a command picked from a menu runs through a
@@ -319,8 +321,9 @@ func logCommandFailure(cmd *cobra.Command, err error) {
 // cronJobEnded writes the one summary line of a scheduled job (a run with
 // InvokedByEnv=cron): which job, for which instance, its result, how long it
 // took and its reference. A failure is remembered until the next
-// interactive run or dashboard visit says it (core.RecordCronFailure);
-// a success forgets an earlier failure of the same job. Other runs: nothing.
+// interactive run or dashboard visit says it (core.RecordCronFailure), and
+// told by the alerts, if any are set up (engine/alerts); a success forgets
+// an earlier failure of the same job. Other runs: nothing.
 func cronJobEnded(cmd *cobra.Command, err error, started time.Time) {
 	if os.Getenv(core.InvokedByEnv) != core.IfaceCron {
 		return
@@ -347,15 +350,22 @@ func cronJobEnded(cmd *cobra.Command, err error, started time.Time) {
 	event := core.ZLog.Info().Str("job", job).Str("instance", instance).Int64("duration_ms", time.Since(started).Milliseconds()).Str("ref", ref)
 	if err != nil {
 		event.Str("result", "failed").Err(err).Msgf("Scheduled job failed: %s", job)
-		if errRecord := core.RecordCronFailure(job, instance, ref, err); errRecord != nil {
+		failure, errRecord := core.RecordedCronFailure(job, instance, ref, err)
+		if errRecord != nil {
 			core.ZLog.Warn().Err(errRecord).Msgf("Could not remember the failure in %s", core.CronFailuresFilename)
 		}
+		alerts.JobFailed(failure)
 		return
 	}
 	event.Str("result", "done").Msgf("Scheduled job done: %s", job)
+	remembered, errRead := core.CronFailures()
+	if errRead != nil {
+		core.ZLog.Debug().Err(errRead).Msgf("Could not read %s", core.CronFailuresFilename)
+	}
 	if errClear := core.ClearCronFailure(job, instance); errClear != nil {
 		core.ZLog.Warn().Err(errClear).Msgf("Could not update %s", core.CronFailuresFilename)
 	}
+	alerts.JobWorks(remembered, job, instance)
 }
 
 // announceCronFailures tells, once, about the scheduled jobs that failed
@@ -448,7 +458,9 @@ func announceKnownBadImages() error {
 			core.ZBoth.Info().Msgf("%s uses the replacement after `%s restart -i %s`.", applied.Instance, core.CommandForCLI, applied.Instance)
 			continue
 		}
-		restartInstance(applied.Instance)
+		if err := restartInstance(applied.Instance); err != nil {
+			return err
+		}
 	}
 	return nil
 }

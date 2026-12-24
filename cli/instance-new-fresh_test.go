@@ -35,7 +35,7 @@ func stubFreshStart(t *testing.T) *[]string {
 	var started []string
 	orig := startNewInstance
 	t.Cleanup(func() { startNewInstance = orig })
-	startNewInstance = func(name string) { started = append(started, name) }
+	startNewInstance = func(name string) error { started = append(started, name); return nil }
 	return &started
 }
 

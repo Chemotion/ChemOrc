@@ -330,14 +330,16 @@ func warnEnvKey(key, value string) {
 }
 
 var configTestMailCmd = &cobra.Command{
-	Use:   "test-mail",
-	Short: "Send a test e-mail with the instance's saved mail settings",
+	Use: "test-mail",
+	// sends one e-mail; nothing is changed
+	Annotations: traits(readOnly),
+	Short:       "Send a test e-mail with the instance's saved mail settings",
 	Long: "Send a test e-mail from the instance's ELN with the mail settings saved in its .env, and say whether the mail server " +
 		"accepted it or why not. The instance has to be on: the ELN itself sends the e-mail. Nothing is changed. " +
 		"Set the mail settings with `instance settings config set .env`.",
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
-		instanceName, err := getTargetInstance(cmd)
+		instanceName, err := targetInstance(cmd)
 		if err != nil {
 			return err
 		}

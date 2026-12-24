@@ -154,7 +154,7 @@ func TestBackupVerifyCommand(t *testing.T) {
 	if cmd := findCommand(t, "instance backup snapshot"); cmd == nil || cmd.Flags().Lookup("verify") == nil {
 		t.Error("instance backup snapshot lacks --verify")
 	}
-	if !belowMinimumAllowed["instance check backups"] {
+	if !runsBelowMinimum(findCommand(t, "instance check backups")) {
 		t.Error("verifying a backup must stay possible on an instance below the ELN minimum")
 	}
 	err := runSchedule(t, "-q", "instance", "check", "backups")

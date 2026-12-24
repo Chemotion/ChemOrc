@@ -7,9 +7,10 @@ import (
 )
 
 var maintainFilesCmd = &cobra.Command{
-	Use:   "files",
-	Short: "Copy files or directories between the host and an instance (in/out)",
-	Args:  cobra.NoArgs,
+	Use:         "files",
+	Annotations: traits(readOnly),
+	Short:       "Copy files or directories between the host and an instance (in/out)",
+	Args:        cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		// runMenu appends back/exit and re-dispatches the choice through cobra;
 		// in quiet mode it errors out with a usage hint instead of prompting.
@@ -22,7 +23,7 @@ var instanceFilesInCmd = &cobra.Command{
 	Short: "Copy a file or directory from the host system into an instance folder",
 	Args:  cobra.MaximumNArgs(2),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		givenName, err := resolveString(cmd, "name", "Enter the name of the instance to copy into", instanceValidate)
+		givenName, err := filesInstance(cmd, "Enter the name of the instance to copy into")
 		if err != nil {
 			return err
 		}
@@ -44,11 +45,12 @@ var instanceFilesInCmd = &cobra.Command{
 }
 
 var instanceFilesOutCmd = &cobra.Command{
-	Use:   "out <instance-src-path> <host-dest-path>",
-	Short: "Copy a file or directory from an instance folder to the host system",
-	Args:  cobra.MaximumNArgs(2),
+	Use:         "out <instance-src-path> <host-dest-path>",
+	Annotations: traits(readOnly),
+	Short:       "Copy a file or directory from an instance folder to the host system",
+	Args:        cobra.MaximumNArgs(2),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		givenName, err := resolveString(cmd, "name", "Enter the name of the instance to copy out of", instanceValidate)
+		givenName, err := filesInstance(cmd, "Enter the name of the instance to copy out of")
 		if err != nil {
 			return err
 		}
@@ -67,6 +69,21 @@ var instanceFilesOutCmd = &cobra.Command{
 		core.ShowDone("Successfully copied %s from instance %s to %s", "copy %s from instance %s to %s", instanceSrc, givenName, hostDest)
 		return nil
 	},
+}
+
+// filesInstance is the instance to copy into or out of: the one --name or -i
+// names, else the one an interactive run is asked for. The pre-run has only
+// seen the selected instance, so the ELN minimum is checked here again.
+func filesInstance(cmd *cobra.Command, question string) (givenName string, err error) {
+	if !flagChanged(cmd, "name") && flagChanged(cmd, "selected-instance") {
+		givenName, err = targetInstance(cmd)
+	} else {
+		givenName, err = resolveString(cmd, "name", question, instanceValidate)
+	}
+	if err != nil {
+		return "", err
+	}
+	return givenName, refuseBelowMinimumELN(cmd.Root(), commandPath(cmd), givenName)
 }
 
 func init() {

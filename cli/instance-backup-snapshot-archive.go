@@ -7,8 +7,9 @@ import (
 )
 
 var snapshotInstanceRootCmd = &cobra.Command{
-	Use:   "snapshot",
-	Short: "Take a full snapshot of an instance of " + core.NameProject + " (database, data, its folder and settings), or with --db-only just its database",
+	Use:         "snapshot",
+	Annotations: traits(backupJob, belowMinimum),
+	Short:       "Take a full snapshot of an instance of " + core.NameProject + " (database, data, its folder and settings), or with --db-only just its database",
 	Long: "Takes a snapshot of the instance into its backup folder. When the snapshots have a remote place (instance settings backups snapshots), " +
 		"a full snapshot goes there too: the set taken here is sent, together with every full set here that an earlier run could not send. " +
 		"Kept only at the remote place, a set is removed here once it is sent. A database-only snapshot stays here. Nothing is pruned: each place has a prune of its own.",
@@ -56,8 +57,9 @@ var snapshotInstanceRootCmd = &cobra.Command{
 }
 
 var archiveInstanceRootCmd = &cobra.Command{
-	Use:   "archive",
-	Short: "Create an incremental restic archive of an instance of " + core.NameProject + ": what a full snapshot holds, deduplicated",
+	Use:         "archive",
+	Annotations: traits(backupJob, belowMinimum),
+	Short:       "Create an incremental restic archive of an instance of " + core.NameProject + ": what a full snapshot holds, deduplicated",
 	Long: "Makes an archive of the instance. Kept on this computer and at a remote place (instance settings backups archives), it is made here, " +
 		"and the archives here that are not at the remote place yet are copied there (restic copy, no second database dump). " +
 		"Kept only at the remote place, it is made there directly. Nothing is pruned: each place has a prune of its own.",

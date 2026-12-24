@@ -58,9 +58,11 @@ func updateUserInteraction(givenName, email string, firstname *string, lastname 
 var userActions = []string{"list", "describe", "create", "update", "unlock", "reset-2fa", "delete"}
 
 var userInstanceRootCmd = &cobra.Command{
-	Use:   "users",
-	Args:  cobra.NoArgs,
-	Short: "Manage users such as create, update and delete users and unlock them for " + core.NameProject,
+	Use: "users",
+	// users live in the ELN's database
+	Annotations: traits(readOnly),
+	Args:        cobra.NoArgs,
+	Short:       "Manage users such as create, update and delete users and unlock them for " + core.NameProject,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		if status, up := engine.InstanceUpStatus(core.CurrentInstance); !up {
 			return toError("cannot perform user operations on %s: instance is %s (must be Up)", core.CurrentInstance, status)
@@ -79,6 +81,10 @@ func newUserActionCmd(action, short string) *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return runUserAction(cmd, action)
 		},
+	}
+	// users live in the ELN's database; only these two just read it
+	if action == "list" || action == "describe" {
+		cmd.Annotations = traits(readOnly)
 	}
 	if action == "reset-2fa" {
 		cmd.Long = "Switch off the two-factor sign-in of a user who lost the phone. The user signs in with the password only, and can turn two-factor sign-in on again in the profile.\n\n" +

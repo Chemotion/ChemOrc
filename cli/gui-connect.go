@@ -28,8 +28,10 @@ var clientOnlyCommands = map[string]bool{
 }
 
 var connectGuiCmd = &cobra.Command{
-	Use:   "connect <server>",
-	Short: "Establish an SSH port-forwarding connection to a headless GUI server",
+	Use: "connect <server>",
+	// client side; talks to a remote dashboard
+	Annotations: traits(readOnly),
+	Short:       "Establish an SSH port-forwarding connection to a headless GUI server",
 	Long: `Establish an SSH port-forwarding connection to a headless GUI server and open the dashboard in your browser.
 The tunnel sends keep-alive messages, so a dead link is found within about 30 seconds. When the tunnel is
 lost (the network changed, the link died) it says "Connection lost; reconnecting…" and tries again with

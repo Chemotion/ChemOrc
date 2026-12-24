@@ -19,9 +19,10 @@ import (
 )
 
 var headlessGuiCmd = &cobra.Command{
-	Use:   "headless",
-	Short: "Start GUI server headlessly and print connection instructions to the terminal",
-	Args:  cobra.NoArgs,
+	Use:         "headless",
+	Annotations: traits(selfLocking),
+	Short:       "Start GUI server headlessly and print connection instructions to the terminal",
+	Args:        cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		host := guiBindHost(cmd)
 		port, _ := cmd.Flags().GetInt("port")

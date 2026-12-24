@@ -14,9 +14,10 @@ import (
 // `system telemetry`: the monthly report to the chemOrc developers, off
 // unless the user says yes (engine/telemetry.go; docs/reference/privacy-telemetry.md).
 var telemetryRootCmd = &cobra.Command{
-	Use:   "telemetry",
-	Args:  cobra.NoArgs,
-	Short: "Report, with your consent, how many instances run and which versions (off by default)",
+	Use:         "telemetry",
+	Annotations: traits(readOnly),
+	Args:        cobra.NoArgs,
+	Short:       "Report, with your consent, how many instances run and which versions (off by default)",
 	Long: "With your consent " + core.NameCLI + " reports once a month how many instances it manages, their ELN versions, " +
 		"each instance's address and how many users signed in within " + fmt.Sprint(core.TelemetryActiveMonths) + " months in each running instance. " +
 		"No instance names, computer names, user names or e-mail addresses are sent. `preview` shows exactly what would be sent. " +
@@ -43,9 +44,10 @@ func telemetryPrint(out string) {
 }
 
 var telemetryStatusCmd = &cobra.Command{
-	Use:   "status",
-	Args:  cobra.NoArgs,
-	Short: "Show whether telemetry is on and when it last reported",
+	Use:         "status",
+	Annotations: traits(readOnly),
+	Args:        cobra.NoArgs,
+	Short:       "Show whether telemetry is on and when it last reported",
 	RunE: func(_ *cobra.Command, _ []string) error {
 		st := engine.GetTelemetryState()
 		var b strings.Builder
@@ -93,9 +95,10 @@ var telemetryStatusCmd = &cobra.Command{
 }
 
 var telemetryPreviewCmd = &cobra.Command{
-	Use:   "preview",
-	Args:  cobra.NoArgs,
-	Short: "Show the exact report that would be sent now (sends nothing)",
+	Use:         "preview",
+	Annotations: traits(readOnly),
+	Args:        cobra.NoArgs,
+	Short:       "Show the exact report that would be sent now (sends nothing)",
 	Long: "Show the report as it would be sent now. The public key and the nonce are shown as " + core.TelemetryPreviewRedacted + " (the report that is sent carries the real values), and the signature headers, which are added when it is sent, are left out. Nothing is sent and nothing is stored. " +
 		"The install id is this installation's id, which exists from the first run; it leaves this machine only in a report, so only with telemetry on.",
 	RunE: func(_ *cobra.Command, _ []string) error {

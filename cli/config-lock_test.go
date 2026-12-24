@@ -9,19 +9,6 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// Every entry of the read-only and self-locking lists must name a real
-// command; a renamed command would otherwise silently become a writer (safe)
-// or a stale entry would hide one (unsafe).
-func TestReadOnlyCommandsExist(t *testing.T) {
-	for _, list := range []map[string]bool{readOnlyCommands, selfLockingCommands} {
-		for path := range list {
-			if cmd := findCommand(t, path); cmd == nil || commandPath(cmd) != path {
-				t.Errorf("listed command %q not found in the command tree", path)
-			}
-		}
-	}
-}
-
 // holdLockLikeTheDashboard takes chem_orc.lock the way `chemOrc gui` does
 // (its own open file description), which conflicts with any other
 // AcquireGUILock in this process just as it would across processes.
@@ -122,7 +109,7 @@ func TestBackupCommandsRunWhileDashboardRuns(t *testing.T) {
 	core.ReleaseOpsLock()
 	t.Cleanup(core.ReleaseOpsLock)
 
-	for path := range backupCommands {
+	for _, path := range []string{"instance backup snapshot", "instance backup archive", "instance backup prune"} {
 		if err := lockConfigFor(findCommand(t, path)); err != nil {
 			t.Errorf("%s refused while the dashboard runs: %v", path, err)
 		}
@@ -139,11 +126,12 @@ func TestBackupCommandsRunWhileDashboardRuns(t *testing.T) {
 // operation lock) like the other actions, whatever they leave in chem_orc.yml.
 func TestMutatingCommandsAreNotReadOnly(t *testing.T) {
 	for _, path := range []string{"off", "on", "restart", "instance maintain files in", "instance users create", "instance users delete", "instance users unlock", "instance users update"} {
-		if cmd := findCommand(t, path); cmd == nil || commandPath(cmd) != path {
+		cmd := findCommand(t, path)
+		if cmd == nil || commandPath(cmd) != path {
 			t.Errorf("command %q not found in the command tree", path)
 		}
-		if readOnlyCommands[path] {
-			t.Errorf("%q changes an instance but is listed as read-only", path)
+		if isReadOnly(cmd) {
+			t.Errorf("%q changes an instance but is marked as read-only", path)
 		}
 	}
 }
@@ -157,7 +145,9 @@ func TestSelectOnlyInstanceInMemoryForReadOnlyCommands(t *testing.T) {
 	key := core.JoinKey(core.StateWord, core.SelectorWord)
 	core.Conf.Set(key, "before")
 	core.SetCurrentInstance("before")
-	selectOnlyInstance(findCommand(t, "instance check status"), "only")
+	if err := selectOnlyInstance(findCommand(t, "instance check status"), "only"); err != nil {
+		t.Fatal(err)
+	}
 	if core.CurrentInstance != "only" {
 		t.Errorf("selected = %q", core.CurrentInstance)
 	}

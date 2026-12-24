@@ -10,7 +10,7 @@ import (
 )
 
 // The CLI's hook into the history of chemOrc's files (engine/history/history.go):
-// every command not in readOnlyCommands is an action. Before it runs, hand
+// every command without readOnly is an action. Before it runs, hand
 // edits made since the last record are committed on their own
 // (historyBeforeCommand, from the root pre-run); after it ends, its changes
 // are committed (historyAfterCommand, from dispatch and Execute, so a
@@ -18,16 +18,20 @@ import (
 // nothing while the history is off, in a dry run, and for the dashboard's
 // own commands (the dashboard records each operation itself, api/api.go).
 
-// historyCurrentPath is the command whose changes are still to be recorded.
-var historyCurrentPath string
+// historyCurrentPath is the command whose changes are still to be recorded;
+// historyCurrentBackup says whether that is a backup job.
+var (
+	historyCurrentPath   string
+	historyCurrentBackup bool
+)
 
 func historyBeforeCommand(cmd *cobra.Command) {
 	path := commandPath(cmd)
-	if core.DryRun() || readOnlyCommands[path] || selfLockingCommands[path] {
+	if core.DryRun() || isReadOnly(cmd) || isSelfLocking(cmd) {
 		return
 	}
 	historyAfterCommand(nil) // a command started from another one's RunE
-	historyCurrentPath = path
+	historyCurrentPath, historyCurrentBackup = path, isBackupJob(cmd)
 	history.HistoryBeforeAction(historyIface())
 }
 
@@ -37,7 +41,7 @@ func historyAfterCommand(err error) {
 	}
 	iface := historyIface()
 	path := historyCurrentPath
-	historyCurrentPath = ""
+	historyCurrentPath, historyCurrentBackup = "", false
 	failed := err != nil && !errors.Is(err, errUserExit) && !errors.Is(err, errUserCancelled)
 	// Instances may have come, gone or moved: the proxy follows (no-op
 	// without a configured proxy), and its files go into this record.

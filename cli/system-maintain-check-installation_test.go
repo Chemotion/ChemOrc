@@ -27,7 +27,7 @@ func TestScheduledInstallationCheckResolves(t *testing.T) {
 			t.Errorf("%q doesn't accept %s", cmd.CommandPath(), arg)
 		}
 	}
-	if !readOnlyCommands[strings.Join(path, " ")] {
+	if !isReadOnly(findCommand(t, strings.Join(path, " "))) {
 		t.Error("the daily check must run beside the dashboard")
 	}
 }

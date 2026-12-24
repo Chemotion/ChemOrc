@@ -59,7 +59,7 @@ var updateSelfAdvancedRootCmd = &cobra.Command{
 			return err
 		}
 		if proceed {
-			engine.SelfUpdate(latestVersion)
+			return engine.SelfUpdate(latestVersion)
 		}
 		return nil
 	},

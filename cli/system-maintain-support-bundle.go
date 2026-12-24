@@ -9,9 +9,10 @@ import (
 // supportBundleCmd writes one archive of the whole installation for whoever
 // helps with a problem (engine.SupportBundle), secrets removed.
 var supportBundleCmd = &cobra.Command{
-	Use:   "support-bundle",
-	Args:  cobra.NoArgs,
-	Short: "Put what is needed to diagnose a problem into one archive, secrets removed",
+	Use:         "support-bundle",
+	Annotations: traits(readOnly),
+	Args:        cobra.NoArgs,
+	Short:       "Put what is needed to diagnose a problem into one archive, secrets removed",
 	Long: "Put what is needed to diagnose a problem into one archive (" + core.SupportBundlePrefix + "-<installation id>-<time>.zip in the current folder, or --output): " +
 		core.NameCLI + "'s log " + core.LogDisplayName + " with its rotated files, " + core.DefaultConfigFilepath + ", each instance's compose files and " +
 		"what Docker Compose makes of them, the last lines of each container's log, Docker's version and information, " +

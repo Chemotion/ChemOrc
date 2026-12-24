@@ -118,7 +118,7 @@ func TestRootStartsDashboardOnce(t *testing.T) {
 }
 
 // A manage command does not act on an instance whose creation still runs.
-func TestGetTargetInstanceRefusesAnInstanceBeingCreated(t *testing.T) {
+func TestTargetInstanceRefusesAnInstanceBeingCreated(t *testing.T) {
 	coretest.CoreTestFixture(t)
 	core.Conf.Set(core.JoinKey(core.InstancesWord, "fresh", "name"), "fresh-1")
 	cmd := &cobra.Command{Use: "x"}
@@ -126,18 +126,18 @@ func TestGetTargetInstanceRefusesAnInstanceBeingCreated(t *testing.T) {
 	if err := cmd.Flags().Set("name", "fresh"); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := getTargetInstance(cmd); err != nil || got != "fresh" {
+	if got, err := targetInstance(cmd); err != nil || got != "fresh" {
 		t.Fatalf("a settled instance: %q, %v", got, err)
 	}
 	done := core.MarkInstanceCreating("fresh")
 	defer done()
-	if _, err := getTargetInstance(cmd); err == nil || !strings.Contains(err.Error(), "still being created") {
+	if _, err := targetInstance(cmd); err == nil || !strings.Contains(err.Error(), "still being created") {
 		t.Errorf("--name: %v", err)
 	}
 	orig := core.CurrentInstance
 	defer func() { core.CurrentInstance = orig }()
 	core.CurrentInstance = "fresh"
-	if _, err := getTargetInstance(&cobra.Command{Use: "y"}); err == nil || !strings.Contains(err.Error(), "still being created") {
+	if _, err := targetInstance(&cobra.Command{Use: "y"}); err == nil || !strings.Contains(err.Error(), "still being created") {
 		t.Errorf("selected: %v", err)
 	}
 }

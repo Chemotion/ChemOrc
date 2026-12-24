@@ -209,9 +209,10 @@ func promptSkippedServices() ([]string, error) {
 
 // command to install a new instance of Chemotion
 var newInstanceRootCmd = &cobra.Command{
-	Use:   "fresh",
-	Args:  cobra.NoArgs,
-	Short: "Create a new instance of " + core.NameProject,
+	Use:         "fresh",
+	Annotations: traits(namesNewInstance),
+	Args:        cobra.NoArgs,
+	Short:       "Create a new instance of " + core.NameProject,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		details := make(map[string]string)
 		create, err := processInstanceCreateCmd(cmd, details)
@@ -233,7 +234,9 @@ var newInstanceRootCmd = &cobra.Command{
 			return toError("failed to create instance: %w", err)
 		}
 		if start {
-			startNewInstance(details["givenName"])
+			if err := startNewInstance(details["givenName"]); err != nil {
+				return err
+			}
 			core.ShowDone("Successfully created and started a new instance. It can be found at: %s", "", details["accessAddress"])
 			setUpGivenAdmin(details["givenName"], admin)
 			return nil

@@ -22,6 +22,7 @@ var (
 
 var guiRootCmd = &cobra.Command{
 	Use:               "gui",
+	Annotations:       traits(selfLocking),
 	Short:             "Manage GUI server and client tunnels for " + core.NameProject,
 	Args:              cobra.NoArgs, // a mistyped subcommand (`gui conect`) must not start the server
 	PersistentPreRunE: warnIfSelectedInstanceIgnored("gui"),

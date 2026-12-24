@@ -12,9 +12,10 @@ import (
 )
 
 var workspaceRootCmd = &cobra.Command{
-	Use:   "files",
-	Short: "Explore and edit files in the workspace directory",
-	Args:  cobra.NoArgs,
+	Use:         "files",
+	Annotations: traits(readOnly),
+	Short:       "Explore and edit files in the workspace directory",
+	Args:        cobra.NoArgs,
 
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		return runMenu(cmd, subItems(cmd, "list", "view", "edit"), "Choose a workspace operation:")
@@ -88,9 +89,10 @@ func writeWorkspaceFile(resolved string, content []byte, mode os.FileMode) error
 }
 
 var workspaceListCmd = &cobra.Command{
-	Use:   "list",
-	Short: "List all allowed workspace files",
-	Args:  cobra.NoArgs,
+	Use:         "list",
+	Annotations: traits(readOnly),
+	Short:       "List all allowed workspace files",
+	Args:        cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		core.ZBoth.Info().Msg("Workspace Files:")
 		err := filepath.Walk(".", func(path string, info os.FileInfo, err error) error {
@@ -158,9 +160,10 @@ func pickWorkspaceFile(msg string) (string, error) {
 }
 
 var workspaceViewCmd = &cobra.Command{
-	Use:   "view [filepath]",
-	Short: "View the content of a workspace file",
-	Args:  cobra.MaximumNArgs(1),
+	Use:         "view [filepath]",
+	Annotations: traits(readOnly),
+	Short:       "View the content of a workspace file",
+	Args:        cobra.MaximumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		var targetPath string
 		if len(args) > 0 {

@@ -16,9 +16,10 @@ import (
 // instance, whether it answers a ping (when it is up), and its statistics.
 // It replaces `stat` and `ping`.
 var statusInstanceRootCmd = &cobra.Command{
-	Use:   "status",
-	Args:  cobra.NoArgs,
-	Short: "Get the status, the ping result and the statistics of " + core.NameProject,
+	Use:         "status",
+	Annotations: traits(readOnly),
+	Args:        cobra.NoArgs,
+	Short:       "Get the status, the ping result and the statistics of " + core.NameProject,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		if core.ToBool(flagVal(cmd, "all")) {
 			allIns := core.AllInstances()

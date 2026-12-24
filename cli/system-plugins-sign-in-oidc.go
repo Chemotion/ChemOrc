@@ -21,16 +21,6 @@ const (
 
 var oidcPath = []string{"system", "plugins", "sign-in", "oidc"}
 
-// oidcInstancePaths are the commands that read -i, for the warning of
-// `system`.
-func oidcInstancePaths() []string {
-	var paths []string
-	for _, sub := range []string{"show", "set", "test", "disable"} {
-		paths = append(paths, strings.Join(append(append([]string{}, oidcPath...), sub), " "))
-	}
-	return paths
-}
-
 // printOIDCSteps prints the steps of one instance.
 func printOIDCSteps(inst signin.OIDCInstance) {
 	consolef("Instance %s (%s)\n", inst.Name, inst.Address)
@@ -57,9 +47,10 @@ func nextOIDCItem(guide signin.OIDCGuide) (menuItem, bool) {
 }
 
 var oidcCmd = &cobra.Command{
-	Use:   "oidc",
-	Args:  cobra.NoArgs,
-	Short: "Set up the OpenID Connect sign-in step by step: register the ELN, save the sign-in, test it",
+	Use:         "oidc",
+	Annotations: traits(readOnly),
+	Args:        cobra.NoArgs,
+	Short:       "Set up the OpenID Connect sign-in step by step: register the ELN, save the sign-in, test it",
 	Long: `Set up OpenID Connect, so that users sign in to the ELN with an account at a provider such as your institution's
 login service. The ELN has to be registered with the provider first (that can take days), so the setup is a checklist
 that shows where you are, from what is there. There are four steps for each instance: an https address, the
@@ -95,7 +86,7 @@ Without a subcommand it shows the checklist and a menu whose first entry is the 
 
 // currentOIDCInstance is the setup of the chosen instance.
 func currentOIDCInstance(cmd *cobra.Command) (signin.OIDCInstance, error) {
-	name, err := getTargetInstance(cmd)
+	name, err := targetInstance(cmd)
 	if err != nil {
 		return signin.OIDCInstance{}, err
 	}
@@ -112,9 +103,10 @@ func currentOIDCInstance(cmd *cobra.Command) (signin.OIDCInstance, error) {
 }
 
 var oidcShowCmd = &cobra.Command{
-	Use:   "show",
-	Args:  cobra.NoArgs,
-	Short: "Show the steps of the OpenID Connect sign-in, the return address and the text to send to the provider",
+	Use:         "show",
+	Annotations: traits(readOnly, usesInstance),
+	Args:        cobra.NoArgs,
+	Short:       "Show the steps of the OpenID Connect sign-in, the return address and the text to send to the provider",
 	Long: `Show where the OpenID Connect set-up of the instance is, the return address (redirect URI) the provider needs,
 and the text of the message to the people who run the provider. The client secret is never shown.`,
 	RunE: func(cmd *cobra.Command, _ []string) error {
@@ -149,9 +141,10 @@ func secretFromFile(cmd *cobra.Command) (string, error) {
 }
 
 var oidcSetCmd = &cobra.Command{
-	Use:   "set",
-	Args:  cobra.NoArgs,
-	Short: "Save the OpenID Connect sign-in in the ELN and switch it on",
+	Use:         "set",
+	Annotations: traits(usesInstance),
+	Args:        cobra.NoArgs,
+	Short:       "Save the OpenID Connect sign-in in the ELN and switch it on",
 	Long: `Read the provider's description from its issuer address, check that the ELN can work with it, and save the
 sign-in in the ELN: --` + flagIssuer + ` (an https address), --` + flagClientID + ` and the client secret, both from the provider, and --` + flagLabel + `, the
 name on the button ("Login with <label>"). What is not given stays as it is. The client secret is asked for
@@ -227,14 +220,15 @@ the instance has to restart; you are asked.`,
 }
 
 var oidcDisableCmd = &cobra.Command{
-	Use:   "disable",
-	Args:  cobra.NoArgs,
-	Short: "Switch the OpenID Connect sign-in off; what is saved stays, so that it can be switched on again",
+	Use:         "disable",
+	Annotations: traits(usesInstance),
+	Args:        cobra.NoArgs,
+	Short:       "Switch the OpenID Connect sign-in off; what is saved stays, so that it can be switched on again",
 	Long: `Switch the OpenID Connect button off in the ELN. The issuer, the client ID and the client secret stay saved, and
 other sign-in services stay as they are. The ELN reads the setting when it starts, so the instance has to restart; you
 are asked.`,
 	RunE: func(cmd *cobra.Command, _ []string) error {
-		name, err := getTargetInstance(cmd)
+		name, err := targetInstance(cmd)
 		if err != nil {
 			return err
 		}
@@ -256,14 +250,15 @@ are asked.`,
 }
 
 var oidcTestCmd = &cobra.Command{
-	Use:   "test",
-	Args:  cobra.NoArgs,
-	Short: "Run the checks of the finished OpenID Connect sign-in; fails when one fails",
+	Use:         "test",
+	Annotations: traits(readOnly, usesInstance),
+	Args:        cobra.NoArgs,
+	Short:       "Run the checks of the finished OpenID Connect sign-in; fails when one fails",
 	Long: `Check what can be checked without a person who signs in: the provider's description, that the ELN's container
 reaches the provider, the ELN's button, and that the button leads to the provider with the right client ID and return
 address. The ELN is asked at its own port, so this works behind any proxy. The exit status is not zero when a check fails.`,
 	RunE: func(cmd *cobra.Command, _ []string) error {
-		name, err := getTargetInstance(cmd)
+		name, err := targetInstance(cmd)
 		if err != nil {
 			return err
 		}

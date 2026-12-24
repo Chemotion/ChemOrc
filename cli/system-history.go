@@ -12,9 +12,10 @@ import (
 // `system history`: the history of chemOrc's own files in a local git
 // repository (engine/history/history.go). Off by default.
 var historyAdvancedRootCmd = &cobra.Command{
-	Use:   "history",
-	Args:  cobra.NoArgs,
-	Short: "Keep a history of " + core.NameCLI + "'s own files (off by default)",
+	Use:         "history",
+	Annotations: traits(readOnly),
+	Args:        cobra.NoArgs,
+	Short:       "Keep a history of " + core.NameCLI + "'s own files (off by default)",
 	Long: "Keep a history of " + core.NameCLI + "'s own files (chem_orc.yml and the instances' compose files) in a local git repository below the work folder, " +
 		"with one entry per action that changes them. It is not a backup: databases and attachments are not in it. " +
 		"It keeps the secrets in those files (the instances' keys, restic passwords) for as long as it lasts. Needs git.",
@@ -40,9 +41,10 @@ var historyAdvancedRootCmd = &cobra.Command{
 }
 
 var historyListCmd = &cobra.Command{
-	Use:   "list",
-	Args:  cobra.NoArgs,
-	Short: "List the records of the history, newest first (id, date, what changed)",
+	Use:         "list",
+	Annotations: traits(readOnly),
+	Args:        cobra.NoArgs,
+	Short:       "List the records of the history, newest first (id, date, what changed)",
 	RunE: func(_ *cobra.Command, _ []string) error {
 		entries, err := history.HistoryList()
 		if err != nil {
@@ -58,9 +60,10 @@ var historyListCmd = &cobra.Command{
 }
 
 var historyShowCmd = &cobra.Command{
-	Use:   "show <id>",
-	Args:  cobra.MaximumNArgs(1),
-	Short: "Show one record of the history and the files it changed",
+	Use:         "show <id>",
+	Annotations: traits(readOnly),
+	Args:        cobra.MaximumNArgs(1),
+	Short:       "Show one record of the history and the files it changed",
 	RunE: func(_ *cobra.Command, args []string) error {
 		id, err := resolvePositionalOrPrompt(args, 0, "Id of the record (from `system history list`):")
 		if err != nil {
@@ -76,9 +79,10 @@ var historyShowCmd = &cobra.Command{
 }
 
 var historyDiffCmd = &cobra.Command{
-	Use:   "diff <id> [<id>]",
-	Args:  cobra.MaximumNArgs(2),
-	Short: "Show the changes of one record, or between two records",
+	Use:         "diff <id> [<id>]",
+	Annotations: traits(readOnly),
+	Args:        cobra.MaximumNArgs(2),
+	Short:       "Show the changes of one record, or between two records",
 	Long: "Show the changes of one record, or between two records (the older id first). " +
 		"The output can contain secrets (keys in compose.orc.yml, passwords in chem_orc.yml).",
 	RunE: func(_ *cobra.Command, args []string) error {
@@ -190,7 +194,7 @@ var historyDisableCmd = &cobra.Command{
 // "cron" for a scheduled backup (a backup command, quiet, no terminal),
 // "cli" otherwise. The dashboard records with "gui" (api/api.go).
 func historyIface() string {
-	if backupCommands[historyCurrentPath] && quietMode() && !stdioIsTerminal() {
+	if historyCurrentBackup && quietMode() && !stdioIsTerminal() {
 		return "cron"
 	}
 	return "cli"
