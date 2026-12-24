@@ -88,9 +88,11 @@ from the other and `LogFatal`s if the given name doesn't exist.
   from the root and `instance` pre-runs (`cli/eln-guard.go`: `elnGuarded` says
   which commands act on one instance — `on`, `off`, `restart`, everything under
   `instance` but `instance new`, which makes a new instance and is also exempt from the
-  `instance` pre-run's check that one exists — and `belowMinimumAllowed` which of those
+  `instance` pre-run's check that one exists — and the `belowMinimum` trait (`cli/command-traits.go`) which of those
   still run: upgrade, off, `backup snapshot|archive|list|prune`, `check logs|log-dump`,
-  and removing the instance; menus hide the rest), the API from one
+  and removing the instance; menus hide the rest; with `--all-instances` the selected
+  instance is not checked, and instances below the minimum are backed up with the
+  others), the API from one
   middleware after authentication and before the operation gate (`api/eln-guard.go`,
   `412` with `"status": "upgrade-required"`; its own allowlist), and `GET
   /api/instances/:name` reports `elnVersion`/`upgradeRequired` for the dashboard's
@@ -257,8 +259,9 @@ instances:
   machine); logins given in files win. Given this work folder's own file, `AddCredentialsFile`
   only names its entries; a file given again at the same path is read again. In the dashboard
   a request that may give files (recovery scan and run, restore, replace, duplicate) opens
-  `backup.GivenForRequest()` and ends it when it answers: when the last open request ends,
-  the given credentials and key files are forgotten.
+  `backup.GivenForRequest()` and ends it when it answers: the given credentials and key files
+  are for that request only (`core.Scoped`), also while other requests run, and are forgotten
+  with it. On the command line they last for the run.
 - **Never elsewhere.** Restic gets secrets as 0600 password files, `--env-file`s and mounted
   key files that are removed afterwards; age keys are parsed in memory. The file is in no
   snapshot, archive, duplicate, parcel, support bundle or history (`HistoryNeverTrack`);
@@ -409,6 +412,20 @@ ON_ERROR_STOP=1 -f -`, the dump streamed through a Go `gzip.Reader` between `BEG
 and `COMMIT`, so that a stream cut off halfway is rolled back), extracts the data archive and the folder archive, and tears the new
 instance down on any failure after it exists. `instance new from-backup` and duplicate
 use it directly.
+
+The folder archive may come from another computer or a remote place, so `CheckFolderArchive`
+(`engine/backup/folder-check.go`) reads it to its end before the new instance is made, and
+again before it is extracted. It refuses a damaged archive, an absolute name or one with `..`,
+a hard link to such a name, an entry that would be written through a link of the archive, and
+devices and fifos. Links pointing out of the folder pass: a real folder can hold an admin's own.
+
+`FolderRestoreScript` extracts into a temp folder in the instance's folder, which goes on every
+exit. It drops the compose files and the contents of `shared/backup` and `shared/log`, and stops
+before any change where the instance has a file and the archive a folder, or the other way
+round. Then it copies, and only after that removes what `shared/` and `services/` hold beyond
+the archive, so a copy that fails has removed nothing; it says the folder was partly restored,
+and the restore removes the instance. The folders are not swapped whole: that would replace
+the kept folders and compose files too.
 
 ### Restic archive (`engine/backup/restic.go`)
 
@@ -562,7 +579,13 @@ swaps it (`SetSchedulerForTest`).
   (`# BEGIN CHEMORC <JOB> FOR <instance>` / `# END ...`) so hand-written crontab entries
   around them are left untouched. Cron expressions are validated with an explicit character
   allowlist (digits, `*`, `,`, `-`, `/`) rather than trusting user input into a
-  shell-invoked `crontab -`.
+  shell-invoked `crontab -`. A change is a read and a write of the whole crontab, which is one
+  per user, so both happen under a lock file of the user's, not of a work folder:
+  `chemorc/crontab.lock` in the user's cache folder (`os.UserCacheDir`, mode 0700; it stays
+  after the lock is released and after an uninstall, as other work folders may use it).
+  chemOrc waits up to 10 s for it and then fails. Where no lock can be had (no cache folder,
+  as under a cron without `HOME`, or one that can't be written or locked), it changes the
+  crontab without one; a dry run takes none.
 - Windows: `schtasksScheduler` (`core/schtasks.go`) keeps one Task Scheduler task
   per job, `\chemOrc\<installation id>\<JOB>.<owner>`, made with the built-in `schtasks.exe`
   through `core.ExecCommand`. A task is made from an XML definition

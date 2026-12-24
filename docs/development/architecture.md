@@ -41,6 +41,7 @@ graph TD
   │   ├── instances
   │   ├── check           info · addresses · log
   │   ├── plugins         proxy · dozzle · goaccess · glances (status · configure · start · stop)
+  │   │                   · alerts (status · mail · webhook · test · remove)
   │   │                   · sign-in oidc (show · set · test · disable)
   │   │                   · sign-in shibboleth (status · apache · idp · register · sign-in · app-id · check)
   │   ├── history         list · show · diff · enable · disable · restore · prune
@@ -269,6 +270,14 @@ checks of Docker and Compose and under `.chem_orc.lock` and the operation lock: 
   `chem_orc.yml` would end up 4-space while every AST-based compose writer stays
   2-space, an inconsistency that was actually shipped once and had to be fixed.
 
+- **A change of settings is one `core.UpdateConfig`** (`core/update-config.go`): the function it is
+  given sets and removes keys and writes the files that go with them through a `ConfigChange`; when
+  it, or the write of `chem_orc.yml`, fails or panics (what other code sets or writes is noted
+  first, with `KeepSetting` and `KeepFile`), each of those keys and files is put back, in
+  memory and on disk. Nothing else is touched, so what another request set meanwhile stays. Don't
+  pair `Conf.Set` with `WriteConfig` in new code: a failed write leaves the setting in memory, and
+  the next write of anything stores it.
+
 ### The installation's identity
 
 Every work folder has one signature key, its **installation key** (`core.InstallationKey`:
@@ -362,7 +371,14 @@ change there, not a hunt through generators.
   placeholders and the certbot container's loop (`certbotEntrypoint`) copies each certificate and
   then signals the web server. So the web server never sees a missing file and one refused host
   holds up no other. The loop is a shell script inside single quotes: it must contain none.
-  `CheckLetsEncrypt` refuses what can't work, `ProxyWarnings` lists what may not.
+  `CheckLetsEncrypt` refuses what can't work, `ProxyWarnings` lists what may not. When the type
+  changes to Traefik, `engine/proxy/acme-handover.go` writes the served certificates into Traefik's
+  `proxy/letsencrypt/acme.json` (the resolver's section, account left alone or absent): Traefik asks
+  for no certificate it finds there, and renews it.
+- **The way back.** `engine/proxy/way-back.go`. `StartProxy` notes the settings the proxy started with
+  (`core.ProxyWorkedFile`). With other settings it also watches the web server's container for
+  `core.ProxySettleTime`, and on a failure `goBack` writes the files for the noted settings again and
+  starts those; the error then is `ErrWentBack` (`wentBack` in the API's answer).
 - **Shibboleth SP.** Stays RSA (`ShibbolethSPKeyAlgorithm`): the SP signs with RSA-SHA256 and
   IdPs encrypt to RSA. The size is a proxy setting (`ProxySettings.ShibbolethKeyBits`,
   `shibboleth_key_bits` in the proxy compose file's `x-chemorc-settings`; `idp --key-bits`,
@@ -525,9 +541,11 @@ a download, a rename) needs its own check.
 the `dryRunPerRequest` middleware (`api/handlers.go`, before the operation gate) runs
 the rest of the request inside `core.RunDry`, and `DryRun()` is true for the
 goroutine that runs it, while the requests answered meanwhile (a status poll) run for
-real. The dry run belongs to the goroutine (`core/dry-run-scope.go`) rather
-than to a parameter, so no engine function needs one. A goroutine an operation starts
-must be started with `core.Go` to stay dry; the guard
+real. The dry run belongs to the goroutine (`core.Scoped`, `core/operation-scope.go`)
+rather than to a parameter, so no engine function needs one. The key and credentials
+files a request was given are scoped the same way (`backup.GivenForRequest`), so
+requests that overlap don't see each other's. A goroutine an operation starts
+must be started with `core.Go` to stay dry and to find what was given; the guard
 `TestCoreStartsGoroutinesThatKeepTheDryRun` lists the plain `go` statements in engine
 that change nothing. A server started with `--dry-run` runs every request dry.
 
@@ -548,11 +566,18 @@ taken) or the reason it is left out. A command added to the tree without an entr
 the sweep, so add the entry with the command. `SWEEP_DEBUG=1` prints each command's
 output, to see how far it got.
 
-### The panic/recover error model (no `os.Exit` in `engine`)
+### Failures are returned (no `os.Exit`, no `LogFatal` in `engine`)
 
-`engine` never calls `os.Exit`. An unrecoverable failure deep in business logic calls
-`core.LogFatal` (`core/constants.go`), which logs the error and then **panics** with an
-unexported `*fatalError` type — it does not unwind the process. The `*fatalError`
+`engine` never calls `os.Exit` and never ends an operation by a panic: an action that fails
+returns its error, `core.Failure(err, "what failed", …)` where the user needs words of its own
+(`core.Stopped` for a cancelled download), and the interface that called it reports it once.
+`internal/guards/dropped-errors_test.go` fails on a call of such an action whose error is not
+looked at.
+
+What is left of `core.LogFatal` (`core/log-api.go`) are the checks of the start (`InitConf`:
+there is no configuration to work with) and `GetInternalName`, for an instance that vanished under a
+command. It logs the error and then **panics** with an
+unexported `*fatalError` type, the one `Failure` returns. The `*fatalError`
 keeps its cause (`Unwrap`), so the boundary can `errors.Is`/`errors.As` it (a lock
 conflict, an `OpError`'s exit code) rather than match text. The command boundary
 recovers this:
@@ -573,7 +598,7 @@ recovers this:
   the whole server down.
 
 This design is why the GUI server, unlike a typical short-lived CLI invocation, can
-survive a `core.LogFatal` from deep inside, e.g. a failed instance start, without the
+survive a `core.LogFatal` from deep inside, e.g. an instance that is gone, without the
 whole dashboard going dark for every other open tab/instance.
 
 ### Logging conventions
@@ -641,7 +666,7 @@ admin's filter: `--run`, `--op` (also `<run>/<op>`, and the lines of the operati
 `--instance`, `--level` (minimum), `--since` (a duration, `Nd` days, or a time), `--json`.
 `ReadLog` reads the family oldest first; warn-file lines older than the oldest line of the full
 log come first, newer ones are skipped (they are in the full log too). It is a *start-up-free*
-command (`startupFreeCommands`): the root pre-run returns before the Docker check, the
+command (marked `startupFree`): the root pre-run returns before the Docker check, the
 configuration lock, the history hook and the welcome, and `initConf` skips `core.InitConf` for it
 (it asks `rootCmd.Find` about the command line, since a cobra initializer has no command), so a
 broken `chem_orc.yml` or a missing Docker cannot stop it. Such a command must not set
@@ -733,8 +758,9 @@ version/info, `ps -a`/networks/volumes filtered by `InstallationLabel`, free spa
 companion's files (`core.Companions`, minus `HistoryNeverTrack`) and container log tails. `--with-pii` (`SupportBundle(dest, true)`) adds the last `SupportBundleELNLogTail` lines of each
 ELN log file (`shared/log`, `tailFile` reads from the end), as `instances/<name>/eln-logs/`, secrets still
 redacted; README.txt and the file name (`SupportBundlePIIInfix`) say so. YAML goes through
-`core.RedactYAML` (every value under a secret-named key, `IsSecretName`), everything
-else through `RedactText`. `TestSupportBundleHoldsEverythingAndNoSecret` plants fake
+`core.RedactYAML` (every value under a secret-named key, `IsSecretName`, also where an alias
+leads there or the key is a collection or binary; comments too, commented-out settings and
+sections included), everything else through `RedactText`. `TestSupportBundleHoldsEverythingAndNoSecret` plants fake
 secrets in every source and fails if one reaches any member: extend it with any new member.
 
 **Rules** (the guard test `internal/guards/log-guard_test.go` enforces the first three):
@@ -743,8 +769,8 @@ secrets in every source and fails if one reaches any member: extend it with any 
   or `.Fields(` with a map — reflection can dump whole structs, secrets included.
 - **Never zerolog's `.Fatal()` or `.Panic()`**: `.Fatal()` calls `os.Exit` (skipping every
   deferred cleanup and the config lock release), `.Panic()` panics outside the recover
-  model. Use `LogFatal` (in `core`) in core and `core.Fatal` in the interfaces; they log at error and
-  raise a `*fatalError` that keeps its cause.
+  model. Return the error (`core.Failure`); `core.Fatal`, in the interfaces only, logs at error and
+  raises a `*fatalError` that keeps its cause.
 - **Wrap, don't flatten**: an error passed to `core.ToError`/`fmt.Errorf` uses `%w`, never `%v`
   or `%s`, so `errors.Is`/`errors.As` work up to `Execute` and the API.
 - **The error goes in `.Err(err)`, not in the message.** The message says what chemOrc was
@@ -870,8 +896,8 @@ folder. It uses the system `git` binary, never a Go git library.
   and extend `TestHistoryAllowlist`.
 - **The hooks.** Recording is central, never per command. CLI: the root
   `PersistentPreRunE` calls `historyBeforeCommand` (commits hand edits as "changes
-  made outside chemOrc") for every command not in `readOnlyCommands`
-  (`cli/config-lock.go`), under the locks `lockConfigFor` took; `historyAfterCommand`
+  made outside chemOrc") for every command not marked `readOnly`
+  (`cli/command-traits.go`), under the locks `lockConfigFor` took; `historyAfterCommand`
   runs when the command ends — in `dispatch` for a command picked from a menu, and
   in `Execute` otherwise, so failed commands are recorded (marked "(failed)").
   API: the single-operation gate middleware ([The GUI server](dashboard-server.md#the-gui-server-idle-shutdown-session-state-and-the-single-operation-gate)). Nothing is recorded under

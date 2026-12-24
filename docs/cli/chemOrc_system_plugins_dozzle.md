@@ -26,7 +26,7 @@ chemOrc system plugins dozzle [flags]
 
 ### SEE ALSO
 
-* [chemOrc system plugins](chemOrc_system_plugins.md)	 - The reverse proxy, the log viewer, the Network and the System Dashboard, and how users sign in
+* [chemOrc system plugins](chemOrc_system_plugins.md)	 - The reverse proxy, the log viewer, the Network and the System Dashboard, how users sign in, and alerts about failed jobs
 * [chemOrc system plugins dozzle configure](chemOrc_system_plugins_dozzle_configure.md)	 - Set up Dozzle parameters
 * [chemOrc system plugins dozzle start](chemOrc_system_plugins_dozzle_start.md)	 - Start Dozzle service
 * [chemOrc system plugins dozzle status](chemOrc_system_plugins_dozzle_status.md)	 - Check Dozzle running status

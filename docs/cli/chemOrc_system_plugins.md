@@ -1,6 +1,6 @@
 ## chemOrc system plugins
 
-The reverse proxy, the log viewer, the Network and the System Dashboard, and how users sign in
+The reverse proxy, the log viewer, the Network and the System Dashboard, how users sign in, and alerts about failed jobs
 
 ```
 chemOrc system plugins [flags]
@@ -27,6 +27,7 @@ chemOrc system plugins [flags]
 ### SEE ALSO
 
 * [chemOrc system](chemOrc_system.md)	 - Act on the whole chemOrc installation: instances, checks and the log, plug-ins, history, telemetry, completion with Tab, maintenance
+* [chemOrc system plugins alerts](chemOrc_system_plugins_alerts.md)	 - Tell an administrator when a scheduled job fails, by e-mail or through a webhook (off until set up)
 * [chemOrc system plugins dozzle](chemOrc_system_plugins_dozzle.md)	 - Manage Dozzle log viewer
 * [chemOrc system plugins glances](chemOrc_system_plugins_glances.md)	 - Manage the System Dashboard (Glances): how busy this machine is
 * [chemOrc system plugins goaccess](chemOrc_system_plugins_goaccess.md)	 - Manage the Network Dashboard (GoAccess): who visits the instances

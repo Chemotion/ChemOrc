@@ -23,6 +23,8 @@ command and flag.
 - **chemOrc manages ELN 4 and newer only.** An instance on an older ELN can still be upgraded,
   turned off, backed up, listed and removed; everything else asks for `instance upgrade` first.
   There is no way back to ELN 3 through chemOrc: keep the snapshot that the upgrade takes.
+- **chemOrc restores snapshots of the ELN versions it knows.** One of a newer ELN is refused with the
+  advice to update chemOrc first, so that nothing the newer ELN needs gets lost.
 - **Scripts made for ELN 3's REST API stop working with ELN 4.** Those built on ChemotionApi 31x need
   ChemotionApi 40x. Check your integrations before you upgrade.
 - **You need Docker Engine 28.3.3 and Docker Compose 2.24, or newer.** Older Engines can open ports
@@ -93,8 +95,8 @@ command and flag.
 - **Services can be turned off** when you don't need them, and one service can move to another version
   and back without an ELN upgrade (`instance settings services`). The ELN can also get a service from another
   server, which chemOrc asks first whether it works (`instance settings services address`). On the dashboard's
-  Services page you make several of these changes first and then apply all with one restart, or discard
-  them. When an image of your ELN release
+  Services page you make several of these changes first and then apply all of them together with one restart,
+  or discard them. When an image of your ELN release
   turns out to be broken, an update of chemOrc replaces it.
 - **Change an instance's address** with `instance settings address`.
 - **Edit the settings files of the ELN's services key by key** (`instance settings config`); an upgrade
@@ -139,6 +141,11 @@ command and flag.
 - **Schedules** for snapshots, archives and pruning (`instance backup schedule`), with cron on Linux
   and macOS and the Task Scheduler on Windows. A job that failed and backups that are overdue are
   reported the next time you run chemOrc.
+- **Alerts when a scheduled job fails** (`system plugins alerts`, *Alerts* on the Plugins page): a message by
+  e-mail, through a webhook (Slack, Mattermost, Rocket.Chat or a program of your own), or both. A job that keeps
+  failing is told about once a day, and when it works again that is told too. The e-mail settings of an ELN can be
+  taken over. Off until you set it up. See
+  [docs/computer/alerts.md](docs/computer/alerts.md).
 - **Pruning by age** (`instance backup prune`): by default all of the last 7 days, 2 per week up to 30
   days, and one per month for 12 months. The newest backup is always kept.
 - **Archives** (`instance backup archive`): incremental and always encrypted, made with restic.
@@ -189,7 +196,8 @@ command and flag.
   label they need; before Traefik stops or goes, chemOrc names them and asks you to confirm.
 - **Changing or removing the proxy**: chemOrc changes it from nginx to Traefik or Apache;
   `system plugins proxy remove` takes it away (its folder is kept aside), which is also the way from
-  Traefik or Apache to another type.
+  Traefik or Apache to another type. From nginx to Traefik, valid Let's Encrypt certificates move along. When the
+  proxy doesn't start with changed settings, chemOrc starts it with the former ones again and says why.
 - **A page that says why the ELN is not there** (switched off, starting, under maintenance, or not
   reachable) instead of the proxy's error page. It reloads until the ELN is back. While no instance
   is routed, and for an address that no instance has, the proxy shows a small page that says to create
