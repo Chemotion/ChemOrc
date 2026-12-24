@@ -488,6 +488,11 @@ export async function mockApi(page, state) {
       }
       return json({ ...state.schedule, periods: SCHEDULE_PERIODS, ...PRUNE_TABLES });
     }
+    if (path === "/api/instances/testinst/services/sources") {
+      const { services } = route.request().postDataJSON();
+      if (services.spectra) state.spectraEnabled = services.spectra.source === "here";
+      return json({ services });
+    }
     if (path === "/api/instances/testinst/services/spectra/source") {
       const { source, address } = route.request().postDataJSON();
       state.spectraEnabled = source === "here";
@@ -589,6 +594,9 @@ export async function mockApi(page, state) {
         privacyUrl: "https://example.org/privacy",
         registerAvailable: false
       });
+    }
+    if (path === "/api/system/alerts") {
+      return json({ status: { mail: null, hasPassword: false, webhook: false, webhookHost: "", airgapped: false } });
     }
     if (path === "/api/system/onboarding") {
       return json({ status: "success", message: "", onboarding: { show: false, offer: false, airgapped: false, welcome: "", firstInstance: "", steps: [] } });

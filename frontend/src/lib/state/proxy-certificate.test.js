@@ -26,7 +26,7 @@ describe("the user's own certificate", () => {
       return reply(status);
     });
     notify = { setLoading: vi.fn(), setError: vi.fn(), setSuccess: vi.fn() };
-    state = createSettingsState({ backendUrl: '', notify });
+    state = createSettingsState({ notify });
     render(PluginsView, { settings: state });
     await state.fetchProxyStatus();
   });

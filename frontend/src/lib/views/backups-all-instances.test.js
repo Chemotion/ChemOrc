@@ -17,7 +17,7 @@ describe("the backups of all instances", () => {
 
   const show = () => {
     const notify = { setLoading() {}, setError() {}, setSuccess: vi.fn() };
-    const backups = createBackupsState({ backendUrl: "", notify, getSelectedInstance: () => "inst", getCurrentPage: () => "backups" });
+    const backups = createBackupsState({ notify, getSelectedInstance: () => "inst", getCurrentPage: () => "backups" });
     render(BackupsView, { backups, onOpenRestoreBackupModal() {}, onExecuteRestoreArchive() {} });
     return notify;
   };

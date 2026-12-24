@@ -7,12 +7,13 @@
 // again (POST /api/instances/{name}/setup).
 import { createOperationProgress } from "./operation-progress.svelte.js";
 import { errorText, isQuiet409, readJSON } from "../util/http-error.js";
+import { apiFetch, instancePath, sendJSON } from "./api.js";
 
 const ASK_EVERY = 2000; // ms
 const ACTIVE = ["waiting", "downloading", "starting"];
 
-export function createInstanceSetup({ backendUrl, onFinished = () => {}, onAdminPending = () => {} }) {
-  const progress = createOperationProgress({ backendUrl });
+export function createInstanceSetup({ onFinished = () => {}, onAdminPending = () => {} }) {
+  const progress = createOperationProgress();
   let name = $state("");
   let now = $state({ state: "none", error: "", start: true });
   // the admin account given at creation: {state, error} (see admin-report.js)
@@ -26,7 +27,7 @@ export function createInstanceSetup({ backendUrl, onFinished = () => {}, onAdmin
   async function ask(mine) {
     let data = null;
     try {
-      const res = await fetch(`${backendUrl}/api/instances/${encodeURIComponent(name)}/setup`);
+      const res = await apiFetch(instancePath(name, "setup"));
       data = res.ok ? await readJSON(res) : null;
     } catch {
       // the connection watch of the page says so; what is known stays
@@ -103,11 +104,7 @@ export function createInstanceSetup({ backendUrl, onFinished = () => {}, onAdmin
     async retry() {
       retryError = "";
       try {
-        const res = await fetch(`${backendUrl}/api/instances/${encodeURIComponent(name)}/setup`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ start: now.start })
-        });
+        const res = await sendJSON(instancePath(name, "setup"), "POST", { start: now.start });
         if (!res.ok) {
           let data = null;
           try {

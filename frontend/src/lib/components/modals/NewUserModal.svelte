@@ -1,32 +1,29 @@
 <script>
   import { modal } from "../../util/modal.js";
-  import { createEventDispatcher } from "svelte";
 
-  const dispatch = createEventDispatcher();
+  let { show = false, loading = false, onclose, oncreate } = $props();
 
-  export let show = false;
-  export let loading = false;
-
-  let newUserEmail = "";
-  let newUserFirstname = "";
-  let newUserLastname = "";
-  let newUserAbbreviation = "";
-  let newUserPassword = "";
-  let newUserType = "Person";
+  let newUserEmail = $state("");
+  let newUserFirstname = $state("");
+  let newUserLastname = $state("");
+  let newUserAbbreviation = $state("");
+  let newUserPassword = $state("");
+  let newUserType = $state("Person");
 
   // closed: nothing typed stays, the password least of all
-  $: if (!show) {
+  $effect.pre(() => {
+    if (show) return;
     newUserEmail = "";
     newUserFirstname = "";
     newUserLastname = "";
     newUserAbbreviation = "";
     newUserPassword = "";
     newUserType = "Person";
-  }
+  });
 
   function handleSubmit() {
     if (!newUserEmail.trim() || !newUserPassword) return;
-    dispatch("create", {
+    oncreate?.({
       email: newUserEmail.trim(),
       firstname: newUserFirstname.trim(),
       lastname: newUserLastname.trim(),
@@ -37,7 +34,7 @@
   }
 
   function handleClose() {
-    dispatch("close");
+    onclose?.();
   }
 </script>
 
@@ -46,9 +43,14 @@
     <div class="modal-card" use:modal>
       <div class="modal-header">
         <h2>Register New Account</h2>
-        <button class="modal-close" aria-label="Close dialog" on:click={handleClose}>&times;</button>
+        <button class="modal-close" aria-label="Close dialog" onclick={handleClose}>&times;</button>
       </div>
-      <form on:submit|preventDefault={handleSubmit}>
+      <form
+        onsubmit={(e) => {
+          e.preventDefault();
+          handleSubmit();
+        }}
+      >
         <div class="modal-body">
           <div class="form-group">
             <label for="new-user-email">Email Address</label>
@@ -116,7 +118,7 @@
           <button
             type="button"
             class="btn btn-neutral"
-            on:click={handleClose}>Cancel</button
+            onclick={handleClose}>Cancel</button
           >
           <button type="submit" class="btn btn-save" disabled={loading}
             >Create Account</button

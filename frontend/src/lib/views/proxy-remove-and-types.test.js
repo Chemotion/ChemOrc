@@ -27,7 +27,7 @@ describe('proxy types, removal and containers of your own', () => {
       return reply({ status: 'success' });
     });
     notify = { setLoading: vi.fn(), setError: vi.fn(), setSuccess: vi.fn() };
-    state = createSettingsState({ backendUrl: '', notify, onInstancesChanged: vi.fn() });
+    state = createSettingsState({ notify, onInstancesChanged: vi.fn() });
     ask.mockReset().mockResolvedValue(true);
   });
   afterEach(() => vi.restoreAllMocks());

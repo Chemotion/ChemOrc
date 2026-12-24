@@ -16,9 +16,9 @@
     <div class="modal-card" use:modal>
       <div class="modal-header">
         <h2>Duplicate Instance: <span class="instance-name">{selectedInstance}</span></h2>
-        <button class="modal-close" aria-label="Close dialog" on:click={() => (showDuplicateModal = false)}>&times;</button>
+        <button class="modal-close" aria-label="Close dialog" onclick={() => (showDuplicateModal = false)}>&times;</button>
       </div>
-      <form on:submit|preventDefault={() => instanceActions.executeDuplicateInstance()}>
+      <form onsubmit={(e) => { e.preventDefault(); instanceActions.executeDuplicateInstance(); }}>
         <div class="modal-body">
           <div class="form-group">
             <label for="dup-name">New Duplicate Instance Name</label>
@@ -32,7 +32,7 @@
           </div>
         </div>
         <div class="modal-footer">
-          <button type="button" class="btn btn-neutral" on:click={() => (showDuplicateModal = false)}>Cancel</button>
+          <button type="button" class="btn btn-neutral" onclick={() => (showDuplicateModal = false)}>Cancel</button>
           <button type="submit" class="btn btn-start" disabled={loading}>Duplicate</button>
         </div>
       </form>

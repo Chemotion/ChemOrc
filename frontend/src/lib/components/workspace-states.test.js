@@ -23,7 +23,7 @@ describe("the workspace states", () => {
     workspaceFilesLoading.set(false);
     workspaceFilesError.set("");
     workspaceFilesLoaded.set(false);
-    ws = createWorkspaceState({ backendUrl: "", notify });
+    ws = createWorkspaceState({ notify });
   });
   afterEach(() => (globalThis.fetch = orig));
 
@@ -97,6 +97,29 @@ describe("the workspace states", () => {
     expect(await screen.findByTitle(/Holds a backup credential/)).toHaveTextContent("🔒");
     expect(screen.getByText("a-1-4.0.2-20260701-020000.secrets.env")).toBeInTheDocument();
     expect(screen.queryByTitle("Download file")).toBeNull();
+  });
+
+  it("reports an opened file and an upload, from its start to its answer", async () => {
+    const files = [
+      { path: "chem_orc.txt", isDir: false, size: 9 },
+      { path: "instances", isDir: true, size: 0 },
+      { path: "instances/a-1", isDir: true, size: 0, instance: "a" }
+    ];
+    workspaceFilesLoaded.set(true);
+    globalThis.fetch = vi.fn(() => json({ message: "Uploaded." }));
+    const calls = { onUploadStart: vi.fn(), onUploadSuccess: vi.fn(), onUploadError: vi.fn(), onOpenFile: vi.fn() };
+    const { container } = render(WorkspaceExplorer, { workspaceFiles: files, ...calls });
+    await fireEvent.click(screen.getByText("chem_orc.txt"));
+    expect(calls.onOpenFile).toHaveBeenCalledWith("chem_orc.txt");
+    await fireEvent.click(screen.getByText("instances"));
+    await fireEvent.click(screen.getByTitle("Upload file to this folder"));
+    const input = container.querySelector("input[type=file]");
+    await fireEvent.change(input, { target: { files: [new File(["x"], "x.txt")] } });
+    expect(calls.onUploadStart).toHaveBeenCalled();
+    await vi.waitFor(() => expect(calls.onUploadSuccess).toHaveBeenCalledWith("Uploaded."));
+    globalThis.fetch = vi.fn(() => json({ error: "disk full" }, 500));
+    await fireEvent.change(input, { target: { files: [new File(["x"], "y.txt")] } });
+    await vi.waitFor(() => expect(calls.onUploadError).toHaveBeenCalledWith("disk full"));
   });
 
   it("closing the file drops an answer still on its way", async () => {

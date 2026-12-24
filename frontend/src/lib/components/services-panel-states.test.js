@@ -11,7 +11,7 @@ const defer = () => {
   return { promise, resolve };
 };
 const db = { name: "db", enabled: true, image: "pg", default_image: "pg", movable: false, options: [], runtime: { state: "running" } };
-const noSwitches = () => createServiceSwitches({ backendUrl: "", notify: {}, getInstance: () => "", restart: () => true });
+const noSwitches = () => createServiceSwitches({ notify: {}, getInstance: () => "", restart: () => true });
 
 describe("ServicesPanel states", () => {
   const orig = globalThis.fetch;

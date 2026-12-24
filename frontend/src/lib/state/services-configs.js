@@ -28,21 +28,22 @@ export function configKindForFilename(configs, filename) {
 // The editable file that belongs to no service.
 export const ENV_FILE = ".env";
 
-import { createAreaFetcher, getJSON } from "./load-state.svelte.js";
+import { createAreaFetcher } from "./load-state.svelte.js";
+import { apiFetch, getJSON, instancePath, sendJSON } from "./api.js";
 
-export function createServicesConfigsController({ backendUrl, notify, bindings }) {
+export function createServicesConfigsController({ notify, bindings }) {
   const fetcher = createAreaFetcher(bindings);
   const fetchServices = (instanceName) =>
     fetcher.fetchArea(
       "services",
-      () => getJSON(`${backendUrl}/api/instances/${instanceName}/services`),
+      () => getJSON(instancePath(instanceName, "services")),
       (data) => bindings.setServices(data || [])
     );
 
   const fetchConfigs = (instanceName) =>
     fetcher.fetchArea(
       "configs",
-      () => getJSON(`${backendUrl}/api/instances/${instanceName}/configs`),
+      () => getJSON(instancePath(instanceName, "configs")),
       (data) => bindings.setConfigs(data || [])
     );
 
@@ -66,9 +67,9 @@ export function createServicesConfigsController({ backendUrl, notify, bindings }
       // fetch must not show a blank {}: that would look like "genuinely
       // empty" and an "Add key" could silently overwrite what is stored.
       const [data, imageKeys, sections] = await Promise.all([
-        getJSON(`${backendUrl}/api/instances/${instanceName}/config/${kind}`),
+        getJSON(instancePath(instanceName, "config", kind)),
         fetchStructuredImageKeys(instanceName, kind),
-        kind === ENV_KIND ? Promise.resolve(null) : getJSON(`${backendUrl}/api/instances/${instanceName}/config/${kind}/sections`)
+        kind === ENV_KIND ? Promise.resolve(null) : getJSON(instancePath(instanceName, "config", kind, "sections"))
       ]);
       if (mine !== openRun) return;
       bindings.setStructuredConfigData(data || {});
@@ -98,7 +99,7 @@ export function createServicesConfigsController({ backendUrl, notify, bindings }
   // silently overwrites whatever was actually stored.
   async function fetchStructuredConfig(instanceName, kind) {
     try {
-      const res = await fetch(`${backendUrl}/api/instances/${instanceName}/config/${kind}`);
+      const res = await apiFetch(instancePath(instanceName, "config", kind));
       return res.ok ? await readJSON(res) : null;
     } catch (e) {
       console.error(e);
@@ -110,7 +111,7 @@ export function createServicesConfigsController({ backendUrl, notify, bindings }
   async function fetchStructuredSections(instanceName, kind) {
     if (kind === ENV_KIND) return null;
     try {
-      const res = await fetch(`${backendUrl}/api/instances/${instanceName}/config/${kind}/sections`);
+      const res = await apiFetch(instancePath(instanceName, "config", kind, "sections"));
       return res.ok ? normalizeSections(await readJSON(res)) : null;
     } catch (e) {
       console.error(e);
@@ -125,7 +126,7 @@ export function createServicesConfigsController({ backendUrl, notify, bindings }
   async function fetchStructuredImageKeys(instanceName, kind) {
     const none = { keys: null, sections: null };
     try {
-      const res = await fetch(`${backendUrl}/api/instances/${instanceName}/config/${kind}/image-keys`);
+      const res = await apiFetch(instancePath(instanceName, "config", kind, "image-keys"));
       if (!res.ok) return none;
       const data = await readJSON(res);
       const list = (v) => (Array.isArray(v) ? v : null);
@@ -155,11 +156,7 @@ export function createServicesConfigsController({ backendUrl, notify, bindings }
     notify.setError("");
     notify.setSuccess("");
     try {
-      const res = await fetch(`${backendUrl}/api/instances/${instanceName}/config/${kind}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(section ? { key, value, section } : { key, value })
-      });
+      const res = await sendJSON(instancePath(instanceName, "config", kind), "POST", section ? { key, value, section } : { key, value });
       const data = await readJSON(res);
       if (res.ok) {
         notify.setSuccess(`Configuration key ${key} successfully saved.`);
@@ -183,8 +180,8 @@ export function createServicesConfigsController({ backendUrl, notify, bindings }
     notify.setError("");
     notify.setSuccess("");
     try {
-      const res = await fetch(
-        `${backendUrl}/api/instances/${instanceName}/config/${kind}?key=${encodeURIComponent(key)}${section ? `&section=${encodeURIComponent(section)}` : ""}`,
+      const res = await apiFetch(
+        `${instancePath(instanceName, "config", kind)}?key=${encodeURIComponent(key)}${section ? `&section=${encodeURIComponent(section)}` : ""}`,
         { method: "DELETE" }
       );
       const data = await readJSON(res);
@@ -216,8 +213,8 @@ export function createServicesConfigsController({ backendUrl, notify, bindings }
     notify.setSuccess("");
     bindings.setShowConfigDeleteConfirmModal(false);
     try {
-      const res = await fetch(
-        `${backendUrl}/api/instances/${instanceName}/configs/file?filename=${encodeURIComponent(selectedConfigName)}`,
+      const res = await apiFetch(
+        `${instancePath(instanceName, "configs", "file")}?filename=${encodeURIComponent(selectedConfigName)}`,
         { method: "DELETE" }
       );
       const data = await readJSON(res);

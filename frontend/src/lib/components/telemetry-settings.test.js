@@ -66,7 +66,7 @@ describe('telemetry card', () => {
       if (url.endsWith('/api/system/telemetry')) return reply(telemetryAnswer());
       return reply({});
     });
-    state = createSettingsState({ backendUrl: '', notify });
+    state = createSettingsState({ notify });
   });
 
   it('shows it off with the example preview and the privacy link', async () => {

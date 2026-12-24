@@ -8,7 +8,7 @@ function setup(fetchImpl) {
   globalThis.fetch = vi.fn(fetchImpl);
   const notify = { setLoading: vi.fn(), setError: vi.fn(), setSuccess: vi.fn() };
   const bindings = { setAddress: vi.fn(), setFetchState: vi.fn() };
-  return { notify, bindings, controller: createAddressController({ backendUrl: "", notify, bindings }) };
+  return { notify, bindings, controller: createAddressController({ notify, bindings }) };
 }
 
 describe("address controller", () => {

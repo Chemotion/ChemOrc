@@ -2,6 +2,7 @@
 // chosen, what the server says about them, and the one the proxy has. The key
 // is kept only until the form is saved or cleared.
 import { errorText, readJSON } from "../util/http-error.js";
+import { sendJSON } from "./api.js";
 
 export const CERTIFICATE_FILES = [
   { field: "certificate", label: "Certificate", hint: "" },
@@ -12,7 +13,7 @@ export const CERTIFICATE_FILES = [
 // No certificate or key file is larger (corebase.CertFileMaxBytes).
 const MAX_BYTES = 256 * 1024;
 
-export function createProxyCertificate(backendUrl) {
+export function createProxyCertificate() {
   let current = $state(null); // what the proxy has, from the status
   let files = $state({}); // field -> {name, text}
   let report = $state(null); // the server's description of the files
@@ -34,11 +35,7 @@ export function createProxyCertificate(backendUrl) {
     }
     checking = true;
     try {
-      const res = await fetch(`${backendUrl}/api/system/proxy/certificate/check`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body())
-      });
+      const res = await sendJSON("/api/system/proxy/certificate/check", "POST", body());
       const data = await readJSON(res);
       if (mine !== run) return;
       if (res.ok) report = data;

@@ -7,11 +7,12 @@
 // step) don't block: the page stays in use and shows them itself; each is
 // handed over once (onBackgroundJob).
 import { readJSON } from "../util/http-error.js";
+import { apiFetch } from "./api.js";
 
 const ASK_EVERY = 3000; // ms
 const BACKGROUND_JOB = /^(setup|onboarding|admin) /;
 
-export function createOperationWatch({ backendUrl, onRemoteFinished, onBackgroundJob }) {
+export function createOperationWatch({ onRemoteFinished, onBackgroundJob }) {
   let inFlight = 0; // the changing requests of this page that have not ended
   let own = $state(false);
   let remote = $state(""); // the operation of another tab or session, in words
@@ -51,7 +52,7 @@ export function createOperationWatch({ backendUrl, onRemoteFinished, onBackgroun
     clearTimeout(timer);
     watching = true;
     try {
-      const res = await fetch(`${backendUrl}/api/operations/current`);
+      const res = await apiFetch("/api/operations/current");
       if (mine !== watchRun) return;
       if (!res.ok) {
         forget();

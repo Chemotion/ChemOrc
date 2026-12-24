@@ -10,8 +10,9 @@ import { selectedInstanceUpgradeRequired } from "./app-state.js";
 import { createPlaceController, newLocationState } from "../util/backup-place.js";
 import { createLocalFolderController, newFolderState } from "../util/backup-folder.js";
 import { reportError, readJSON } from "../util/http-error.js";
-import { createLoad, getJSON } from "./load-state.svelte.js";
+import { createLoad } from "./load-state.svelte.js";
 import { periodCron, periodLabel, periodNames, periodOf } from "../util/schedule-periods.js";
+import { apiFetch, getJSON, instancePath, sendJSON } from "./api.js";
 
 // The places of the backups, each with its own retention, are the keys of the
 // schedule answer's pruneJobs (the API's own list); the prune of a place not
@@ -22,7 +23,7 @@ const NO_PRUNE = { enabled: false, cron: "" };
 // why a half was not saved when the page shows the refusal itself
 const BUSY = "another operation is running. Try again when it is done.";
 
-export function createBackupsState({ backendUrl, notify, getSelectedInstance, getCurrentPage, onArchiveLocationChanged, onPlaceChanged }) {
+export function createBackupsState({ notify, getSelectedInstance, getCurrentPage, onArchiveLocationChanged, onPlaceChanged }) {
   let backupsList = $state([]);
   let archivesList = $state([]);
   let backupScheduleSupported = $state(true);
@@ -89,7 +90,6 @@ export function createBackupsState({ backendUrl, notify, getSelectedInstance, ge
   // a change the archive list and the freshness line are read again
   const archiveLocationState = $state(newLocationState());
   const archiveLocation = createPlaceController({
-    backendUrl,
     notify,
     getInstance: getSelectedInstance,
     state: archiveLocationState,
@@ -102,7 +102,6 @@ export function createBackupsState({ backendUrl, notify, getSelectedInstance, ge
   // where the instance's snapshots are kept besides this computer
   const snapshotLocationState = $state(newLocationState("snapshot"));
   const snapshotLocation = createPlaceController({
-    backendUrl,
     notify,
     getInstance: getSelectedInstance,
     state: snapshotLocationState,
@@ -122,7 +121,7 @@ export function createBackupsState({ backendUrl, notify, getSelectedInstance, ge
       ["archive", archiveFolderState]
     ].map(([kind, state]) => [
       kind,
-      createLocalFolderController({ backendUrl, notify, getInstance: getSelectedInstance, state, afterChange: () => fetchBackupsList({ keepMessages: true }) })
+      createLocalFolderController({ notify, getInstance: getSelectedInstance, state, afterChange: () => fetchBackupsList({ keepMessages: true }) })
     ])
   );
 
@@ -210,7 +209,7 @@ export function createBackupsState({ backendUrl, notify, getSelectedInstance, ge
     const name = getSelectedInstance();
     if (!name) return Promise.resolve(false);
     return verificationLoad.load(
-      () => getJSON(`${backendUrl}/api/instances/${name}/backups/verify`),
+      () => getJSON(instancePath(name, "backups", "verify")),
       (records) => {
         archiveVerification = (records && records.archive) || null;
       }
@@ -226,11 +225,7 @@ export function createBackupsState({ backendUrl, notify, getSelectedInstance, ge
     notify.setError("");
     notify.setSuccess("");
     try {
-      const res = await fetch(`${backendUrl}/api/instances/${name}/backups/verify`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ target })
-      });
+      const res = await sendJSON(instancePath(name, "backups", "verify"), "POST", { target });
       const data = await readJSON(res);
       if (res.ok) {
         // refresh first: the list fetch clears the messages
@@ -268,7 +263,7 @@ export function createBackupsState({ backendUrl, notify, getSelectedInstance, ge
       if (kind !== "archive") {
         reads.push(
           snapshotsLoad.load(
-            () => getJSON(`${backendUrl}/api/instances/${name}/backups?type=snapshot`),
+            () => getJSON(`${instancePath(name, "backups")}?type=snapshot`),
             (list) => {
               backupsList = Array.isArray(list) ? list : [];
               snapshotsLoaded = true;
@@ -280,7 +275,7 @@ export function createBackupsState({ backendUrl, notify, getSelectedInstance, ge
         reads.push(
           archivesLoad
             .load(
-              () => getJSON(`${backendUrl}/api/instances/${name}/backups?type=archive`),
+              () => getJSON(`${instancePath(name, "backups")}?type=archive`),
               (list) => {
                 archivesList = Array.isArray(list) ? list : [];
                 archivesLoaded = true;
@@ -328,7 +323,7 @@ export function createBackupsState({ backendUrl, notify, getSelectedInstance, ge
       notify.setSuccess("");
     }
     return remoteLoads[kind].load(
-      () => getJSON(`${backendUrl}/api/instances/${name}/backups?type=remote-${kind}`),
+      () => getJSON(`${instancePath(name, "backups")}?type=remote-${kind}`),
       (list) => {
         remoteLists = { ...remoteLists, [kind]: Array.isArray(list) ? list : [] };
         remoteLoaded = { ...remoteLoaded, [kind]: true };
@@ -355,7 +350,7 @@ export function createBackupsState({ backendUrl, notify, getSelectedInstance, ge
     notify.setError("");
     notify.setSuccess("");
     try {
-      const res = await fetch(`${backendUrl}/api/instances/${name}/backups/prune?type=remote-${kind}`, { method: "POST" });
+      const res = await apiFetch(`${instancePath(name, "backups", "prune")}?type=remote-${kind}`, { method: "POST" });
       const data = await readJSON(res);
       if (res.ok) {
         const message = data.message || `Deleted the old ${kind}s at the remote place.`;
@@ -380,11 +375,7 @@ export function createBackupsState({ backendUrl, notify, getSelectedInstance, ge
     notify.setError("");
     notify.setSuccess("");
     try {
-      const res = await fetch(`${backendUrl}/api/instances/${name}/backup`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ portion: "full" })
-      });
+      const res = await sendJSON(instancePath(name, "backup"), "POST", { portion: "full" });
       const data = await readJSON(res);
       if (res.ok) {
         notify.setSuccess(data.message || "Instance backup completed successfully");
@@ -413,7 +404,7 @@ export function createBackupsState({ backendUrl, notify, getSelectedInstance, ge
     notify.setError("");
     notify.setSuccess("");
     try {
-      const res = await fetch(`${backendUrl}/api/instances/${name}/backups/prune`, { method: "POST" });
+      const res = await apiFetch(instancePath(name, "backups", "prune"), { method: "POST" });
       const data = await readJSON(res);
       if (res.ok) {
         const message = data.message || "Deleted the old snapshots.";
@@ -438,11 +429,7 @@ export function createBackupsState({ backendUrl, notify, getSelectedInstance, ge
     notify.setError("");
     notify.setSuccess("");
     try {
-      const res = await fetch(`${backendUrl}/api/instances/${name}/backup`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ portion: "full", type: "archive" })
-      });
+      const res = await sendJSON(instancePath(name, "backup"), "POST", { portion: "full", type: "archive" });
       const data = await readJSON(res);
       if (res.ok) {
         notify.setSuccess(data.message || "Instance archive completed successfully");
@@ -470,7 +457,7 @@ export function createBackupsState({ backendUrl, notify, getSelectedInstance, ge
     notify.setError("");
     notify.setSuccess("");
     try {
-      const res = await fetch(`${backendUrl}/api/instances/${name}/backups/prune?type=archive`, { method: "POST" });
+      const res = await apiFetch(`${instancePath(name, "backups", "prune")}?type=archive`, { method: "POST" });
       const data = await readJSON(res);
       if (res.ok) {
         const message = data.message || "Deleted the old archives.";
@@ -542,7 +529,7 @@ export function createBackupsState({ backendUrl, notify, getSelectedInstance, ge
     const name = getSelectedInstance();
     if (!name) return;
     await scheduleLoad.load(
-      () => getJSON(`${backendUrl}/api/instances/${name}/backups/schedule`),
+      () => getJSON(instancePath(name, "backups", "schedule")),
       (data) => {
         const kept = keepDrafts ? drafts({ fields: true, places: Object.keys(prunes) }) : null;
         scheduleLoaded = true;
@@ -590,25 +577,21 @@ export function createBackupsState({ backendUrl, notify, getSelectedInstance, ge
   // postSchedule sends a whole schedule of the instance; the answer's body is
   // read by the caller.
   const postSchedule = (name, schedule) =>
-    fetch(`${backendUrl}/api/instances/${name}/backups/schedule`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        supported: backupScheduleSupported,
-        snapshotEnabled: schedule.snapshotEnabled,
-        snapshotCron: schedule.snapshotCron,
-        snapshotVerify: schedule.snapshotEnabled && schedule.snapshotVerify,
-        prunes: schedule.prunes,
-        archiveEnabled: schedule.archiveEnabled,
-        archiveCron: schedule.archiveCron
-      })
+    sendJSON(instancePath(name, "backups", "schedule"), "POST", {
+      supported: backupScheduleSupported,
+      snapshotEnabled: schedule.snapshotEnabled,
+      snapshotCron: schedule.snapshotCron,
+      snapshotVerify: schedule.snapshotEnabled && schedule.snapshotVerify,
+      prunes: schedule.prunes,
+      archiveEnabled: schedule.archiveEnabled,
+      archiveCron: schedule.archiveCron
     });
 
   async function fetchBackupRetention(place = LOCAL_SNAPSHOTS) {
     const name = getSelectedInstance();
     if (!name) return;
     await retentionLoad(place).load(
-      () => getJSON(`${backendUrl}/api/instances/${name}/backups/retention?place=${place}`),
+      () => getJSON(`${instancePath(name, "backups", "retention")}?place=${place}`),
       (data) => {
         retentions = { ...retentions, [place]: data };
         retentionDrafts = { ...retentionDrafts, [place]: data ? { ...data.retention } : null };
@@ -677,11 +660,7 @@ export function createBackupsState({ backendUrl, notify, getSelectedInstance, ge
         ? null
         : await attempt(
             () =>
-              fetch(`${backendUrl}/api/instances/${name}/backups/retention?place=${place}`, {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify(numbersOf(draft))
-              }),
+              sendJSON(`${instancePath(name, "backups", "retention")}?place=${place}`, "POST", numbersOf(draft)),
             "Failed to change how long the backups are kept"
           );
       const cleanUpSaved = !cleanUp
@@ -724,7 +703,7 @@ export function createBackupsState({ backendUrl, notify, getSelectedInstance, ge
     const name = getSelectedInstance();
     if (!name || locked()) return;
     await encryptionLoad.load(
-      () => getJSON(`${backendUrl}/api/instances/${name}/backups/encryption`),
+      () => getJSON(instancePath(name, "backups", "encryption")),
       (data) => {
         encryption = data;
       }
@@ -758,11 +737,7 @@ export function createBackupsState({ backendUrl, notify, getSelectedInstance, ge
     notify.setError("");
     notify.setSuccess("");
     try {
-      const res = await fetch(`${backendUrl}/api/instances/${name}/backups/encryption`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ enabled, newKey, iUnderstandKeyLoss: enabled })
-      });
+      const res = await sendJSON(instancePath(name, "backups", "encryption"), "POST", { enabled, newKey, iUnderstandKeyLoss: enabled });
       const data = await readJSON(res);
       if (res.ok) {
         encryption = data;
@@ -837,7 +812,7 @@ export function createBackupsState({ backendUrl, notify, getSelectedInstance, ge
 
   async function fetchAllInstancesSchedule() {
     await allScheduleLoad.load(
-      () => getJSON(`${backendUrl}/api/system/backups/schedule`),
+      () => getJSON("/api/system/backups/schedule"),
       (data) => {
         const { periods, pruneJobs: _jobs, pruneDefaults: _defaults, ...schedule } = data;
         schedulePeriods = periods || schedulePeriods;
@@ -854,11 +829,7 @@ export function createBackupsState({ backendUrl, notify, getSelectedInstance, ge
     notify.setError("");
     notify.setSuccess("");
     try {
-      const res = await fetch(`${backendUrl}/api/system/backups/run`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ job: what })
-      });
+      const res = await sendJSON("/api/system/backups/run", "POST", { job: what });
       const data = await readJSON(res);
       if (res.ok) {
         // (refreshing the list first: it clears the messages)

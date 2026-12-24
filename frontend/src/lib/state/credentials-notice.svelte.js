@@ -4,16 +4,13 @@
 // the notice goes only when that call has succeeded.
 import { saveFile } from "../util/download.js";
 import { readAnswer, reportError, reportHttpError } from "../util/http-error.js";
+import { apiFetch, sendJSON } from "./api.js";
 
-export function createCredentialsNotice({ backendUrl, host, notify, isLoggedOut }) {
+export function createCredentialsNotice({ host, notify, isLoggedOut }) {
   let busy = $state(false);
 
   async function acknowledge(version) {
-    const res = await fetch(`${backendUrl}/api/system/credentials/acknowledge`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ version })
-    });
+    const res = await sendJSON("/api/system/credentials/acknowledge", "POST", { version });
     const data = await readAnswer(res);
     if (res.ok) {
       host.patch({ credentials: data });
@@ -28,7 +25,7 @@ export function createCredentialsNotice({ backendUrl, host, notify, isLoggedOut 
   // would send only the cookie, which some browsers do not keep for a local
   // http address, and would save the refusal as the file.
   async function download() {
-    const res = await fetch(`${backendUrl}/api/system/credentials/download`, { method: "POST" });
+    const res = await apiFetch("/api/system/credentials/download", { method: "POST" });
     if (!res.ok) {
       await reportHttpError(res, notify.setError, "The credentials file could not be downloaded.");
       throw new Error("");

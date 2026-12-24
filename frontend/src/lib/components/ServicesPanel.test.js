@@ -37,7 +37,7 @@ const eln = { ...spectra, name: 'eln', image: 'c:eln', default_image: 'c:eln', p
 const details = async (...names) => {
   for (const name of names) await fireEvent.click(await screen.findByRole('button', { name: `Details of ${name}` }));
 };
-const noSwitches = () => createServiceSwitches({ backendUrl: '', notify: {}, getInstance: () => '', restart: () => true });
+const noSwitches = () => createServiceSwitches({ notify: {}, getInstance: () => '', restart: () => true });
 
 describe('ServicesPanel', () => {
   let fetchSpy;

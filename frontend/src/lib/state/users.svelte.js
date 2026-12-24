@@ -3,7 +3,8 @@
 // an argument rather than captured: this module has no business owning or
 // reactively depending on instance-selection state.
 import { reportError, readJSON } from "../util/http-error.js";
-import { createLoad, getJSON } from "./load-state.svelte.js";
+import { createLoad } from "./load-state.svelte.js";
+import { apiFetch, getJSON, instancePath, sendJSON } from "./api.js";
 
 // Mirror of core.InactiveUsers: users who did not sign in for at least `days`
 // days; a user who never signed in (days_since_login null) counts. 0 or an
@@ -48,7 +49,7 @@ export function normalizeUsers(data) {
     }));
 }
 
-export function createUsersState({ backendUrl, notify }) {
+export function createUsersState({ notify }) {
   let userRows = $state([]);
   let inactiveDays = $state(0);
   let users = $derived(userRows.map((r) => r.email));
@@ -70,7 +71,7 @@ export function createUsersState({ backendUrl, notify }) {
 
   function fetchUsers(instanceName) {
     return listLoad.load(
-      () => getJSON(`${backendUrl}/api/instances/${instanceName}/users`),
+      () => getJSON(instancePath(instanceName, "users")),
       (data) => {
         userRows = normalizeUsers(data);
         listLoaded = true;
@@ -106,7 +107,7 @@ export function createUsersState({ backendUrl, notify }) {
     }
     try {
       await detailLoad.load(
-        () => getJSON(`${backendUrl}/api/instances/${instanceName}/users/${encodeURIComponent(email)}`),
+        () => getJSON(instancePath(instanceName, "users", email)),
         (data) => {
           selectedUserDetails = data;
           detailsFor = email;
@@ -122,11 +123,7 @@ export function createUsersState({ backendUrl, notify }) {
     notify.setError("");
     notify.setSuccess("");
     try {
-      const res = await fetch(`${backendUrl}/api/instances/${instanceName}/users`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(details)
-      });
+      const res = await sendJSON(instancePath(instanceName, "users"), "POST", details);
       const data = await readJSON(res);
       if (res.ok) {
         notify.setSuccess(`User "${details.email}" created successfully.`);
@@ -146,11 +143,7 @@ export function createUsersState({ backendUrl, notify }) {
     notify.setError("");
     notify.setSuccess("");
     try {
-      const res = await fetch(`${backendUrl}/api/instances/${instanceName}/users/${encodeURIComponent(selectedUserEmail)}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ firstname, lastname, abbreviation, password: password || undefined })
-      });
+      const res = await sendJSON(instancePath(instanceName, "users", selectedUserEmail), "PUT", { firstname, lastname, abbreviation, password: password || undefined });
       const data = await readJSON(res);
       if (res.ok) {
         notify.setSuccess("User details updated successfully.");
@@ -177,11 +170,7 @@ export function createUsersState({ backendUrl, notify }) {
     notify.setError("");
     notify.setSuccess("");
     try {
-      const res = await fetch(`${backendUrl}/api/instances/${instanceName}/users/${encodeURIComponent(oldEmail)}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ newEmail, firstname, lastname, password })
-      });
+      const res = await sendJSON(instancePath(instanceName, "users", oldEmail), "PUT", { newEmail, firstname, lastname, password });
       const data = await readJSON(res);
       if (res.ok) {
         notify.setSuccess("The admin account is secured: its e-mail address, name and password are changed.");
@@ -204,7 +193,7 @@ export function createUsersState({ backendUrl, notify }) {
     notify.setError("");
     notify.setSuccess("");
     try {
-      const res = await fetch(`${backendUrl}/api/instances/${instanceName}/users/${encodeURIComponent(selectedUserEmail)}/unlock`, {
+      const res = await apiFetch(instancePath(instanceName, "users", selectedUserEmail, "unlock"), {
         method: "POST"
       });
       const data = await readJSON(res);
@@ -226,7 +215,7 @@ export function createUsersState({ backendUrl, notify }) {
     notify.setError("");
     notify.setSuccess("");
     try {
-      const res = await fetch(`${backendUrl}/api/instances/${instanceName}/users/${encodeURIComponent(selectedUserEmail)}/reset-2fa`, {
+      const res = await apiFetch(instancePath(instanceName, "users", selectedUserEmail, "reset-2fa"), {
         method: "POST"
       });
       const data = await readJSON(res);
@@ -248,7 +237,7 @@ export function createUsersState({ backendUrl, notify }) {
     notify.setError("");
     notify.setSuccess("");
     try {
-      const res = await fetch(`${backendUrl}/api/instances/${instanceName}/users/${encodeURIComponent(selectedUserEmail)}`, {
+      const res = await apiFetch(instancePath(instanceName, "users", selectedUserEmail), {
         method: "DELETE"
       });
       const data = await readJSON(res);

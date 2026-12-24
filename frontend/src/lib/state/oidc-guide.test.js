@@ -70,7 +70,7 @@ describe("the guide", () => {
       if (url.endsWith("/api/system/sign-in/oidc")) return reply(answers.guide);
       return reply({});
     });
-    state = createSettingsState({ backendUrl: "", notify: { setLoading: vi.fn(), setError: vi.fn(), setSuccess: vi.fn() } });
+    state = createSettingsState({ notify: { setLoading: vi.fn(), setError: vi.fn(), setSuccess: vi.fn() } });
   });
 
   async function open() {

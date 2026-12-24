@@ -2,7 +2,7 @@
   // The Instance page: a header with the instance's state and backup
   // freshness, one list of every operation on it, and — apart, at the bottom —
   // what removed instances left in this installation.
-  import { createEventDispatcher, onDestroy } from "svelte";
+  import { onDestroy, untrack } from "svelte";
   import OpEntry from "../components/OpEntry.svelte";
   import KeptLoginsPanel from "../components/KeptLoginsPanel.svelte";
   import NoInstance from "../components/NoInstance.svelte";
@@ -24,45 +24,63 @@
     loading
   } from "../state/app-state.js";
 
-  const dispatch = createEventDispatcher();
+  let {
+    services = [], // GET .../services
+    envFile = null, // the .env among GET .../configs, null until read
+    // the fetch state ({loading, error}) per area: services, configs,
+    // privileges, networks, address, status
+    fetches = {},
+    // the instance's privileges (GET .../privileges), null until read
+    privileges = null,
+    // its services, background jobs and disk (GET .../health), null until read
+    health = null,
+    // the instance's networks (GET .../networks), null until read
+    networks = null,
+    // the address the instance is reached at (GET .../address), "" until read
+    address = "",
+    // {routed, noProxy}: whether chemOrc's reverse proxy routes the instance,
+    // or it is kept out on purpose; proxyType: the configured proxy, "" none
+    addressRouting = { routed: false, noProxy: false },
+    proxyType = "",
+    // the installation-wide block: the kept logins (lib/state/system-tools.svelte.js)
+    tools = null,
+    // what the page asks of App
+    onretry,
+    onNewInstance,
+    onOpenBackups,
+    onOpenServices,
+    onPerformAction,
+    onPingInstance,
+    onSetPrivileges,
+    onSetNetworks,
+    onSetAddress,
+    onSetProxyRouting,
+    onOpenConfigEditor,
+    onConfirmDeleteConfig,
+    onOpenDuplicateModal,
+    onOpenRollbackModal,
+    onOpenUpgradeModal,
+    onOpenPatchModal,
+    onResetVolumeConfirm,
+    onRemoveInstanceConfirm
+  } = $props();
 
-  export let services = []; // GET .../services
-  export let envFile = null; // the .env among GET .../configs, null until read
-  // the fetch state ({loading, error}) per area: services, configs,
-  // privileges, networks, address, status
-  export let fetches = {};
-  const retry = (area) => dispatch("retry", { area });
-  $: servicesFetch = fetches.services || { loading: false, error: "" };
+  const retry = (area) => onretry?.(area);
+  let servicesFetch = $derived(fetches.services || { loading: false, error: "" });
   // while they are read again, the former count stays
-  $: countUnknown = !!servicesFetch.error || !services.length;
-  // the instance's privileges (GET .../privileges), null until read
-  export let privileges = null;
-  // its services, background jobs and disk (GET .../health), null until read
-  export let health = null;
-  // the instance's networks (GET .../networks), null until read
-  export let networks = null;
-  // the address the instance is reached at (GET .../address), "" until read
-  export let address = "";
-  // {routed, noProxy}: whether chemOrc's reverse proxy routes the instance,
-  // or it is kept out on purpose; proxyType: the configured proxy, "" none
-  export let addressRouting = { routed: false, noProxy: false };
-  export let proxyType = "";
-  // the installation-wide block: the kept logins (lib/state/system-tools.svelte.js)
-  export let tools = null;
+  let countUnknown = $derived(!!servicesFetch.error || !services.length);
 
-  let addressDraft = "";
-  let addressOk = false;
-  let addressFor = "";
-  // the field follows the instance's address until the user types in it
-  $: if (address !== addressFor) {
-    addressFor = address;
-    addressDraft = address;
-  }
+  // The field follows the instance's address until the user types in it: a
+  // typed text is replaced only when the address changes (knownAddress keeps
+  // a re-read of the same address from counting as a change).
+  let knownAddress = $derived(address);
+  let addressDraft = $derived(knownAddress);
+  let addressOk = $state(false);
 
   // Is there an ELN newer than the instance's among those this chemOrc ships?
   // Unknown (a failed read) keeps the Upgrade button as it was.
-  let upgradeKnown = false;
-  let upgradeVersion = "";
+  let upgradeKnown = $state(false);
+  let upgradeVersion = $state("");
   let upgradeRun = 0;
   // an answer that arrives after the page is left is dropped
   onDestroy(() => (upgradeRun += 1));
@@ -81,33 +99,39 @@
   // another instance has no use for what was read for the one before: it is
   // forgotten at once, not when the new answer arrives
   let upgradeFor = "";
-  $: if ($selectedInstance !== upgradeFor) {
-    upgradeFor = $selectedInstance;
-    upgradeRun += 1; // an answer for the former instance is dropped
-    upgradeKnown = false;
-    upgradeVersion = "";
-  }
+  $effect.pre(() => {
+    if ($selectedInstance !== upgradeFor) {
+      upgradeFor = $selectedInstance;
+      upgradeRun += 1; // an answer for the former instance is dropped
+      upgradeKnown = false;
+      upgradeVersion = "";
+    }
+  });
   // read again for another instance and after every operation (an upgrade
   // changes the answer)
-  $: if (!$loading) loadUpgradeAvailability($selectedInstance);
-  $: upToDate = upgradeKnown && !upgradeVersion;
+  $effect.pre(() => {
+    const idle = !$loading;
+    const instance = $selectedInstance;
+    if (idle) untrack(() => loadUpgradeAvailability(instance));
+  });
+  let upToDate = $derived(upgradeKnown && !upgradeVersion);
 
-  $: optional = services.filter((s) => s.optional && !s.goes_with);
-  $: usedCount = optional.filter((s) => s.source !== "off").length;
-  $: isUp = $selectedInstanceStatus === "Up";
+  let optional = $derived(services.filter((s) => s.optional && !s.goes_with));
+  let usedCount = $derived(optional.filter((s) => s.source !== "off").length);
+  let isUp = $derived($selectedInstanceStatus === "Up");
   // An instance below ELN 4 may only be upgraded, stopped, backed up or
   // removed; the backend refuses the rest and says why in the instance
   // status (upgradeRequired).
-  $: locked = !!$selectedInstanceUpgradeRequired;
+  let locked = $derived(!!$selectedInstanceUpgradeRequired);
   // a retired instance (one a restore replaced) is shown greyed, with the
   // suggestion to remove it; turning it on asks first (the backend's 409)
-  $: retired = $selectedInstanceRetired;
+  let retired = $derived($selectedInstanceRetired);
   // the ages of the newest full snapshot and archive, as `instance check
   // status` says them, and the overdue warning
-  $: freshness = describeFreshness($selectedInstanceBackupFreshness);
-  $: healthShown = describeHealth(health);
+  let freshness = $derived(describeFreshness($selectedInstanceBackupFreshness));
+  let healthShown = $derived(describeHealth(health));
   // what the last patch feed check offered, as `instance check status` says it
-  $: patchFeed = describePatchFeed($selectedInstancePatchFeed);
+  let patchFeed = $derived(describePatchFeed($selectedInstancePatchFeed));
 </script>
 
 <div class="dash" class:retired-instance={!!retired}>
@@ -125,7 +149,7 @@
           {:else if $selectedInstanceStatus === "Unknown" && fetches.status?.error}
             <dd class="muted" role="alert">
               ● could not be read
-              <button class="btn btn-sm btn-neutral" on:click={() => retry("status")}>Try again</button>
+              <button class="btn btn-sm btn-neutral" onclick={() => retry("status")}>Try again</button>
             </dd>
           {:else}
             <dd class="muted">● {$selectedInstanceStatus}</dd>
@@ -134,11 +158,11 @@
         <div class="fact">
           <dt>optional services on</dt>
           <dd>
-            <button type="button" class="fact-link" title="Open the Services page" on:click={() => dispatch("openServices")}
+            <button type="button" class="fact-link" title="Open the Services page" onclick={() => onOpenServices?.()}
               >{countUnknown ? "–" : `${usedCount} of ${optional.length}`} ›</button
             >
             {#if servicesFetch.error}
-              <button class="btn btn-sm btn-neutral" title={servicesFetch.error} on:click={() => retry("services")}>Try again</button>
+              <button class="btn btn-sm btn-neutral" title={servicesFetch.error} onclick={() => retry("services")}>Try again</button>
             {/if}
           </dd>
         </div>
@@ -152,7 +176,7 @@
             {#each healthShown.facts as fact}<span>{fact}</span>{/each}
             {#if healthShown.problems.length === 0}<span>no problems found</span>{/if}
           {/if}
-          <button class="btn btn-sm btn-neutral" disabled={fetches.health?.loading} on:click={() => retry("health")}>Check again</button>
+          <button class="btn btn-sm btn-neutral" disabled={fetches.health?.loading} onclick={() => retry("health")}>Check again</button>
           {#if !fetches.health?.error}
             {#each healthShown.problems as problem}
               <div class="health-problem" role="alert">{problem}</div>
@@ -166,7 +190,7 @@
           <span>Newest full snapshot: {freshness.snapshot}</span>
           <span>Newest archive: {freshness.archive}</span>
           <span class="limit">({freshness.limit})</span>
-          <button class="btn btn-sm btn-neutral" on:click={() => dispatch("openBackups")}>Open Backups</button>
+          <button class="btn btn-sm btn-neutral" onclick={() => onOpenBackups?.()}>Open Backups</button>
           {#if freshness.stale}
             <div class="freshness-warning" role="alert">{freshness.warning}</div>
           {/if}
@@ -198,7 +222,7 @@
         <span class="instance-name">{retired.replacedBy}</span> replaced this instance on {retired.since} and has its
         address and port. It is kept, off, untouched; turn it on only to look at it. When it is no longer needed,
         remove it (its backups are kept), or let Advanced › Cleanup suggest it.
-        <button class="btn btn-sm btn-delete" disabled={$loading} on:click={() => dispatch("removeInstanceConfirm")}>Remove it</button>
+        <button class="btn btn-sm btn-delete" disabled={$loading} onclick={() => onRemoveInstanceConfirm?.()}>Remove it</button>
       </div>
     {/if}
     {#if locked}
@@ -223,17 +247,17 @@
             <button
               class="btn btn-sm btn-start"
               disabled={locked || $loading || isUp}
-              on:click={() => dispatch("performAction", { action: "start" })}><span class="btn-glyph" aria-hidden="true">▶</span>Start</button
+              onclick={() => onPerformAction?.("start")}><span class="btn-glyph" aria-hidden="true">▶</span>Start</button
             >
             <button
               class="btn btn-sm btn-stop"
               disabled={$loading || !isUp}
-              on:click={() => dispatch("performAction", { action: "stop" })}><span class="btn-glyph" aria-hidden="true">■</span>Stop</button
+              onclick={() => onPerformAction?.("stop")}><span class="btn-glyph" aria-hidden="true">■</span>Stop</button
             >
             <button
               class="btn btn-sm btn-start"
               disabled={locked || $loading}
-              on:click={() => dispatch("performAction", { action: "restart" })}>Restart</button
+              onclick={() => onPerformAction?.("restart")}>Restart</button
             >
           </OpEntry>
 
@@ -242,7 +266,7 @@
             description="Check that the ELN answers."
             info="Asks the running ELN for an answer and shows it. Use it after a start, a restart or an address change to see that the ELN is up and replying. It changes nothing."
           >
-            <button class="btn btn-sm btn-neutral" disabled={locked || $loading} on:click={() => dispatch("pingInstance")}>Ping</button>
+            <button class="btn btn-sm btn-neutral" disabled={locked || $loading} onclick={() => onPingInstance?.()}>Ping</button>
           </OpEntry>
 
           <OpEntry
@@ -254,7 +278,7 @@
                 : "Move the instance to a newer ELN release."}
             info="Pulls the new images, takes a full snapshot and upgrades the database, in one go or in stages (prepare now, upgrade later in a maintenance window). The instance's data, settings and backups are kept. If the new version misbehaves, Restore from Backup brings back the snapshot taken before the upgrade."
           >
-            <button class="btn btn-sm {upToDate ? 'btn-neutral' : 'btn-start'}" disabled={$loading} on:click={() => dispatch("openUpgradeModal")}>Upgrade</button>
+            <button class="btn btn-sm {upToDate ? 'btn-neutral' : 'btn-start'}" disabled={$loading} onclick={() => onOpenUpgradeModal?.()}>Upgrade</button>
           </OpEntry>
 
           <OpEntry
@@ -262,7 +286,7 @@
             description="Add, revert or reset fixes to the ELN's code."
             info="Shows the patches the feed offers for this ELN version and the ones the instance has, and adds, reverts or resets them. Use it when Chemotion announces a fix (a critical one also shows as a red line at the top of the page). A patch changes only the ELN's code in this instance, not its data; reverting a patch or resetting all of them takes the changes out again."
           >
-            <button class="btn btn-sm btn-neutral" disabled={locked || $loading} on:click={() => dispatch("openPatchModal")}>Patch</button>
+            <button class="btn btn-sm btn-neutral" disabled={locked || $loading} onclick={() => onOpenPatchModal?.()}>Patch</button>
           </OpEntry>
 
           <OpEntry
@@ -283,12 +307,12 @@
             {#if fetches.address?.loading && !address}<span class="empty-hint" role="status" aria-live="polite">Loading…</span>{/if}
             {#if fetches.address?.error}
               <span class="empty-hint" role="alert">Could not be read: {fetches.address.error}</span>
-              <button class="btn btn-sm btn-neutral" on:click={() => retry("address")}>Try again</button>
+              <button class="btn btn-sm btn-neutral" onclick={() => retry("address")}>Try again</button>
             {/if}
             <button
               class="btn btn-sm btn-apply"
               disabled={locked || $loading || !address || !addressDraft.trim() || addressDraft.trim() === address || !addressOk}
-              on:click={() => dispatch("setAddress", { address: addressDraft.trim() })}>Change</button
+              onclick={() => onSetAddress?.(addressDraft.trim())}>Change</button
             >
             {#if proxyType && address}
               <label class="proxy-routing" title="Off: the instance is reached at its own port, at the address above">
@@ -296,11 +320,11 @@
                   type="checkbox"
                   checked={!addressRouting.noProxy}
                   disabled={locked || $loading}
-                  on:change={(e) => {
+                  onchange={(e) => {
                     // the box shows what is true until the change is made
                     const routed = e.currentTarget.checked;
                     e.currentTarget.checked = !addressRouting.noProxy;
-                    dispatch("setProxyRouting", { routed });
+                    onSetProxyRouting?.(routed);
                   }}
                 />
                 <span>Through the reverse proxy ({proxyType})</span>
@@ -318,7 +342,7 @@
           >
             {#if fetches.configs?.error}
               <span class="empty-hint" role="alert">Could not be read: {fetches.configs.error}</span>
-              <button class="btn btn-sm btn-neutral" on:click={() => retry("configs")}>Try again</button>
+              <button class="btn btn-sm btn-neutral" onclick={() => retry("configs")}>Try again</button>
             {/if}
             {#if envFile}
               <span class="status-tag">{envFile.exists ? "Own copy" : "Image's file"}</span>
@@ -327,14 +351,14 @@
               class="btn btn-sm btn-neutral"
               title="Edit .env"
               disabled={locked || $loading || !envFile}
-              on:click={() => dispatch("openConfigEditor", { name: envFile.name, kind: envFile.kind })}>Edit</button
+              onclick={() => onOpenConfigEditor?.({ name: envFile.name, kind: envFile.kind })}>Edit</button
             >
             {#if envFile?.exists}
               <button
                 class="btn btn-sm btn-delete"
                 title="Give the instance the eln image's own file back"
                 disabled={locked || $loading}
-                on:click={() => dispatch("confirmDeleteConfig", { name: envFile.name })}>Restore</button
+                onclick={() => onConfirmDeleteConfig?.(envFile.name)}>Restore</button
               >
             {/if}
           </OpEntry>
@@ -344,7 +368,7 @@
             description="Make a copy of the instance on this host."
             info="Creates a new instance, under a name you choose, from this instance's data and settings: for example to try an upgrade or a setting on the copy first. This instance stays as it is. Remove the copy when it is no longer needed."
           >
-            <button class="btn btn-sm btn-start" disabled={locked || $loading} on:click={() => dispatch("openDuplicateModal")}
+            <button class="btn btn-sm btn-start" disabled={locked || $loading} onclick={() => onOpenDuplicateModal?.()}
               >Duplicate</button
             >
           </OpEntry>
@@ -358,14 +382,14 @@
               class="btn btn-sm btn-start"
               title="Restore from a full snapshot or an archive (also the rollback of an upgrade): a new instance replaces this one, which is retired"
               disabled={!!retired || $loading}
-              on:click={() => dispatch("openRollbackModal")}>Restore from Backup</button
+              onclick={() => onOpenRollbackModal?.()}>Restore from Backup</button
             >
           </OpEntry>
         </ul>
       </section>
     </div>
   {:else}
-    <NoInstance purpose="to see and manage it" onNewInstance={() => dispatch("newInstance")} />
+    <NoInstance purpose="to see and manage it" onNewInstance={() => onNewInstance?.()} />
   {/if}
 
   <!-- ============ Installation: applies to all instances ============ -->
@@ -390,7 +414,7 @@
           >
             {#if fetches.privileges?.error}
               <span class="empty-hint" role="alert">Could not be read: {fetches.privileges.error}</span>
-              <button class="btn btn-sm btn-neutral" on:click={() => retry("privileges")}>Try again</button>
+              <button class="btn btn-sm btn-neutral" onclick={() => retry("privileges")}>Try again</button>
             {:else if !privileges && fetches.privileges?.loading}
               <span class="empty-hint" role="status" aria-live="polite">Loading…</span>
             {:else}
@@ -402,11 +426,11 @@
                 aria-label="Minimal privileges"
                 checked={!!privileges && privileges.level === PRIVILEGES_MINIMAL}
                 disabled={locked || $loading || !privileges}
-                on:change={(e) => {
+                onchange={(e) => {
                   const wanted = e.currentTarget.checked;
                   // the switch shows what is true until the change is made
                   e.currentTarget.checked = !!privileges && privileges.level === PRIVILEGES_MINIMAL;
-                  dispatch("setPrivileges", { level: wanted ? PRIVILEGES_MINIMAL : PRIVILEGES_STANDARD });
+                  onSetPrivileges?.(wanted ? PRIVILEGES_MINIMAL : PRIVILEGES_STANDARD);
                 }}
               />
               <span class="slider"></span>
@@ -425,7 +449,7 @@
           >
             {#if fetches.networks?.error}
               <span class="empty-hint" role="alert">Could not be read: {fetches.networks.error}</span>
-              <button class="btn btn-sm btn-neutral" on:click={() => retry("networks")}>Try again</button>
+              <button class="btn btn-sm btn-neutral" onclick={() => retry("networks")}>Try again</button>
             {:else if !networks && fetches.networks?.loading}
               <span class="empty-hint" role="status" aria-live="polite">Loading…</span>
             {:else}
@@ -437,11 +461,11 @@
                 aria-label="Per-link networks"
                 checked={!!networks && networks.mode === NETWORKS_PER_LINK}
                 disabled={locked || $loading || !networks}
-                on:change={(e) => {
+                onchange={(e) => {
                   const wanted = e.currentTarget.checked;
                   // the switch shows what is true until the change is made
                   e.currentTarget.checked = !!networks && networks.mode === NETWORKS_PER_LINK;
-                  dispatch("setNetworks", { mode: wanted ? NETWORKS_PER_LINK : NETWORKS_SHARED });
+                  onSetNetworks?.(wanted ? NETWORKS_PER_LINK : NETWORKS_SHARED);
                 }}
               />
               <span class="slider"></span>
@@ -461,7 +485,7 @@
               description="Re-create the ELN's code (the app volume) from its image; its data stays."
               info="Use it when the ELN's code is damaged or you want to drop the patches added to it. The instance must be off (this stops nothing itself). Removes the app volume (the ELN's code) and any patches added to it. The database, attachments, spectra, settings and backups are kept. The ELN's code comes back from the image the next time the instance starts. You type the instance's name to confirm, and can preview what happens first."
             >
-              <button class="btn btn-sm btn-delete" disabled={locked} on:click={() => dispatch("resetVolumeConfirm")}
+              <button class="btn btn-sm btn-delete" disabled={locked} onclick={() => onResetVolumeConfirm?.()}
                 >Reset ELN's code</button
               >
             </OpEntry>
@@ -471,7 +495,7 @@
               description="Delete the instance completely."
               info="Removes the instance's containers, volumes, files and settings for good: for example a retired or test instance that is no longer needed. Its backups are kept. It can't be undone, except by making a new instance from a backup. You type the instance's name to confirm, and can preview what happens first."
             >
-              <button class="btn btn-sm btn-delete" on:click={() => dispatch("removeInstanceConfirm")}>Remove Instance</button>
+              <button class="btn btn-sm btn-delete" onclick={() => onRemoveInstanceConfirm?.()}>Remove Instance</button>
             </OpEntry>
           </ul>
         </section>

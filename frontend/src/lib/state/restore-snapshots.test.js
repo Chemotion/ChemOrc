@@ -12,7 +12,7 @@ function setup(selected = () => "inst") {
     setRollbackSnapshotsError: (v) => (b.err = v)
   };
   const notify = { setError() {}, setSuccess() {}, setLoading() {} };
-  return { b, c: createInstanceActionsController({ backendUrl: "", notify, bindings, callbacks: {} }) };
+  return { b, c: createInstanceActionsController({ notify, bindings, callbacks: {} }) };
 }
 
 describe("loadRestoreSnapshots", () => {

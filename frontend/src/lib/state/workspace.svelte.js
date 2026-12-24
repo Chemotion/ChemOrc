@@ -7,10 +7,11 @@
 // outside this module and WorkspaceFileModal needs to read it.
 import { workspaceFiles, workspaceFilesLoading, workspaceFilesError, workspaceFilesLoaded } from "./app-state.js";
 import { reportError, readJSON } from "../util/http-error.js";
-import { createLoad, getJSON } from "./load-state.svelte.js";
+import { createLoad } from "./load-state.svelte.js";
 import { saveFile } from "../util/download.js";
+import { getJSON, sendJSON } from "./api.js";
 
-export function createWorkspaceState({ backendUrl, notify }) {
+export function createWorkspaceState({ notify }) {
   let showWorkspaceFileModal = $state(false);
   let selectedWorkspaceFilePath = $state("");
   let selectedWorkspaceFileContent = $state("");
@@ -23,7 +24,7 @@ export function createWorkspaceState({ backendUrl, notify }) {
     workspaceFilesLoading.set(true);
     workspaceFilesError.set("");
     const ok = await filesLoad.load(
-      () => getJSON(`${backendUrl}/api/workspace/files`),
+      () => getJSON("/api/workspace/files"),
       (data) => {
         workspaceFiles.set(data || []);
         workspaceFilesLoaded.set(true);
@@ -54,7 +55,7 @@ export function createWorkspaceState({ backendUrl, notify }) {
     notify.setSuccess("");
     try {
       await fileLoad.load(
-        () => getJSON(`${backendUrl}/api/workspace/file?path=${encodeURIComponent(path)}`),
+        () => getJSON(`/api/workspace/file?path=${encodeURIComponent(path)}`),
         (data) => {
           selectedWorkspaceFileContent = data.content;
           initialWorkspaceFileContent = data.content;
@@ -102,14 +103,7 @@ export function createWorkspaceState({ backendUrl, notify }) {
     notify.setError("");
     notify.setSuccess("");
     try {
-      const res = await fetch(
-        `${backendUrl}/api/workspace/file?path=${encodeURIComponent(selectedWorkspaceFilePath)}`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ content: selectedWorkspaceFileContent })
-        }
-      );
+      const res = await sendJSON(`/api/workspace/file?path=${encodeURIComponent(selectedWorkspaceFilePath)}`, "POST", { content: selectedWorkspaceFileContent });
       const data = await readJSON(res);
       if (res.ok) {
         notify.setSuccess(`File "${selectedWorkspaceFilePath}" saved successfully!`);

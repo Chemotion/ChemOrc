@@ -67,7 +67,7 @@ describe("the Getting started page", () => {
       return reply(answerOf());
     });
     onAnswered = vi.fn();
-    onboarding = createOnboardingState({ backendUrl: "", notify: { setLoading: vi.fn(), setError: vi.fn(), setSuccess: vi.fn() }, onAnswered });
+    onboarding = createOnboardingState({ notify: { setLoading: vi.fn(), setError: vi.fn(), setSuccess: vi.fn() }, onAnswered });
   });
   afterEach(() => {
     if (component) unmount(component);

@@ -20,7 +20,7 @@ function setup(form = {}) {
     },
     watchSetup: async (name) => s.watched.push(name)
   };
-  return { s, c: createInstanceActionsController({ backendUrl: "", notify, bindings, callbacks }) };
+  return { s, c: createInstanceActionsController({ notify, bindings, callbacks }) };
 }
 
 describe("creating an instance", () => {

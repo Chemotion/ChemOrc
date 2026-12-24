@@ -58,6 +58,27 @@ describe("TerminalView", () => {
     globalThis.WebSocket = origWebSocket;
   });
 
+  it("starts one console per instance and type, only while shown, and keeps the earlier ones", async () => {
+    const { rerender, unmount } = render(TerminalView, { visible: false });
+    await tick();
+    expect(FakeSocket.all).toHaveLength(0);
+    await rerender({ visible: true });
+    await tick();
+    expect(FakeSocket.all).toHaveLength(1);
+    await rerender({ activeConsoleType: "psql" });
+    await tick();
+    expect(FakeSocket.all).toHaveLength(2);
+    await rerender({ activeConsoleType: "shell" });
+    selectedInstance.set("other");
+    await tick();
+    expect(FakeSocket.all).toHaveLength(3);
+    selectedInstance.set("testinst");
+    await tick();
+    expect(FakeSocket.all).toHaveLength(3);
+    expect(FakeSocket.all.every((s) => !s.closed)).toBe(true);
+    unmount();
+  });
+
   it("closes its consoles when logged out", async () => {
     const { rerender, unmount } = render(TerminalView, { visible: true, loggedOut: false });
     await tick();

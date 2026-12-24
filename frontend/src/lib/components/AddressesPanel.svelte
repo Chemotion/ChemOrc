@@ -5,11 +5,10 @@
   import { loading, selectedInstance } from "../state/app-state.js";
   import DataState from "./DataState.svelte";
   import Lede from "./Lede.svelte";
-  import { createLoad, getJSON } from "../state/load-state.svelte.js";
+  import { createLoad } from "../state/load-state.svelte.js";
   import { errorText, isBusyAnswer, readJSON } from "../util/http-error.js";
   import { groupAddresses, target, statusWord, statusClass } from "../util/addresses.js";
-
-  let { backendUrl = "" } = $props();
+  import { getJSON, sendJSON } from "../state/api.js";
 
   const read = createLoad();
   let table = $state(null); // {addresses, airgapped}
@@ -17,7 +16,7 @@
   let testing = $state(false);
   let testError = $state("");
 
-  const refresh = () => read.load(() => getJSON(`${backendUrl}/api/system/addresses`), (data) => (table = data));
+  const refresh = () => read.load(() => getJSON("/api/system/addresses"), (data) => (table = data));
   onMount(refresh);
 
   const rows = $derived(tested ? tested.addresses : table?.addresses || []);
@@ -36,11 +35,7 @@
     testing = true;
     testError = "";
     try {
-      const res = await fetch(`${backendUrl}/api/system/addresses/test`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ instance: $selectedInstance })
-      });
+      const res = await sendJSON("/api/system/addresses/test", "POST", { instance: $selectedInstance });
       let data = null;
       try {
         data = await readJSON(res);

@@ -25,7 +25,7 @@
         {#if !loading}
           <button
             class="modal-close" aria-label="Close dialog"
-            on:click={() => {
+            onclick={() => {
               showTerminalLogs = false;
             }}>&times;</button
           >
@@ -77,7 +77,7 @@
           <button
             type="button"
             class="btn btn-neutral"
-            on:click={() => {
+            onclick={() => {
               showTerminalLogs = false;
             }}
           >

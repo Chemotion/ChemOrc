@@ -4,16 +4,17 @@
 // feedback goes back through the caller's `notify` callbacks.
 import { ask } from "./ask.svelte.js";
 import { reportError, streamResult, readJSON } from "../util/http-error.js";
-import { createLoad, getJSON } from "./load-state.svelte.js";
+import { createLoad } from "./load-state.svelte.js";
+import { apiFetch, getJSON, sendJSON, serverUrl } from "./api.js";
 
 // supportBundleUrl is the download of the support bundle; withPII adds the
 // last lines of the ELN's own log files, which hold users' personal data.
-export function supportBundleUrl(backendUrl, withPII) {
-  return `${backendUrl}/api/system/support-bundle${withPII ? "?with-pii=true" : ""}`;
+export function supportBundleUrl(withPII) {
+  return serverUrl(`/api/system/support-bundle${withPII ? "?with-pii=true" : ""}`);
 }
 
 // onInstancesChanged: a parcel made or upgraded an instance.
-export function createSystemToolsState({ backendUrl, notify, onInstancesChanged }) {
+export function createSystemToolsState({ notify, onInstancesChanged }) {
   let history = $state(null); // {enabled, repoExists, entries: [{id, date, subject}]}, null until read
   const historyLoad = createLoad();
   // the record or diff being looked at: {title, text}, null when none
@@ -31,7 +32,7 @@ export function createSystemToolsState({ backendUrl, notify, onInstancesChanged 
     notify.setError("");
     notify.setSuccess("");
     try {
-      const res = await fetch(`${backendUrl}/api/system/history${path}`, options);
+      const res = await apiFetch(`/api/system/history${path}`, options);
       const data = await readJSON(res);
       if (!res.ok) {
         reportError(res, data, notify.setError, failure);
@@ -55,7 +56,7 @@ export function createSystemToolsState({ backendUrl, notify, onInstancesChanged 
 
   function fetchHistory() {
     return historyLoad.load(
-      () => getJSON(`${backendUrl}/api/system/history`),
+      () => getJSON("/api/system/history"),
       (data) => {
         history = data;
       }
@@ -124,7 +125,7 @@ export function createSystemToolsState({ backendUrl, notify, onInstancesChanged 
     historyDetail = { title, text: "", loading: true, error: "", retry };
     notify.setLoading(true);
     try {
-      const data = await getJSON(`${backendUrl}/api/system/history${path}`);
+      const data = await getJSON(`/api/system/history${path}`);
       if (mine === detailRun) historyDetail = { title, text: data.text, loading: false, error: "", retry };
     } catch (e) {
       if (mine === detailRun) historyDetail = { title, text: "", loading: false, error: e.message, retry };
@@ -153,11 +154,7 @@ export function createSystemToolsState({ backendUrl, notify, onInstancesChanged 
     notify.setError("");
     notify.setSuccess("");
     try {
-      const res = await fetch(`${backendUrl}${path}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body)
-      });
+      const res = await sendJSON(path, "POST", body);
       const text = await res.text();
       if (!res.ok) {
         let data = {};
@@ -186,14 +183,14 @@ export function createSystemToolsState({ backendUrl, notify, onInstancesChanged 
     }
   }
 
-  const parcelDownloadHref = (id) => `${backendUrl}/api/system/parcel/download?id=${encodeURIComponent(id)}`;
+  const parcelDownloadHref = (id) => serverUrl(`/api/system/parcel/download?id=${encodeURIComponent(id)}`);
 
   // checkParcelDownload says whether the server still keeps a built parcel,
   // and shows why not.
   async function checkParcelDownload(id) {
     notify.setError("");
     try {
-      const res = await fetch(`${backendUrl}/api/system/parcel/download?id=${encodeURIComponent(id)}&check=true`);
+      const res = await apiFetch(`/api/system/parcel/download?id=${encodeURIComponent(id)}&check=true`);
       if (res.ok) return true;
       reportError(res, await readJSON(res), notify.setError, "Failed to download the parcel");
     } catch (e) {
@@ -204,7 +201,7 @@ export function createSystemToolsState({ backendUrl, notify, onInstancesChanged 
 
   function fetchKeptLogins() {
     return keptLoginsLoad.load(
-      () => getJSON(`${backendUrl}/api/system/credentials/kept`),
+      () => getJSON("/api/system/credentials/kept"),
       (data) => {
         keptLogins = data.kept;
       }
@@ -221,11 +218,7 @@ export function createSystemToolsState({ backendUrl, notify, onInstancesChanged 
     notify.setError("");
     notify.setSuccess("");
     try {
-      const res = await fetch(`${backendUrl}/api/system/credentials/forget`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ key })
-      });
+      const res = await sendJSON("/api/system/credentials/forget", "POST", { key });
       const data = await readJSON(res);
       if (!res.ok) {
         reportError(res, data, notify.setError, "Failed to forget the kept logins");
@@ -294,7 +287,7 @@ export function createSystemToolsState({ backendUrl, notify, onInstancesChanged 
       supportBundlePII = v;
     },
     supportBundleHref() {
-      return supportBundleUrl(backendUrl, supportBundlePII);
+      return supportBundleUrl(supportBundlePII);
     },
     get keptLogins() {
       return keptLogins;

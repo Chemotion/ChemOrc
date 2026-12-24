@@ -6,10 +6,11 @@
   import { errorText, readJSON } from "../util/http-error.js";
   import DataState from "./DataState.svelte";
   import { parseReference, referenceText, logQuery } from "../util/log-reference.js";
+  import { apiFetch } from "../state/api.js";
 
   // reference: the error reference in force ("1a2b3c4d/5e6f7a" or a run id),
   // set here or by a click on a reference in an error message (App).
-  let { BACKEND_URL = "", selectedInstance = "", reference = $bindable("") } = $props();
+  let { selectedInstance = "", reference = $bindable("") } = $props();
 
   // The field's text, and whether it is not a reference. While a reference
   // is set it alone picks the lines: "Since" and "Only lines of" are shown
@@ -41,7 +42,7 @@
       reference: parseReference(reference)
     });
     try {
-      const res = await fetch(`${BACKEND_URL}/api/system/log?${params}`);
+      const res = await apiFetch(`/api/system/log?${params}`);
       const data = await readJSON(res);
       if (mine !== run) return;
       if (res.ok) {
@@ -58,7 +59,7 @@
   }
 
   // with "Only lines of" on, lines of the former instance are not the new one's
-  let seenInstance = selectedInstance;
+  let seenInstance = untrack(() => selectedInstance);
   $effect(() => {
     const current = selectedInstance;
     untrack(() => {

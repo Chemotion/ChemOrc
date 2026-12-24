@@ -1,4 +1,5 @@
 import { readJSON } from "../util/http-error.js";
+import { apiFetch } from "./api.js";
 // Whether this chemOrc ships an ELN newer than the instance's, from the list
 // GET /api/system/compose-sources?for=upgrade gives (the instance's own
 // version is marked current): a selectable source with a version that is not
@@ -52,7 +53,7 @@ export function newerELNVersion(list) {
 // when it can't be (the entry then stays as it always was).
 export async function readUpgradeAvailability(instance) {
   try {
-    const res = await fetch(`/api/system/compose-sources?for=upgrade&instance=${encodeURIComponent(instance)}`);
+    const res = await apiFetch(`/api/system/compose-sources?for=upgrade&instance=${encodeURIComponent(instance)}`);
     if (!res.ok) return { known: false, version: "" };
     return { known: true, version: newerELNVersion(await readJSON(res)) };
   } catch {

@@ -16,7 +16,7 @@ describe("what a running operation does", () => {
 
   it("is asked every second until it is over", async () => {
     globalThis.fetch = vi.fn(async () => answer(removing));
-    const p = createOperationProgress({ backendUrl: "" });
+    const p = createOperationProgress();
     p.start();
     expect(globalThis.fetch).not.toHaveBeenCalled(); // a quick one is over by then
     await vi.advanceTimersByTimeAsync(450);
@@ -32,7 +32,7 @@ describe("what a running operation does", () => {
   it("goes on counting the time when an answer is missing, and drops one that comes too late", async () => {
     let late;
     globalThis.fetch = vi.fn().mockResolvedValueOnce(answer(removing)).mockRejectedValueOnce(new Error("offline")).mockImplementation(() => new Promise((r) => (late = r)));
-    const p = createOperationProgress({ backendUrl: "" });
+    const p = createOperationProgress();
     p.start();
     await vi.advanceTimersByTimeAsync(1500);
     expect(p.now).toMatchObject({ step: "Removing image a:1", elapsed: 76 });
@@ -55,7 +55,7 @@ describe("a download that can be cancelled", () => {
 
   it("is cancelled once, through its own route", async () => {
     globalThis.fetch = vi.fn(async () => answer(pulling));
-    const p = createOperationProgress({ backendUrl: "" });
+    const p = createOperationProgress();
     p.start();
     await vi.advanceTimersByTimeAsync(450);
     expect(p.now).toMatchObject({ pulling: true, notice: "No progress for 5 min.", cancelling: false });
@@ -71,7 +71,7 @@ describe("a download that can be cancelled", () => {
 
   it("can be tried again when the cancel failed", async () => {
     globalThis.fetch = vi.fn(async () => answer(pulling));
-    const p = createOperationProgress({ backendUrl: "" });
+    const p = createOperationProgress();
     p.start();
     await vi.advanceTimersByTimeAsync(450);
     for (const failed of [() => Promise.resolve(new Response("{}", { status: 404 })), () => Promise.reject(new Error("offline"))]) {
@@ -158,7 +158,7 @@ describe("a start that waits long for the ELN", () => {
   it("carries where its log is", async () => {
     const hint = { instance: "main", service: "eln", dozzle: "/dozzle/container/c0ffee" };
     globalThis.fetch = vi.fn(async () => answer({ ...removing, logsHint: hint }));
-    const p = createOperationProgress({ backendUrl: "" });
+    const p = createOperationProgress();
     p.start();
     await vi.advanceTimersByTimeAsync(450);
     expect(p.now.logsHint).toEqual(hint);
@@ -167,7 +167,7 @@ describe("a start that waits long for the ELN", () => {
 
   it("has no hint before the server gives one", async () => {
     globalThis.fetch = vi.fn(async () => answer(removing));
-    const p = createOperationProgress({ backendUrl: "" });
+    const p = createOperationProgress();
     p.start();
     await vi.advanceTimersByTimeAsync(450);
     expect(p.now.logsHint).toBeNull();

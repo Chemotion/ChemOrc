@@ -7,13 +7,14 @@
 // or runs. Runes state like system-settings.svelte.js; toast/loading
 // feedback goes back through the caller's `notify` callbacks.
 import { reportError, readJSON } from "../util/http-error.js";
-import { createLoad, getJSON } from "./load-state.svelte.js";
+import { createLoad } from "./load-state.svelte.js";
+import { getJSON, sendJSON } from "./api.js";
 
 const ASK_EVERY = 2000; // ms
 const JOB_ACTIVE = ["waiting", "downloading"];
 
 // onAnswered is called after each stored answer (a tool may run now).
-export function createOnboardingState({ backendUrl, notify, onAnswered = () => {} }) {
+export function createOnboardingState({ notify, onAnswered = () => {} }) {
   // {show, offer, welcome, firstInstance, steps: [...]}, null until read
   let onboarding = $state(null);
   // the step whose action runs (a tool may pull its image: that takes a while)
@@ -44,7 +45,7 @@ export function createOnboardingState({ backendUrl, notify, onAnswered = () => {
     const mine = pollRun;
     try {
       const was = jobsActive();
-      const data = await getJSON(`${backendUrl}/api/system/onboarding`);
+      const data = await getJSON("/api/system/onboarding");
       if (mine !== pollRun) return;
       take(data);
       if (was && !jobsActive()) onAnswered();
@@ -63,7 +64,7 @@ export function createOnboardingState({ backendUrl, notify, onAnswered = () => {
 
   const readLoad = createLoad();
   function fetchOnboarding() {
-    return readLoad.load(() => getJSON(`${backendUrl}/api/system/onboarding`), take);
+    return readLoad.load(() => getJSON("/api/system/onboarding"), take);
   }
 
   // answer sends one step's choice ("do" or "skip", with what more it
@@ -77,11 +78,7 @@ export function createOnboardingState({ backendUrl, notify, onAnswered = () => {
     notify.setError("");
     notify.setSuccess("");
     try {
-      const res = await fetch(`${backendUrl}/api/system/onboarding/${step}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ choice, ...more })
-      });
+      const res = await sendJSON(`/api/system/onboarding/${step}`, "POST", { choice, ...more });
       const data = await readJSON(res);
       if (!res.ok) {
         reportError(res, data, notify.setError, failure);

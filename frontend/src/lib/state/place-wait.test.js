@@ -10,7 +10,6 @@ describe("the wait for a place", () => {
     state.place = { backends: [], reachSeconds: 20, location: "", set: [] };
     state.location = "s3:https://s3.example.org/bucket/eln";
     const controller = createPlaceController({
-      backendUrl: "",
       getInstance: () => "inst",
       notify: { setLoading() {}, setError() {}, setSuccess() {} },
       state

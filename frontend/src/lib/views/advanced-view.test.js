@@ -18,8 +18,8 @@ describe("the Advanced page", () => {
       return reply([]);
     });
     const notify = { setLoading: vi.fn(), setError: vi.fn(), setSuccess: vi.fn() };
-    settings = createSettingsState({ backendUrl: "", notify });
-    tools = createSystemToolsState({ backendUrl: "", notify });
+    settings = createSettingsState({ notify });
+    tools = createSystemToolsState({ notify });
   });
   afterEach(() => vi.unstubAllGlobals());
 

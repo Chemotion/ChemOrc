@@ -18,7 +18,7 @@
         <h2>Restore the Image's File</h2>
         <button
           class="modal-close" aria-label="Close dialog"
-          on:click={() => (showConfigDeleteConfirmModal = false)}
+          onclick={() => (showConfigDeleteConfirmModal = false)}
           >&times;</button
         >
       </div>
@@ -38,12 +38,12 @@
         <button
           type="button"
           class="btn btn-neutral"
-          on:click={() => (showConfigDeleteConfirmModal = false)}>Cancel</button
+          onclick={() => (showConfigDeleteConfirmModal = false)}>Cancel</button
         >
         <button
           type="button"
           class="btn btn-delete"
-          on:click={async () => {
+          onclick={async () => {
             const res = await servicesConfigsController.executeDeleteConfig(selectedInstance, selectedConfigName);
             if (res && res.changed && res.wasRunning) {
               showConfigRestartConfirmModal = true;

@@ -8,7 +8,7 @@ import { selectedInstance, selectedInstanceRetired, selectedInstanceUpgradeRequi
 
 const newBackups = () => {
   const notify = { setLoading: vi.fn(), setError: vi.fn(), setSuccess: vi.fn() };
-  return createBackupsState({ backendUrl: "", notify, getSelectedInstance: () => "first", getCurrentPage: () => "backups" });
+  return createBackupsState({ notify, getSelectedInstance: () => "first", getCurrentPage: () => "backups" });
 };
 
 beforeEach(() => {
@@ -73,7 +73,7 @@ describe("Refresh beside the heading", () => {
     });
     const onStatus = vi.fn();
     const notify = { setLoading: vi.fn(), setError: vi.fn(), setSuccess: vi.fn() };
-    const backups = createBackupsState({ backendUrl: "", notify, getSelectedInstance: () => "first", getCurrentPage: () => "backups", onArchiveLocationChanged: onStatus });
+    const backups = createBackupsState({ notify, getSelectedInstance: () => "first", getCurrentPage: () => "backups", onArchiveLocationChanged: onStatus });
     render(BackupsPage, { backups });
     await backups.fetchBackupSchedule();
     backups.snapshotVerify = true;
@@ -111,7 +111,7 @@ describe("the backup ages on the Instance page", () => {
   it("lead to the Backups page", async () => {
     selectedInstanceBackupFreshness.set({ limit: "7 days" });
     const opened = vi.fn();
-    const component = mount(InstanceView, { target: document.body, props: {}, events: { openBackups: opened } });
+    const component = mount(InstanceView, { target: document.body, props: { onOpenBackups: opened } });
     await tick();
     screen.getByRole("button", { name: "Open Backups" }).click();
     expect(opened).toHaveBeenCalled();

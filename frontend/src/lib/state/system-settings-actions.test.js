@@ -15,7 +15,6 @@ describe("settings actions", () => {
     notes = { error: [], success: [] };
     changed = 0;
     settings = createSettingsState({
-      backendUrl: "",
       notify: { setLoading() {}, setError: (m) => m && notes.error.push(m), setSuccess: (m) => m && notes.success.push(m) },
       onInstancesChanged: async () => {
         changed++;

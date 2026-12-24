@@ -10,10 +10,10 @@
 
 import { newLocationState, requestBody, schemeOf, clearSecrets, storedFor } from "../util/backup-place.js";
 import { errorText, isBusyAnswer, readAnswer } from "../util/http-error.js";
-import { getJSON } from "./load-state.svelte.js";
 import { startPlaceWait, endPlaceWait } from "./place-wait.svelte.js";
+import { getJSON, sendJSON } from "./api.js";
 
-export function createRecoverSite({ backendUrl, afterRecovered }) {
+export function createRecoverSite({ afterRecovered }) {
   const state = $state({
     open: false,
     step: "where", // where | sources | result
@@ -80,7 +80,7 @@ export function createRecoverSite({ backendUrl, afterRecovered }) {
     const mine = opening;
     state.storagesError = "";
     try {
-      const data = await getJSON(`${backendUrl}/api/system/recovery/storages`);
+      const data = await getJSON("/api/system/recovery/storages");
       if (mine !== opening) return;
       state.where.place = { backends: data.backends || [], reachSeconds: data.reachSeconds, location: "", set: [] };
       const first = (data.backends || [])[0];
@@ -167,7 +167,7 @@ export function createRecoverSite({ backendUrl, afterRecovered }) {
 
   async function scan() {
     if (!canScan()) return false;
-    const answer = await send(() => fetch(`${backendUrl}/api/system/recovery/scan`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(placeBody()) }), true);
+    const answer = await send(() => sendJSON("/api/system/recovery/scan", "POST", placeBody()), true);
     if (!answer) return false;
     const { res, data } = answer;
     if (res.status === 409 && isBusyAnswer(data)) return false; // another operation is running: shown by the page
@@ -225,7 +225,7 @@ export function createRecoverSite({ backendUrl, afterRecovered }) {
       keyPaths,
       adoptInstallation: state.canAdoptInstallation && state.adoptInstallation
     };
-    const answer = await send(() => fetch(`${backendUrl}/api/system/recovery/run`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }));
+    const answer = await send(() => sendJSON("/api/system/recovery/run", "POST", body));
     if (!answer) return false;
     const { res, data } = answer;
     if (res.status === 409 && isBusyAnswer(data)) return false;

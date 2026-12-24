@@ -18,7 +18,7 @@ describe("the Users page states", () => {
   beforeEach(() => {
     selectedInstance.set("inst");
     selectedInstanceStatus.set("Up");
-    users = createUsersState({ backendUrl: "", notify: { setLoading() {}, setError() {}, setSuccess() {} } });
+    users = createUsersState({ notify: { setLoading() {}, setError() {}, setSuccess() {} } });
   });
   afterEach(() => (globalThis.fetch = orig));
 

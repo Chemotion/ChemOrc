@@ -2,59 +2,60 @@
   import StepNumber from "../StepNumber.svelte";
   import { errorText, readAnswer } from "../../util/http-error.js";
   import { modal } from "../../util/modal.js";
-  import { createEventDispatcher } from "svelte";
   import ComposeSourcePicker from "../ComposeSourcePicker.svelte";
   import AddressField from "../AddressField.svelte";
   import { ADDRESS_PREFIX } from "../../util/address-check.js";
+  import { apiFetch } from "../../state/api.js";
 
-  const dispatch = createEventDispatcher();
+  let {
+    show = false,
+    loading = false,
+    // the address of an instance reached only from this machine, as the server
+    // names it (system info); with web access off the form sends no address and
+    // the server uses it
+    localAddress = "",
+    // the admin account every new ELN comes with ({email}, as the
+    // server names it): the admin account asked for here must differ from it
+    defaultAdmin = { email: "" },
+    // the type of chemOrc's reverse proxy when one is configured, else "": the
+    // form then asks whether the instance goes through it
+    proxyType = "",
+    onclose,
+    oncreate
+  } = $props();
 
-  export let show = false;
-  export let loading = false;
-  export let backendUrl = "";
-  // the address of an instance reached only from this machine, as the server
-  // names it (system info); with web access off the form sends no address and
-  // the server uses it
-  export let localAddress = "";
-  // the admin account every new ELN comes with ({email}, as the
-  // server names it): the admin account asked for here must differ from it
-  export let defaultAdmin = { email: "" };
-  // the type of chemOrc's reverse proxy when one is configured, else "": the
-  // form then asks whether the instance goes through it
-  export let proxyType = "";
-
-  let newInstanceName = "";
-  let newInstanceAddress = ADDRESS_PREFIX;
-  let newInstanceAddressOk = false;
+  let newInstanceName = $state("");
+  let newInstanceAddress = $state(ADDRESS_PREFIX);
+  let newInstanceAddressOk = $state(false);
   // on: the instance gets the web address typed below; off: this machine only
-  let webAccess = true;
+  let webAccess = $state(true);
   // the address typed has a public host name (the server's check says so):
   // only such an address goes through the reverse proxy
-  let addressPublic = false;
+  let addressPublic = $state(false);
   // through the reverse proxy (default), or at its own port
-  let throughProxy = true;
-  let newInstancePort = "";
+  let throughProxy = $state(true);
+  let newInstancePort = $state("");
   // the compose file ("use"): from ComposeSourcePicker, "embedded" by default
-  let newInstanceUse = "embedded";
+  let newInstanceUse = $state("embedded");
   // the extra options: the optional services (all installed unless unticked)
-  let optionalServices = [];
-  let skipped = {};
+  let optionalServices = $state.raw([]);
+  let skipped = $state.raw({});
   let optionalLoaded = false;
-  let optionalLoading = false;
-  let optionalError = "";
+  let optionalLoading = $state(false);
+  let optionalError = $state("");
   // the ELN's admin account instead of the default one, set up after the
   // instance's first start from the dashboard; all empty: the default one
   // stays (the Users page then offers to secure it)
-  let adminEmail = "";
-  let adminFirstname = "";
-  let adminLastname = "";
-  let adminPassword = "";
+  let adminEmail = $state("");
+  let adminFirstname = $state("");
+  let adminLastname = $state("");
+  let adminPassword = $state("");
 
   async function loadOptionalServices() {
     optionalError = "";
     optionalLoading = true;
     try {
-      const res = await fetch(`${backendUrl}/api/system/optional-services`);
+      const res = await apiFetch("/api/system/optional-services");
       const data = await readAnswer(res);
       if (!res.ok) {
         optionalError = errorText(data, `The request failed (HTTP ${res.status}).`);
@@ -75,7 +76,8 @@
   }
 
   // closed: the next opening starts empty
-  $: if (!show) {
+  $effect.pre(() => {
+    if (show) return;
     newInstanceName = "";
     newInstanceAddress = ADDRESS_PREFIX;
     webAccess = true;
@@ -88,31 +90,33 @@
     adminLastname = "";
     adminPassword = "";
     optionalLoaded = false; // read again when next opened (also after a new session)
-  }
+  });
 
-  $: addressReady = !webAccess || newInstanceAddressOk;
-  $: proxyApplies = !!proxyType && webAccess && addressPublic;
+  let addressReady = $derived(!webAccess || newInstanceAddressOk);
+  let proxyApplies = $derived(!!proxyType && webAccess && addressPublic);
   // the numbers of the form's steps: the proxy's only when it is shown
-  $: steps = proxyType ? { name: 1, proxy: 2, admin: 3, extra: 4 } : { name: 1, proxy: 0, admin: 2, extra: 3 };
+  let steps = $derived(proxyType ? { name: 1, proxy: 2, admin: 3, extra: 4 } : { name: 1, proxy: 0, admin: 2, extra: 3 });
 
   // the admin account is used when anything of it is typed; then it must be
   // complete, as the Users page's card checks it
-  $: adminGiven = [adminEmail, adminFirstname, adminLastname, adminPassword].some((v) => v.trim() !== "");
-  $: adminProblem = !adminGiven
-    ? ""
-    : !/^[^\s@]+@[^\s@]+$/.test(adminEmail.trim())
-      ? "Give a valid e-mail address."
-      : adminEmail.trim().toLowerCase() === (defaultAdmin?.email || "").toLowerCase()
-        ? "Give an e-mail address other than the default one."
-        : adminFirstname.trim() === "" || adminLastname.trim() === ""
-          ? "Give the first and the last name."
-          : adminPassword === ""
-            ? "Give a password."
-            : "";
+  let adminGiven = $derived([adminEmail, adminFirstname, adminLastname, adminPassword].some((v) => v.trim() !== ""));
+  let adminProblem = $derived(
+    !adminGiven
+      ? ""
+      : !/^[^\s@]+@[^\s@]+$/.test(adminEmail.trim())
+        ? "Give a valid e-mail address."
+        : adminEmail.trim().toLowerCase() === (defaultAdmin?.email || "").toLowerCase()
+          ? "Give an e-mail address other than the default one."
+          : adminFirstname.trim() === "" || adminLastname.trim() === ""
+            ? "Give the first and the last name."
+            : adminPassword === ""
+              ? "Give a password."
+              : ""
+  );
 
   function handleSubmit() {
     if (loading || !newInstanceName.trim() || !addressReady || adminProblem) return;
-    dispatch("create", {
+    oncreate?.({
       admin: adminGiven
         ? {
             email: adminEmail.trim(),
@@ -131,7 +135,7 @@
   }
 
   function handleClose() {
-    dispatch("close");
+    onclose?.();
   }
 </script>
 
@@ -143,11 +147,16 @@
         {#if !loading}
           <button
             class="modal-close" aria-label="Close dialog"
-            on:click={handleClose}>&times;</button
+            onclick={handleClose}>&times;</button
           >
         {/if}
       </div>
-      <form on:submit|preventDefault={handleSubmit}>
+      <form
+        onsubmit={(e) => {
+          e.preventDefault();
+          handleSubmit();
+        }}
+      >
         <div class="modal-body">
           <section class="step" aria-labelledby="new-inst-step-name">
             <h3 id="new-inst-step-name" class="step-title"><StepNumber n={steps.name} />Name and address</h3>
@@ -225,7 +234,7 @@
             </details>
           </section>
           <section class="step">
-          <details class="extra-options" on:toggle={extrasToggled}>
+          <details class="extra-options" ontoggle={extrasToggled}>
             <summary class="step-title"><StepNumber n={steps.extra} />Extra options</summary>
             <ComposeSourcePicker purpose="new" bind:value={newInstanceUse} />
             <div class="form-group">
@@ -245,14 +254,14 @@
               {#if optionalError}
                 <p class="hint" role="alert">
                   <span class="danger-text">The optional services could not be listed: {optionalError}</span>
-                  <button type="button" class="btn btn-neutral btn-sm" on:click={loadOptionalServices}>Try again</button>
+                  <button type="button" class="btn btn-neutral btn-sm" onclick={loadOptionalServices}>Try again</button>
                 </p>
               {:else if optionalLoading}
                 <p class="hint" role="status" aria-live="polite">Loading…</p>
               {/if}
               {#each optionalServices as svc (svc.name)}
                 <label class="check">
-                  <input type="checkbox" checked={!skipped[svc.name]} on:change={(e) => (skipped = { ...skipped, [svc.name]: !e.currentTarget.checked })} />
+                  <input type="checkbox" checked={!skipped[svc.name]} onchange={(e) => (skipped = { ...skipped, [svc.name]: !e.currentTarget.checked })} />
                   <span><strong>{svc.name}</strong> &ndash; {svc.purpose}</span>
                 </label>
               {/each}
@@ -264,7 +273,7 @@
           <button
             type="button"
             class="btn btn-neutral"
-            on:click={handleClose}>Cancel</button
+            onclick={handleClose}>Cancel</button
           >
           <button type="submit" class="btn btn-start" disabled={loading || !addressReady || !!adminProblem}
             >Create</button

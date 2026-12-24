@@ -12,7 +12,6 @@ describe("following the admin account of a new instance", () => {
     messages = [];
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(answer[1]), { status: answer[0] })));
     f = createAdminFollowUp({
-      backendUrl: "",
       notify: { setError: (m) => messages.push(["error", m]), setSuccess: (m) => messages.push(["success", m]) }
     });
   });

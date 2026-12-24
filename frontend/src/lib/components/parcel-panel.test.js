@@ -45,7 +45,7 @@ describe("parcel panel", () => {
   });
 
   function setup(part) {
-    const tools = createSystemToolsState({ backendUrl: "", notify });
+    const tools = createSystemToolsState({ notify });
     render(ParcelPanel, { tools, part });
   }
 

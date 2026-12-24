@@ -18,7 +18,7 @@ describe("the structure of the Plugins page", () => {
       if (url.endsWith("/api/system/proxy/status")) return reply({ status: "Running", type, dashboardPath: type === "traefik" ? "/traefik/" : "", configured: { proxyType: type, httpPort: 80, httpsPort: 443, sslType: "none" } });
       return reply({ status: "Not Configured" });
     });
-    const settings = createSettingsState({ backendUrl: "", notify });
+    const settings = createSettingsState({ notify });
     render(PluginsView, { settings });
     await settings.fetchProxyStatus();
   }

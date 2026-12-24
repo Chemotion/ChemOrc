@@ -16,7 +16,7 @@
         <h2>Reset two-factor sign-in</h2>
         <button
           class="modal-close" aria-label="Close dialog"
-          on:click={() => (showResetTwoFactorModal = false)}>&times;</button
+          onclick={() => (showResetTwoFactorModal = false)}>&times;</button
         >
       </div>
       <div class="modal-body">
@@ -41,12 +41,12 @@
         <button
           type="button"
           class="btn btn-neutral"
-          on:click={() => (showResetTwoFactorModal = false)}>Cancel</button
+          onclick={() => (showResetTwoFactorModal = false)}>Cancel</button
         >
         <button
           type="button"
           class="btn btn-apply"
-          on:click={() => {
+          onclick={() => {
             showResetTwoFactorModal = false;
             usersState.resetTwoFactor(selectedInstance);
           }}

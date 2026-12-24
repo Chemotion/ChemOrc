@@ -16,6 +16,7 @@
   import { selectedInstanceStatus } from "../state/app-state.js";
   import { errorText, isBusyAnswer, readJSON } from "../util/http-error.js";
   import { changeOutcome } from "../util/service-versions.js";
+  import { apiFetch, instancePath, sendJSON } from "../state/api.js";
 
   // configs: the editable files (GET .../configs); fileRevision counts their
   // changes, which may change where a service comes from
@@ -69,7 +70,7 @@
     loading = true;
     loadError = "";
     try {
-      const res = await fetch(`/api/instances/${name}/services`);
+      const res = await apiFetch(instancePath(name, "services"));
       const data = await readJSON(res);
       if (mine !== listRun) return;
       if (res.ok) {
@@ -125,11 +126,7 @@
     busy = service;
     outcome = null;
     try {
-      const res = await fetch(`/api/instances/${instanceName}/services/${service}/${path}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body || {})
-      });
+      const res = await sendJSON(instancePath(instanceName, "services", service, path), "POST", body || {});
       const data = await readJSON(res);
       if (res.status === 409 && isBusyAnswer(data)) return false;
       if (res.ok && path === "source") data.message = `${service} is changed.`;

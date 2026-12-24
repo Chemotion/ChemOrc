@@ -1,16 +1,18 @@
 <script>
-  import { onMount, onDestroy, tick } from "svelte";
+  import { onDestroy, tick, untrack } from "svelte";
   import { Terminal } from "xterm";
   import { FitAddon } from "xterm-addon-fit";
   import "xterm/css/xterm.css";
 
-  export let selectedInstance = "";
-  export let activeConsoleType = "shell"; // 'shell', 'railsc', 'psql'
-  export let apiToken = "";
-  export let BACKEND_URL = "";
-  // A hidden console keeps running (the Console page hides its consoles
-  // while another page is shown); it is fitted again once shown.
-  export let visible = true;
+  let {
+    selectedInstance = "",
+    activeConsoleType = "shell", // 'shell', 'railsc', 'psql'
+    apiToken = "",
+    BACKEND_URL = "",
+    // A hidden console keeps running (the Console page hides its consoles
+    // while another page is shown); it is fitted again once shown.
+    visible = true
+  } = $props();
 
   // The server's close reason when the console's process ended (the user
   // typed `exit`): a fresh console takes its place. Not when it ended within
@@ -20,20 +22,30 @@
 
   let terminalElement;
   let termSocket;
-  let termInstance;
+  let termInstance = $state.raw();
   let fitAddon;
 
   // The console connects for one instance and type. Changing either (the
   // Console page's Shell/Rails/PostgreSQL buttons) must reconnect: before,
   // the component connected only on mount and kept the old console.
-  let mounted = false;
   let connectedKey = null;
-  $: consoleKey = `${selectedInstance}\n${activeConsoleType}`;
-  $: if (mounted && consoleKey !== connectedKey) initTerminal();
+  let consoleKey = $derived(`${selectedInstance}\n${activeConsoleType}`);
+  // runs once the element is there; initTerminal's reads are not dependencies
+  $effect(() => {
+    const key = consoleKey;
+    untrack(() => {
+      if (key !== connectedKey) initTerminal();
+    });
+  });
 
-  $: if (visible && termInstance) tick().then(() => {
-    handleResize();
-    termInstance?.focus?.();
+  // a derived, so that only a change of it fits and focuses the console again
+  let shown = $derived(visible);
+  $effect(() => {
+    if (shown && termInstance)
+      tick().then(() => {
+        handleResize();
+        termInstance?.focus?.();
+      });
   });
 
   function handleResize() {
@@ -133,10 +145,6 @@
       termInstance = null;
     }
   }
-
-  onMount(() => {
-    mounted = true; // the reactive statement above connects
-  });
 
   onDestroy(() => {
     closeTerminal();

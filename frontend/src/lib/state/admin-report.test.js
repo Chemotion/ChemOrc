@@ -67,7 +67,7 @@ describe("a start from the page", () => {
       getCurrentPage: () => "instance"
     };
     const callbacks = { fetchInstanceStatus: async () => {}, fetchUsers: async () => {}, resetUsersForInstanceSwitch: () => {}, afterStart: (n) => started.push(n) };
-    const c = createInstanceActionsController({ backendUrl: "", notify, bindings, callbacks });
+    const c = createInstanceActionsController({ notify, bindings, callbacks });
     const body = new TextEncoder().encode(JSON.stringify({ status: "success", message: "ok" }) + "\n");
     vi.stubGlobal("fetch", async () => ({ ok: true, status: 200, body: new ReadableStream({ start: (ctl) => { ctl.enqueue(body); ctl.close(); } }) }));
     await c.performAction("start");
@@ -97,7 +97,7 @@ describe("the create request with an admin account", () => {
       setShowNewInstanceModal: () => {}
     };
     const callbacks = { initDashboard: async () => {}, refreshInstances: async () => {} };
-    return { s, c: createInstanceActionsController({ backendUrl: "", notify, bindings, callbacks }) };
+    return { s, c: createInstanceActionsController({ notify, bindings, callbacks }) };
   }
 
   it("sends it once, and notes the instance it was asked for", async () => {

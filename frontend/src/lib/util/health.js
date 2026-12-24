@@ -2,7 +2,8 @@
 // `instance check status`): its services, background jobs and disk. Same
 // plain-controller shape as privileges.js.
 
-import { createAreaFetcher, getJSON } from "../state/load-state.svelte.js";
+import { createAreaFetcher } from "../state/load-state.svelte.js";
+import { getJSON, instancePath } from "../state/api.js";
 
 // describeHealth is the instance's health for its header, null until read.
 export function describeHealth(health) {
@@ -21,12 +22,12 @@ export function describeHealth(health) {
   return { facts, problems: (health.problems || []).map((p) => p.text) };
 }
 
-export function createHealthController({ backendUrl, bindings }) {
+export function createHealthController({ bindings }) {
   const fetcher = createAreaFetcher(bindings);
   const fetchHealth = (instanceName) =>
     fetcher.fetchArea(
       "health",
-      () => getJSON(`${backendUrl}/api/instances/${instanceName}/health`),
+      () => getJSON(instancePath(instanceName, "health")),
       (data) => bindings.setHealth(data)
     );
   return { fetchHealth, reset: fetcher.reset };

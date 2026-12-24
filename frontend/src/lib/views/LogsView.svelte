@@ -5,17 +5,17 @@
   import ChemOrcLog from "../components/ChemOrcLog.svelte";
   import NoInstance from "../components/NoInstance.svelte";
 
-  let { selectedInstance = "", services = [], service = $bindable("all"), reference = $bindable(""), BACKEND_URL = "", onNewInstance } = $props();
+  let { selectedInstance = "", services = [], service = $bindable("all"), reference = $bindable(""), onNewInstance } = $props();
 </script>
 
 <div class="page-layout" style="display: flex; flex-direction: column; gap: 24px;">
   <h2 style="margin: 0; font-size: 24px; font-weight: 600;">Logs</h2>
 
   {#if selectedInstance}
-    <ServiceLogs {selectedInstance} {services} {BACKEND_URL} bind:service />
+    <ServiceLogs {selectedInstance} {services} bind:service />
   {:else}
     <NoInstance purpose="to read its service logs" {onNewInstance} />
   {/if}
 
-  <ChemOrcLog {BACKEND_URL} {selectedInstance} bind:reference />
+  <ChemOrcLog {selectedInstance} bind:reference />
 </div>

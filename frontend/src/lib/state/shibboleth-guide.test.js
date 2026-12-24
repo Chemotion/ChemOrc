@@ -104,7 +104,7 @@ describe("the guide", () => {
       if (url.endsWith("/api/system/proxy/status")) return reply(proxyStatus);
       return reply({});
     });
-    state = createSettingsState({ backendUrl: "", notify: { setLoading: vi.fn(), setError: vi.fn(), setSuccess: vi.fn() } });
+    state = createSettingsState({ notify: { setLoading: vi.fn(), setError: vi.fn(), setSuccess: vi.fn() } });
   });
 
   async function open() {
@@ -311,7 +311,7 @@ describe("the three Apaches", () => {
       return reply({});
     });
     globalThis.navigator.clipboard = { writeText: vi.fn(() => Promise.resolve()) };
-    state = createSettingsState({ backendUrl: "", notify: { setLoading: vi.fn(), setError: vi.fn(), setSuccess: vi.fn() } });
+    state = createSettingsState({ notify: { setLoading: vi.fn(), setError: vi.fn(), setSuccess: vi.fn() } });
   });
 
   async function open() {
@@ -559,7 +559,7 @@ describe("the three Apaches", () => {
 
 describe("choosing the IdP's metadata file", () => {
   it("does nothing when the dialog gave no file", async () => {
-    const settings = createSettingsState({ backendUrl: "", notify: { setLoading() {}, setError() {}, setSuccess() {} } });
+    const settings = createSettingsState({ notify: { setLoading() {}, setError() {}, setSuccess() {} } });
     await expect(settings.shibbolethGuide.chooseIdpFile(undefined)).resolves.toBeUndefined();
     expect(settings.shibbolethGuide.idpFile).toEqual({ name: "", content: "" });
   });

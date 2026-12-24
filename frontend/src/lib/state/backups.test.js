@@ -7,7 +7,7 @@ const reply = (data, status = 200) => Promise.resolve({ ok: status < 300, status
 
 function make(name, page = "backups") {
   const notify = { setLoading: vi.fn(), setError: vi.fn(), setSuccess: vi.fn() };
-  const backups = createBackupsState({ backendUrl: "", notify, getSelectedInstance: () => name, getCurrentPage: () => page });
+  const backups = createBackupsState({ notify, getSelectedInstance: () => name, getCurrentPage: () => page });
   return { backups, notify };
 }
 
@@ -56,7 +56,7 @@ describe("a schedule saved while another instance is chosen", () => {
       return reply(stored);
     });
     const notify = { setLoading: vi.fn(), setError: vi.fn(), setSuccess: vi.fn() };
-    const backups = createBackupsState({ backendUrl: "", notify, getSelectedInstance: () => name, getCurrentPage: () => "backups" });
+    const backups = createBackupsState({ notify, getSelectedInstance: () => name, getCurrentPage: () => "backups" });
     await backups.fetchBackupSchedule();
     const place = "snapshot-local";
     backups.handlePruneChange(place, "daily"); // a draft of its own block, not saved here

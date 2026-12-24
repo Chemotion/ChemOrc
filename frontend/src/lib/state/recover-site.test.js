@@ -35,7 +35,7 @@ describe("recovering a whole site", () => {
 
   function open() {
     const after = vi.fn();
-    const recover = createRecoverSite({ backendUrl: "", afterRecovered: after });
+    const recover = createRecoverSite({ afterRecovered: after });
     recover.open();
     return { recover, after };
   }

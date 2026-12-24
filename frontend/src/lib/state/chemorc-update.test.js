@@ -33,7 +33,7 @@ describe("update chemOrc", () => {
       const next = answers.get.length > 1 ? answers.get.shift() : answers.get[0];
       return next instanceof Error ? Promise.reject(next) : reply(next);
     });
-    update = createChemOrcUpdateState({ backendUrl: "", reload, pollMs: 1, giveUpMs: 200 });
+    update = createChemOrcUpdateState({ reload, pollMs: 1, giveUpMs: 200 });
   });
 
   it("shows no button when nothing newer is released", async () => {

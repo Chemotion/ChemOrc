@@ -16,6 +16,7 @@
   import { errorText, isBusyAnswer, isQuiet409, readJSON } from "../../util/http-error.js";
   import FileField from "../FileField.svelte";
   import DataState from "../DataState.svelte";
+  import { apiFetch, instancePath } from "../../state/api.js";
 
   let { show = false, instanceName = "", onclose, onchanged } = $props();
 
@@ -72,7 +73,7 @@
     loading = true;
     loadError = "";
     try {
-      const res = await fetch(`/api/instances/${name}/patches`);
+      const res = await apiFetch(instancePath(name, "patches"));
       const data = await readJSON(res);
       if (mine !== listRun) return;
       if (res.ok) {
@@ -94,7 +95,7 @@
     feedError = "";
     feedLoading = true;
     try {
-      const res = await fetch(`/api/instances/${name}/patches/available`);
+      const res = await apiFetch(instancePath(name, "patches", "available"));
       const data = await readJSON(res);
       if (mine !== feedRun) return;
       if (res.ok) {
@@ -120,7 +121,7 @@
     restartOffered = false;
     restartDone = "";
     try {
-      const res = await fetch(`/api/instances/${instanceName}/patches/${path}`, { method: "POST", ...init });
+      const res = await apiFetch(instancePath(instanceName, "patches", path), { method: "POST", ...init });
       const data = await readJSON(res);
       if (res.ok) {
         output = data.output || data.message || "";
@@ -202,7 +203,7 @@
     busy = true;
     error = "";
     try {
-      const res = await fetch(`/api/instances/${instanceName}/patches/restart`, { method: "POST" });
+      const res = await apiFetch(instancePath(instanceName, "patches", "restart"), { method: "POST" });
       const data = await readJSON(res);
       if (res.ok) {
         restartOffered = false;

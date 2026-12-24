@@ -16,7 +16,7 @@
     <div class="modal-card" use:modal>
       <div class="modal-header">
         <h2>Restart Instance to Apply the Privileges</h2>
-        <button class="modal-close" aria-label="Close dialog" on:click={() => (showPrivilegesRestartModal = false)}>&times;</button>
+        <button class="modal-close" aria-label="Close dialog" onclick={() => (showPrivilegesRestartModal = false)}>&times;</button>
       </div>
       <div class="modal-body">
         <p>
@@ -25,11 +25,11 @@
         </p>
       </div>
       <div class="modal-footer">
-        <button type="button" class="btn btn-neutral" on:click={() => (showPrivilegesRestartModal = false)}>Not Now</button>
+        <button type="button" class="btn btn-neutral" onclick={() => (showPrivilegesRestartModal = false)}>Not Now</button>
         <button
           type="button"
           class="btn btn-start"
-          on:click={() => {
+          onclick={() => {
             showPrivilegesRestartModal = false;
             instanceActions.performAction("restart");
           }}>Restart Now</button

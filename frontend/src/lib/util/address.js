@@ -5,14 +5,15 @@
 // CLI's --restart / prompt).
 
 import { reportError, readJSON } from "./http-error.js";
-import { createAreaFetcher, getJSON } from "../state/load-state.svelte.js";
+import { createAreaFetcher } from "../state/load-state.svelte.js";
+import { getJSON, instancePath, sendJSON } from "../state/api.js";
 
-export function createAddressController({ backendUrl, notify, bindings }) {
+export function createAddressController({ notify, bindings }) {
   const fetcher = createAreaFetcher(bindings);
   const fetchAddress = (instanceName) =>
     fetcher.fetchArea(
       "address",
-      () => getJSON(`${backendUrl}/api/instances/${instanceName}/address`),
+      () => getJSON(instancePath(instanceName, "address")),
       (data) => {
         bindings.setAddress(data.address || "");
         bindings.setRouting?.({ routed: data.routed === true, noProxy: data.noProxy === true });
@@ -28,11 +29,7 @@ export function createAddressController({ backendUrl, notify, bindings }) {
     notify.setError("");
     notify.setSuccess("");
     try {
-      const res = await fetch(`${backendUrl}/api/instances/${instanceName}/proxy-routing`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ routed })
-      });
+      const res = await sendJSON(instancePath(instanceName, "proxy-routing"), "POST", { routed });
       const data = await readJSON(res);
       if (!res.ok) {
         reportError(res, data, notify.setError, "Failed to change the proxy routing");
@@ -57,11 +54,7 @@ export function createAddressController({ backendUrl, notify, bindings }) {
     notify.setError("");
     notify.setSuccess("");
     try {
-      const res = await fetch(`${backendUrl}/api/instances/${instanceName}/address`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ address })
-      });
+      const res = await sendJSON(instancePath(instanceName, "address"), "POST", { address });
       const data = await readJSON(res);
       if (!res.ok) {
         reportError(res, data, notify.setError, "Failed to change the address");

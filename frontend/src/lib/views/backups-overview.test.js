@@ -103,7 +103,7 @@ beforeEach(() => {
   calls = [];
   restored = [];
   notify = { setLoading() {}, setError: vi.fn(), setSuccess: vi.fn() };
-  backups = createBackupsState({ backendUrl: "", notify, getSelectedInstance: () => "inst", getCurrentPage: () => "backups" });
+  backups = createBackupsState({ notify, getSelectedInstance: () => "inst", getCurrentPage: () => "backups" });
   ask.mockReset().mockResolvedValue(true);
   globalThis.fetch = vi.fn(answer);
 });

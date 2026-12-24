@@ -25,7 +25,7 @@ describe("following the setup of a created instance", () => {
   it("asks while it runs, follows the operation, and says when it is over", async () => {
     server([{ state: "downloading", start: true }, { state: "downloading", start: true }, { state: "none" }]);
     const finished = [];
-    const s = createInstanceSetup({ backendUrl: "", onFinished: (n, st) => finished.push([n, st]) });
+    const s = createInstanceSetup({ onFinished: (n, st) => finished.push([n, st]) });
     await s.watch("new-one");
     expect(s.active).toBe(true);
     await vi.advanceTimersByTimeAsync(500);
@@ -43,7 +43,7 @@ describe("following the setup of a created instance", () => {
   it("says that an admin account still waits, also when nothing is downloaded any more", async () => {
     server([{ state: "none", admin: "pending" }]);
     const waiting = [];
-    const s = createInstanceSetup({ backendUrl: "", onAdminPending: (n) => waiting.push(n) });
+    const s = createInstanceSetup({ onAdminPending: (n) => waiting.push(n) });
     await s.watch("new-one");
     expect(waiting).toEqual(["new-one"]);
     s.stop();
@@ -51,7 +51,7 @@ describe("following the setup of a created instance", () => {
 
   it("keeps a failure, with its error, until Retry runs it again", async () => {
     const calls = server([{ state: "failed", error: "no space left", start: false }]);
-    const s = createInstanceSetup({ backendUrl: "" });
+    const s = createInstanceSetup({});
     await s.watch("new-one");
     expect(s.state).toBe("failed");
     expect(s.error).toBe("no space left");
@@ -65,7 +65,7 @@ describe("following the setup of a created instance", () => {
 
   it("goes on with the instance being set up when another is selected", async () => {
     server([{ state: "downloading", start: true }]);
-    const s = createInstanceSetup({ backendUrl: "" });
+    const s = createInstanceSetup({});
     await s.watch("new-one");
     await s.watch("other");
     expect(s.name).toBe("new-one");
@@ -78,7 +78,7 @@ describe("following the setup of a created instance", () => {
       if (url.includes("/operations/current")) return answer({ active: true, pulling: true, title: "Downloading", step: "Pulling eln", done: 1, total: 3, lines: [] });
       return answer({ state: "downloading", start: true });
     });
-    const s = createInstanceSetup({ backendUrl: "" });
+    const s = createInstanceSetup({});
     await s.watch("new-one");
     await vi.advanceTimersByTimeAsync(600);
     expect(s.progress.step).toBe("Pulling eln");
@@ -92,7 +92,7 @@ describe("following the setup of a created instance", () => {
 
   it("follows nothing and keeps nothing after a reset", async () => {
     server([{ state: "downloading", start: true }]);
-    const s = createInstanceSetup({ backendUrl: "" });
+    const s = createInstanceSetup({});
     await s.watch("new-one");
     s.reset();
     expect(s.name).toBe("");

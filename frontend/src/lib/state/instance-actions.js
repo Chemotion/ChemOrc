@@ -6,8 +6,8 @@
 // selected instance and the page from App.svelte), plus a few cross-domain
 // `callbacks` (instance status refresh, dashboard reload, user-list refresh).
 import { ask, askText } from "./ask.svelte.js";
-import { getJSON } from "./load-state.svelte.js";
 import { errorText, isBusyAnswer, reportError, reportHttpError, readJSON } from "../util/http-error.js";
+import { apiFetch, getJSON, instancePath, sendJSON } from "./api.js";
 
 // rollbackSnapshotLabel mirrors the CLI's snapshot choice
 // (cli/instance-backup-restore.go's snapshotChoiceLabel): "<stamp>  taken
@@ -21,7 +21,7 @@ export function rollbackSnapshotLabel(s, newest) {
   return label;
 }
 
-export function createInstanceActionsController({ backendUrl, notify, bindings, callbacks }) {
+export function createInstanceActionsController({ notify, bindings, callbacks }) {
   // The terminal output is a Svelte $state array (a deep proxy), so pushing
   // onto it is reactive and O(1); copying it per line would be O(n^2) on a
   // long image pull. The {"status":...} JSON line is the operation's result;
@@ -105,10 +105,10 @@ export function createInstanceActionsController({ backendUrl, notify, bindings, 
     bindings.setTerminalOutput([]);
     bindings.setShowTerminalLogs(true);
     try {
-      let res = await fetch(`${backendUrl}/api/instances/${name}/${action}`, { method: "POST" });
+      let res = await apiFetch(instancePath(name, action), { method: "POST" });
       // A retired instance (one a restore replaced) is turned on only when
       // the user confirms it, after the backend's reason.
-      // Any other 409 (busy) is left to the fetch wrapper's banner.
+      // Any other 409 (busy) is left to the API client's banner.
       if (res.status === 409) {
         let data = {};
         try {
@@ -126,7 +126,7 @@ export function createInstanceActionsController({ backendUrl, notify, bindings, 
           bindings.setShowTerminalLogs(false);
           return false;
         }
-        res = await fetch(`${backendUrl}/api/instances/${name}/${action}?forceRetired=true`, { method: "POST" });
+        res = await apiFetch(`${instancePath(name, action)}?forceRetired=true`, { method: "POST" });
       }
       if (!res.ok) {
         await reportHttpError(res, notify.setError, `Failed to execute ${action}`);
@@ -155,7 +155,7 @@ export function createInstanceActionsController({ backendUrl, notify, bindings, 
     notify.setError("");
     notify.setSuccess("");
     try {
-      const res = await fetch(`${backendUrl}/api/instances/${name}/ping`);
+      const res = await apiFetch(instancePath(name, "ping"));
       const data = await readJSON(res);
       if (res.ok) {
         notify.setSuccess(`Ping response: ${data.ping}`);
@@ -178,8 +178,8 @@ export function createInstanceActionsController({ backendUrl, notify, bindings, 
     bindings.setTerminalOutput([]);
     bindings.setShowTerminalLogs(true);
     try {
-      const res = await fetch(
-        `${backendUrl}/api/instances/${name}/reset${bindings.getDestructiveDryRun() ? "?dry-run=true" : ""}`,
+      const res = await apiFetch(
+        `${instancePath(name, "reset")}${bindings.getDestructiveDryRun() ? "?dry-run=true" : ""}`,
         { method: "POST" }
       );
       if (!res.ok) {
@@ -211,19 +211,15 @@ export function createInstanceActionsController({ backendUrl, notify, bindings, 
     // whatever the answer (its password is not kept in the dashboard)
     const admin = bindings.takeNewInstanceAdmin ? bindings.takeNewInstanceAdmin() : null;
     try {
-      const res = await fetch(`${backendUrl}/api/instances`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name: form.name,
-          address: form.address,
-          port: form.port ? parseInt(form.port, 10) : 0,
-          use: useVal,
-          skipServices: form.skipServices || [],
-          background: true,
-          ...(form.proxy === false ? { proxy: false } : {}),
-          ...(admin ? { admin } : {})
-        })
+      const res = await sendJSON("/api/instances", "POST", {
+        name: form.name,
+        address: form.address,
+        port: form.port ? parseInt(form.port, 10) : 0,
+        use: useVal,
+        skipServices: form.skipServices || [],
+        background: true,
+        ...(form.proxy === false ? { proxy: false } : {}),
+        ...(admin ? { admin } : {})
       });
 
       if (!res.ok) {
@@ -262,7 +258,7 @@ export function createInstanceActionsController({ backendUrl, notify, bindings, 
       if (bindings.getDestructiveDryRun()) params.set("dry-run", "true");
       const qs = params.toString();
       const dryRun = bindings.getDestructiveDryRun();
-      const res = await fetch(`${backendUrl}/api/instances/${name}${qs ? "?" + qs : ""}`, { method: "DELETE" });
+      const res = await apiFetch(`${instancePath(name)}${qs ? "?" + qs : ""}`, { method: "DELETE" });
       if (!res.ok) {
         await reportHttpError(res, notify.setError, "Failed to remove instance");
         bindings.setShowTerminalLogs(false);
@@ -291,11 +287,7 @@ export function createInstanceActionsController({ backendUrl, notify, bindings, 
     notify.setError("");
     notify.setSuccess("");
     try {
-      const res = await fetch(`${backendUrl}/api/instances/${name}/backup`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ portion })
-      });
+      const res = await sendJSON(instancePath(name, "backup"), "POST", { portion });
       const data = await readJSON(res);
       if (res.ok) {
         // the new snapshot is in the list, and where it is kept shows
@@ -319,11 +311,7 @@ export function createInstanceActionsController({ backendUrl, notify, bindings, 
   async function postWithKeyFile(url, body) {
     let req = { ...body };
     for (;;) {
-      const res = await fetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(req)
-      });
+      const res = await sendJSON(url, "POST", req);
       const data = await readJSON(res);
       if (res.status !== 422 || !data.missingKeyId) return { res, data };
       const path = await askText(`This backup is encrypted with key ${data.missingKeyId}, which is not stored on this machine.`, {
@@ -342,7 +330,7 @@ export function createInstanceActionsController({ backendUrl, notify, bindings, 
     notify.setError("");
     notify.setSuccess("");
     try {
-      const { res, data } = await postWithKeyFile(`${backendUrl}/api/instances/from-backup`, form);
+      const { res, data } = await postWithKeyFile("/api/instances/from-backup", form);
       if (res.ok) {
         bindings.setShowRestoreBackupModal(false);
         // Refresh first: initDashboard() clears the success message.
@@ -365,7 +353,7 @@ export function createInstanceActionsController({ backendUrl, notify, bindings, 
     notify.setError("");
     notify.setSuccess("");
     try {
-      const { res, data } = await postWithKeyFile(`${backendUrl}/api/instances/${name}/duplicate`, { duplicateName });
+      const { res, data } = await postWithKeyFile(instancePath(name, "duplicate"), { duplicateName });
       if (res.ok) {
         bindings.setShowDuplicateModal(false);
         // Refresh first: initDashboard() clears the success message.
@@ -399,7 +387,7 @@ export function createInstanceActionsController({ backendUrl, notify, bindings, 
     bindings.setRollbackSnapshot("");
     bindings.setRollbackSnapshotsError?.("");
     try {
-      const data = await getJSON(`${backendUrl}/api/instances/${name}/backups?type=restorable`);
+      const data = await getJSON(`${instancePath(name, "backups")}?type=restorable`);
       if (mine !== snapshotsRun || name !== bindings.getSelectedInstance()) return;
       const list = Array.isArray(data) ? data : [];
       bindings.setRollbackSnapshots(list);
@@ -434,7 +422,7 @@ export function createInstanceActionsController({ backendUrl, notify, bindings, 
         moveSchedules: opts.moveSchedules,
         removeRetired: opts.removeRetired
       };
-      const { res, data } = await postWithKeyFile(`${backendUrl}/api/instances/${name}/replace`, body);
+      const { res, data } = await postWithKeyFile(instancePath(name, "replace"), body);
       if (res.ok) {
         bindings.setRestoreResult(data);
         await callbacks.initDashboard();
@@ -456,11 +444,7 @@ export function createInstanceActionsController({ backendUrl, notify, bindings, 
     notify.setError("");
     notify.setSuccess("");
     try {
-      const res = await fetch(`${backendUrl}/api/instances/${name}/upgrade`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(form)
-      });
+      const res = await sendJSON(instancePath(name, "upgrade"), "POST", form);
       const data = await readJSON(res);
       if (res.ok) {
         bindings.setShowUpgradeModal(false);

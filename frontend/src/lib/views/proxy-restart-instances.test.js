@@ -33,7 +33,7 @@ describe('restarting the instances after a change of the proxy type', () => {
       return reply({ status: 'Running' });
     });
     notify = { setLoading: vi.fn(), setError: vi.fn(), setSuccess: vi.fn() };
-    state = createSettingsState({ backendUrl: '', notify, onInstancesChanged: changed });
+    state = createSettingsState({ notify, onInstancesChanged: changed });
     render(PluginsView, { settings: state });
     await state.saveProxyConfig();
   });

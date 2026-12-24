@@ -24,7 +24,7 @@ describe("Lede in dialogs, guides and panels", () => {
 
   it("the Services panel", () => {
     globalThis.fetch = vi.fn(() => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve([]) }));
-    render(ServicesPanel, { switches: createServiceSwitches({ backendUrl: "", notify: {}, getInstance: () => "", restart: () => true }), instanceName: "testinst" });
+    render(ServicesPanel, { switches: createServiceSwitches({ notify: {}, getInstance: () => "", restart: () => true }), instanceName: "testinst" });
     expect(screen.getByText("What the ELN uses beside itself, from this computer or from another server. A service opens for its version, settings and logs.")).toBeInTheDocument();
     expect(tipOf("About Changing a service version")).toMatch(/goes back to the image before/);
   });

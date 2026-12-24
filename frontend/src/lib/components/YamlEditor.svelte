@@ -1,7 +1,5 @@
 <script>
-  export let value = "";
-  export let readonly = false;
-  export let placeholder = "Enter YAML configuration...";
+  let { value = $bindable(""), readonly = false, placeholder = "Enter YAML configuration..." } = $props();
 
   let textarea;
   let highlightPre;
@@ -109,7 +107,7 @@
     return highlightedLines.join("\n");
   }
 
-  $: highlightedCode = highlightYaml(value);
+  let highlightedCode = $derived(highlightYaml(value));
 </script>
 
 <div class="yaml-editor-container">
@@ -117,11 +115,11 @@
   <textarea
     bind:this={textarea}
     class="yaml-textarea"
-    bind:value={value}
+    bind:value
     {readonly}
     {placeholder}
-    on:scroll={syncScroll}
-    on:keydown={handleKeyDown}
+    onscroll={syncScroll}
+    onkeydown={handleKeyDown}
     spellcheck="false"
   ></textarea>
 </div>
