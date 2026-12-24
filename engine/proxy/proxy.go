@@ -59,7 +59,8 @@ func ConfigureProxyAt(dashboardPort int, proxyType string, httpPort, httpsPort i
 		return ErrShibbolethAirgapped
 	}
 	// only reads the settings, so a dry run refuses what a real run refuses
-	if before, ok := ReadProxySettings(); ok {
+	before, hadProxy := ReadProxySettings()
+	if hadProxy {
 		if err := CheckTypeSwitch(before.Type, proxyType); err != nil {
 			return err
 		}
@@ -118,6 +119,9 @@ func ConfigureProxyAt(dashboardPort int, proxyType string, httpPort, httpsPort i
 	if err := checkAdminNetworks(); err != nil {
 		return err
 	}
+	if hadProxy {
+		noteRunning(before)
+	}
 	// a failure from here on leaves the proxy's folder as it was
 	folder := snapshotProxyFolder(core.ProxyCompanion.Dir())
 	written := false
@@ -136,6 +140,9 @@ func ConfigureProxyAt(dashboardPort int, proxyType string, httpPort, httpsPort i
 	}
 	if err := writeProxyFiles(settings); err != nil {
 		return err
+	}
+	if settings.Type == "traefik" && settings.SSL == core.SSLLetsEncrypt && hadProxy && before.Type != settings.Type {
+		carryCertificatesToTraefik(core.ProxyCompanion.Dir())
 	}
 	logProxyCryptoDecisions(settings)
 	warnProxyHostConflicts()
@@ -863,25 +870,47 @@ func CheckShibbolethAppID(givenName, appID string) error {
 
 // SetInstanceShibbolethAppID persists an instance's Shibboleth applicationId
 // (used by the generated Apache vhost's ShibRequestSetting and
-// shibboleth2.xml's ApplicationOverride), the same Conf.Set+WriteConfig shape
-// every other per-instance field uses (see engine/instance-new.go).
+// shibboleth2.xml's ApplicationOverride).
 func SetInstanceShibbolethAppID(name, appID string) error {
-	core.Conf.Set(core.JoinKey(core.InstancesWord, name, "shibboleth_app_id"), appID)
-	return core.WriteConfig(false)
+	return core.ReplaceAndWrite(core.JoinKey(core.InstancesWord, name, "shibboleth_app_id"), appID)
 }
 
-// StartProxy starts the proxy container.
+// StartProxy starts the proxy container. When the proxy does not start with
+// settings other than those it last worked with, it goes back to those
+// (goBack) and still returns an error. A download that was cancelled changes
+// nothing: the proxy that runs goes on, and the new settings wait for the next
+// start.
 func StartProxy() (err error) {
 	done := core.ActionStart("proxy start", "")
 	defer func() { done(err, recover()) }()
-	proxyDir := core.ProxyCompanion.Dir()
-	composeFile := filepath.Join(proxyDir, core.ComposeFilename)
-	if _, err := os.Stat(composeFile); os.IsNotExist(err) {
+	if _, err := os.Stat(core.ProxyCompanion.ComposePath()); os.IsNotExist(err) {
 		return fmt.Errorf("proxy is not configured. Please run configure first")
 	}
+	settings, known := ReadProxySettings()
+	worked, hasWayBack := workedSettings()
+	hasWayBack = hasWayBack && known && worked != settings
+	err = bringUp(settings)
+	if err == nil && hasWayBack {
+		if err = watchStart(settings); err != nil {
+			err = fmt.Errorf("failed to start proxy service: %w", err)
+		}
+	}
+	if err != nil && hasWayBack && !errors.Is(err, core.ErrPullCancelled) {
+		return goBack(settings, worked, err)
+	}
+	if err == nil && known {
+		noteWorked(settings)
+	}
+	return err
+}
+
+// bringUp starts the proxy with the files in its folder, which were written
+// for settings (the zero value for a compose file without them).
+func bringUp(settings ProxySettings) error {
+	proxyDir := core.ProxyCompanion.Dir()
 	// a self-signed certificate near its end is replaced before the web
 	// server reads it
-	if settings, ok := ReadProxySettings(); ok && (settings.SSL == core.SSLSelfSigned || settings.SSL == core.SSLCustom) {
+	if settings.SSL == core.SSLSelfSigned || settings.SSL == core.SSLCustom {
 		if err := ensureProxyCertificate(proxyDir, settings.SSL, settings.Type); err != nil {
 			core.LogWarn(err, "Could not renew the proxy's self-signed certificate")
 		}
@@ -897,7 +926,7 @@ func StartProxy() (err error) {
 	}
 	// `up` leaves a running web server alone when only its files changed,
 	// and it reads them at start only
-	if settings, ok := ReadProxySettings(); ok && status == "Running" && loadedWebFiles() != webFilesDigest() {
+	if settings.Type != "" && status == "Running" && loadedWebFiles() != webFilesDigest() {
 		if err := restartWebServer(proxyDir, settings); err != nil {
 			return fmt.Errorf("failed to restart the proxy with its new configuration: %w", err)
 		}

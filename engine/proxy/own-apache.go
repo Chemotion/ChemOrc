@@ -297,9 +297,18 @@ func leaveOwnApache() error {
 	core.LogDecision("", "shibboleth apache").Str("before", s.Apache).Str("choice", core.ShibbolethApacheChemOrc).Str("reason", "chemOrc's reverse proxy is set up").
 		Msg("The browsers reach chemOrc's reverse proxy now, not your own Apache.")
 	s.Apache, s.Elsewhere = core.ShibbolethApacheChemOrc, false
-	core.SetShibbolethSettings(s)
-	if err := core.WriteConfig(false); err != nil {
+	if err := SaveShibbolethSettings(s); err != nil {
 		return err
 	}
 	return WriteOwnApacheFiles()
+}
+
+// SaveShibbolethSettings records s in chem_orc.yml; a failed write leaves the
+// settings as they were.
+func SaveShibbolethSettings(s core.ShibbolethSettings) error {
+	return core.UpdateConfig(func(c *core.ConfigChange) error {
+		c.KeepSetting(core.ShibbolethWord)
+		core.SetShibbolethSettings(s)
+		return nil
+	})
 }
