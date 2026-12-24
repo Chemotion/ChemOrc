@@ -21,10 +21,7 @@ var duplicateRemoteCmd = &cobra.Command{
 			return err
 		}
 
-		sourceName := core.CurrentInstance
-		if flagChanged(cmd, "name") {
-			sourceName = flagVal(cmd, "name")
-		}
+		sourceName := namedInstance(cmd)
 		if sourceName == "" {
 			if sourceName, err = selectInstanceOrError("duplicate remote"); err != nil {
 				return err

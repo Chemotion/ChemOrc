@@ -6,9 +6,10 @@
 // from the proxy's own status answer.
 import { ask } from "./ask.svelte.js";
 import { errorText, readJSON } from "../util/http-error.js";
-import { createLoad, getJSON } from "./load-state.svelte.js";
+import { createLoad } from "./load-state.svelte.js";
 import { restartInstance } from "../util/restart-instance.js";
 import { saveFile } from "../util/download.js";
+import { apiFetch, getJSON, instancePath, sendJSON, serverUrl } from "./api.js";
 
 // how a state is shown: a word and a sign, so colour is never the only hint
 export const STATE_WORDS = { done: "Done", todo: "To do", waiting: "Waiting", problem: "Problem" };
@@ -49,9 +50,6 @@ export function describeChange(current, draft) {
   return changes;
 }
 
-// asJSON: the headers and body of a request with a JSON body
-const asJSON = (body) => ({ headers: { "Content-Type": "application/json" }, body: JSON.stringify(body ?? {}) });
-
 // reply: the parsed answer, or an Error with the server's words
 async function reply(res) {
   // a refusal whose body is no JSON has the status for its words; an
@@ -80,7 +78,7 @@ const idle = () => ({ busy: "", problem: "", checks: null, draft: null, baseline
 // notify: the dashboard's messages (setLoading, setError, setSuccess);
 // noteRestartInstances: names the proxy's change left answering 404;
 // onProxyChanged: the proxy form reads its status again.
-export function createShibbolethGuide({ backendUrl, notify, noteRestartInstances, onProxyChanged }) {
+export function createShibbolethGuide({ notify, noteRestartInstances, onProxyChanged }) {
   let open = $state(false);
   let guide = $state(null);
   // the proxy's own status answer: type, running, help text, air-gapped
@@ -147,7 +145,7 @@ export function createShibbolethGuide({ backendUrl, notify, noteRestartInstances
   function refresh() {
     return load.load(
       async () => {
-        const [steps, status] = await Promise.all([getJSON(`${backendUrl}/api/system/sign-in/shibboleth`), getJSON(`${backendUrl}/api/system/proxy/status`)]);
+        const [steps, status] = await Promise.all([getJSON("/api/system/sign-in/shibboleth"), getJSON("/api/system/proxy/status")]);
         return { steps, status };
       },
       ({ steps, status }) => {
@@ -176,7 +174,7 @@ export function createShibbolethGuide({ backendUrl, notify, noteRestartInstances
     busy = "proxy";
     problem = "";
     try {
-      await reply(await fetch(`${backendUrl}/api/system/proxy/start`, { method: "POST" }));
+      await reply(await apiFetch("/api/system/proxy/start", { method: "POST" }));
       announce("The proxy is starting.");
       await Promise.all([refresh(), onProxyChanged?.()]);
     } catch (e) {
@@ -220,7 +218,7 @@ export function createShibbolethGuide({ backendUrl, notify, noteRestartInstances
     idpReport = null;
     idpProblem = "";
     try {
-      idpReport = await reply(await fetch(`${backendUrl}/api/system/sign-in/shibboleth/idp/check`, { method: "POST", ...asJSON(idpBody()) }));
+      idpReport = await reply(await sendJSON("/api/system/sign-in/shibboleth/idp/check", "POST", idpBody()));
       announce(`The metadata describes ${idpReport.name || idpReport.entityId}.`);
     } catch (e) {
       idpProblem = e.message;
@@ -240,7 +238,7 @@ export function createShibbolethGuide({ backendUrl, notify, noteRestartInstances
     idpProblem = "";
     notify.setLoading(true);
     try {
-      const answer = await reply(await fetch(`${backendUrl}/api/system/sign-in/shibboleth/idp`, { method: "POST", ...asJSON({ ...idpBody(), contact: idpContact.trim(), ...(ownsProxy() && idpKeyBits ? { keyBits: Number(idpKeyBits) } : {}) }) }));
+      const answer = await reply(await sendJSON("/api/system/sign-in/shibboleth/idp", "POST", { ...idpBody(), contact: idpContact.trim(), ...(ownsProxy() && idpKeyBits ? { keyBits: Number(idpKeyBits) } : {}) }));
       idpChanging = false;
       idpReport = null;
       restartWhy = "type";
@@ -284,7 +282,7 @@ export function createShibbolethGuide({ backendUrl, notify, noteRestartInstances
     apacheProblem = "";
     notify.setLoading(true);
     try {
-      const answer = await reply(await fetch(`${backendUrl}/api/system/sign-in/shibboleth/apache`, { method: "POST", ...asJSON(choice) }));
+      const answer = await reply(await sendJSON("/api/system/sign-in/shibboleth/apache", "POST", choice));
       apacheDraft = null;
       restartWhy = "port";
       noteRestartInstances?.(Array.isArray(answer.restartInstances) ? answer.restartInstances : []);
@@ -307,7 +305,7 @@ export function createShibbolethGuide({ backendUrl, notify, noteRestartInstances
     stillOn = [];
     notify.setLoading(true);
     try {
-      const answer = await reply(await fetch(`${backendUrl}/api/system/sign-in/shibboleth/off`, { method: "POST" }));
+      const answer = await reply(await apiFetch("/api/system/sign-in/shibboleth/off", { method: "POST" }));
       stillOn = Array.isArray(answer.stillOn) ? answer.stillOn : [];
       announce("Shibboleth is off.");
       await Promise.all([refresh(), onProxyChanged?.()]);
@@ -348,7 +346,7 @@ export function createShibbolethGuide({ backendUrl, notify, noteRestartInstances
   }
 
   function noteRegistration(name, state, said) {
-    return act(name, "register", async () => reply(await fetch(`${backendUrl}/api/instances/${encodeURIComponent(name)}/sign-in/shibboleth/registration`, { method: "POST", ...asJSON({ state }) })), () => announce(said));
+    return act(name, "register", async () => reply(await sendJSON(instancePath(name, "sign-in", "shibboleth", "registration"), "POST", { state })), () => announce(said));
   }
 
   const markSent = (name) => noteRegistration(name, "sent", "Noted: the registration is sent.");
@@ -359,7 +357,7 @@ export function createShibbolethGuide({ backendUrl, notify, noteRestartInstances
   }
 
   function metadataHref(name) {
-    return `${backendUrl}/api/instances/${encodeURIComponent(name)}/sign-in/shibboleth/metadata`;
+    return serverUrl(instancePath(name, "sign-in", "shibboleth", "metadata"));
   }
 
   async function copy(text, what) {
@@ -373,7 +371,7 @@ export function createShibbolethGuide({ backendUrl, notify, noteRestartInstances
 
   function saveAppId(name) {
     const appId = instanceState(name).appId.trim();
-    return act(name, "app-id", async () => reply(await fetch(`${backendUrl}/api/instances/${encodeURIComponent(name)}/sign-in/shibboleth/app-id`, { method: "POST", ...asJSON({ appId }) })), () => announce("The applicationId is saved."));
+    return act(name, "app-id", async () => reply(await sendJSON(instancePath(name, "sign-in", "shibboleth", "app-id"), "POST", { appId })), () => announce("The applicationId is saved."));
   }
 
   function setAppId(name, value) {
@@ -394,7 +392,7 @@ export function createShibbolethGuide({ backendUrl, notify, noteRestartInstances
     await act(
       name,
       "sign-in",
-      async () => reply(await fetch(`${backendUrl}/api/instances/${encodeURIComponent(name)}/sign-in/shibboleth`, { method: "POST", ...asJSON(mine.draft) })),
+      async () => reply(await sendJSON(instancePath(name, "sign-in", "shibboleth"), "POST", mine.draft)),
       async (answer) => {
         // the saved form is the server's now
         patch(name, { baseline: { ...mine.draft } });
@@ -417,7 +415,7 @@ export function createShibbolethGuide({ backendUrl, notify, noteRestartInstances
     patch(name, { busy: "restart", problem: "" });
     notify.setLoading(true);
     try {
-      const failure = await restartInstance(backendUrl, name);
+      const failure = await restartInstance(name);
       if (failure) {
         patch(name, { busy: "", problem: failure });
         return;
@@ -435,7 +433,7 @@ export function createShibbolethGuide({ backendUrl, notify, noteRestartInstances
   async function runChecks(name) {
     patch(name, { busy: "check", problem: "", checks: null });
     try {
-      const answer = await reply(await fetch(`${backendUrl}/api/instances/${encodeURIComponent(name)}/sign-in/shibboleth/check`, { method: "POST" }));
+      const answer = await reply(await apiFetch(instancePath(name, "sign-in", "shibboleth", "check"), { method: "POST" }));
       const checks = Array.isArray(answer.checks) ? answer.checks : [];
       patch(name, { busy: "", checks });
       const failed = checks.filter((c) => !c.ok).length;

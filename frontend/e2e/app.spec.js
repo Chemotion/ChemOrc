@@ -122,11 +122,14 @@ test("a 401 shows the login gate (not the old offline overlay); valid token logs
   await expect(page.getByRole("heading", { name: "Log In" })).toBeVisible();
 });
 
-// the session ends on a refused call: any request the page makes shows it
+// the session ends on a refused call: here the next one of the page's status
+// poll, which comes every 10 s
 async function endSession(page, state) {
   state.instancesStatus = 401;
-  await page.evaluate(() => fetch("/api/instances"));
-  await expect(page.getByRole("heading", { name: "Log In" })).toBeVisible();
+  const refuse = (route) => route.fulfill({ status: 401, contentType: "application/json", body: "{}" });
+  await page.route("**/api/**", refuse);
+  await expect(page.getByRole("heading", { name: "Log In" })).toBeVisible({ timeout: 15000 });
+  await page.unroute("**/api/**", refuse);
 }
 
 async function logBackIn(page, state) {

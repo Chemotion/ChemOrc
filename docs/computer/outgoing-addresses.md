@@ -69,7 +69,7 @@ The dashboard has the same on the Advanced page, in the panel "Outgoing addresse
 
 ## What is not in the table
 
-- **What you set up yourself:** a mail server, a remote place for backups (S3, SFTP, REST), an identity
+- **What you set up yourself:** a mail server, the webhook of the [alerts](alerts.md), a remote place for backups (S3, SFTP, REST), an identity
   provider, data collectors. Their addresses are yours; allow them as your setup needs.
 - **The usage numbers.** If you agree to send them ([Telemetry](../reference/privacy-telemetry.md)) and this
   chemOrc has a receiver address, that address is added to the list shown by `system check addresses`.

@@ -49,6 +49,7 @@
   import { createSelectedInstance } from "./lib/state/selected-instance.svelte.js";
   import { createInstanceForms } from "./lib/state/instance-forms.svelte.js";
   import { createSettingsState } from "./lib/state/system-settings.svelte.js";
+  import { createAlertsState } from "./lib/state/alerts.svelte.js";
   import { createSystemToolsState } from "./lib/state/system-tools.svelte.js";
   import { createChemOrcUpdateState } from "./lib/state/chemorc-update.svelte.js";
   import { createOnboardingState } from "./lib/state/onboarding.svelte.js";
@@ -58,12 +59,12 @@
   import { createBackupsState } from "./lib/state/backups.svelte.js";
   import { createServiceSwitches } from "./lib/state/service-switches.svelte.js";
   import { createSessionController } from "./lib/state/session.js";
-  import { installPageFetch } from "./lib/util/page-fetch.js";
   import LoginGate from "./lib/components/LoginGate.svelte";
+  import { apiFetch, configureApi } from "./lib/state/api.js";
 
   const BACKEND_URL = ""; // using relative path because of Vite proxy configuration
 
-  // API Token retrieval and fetch/websocket interception
+  // API token retrieval
   let apiToken = $state("");
   // "connected" | "reconnecting" | "logged-out" — see lib/state/session.js for the
   // transition rules. Kept as a local $state (not moved into session.js)
@@ -81,9 +82,8 @@
   const { notify } = feedback;
 
   // The host: its details and the notices about it
-  const host = createHostInfo({ backendUrl: BACKEND_URL, onRead: () => chemOrcUpdate.load() });
+  const host = createHostInfo({ onRead: () => chemOrcUpdate.load() });
   const credentialsNotice = createCredentialsNotice({
-    backendUrl: BACKEND_URL,
     host,
     notify,
     isLoggedOut: () => connectionState === "logged-out"
@@ -112,12 +112,11 @@
   // (409 otherwise). While one runs, the whole interface is blocked by an
   // overlay (or by the execution-log modal for streaming operations).
   const operations = createOperationWatch({
-    backendUrl: BACKEND_URL,
     onRemoteFinished: () => initDashboard(),
     onBackgroundJob: followJob
   });
   // what the operation the page waits for is doing
-  const operationProgress = createOperationProgress({ backendUrl: BACKEND_URL });
+  const operationProgress = createOperationProgress();
   $effect(() => {
     if (!operations.running) return;
     operationProgress.start();
@@ -151,12 +150,11 @@
   });
 
   // the admin accounts given with new instances
-  const adminFollowUp = createAdminFollowUp({ backendUrl: BACKEND_URL, notify });
+  const adminFollowUp = createAdminFollowUp({ notify });
 
   // The download of the images of an instance just created, followed on its
   // own: when it ends the instance's status is read again.
   const instanceSetup = createInstanceSetup({
-    backendUrl: BACKEND_URL,
     onAdminPending: adminFollowUp.noteAsked,
     onFinished: async (name, state, admin) => {
       await selected.fetchStatus(name);
@@ -179,7 +177,6 @@
   let currentPage = $state("instance");
 
   const sessionController = createSessionController({
-    backendUrl: BACKEND_URL,
     onTokenChange: (v) => (apiToken = v),
     onConnectionStateChange: (v) => {
       connectionState = v;
@@ -203,6 +200,7 @@
     backupsState.resetForLogout();
     systemToolsState.reset();
     chemOrcUpdate.reset();
+    alertsState.reset();
     onboardingState.reset();
     instanceSetup.reset();
     adminFollowUp.reset();
@@ -221,18 +219,16 @@
   // actions live in lib/state/system-settings.svelte.js; App only wires shared toast/loading
   // feedback through, since that infra is still owned here across all domains.
   const settingsState = createSettingsState({
-    backendUrl: BACKEND_URL,
     onInstancesChanged: () => initDashboard(),
     isReady: () => dashboardStarted,
     notify
   });
 
   // Updating chemOrc itself (the footer's button)
-  const chemOrcUpdate = createChemOrcUpdateState({ backendUrl: BACKEND_URL });
+  const chemOrcUpdate = createChemOrcUpdateState();
 
   // System tools (history of chemOrc's files, support bundle, parcels)
   const systemToolsState = createSystemToolsState({
-    backendUrl: BACKEND_URL,
     onInstancesChanged: () => initDashboard(),
     notify: {
       ...notify,
@@ -241,9 +237,13 @@
     }
   });
 
+  // Alerts about failed scheduled jobs (the Plugins page)
+  const alertsState = createAlertsState({
+    notify: { ...notify, setCredentials: (credentials) => host.patch({ credentials }) }
+  });
+
   // The "Getting started" page, there until the first instance exists
   const onboardingState = createOnboardingState({
-    backendUrl: BACKEND_URL,
     notify,
     onAnswered: () => settingsState.fetchTools() // the sidebar's Tools
   });
@@ -292,19 +292,16 @@
   let activeConsoleType = $state("shell");
 
   const workspaceState = createWorkspaceState({
-    backendUrl: BACKEND_URL,
     notify
   });
 
   const usersState = createUsersState({
-    backendUrl: BACKEND_URL,
     notify
   });
 
   // Rebuilding the instances of a whole site from backups (recover-site.svelte.js):
   // afterwards the list is read again and a rebuilt instance is selected
   const recoverSite = createRecoverSite({
-    backendUrl: BACKEND_URL,
     afterRecovered: async (rebuilt) => {
       await initDashboard();
       if (rebuilt.length > 0 && instances.includes(rebuilt[0]) && selected.name !== rebuilt[0]) await selected.select(rebuilt[0]);
@@ -312,7 +309,7 @@
   });
 
   const dialogs = createDialogs({ isLoading: () => feedback.loading, workspace: workspaceState, recoverSite });
-  const areas = createInstanceAreas({ backendUrl: BACKEND_URL, notify, dialogs, getSelectedInstance: () => selected.name });
+  const areas = createInstanceAreas({ notify, dialogs, getSelectedInstance: () => selected.name });
   const commandLog = createCommandLog({ dialogs, notify });
   const forms = createInstanceForms({
     dialogs,
@@ -323,7 +320,6 @@
   // Instance lifecycle domain (start/stop/reset/create/remove, the restores,
   // duplicate/upgrade): lib/state/instance-actions.js
   const instanceActions = createInstanceActionsController({
-    backendUrl: BACKEND_URL,
     notify: commandLog.notify,
     bindings: {
       getSelectedInstance: () => selected.name,
@@ -349,7 +345,6 @@
 
   // what was switched on the Services page and waits for a restart
   const serviceSwitches = createServiceSwitches({
-    backendUrl: BACKEND_URL,
     notify,
     getInstance: () => selected.name,
     restart: () => instanceActions.performAction("restart")
@@ -369,7 +364,6 @@
   // it directly, so unlike instance-actions.js above, this state can safely
   // live in the module itself. See backups.svelte.js's doc comment.
   const backupsState = createBackupsState({
-    backendUrl: BACKEND_URL,
     notify,
     getSelectedInstance: () => selected.name,
     getCurrentPage: () => currentPage,
@@ -387,7 +381,6 @@
   });
 
   const selected = createSelectedInstance({
-    backendUrl: BACKEND_URL,
     notify,
     areas,
     users: usersState,
@@ -404,11 +397,17 @@
   // runs a cleanup function returned synchronously, and an async callback
   // returns a Promise, so the poll interval was never cleared on unmount.
   let unmounted = false;
-  // undoes the window.fetch wrapper installed by initialize() (page-fetch.js); without it
-  // every mount (a test render, a hot reload) wrapped the previous wrapper
-  let restoreFetch = () => {};
   onMount(() => {
     unmounted = false;
+    // before the first request: every request goes through this client
+    const disconnectApi = configureApi({
+      backendUrl: BACKEND_URL,
+      session: sessionController,
+      getToken: () => apiToken,
+      getConnectionState: () => connectionState,
+      operations,
+      setError: notify.setError
+    });
     initialize();
     const stopFieldMessages = fieldMessages();
     window.addEventListener("hashchange", followHash);
@@ -423,7 +422,7 @@
       instanceSetup.stop();
       adminFollowUp.reset();
       chemOrcUpdate.reset();
-      restoreFetch();
+      disconnectApi();
     };
   });
 
@@ -445,14 +444,6 @@
     }
 
     if (unmounted) return;
-    restoreFetch = installPageFetch({
-      backendUrl: BACKEND_URL,
-      session: sessionController,
-      getToken: () => apiToken,
-      getConnectionState: () => connectionState,
-      operations,
-      setError: notify.setError
-    });
 
     await startDashboard();
     if (unmounted) return; // left while initialising: don't start polling
@@ -492,12 +483,12 @@
 
   async function checkBackendConnection() {
     try {
-      const res = await fetch(`${BACKEND_URL}/api/instances`);
+      const res = await apiFetch("/api/instances");
       if (res.ok) {
         await initDashboard();
       }
     } catch (e) {
-      // connectivity state itself is tracked centrally by the fetch wrapper
+      // connectivity state itself is tracked centrally by the API client
     }
   }
 
@@ -506,13 +497,13 @@
   // named an instance that isn't there, the picker must stop offering it.
   async function refreshInstances() {
     try {
-      const res = await fetch(`${BACKEND_URL}/api/instances`);
+      const res = await apiFetch("/api/instances");
       if (res.ok) {
         instances = (await readJSON(res)) || [];
         await chooseStartPage();
       }
     } catch (e) {
-      // connectivity is tracked centrally by the fetch wrapper
+      // connectivity is tracked centrally by the API client
     }
   }
 
@@ -521,7 +512,7 @@
     feedback.clear();
     try {
       // Test connection & load instances
-      const res = await fetch(`${BACKEND_URL}/api/instances`);
+      const res = await apiFetch("/api/instances");
       // Not logged in: the other calls would all be refused too, and the
       // server counts each refusal against the address. The login gate takes
       // over; its login runs this again.
@@ -541,8 +532,8 @@
         }
 
         // Fetch selected instance name from backend
-        const selRes = await fetch(
-          `${BACKEND_URL}/api/instances/selected/name`,
+        const selRes = await apiFetch(
+          "/api/instances/selected/name",
         );
         let alreadyActive = false;
         let initial = "";
@@ -643,7 +634,7 @@
   }
 </script>
 
-<svelte:window on:keydown={handleKeydown} on:beforeunload={warnBeforeUnload} />
+<svelte:window onkeydown={handleKeydown} onbeforeunload={warnBeforeUnload} />
 
 <AskDialog />
 
@@ -706,7 +697,7 @@
         services={areas.services}
         envFile={areas.envFile}
         fetches={areas.fetches}
-        on:retry={(e) => readAgain(e.detail.area)}
+        onretry={(area) => readAgain(area)}
         privileges={areas.privileges}
         health={areas.health}
         networks={areas.networks}
@@ -714,23 +705,23 @@
         addressRouting={areas.routing}
         proxyType={settingsState.proxyConfiguredType}
         tools={systemToolsState}
-        on:newInstance={() => (dialogs.open.newInstance = true)}
-        on:openBackups={() => navigateTo("backups")}
-        on:performAction={(e) => instanceActions.performAction(e.detail.action)}
-        on:pingInstance={() => instanceActions.pingInstance()}
-        on:openServices={() => navigateTo("services")}
-        on:setPrivileges={(e) => areas.setPrivileges(e.detail.level)}
-        on:setNetworks={(e) => areas.setNetworks(e.detail.mode)}
-        on:setAddress={(e) => areas.setAddress(e.detail.address)}
-        on:setProxyRouting={(e) => areas.setProxyRouting(e.detail.routed)}
-        on:openConfigEditor={(e) => areas.openFile(e.detail.name, e.detail.kind)}
-        on:confirmDeleteConfig={(e) => areas.servicesConfigs.confirmDeleteConfig(e.detail.name)}
-        on:openDuplicateModal={forms.openDuplicate}
-        on:openRollbackModal={() => forms.openRestoreWizard()}
-        on:openUpgradeModal={forms.openUpgrade}
-        on:openPatchModal={() => (dialogs.open.patch = true)}
-        on:resetVolumeConfirm={forms.openReset}
-        on:removeInstanceConfirm={forms.openRemove}
+        onNewInstance={() => (dialogs.open.newInstance = true)}
+        onOpenBackups={() => navigateTo("backups")}
+        onPerformAction={(action) => instanceActions.performAction(action)}
+        onPingInstance={() => instanceActions.pingInstance()}
+        onOpenServices={() => navigateTo("services")}
+        onSetPrivileges={(level) => areas.setPrivileges(level)}
+        onSetNetworks={(mode) => areas.setNetworks(mode)}
+        onSetAddress={(address) => areas.setAddress(address)}
+        onSetProxyRouting={(routed) => areas.setProxyRouting(routed)}
+        onOpenConfigEditor={({ name, kind }) => areas.openFile(name, kind)}
+        onConfirmDeleteConfig={(name) => areas.servicesConfigs.confirmDeleteConfig(name)}
+        onOpenDuplicateModal={forms.openDuplicate}
+        onOpenRollbackModal={() => forms.openRestoreWizard()}
+        onOpenUpgradeModal={forms.openUpgrade}
+        onOpenPatchModal={() => (dialogs.open.patch = true)}
+        onResetVolumeConfirm={forms.openReset}
+        onRemoveInstanceConfirm={forms.openRemove}
       />
     {:else if currentPage === 'backups'}
       <BackupsPage
@@ -766,7 +757,6 @@
       <LogsView
         selectedInstance={logsPage.instance || selected.name}
         services={logsPage.servicesOf(areas.services)}
-        {BACKEND_URL}
         bind:service={logsPage.service}
         bind:reference={logsPage.reference}
         onNewInstance={() => (dialogs.open.newInstance = true)}
@@ -775,28 +765,27 @@
       <WorkspaceExplorer
         workspaceFiles={$storeWorkspaceFiles}
         workspaceFilesLoading={$storeWorkspaceFilesLoading}
-        {BACKEND_URL}
         loading={feedback.loading}
-        on:uploadStart={() => {
+        onUploadStart={() => {
           notify.setLoading(true);
           feedback.clear();
         }}
-        on:uploadSuccess={(e) => {
+        onUploadSuccess={(message) => {
           notify.setLoading(false);
-          feedback.success = e.detail.message;
+          feedback.success = message;
           workspaceState.fetchWorkspaceFiles();
         }}
-        on:uploadError={(e) => {
+        onUploadError={(error) => {
           notify.setLoading(false);
-          if (e.detail.error) feedback.error = e.detail.error;
+          if (error) feedback.error = error;
         }}
-        on:openFile={(e) => {
-          workspaceState.openWorkspaceFile(e.detail.path);
+        onOpenFile={(path) => {
+          workspaceState.openWorkspaceFile(path);
         }}
-        on:retry={() => workspaceState.fetchWorkspaceFiles()}
+        onretry={() => workspaceState.fetchWorkspaceFiles()}
       />
     {:else if currentPage === 'plugins'}
-      <PluginsView settings={settingsState} certificateWarnings={host.info?.certificateWarnings ?? []} />
+      <PluginsView settings={settingsState} alerts={alertsState} certificateWarnings={host.info?.certificateWarnings ?? []} />
     {:else if currentPage === 'airgap'}
       <AirgapView settings={settingsState} tools={systemToolsState} />
     {:else if currentPage === 'help'}
@@ -818,7 +807,6 @@
 </div>
 
 <Dialogs
-  backendUrl={BACKEND_URL}
   {dialogs}
   {feedback}
   {commandLog}

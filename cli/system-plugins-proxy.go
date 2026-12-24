@@ -14,9 +14,10 @@ import (
 )
 
 var proxyAdvancedRootCmd = &cobra.Command{
-	Use:   core.ProxyCompanion.Name,
-	Args:  cobra.NoArgs,
-	Short: "Manage reverse proxy (Nginx / Traefik / Apache)",
+	Use:         core.ProxyCompanion.Name,
+	Annotations: traits(readOnly),
+	Args:        cobra.NoArgs,
+	Short:       "Manage reverse proxy (Nginx / Traefik / Apache)",
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		return runMenu(cmd, proxyMenuItems(cmd), "Select reverse proxy action:")
 	},
@@ -48,9 +49,10 @@ func proxyMenuItems(cmd *cobra.Command) []menuItem {
 }
 
 var proxyStatusCmd = &cobra.Command{
-	Use:   "status",
-	Args:  cobra.NoArgs,
-	Short: "Check proxy running status",
+	Use:         "status",
+	Annotations: traits(readOnly),
+	Args:        cobra.NoArgs,
+	Short:       "Check proxy running status",
 	RunE: func(_ *cobra.Command, _ []string) error {
 		status, err := proxy.ProxyStatus()
 		if err != nil {
@@ -354,7 +356,9 @@ func offerRestartOf(names []string) error {
 		return err
 	}
 	for _, name := range names {
-		engine.InstanceRestart(name)
+		if err := engine.InstanceRestart(name); err != nil {
+			return err
+		}
 	}
 	return nil
 }

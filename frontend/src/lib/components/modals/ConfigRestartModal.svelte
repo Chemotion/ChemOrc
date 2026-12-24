@@ -22,7 +22,7 @@
         <h2>Restart Instance to Apply Changes</h2>
         <button
           class="modal-close" aria-label="Close dialog"
-          on:click={() => (showConfigRestartConfirmModal = false)}
+          onclick={() => (showConfigRestartConfirmModal = false)}
           >&times;</button
         >
       </div>
@@ -37,12 +37,12 @@
         <button
           type="button"
           class="btn btn-neutral"
-          on:click={() => (showConfigRestartConfirmModal = false)}>Not Now</button
+          onclick={() => (showConfigRestartConfirmModal = false)}>Not Now</button
         >
         <button
           type="button"
           class="btn btn-start"
-          on:click={() => {
+          onclick={() => {
             showConfigRestartConfirmModal = false;
             showConfigEditorModal = false;
             instanceActions.performAction("restart");

@@ -17,7 +17,7 @@ describe("createUsersState paths", () => {
       return Promise.resolve(new Response(url.endsWith("/users") ? "[]" : "{}", { status: 200 }));
     });
     const notify = { setLoading() {}, setError() {}, setSuccess() {} };
-    const users = createUsersState({ backendUrl: "", notify });
+    const users = createUsersState({ notify });
 
     await users.selectUser("testinst", "a%41b+tag@example.org");
     await users.unlockUser("testinst");
@@ -48,7 +48,7 @@ describe("reset two-factor sign-in", () => {
     });
     const shown = [];
     const notify = { setLoading() {}, setError() {}, setSuccess: (m) => shown.push(m) };
-    const users = createUsersState({ backendUrl: "", notify });
+    const users = createUsersState({ notify });
     await users.selectUser("testinst", "jane@example.org");
     await users.resetTwoFactor("testinst");
     expect(calls).toContainEqual(["/api/instances/testinst/users/jane%40example.org/reset-2fa", "POST"]);
@@ -58,7 +58,7 @@ describe("reset two-factor sign-in", () => {
   it("shows an error when the reset fails", async () => {
     globalThis.fetch = vi.fn(() => Promise.resolve(new Response(JSON.stringify({ error: "boom" }), { status: 500 })));
     const errors = [];
-    const users = createUsersState({ backendUrl: "", notify: { setLoading() {}, setError: (m) => errors.push(m), setSuccess() {} } });
+    const users = createUsersState({ notify: { setLoading() {}, setError: (m) => errors.push(m), setSuccess() {} } });
     await users.resetTwoFactor("testinst");
     expect(errors.filter(Boolean).length).toBeGreaterThan(0);
   });
@@ -98,7 +98,7 @@ describe("user statistics", () => {
     const orig = globalThis.fetch;
     globalThis.fetch = vi.fn(() => Promise.resolve(new Response(JSON.stringify(rows), { status: 200 })));
     try {
-      const st = createUsersState({ backendUrl: "", notify: {} });
+      const st = createUsersState({ notify: {} });
       await st.fetchUsers("testinst");
       expect(st.users).toEqual(["recent@example.org", "edge@example.org", "never@example.org"]);
       st.inactiveDays = 7;
@@ -134,7 +134,7 @@ describe("finding users", () => {
     const orig = globalThis.fetch;
     globalThis.fetch = vi.fn((url) => Promise.resolve(new Response(url.endsWith("/users") ? JSON.stringify(rows) : "{}", { status: 200 })));
     try {
-      const st = createUsersState({ backendUrl: "", notify: { setLoading() {}, setError() {}, setSuccess() {} } });
+      const st = createUsersState({ notify: { setLoading() {}, setError() {}, setSuccess() {} } });
       await st.fetchUsers("testinst");
       st.query = "jd";
       expect(st.found.map((r) => r.email)).toEqual(["jane@example.org", "john@example.org"]);
@@ -162,7 +162,7 @@ describe('the default admin account', () => {
       return Promise.resolve({ ok: answer.ok !== false, status: answer.ok === false ? 400 : 200, json: () => Promise.resolve(answer.body) });
     });
     const notify = { setLoading: vi.fn(), setError: vi.fn(), setSuccess: vi.fn() };
-    return { state: createUsersState({ backendUrl: '', notify }), notify, calls };
+    return { state: createUsersState({ notify }), notify, calls };
   };
 
   it('is the account the server marks', async () => {

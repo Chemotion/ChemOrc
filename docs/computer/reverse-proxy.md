@@ -131,9 +131,16 @@ then open `http://127.0.0.1:24370/dashboard/`.
 
 chemOrc changes the proxy from nginx to Traefik or to Apache: run
 `system plugins proxy configure` with the new type (the Plugins page: choose it in the proxy form). It
-stops nginx and starts the new proxy; the new one asks Let's Encrypt for its own certificates (Apache
-uses nginx's). Every other change (Traefik or Apache to anything else) goes through removing the
+stops nginx and starts the new proxy. Let's Encrypt certificates that are still valid move along: Apache
+reads nginx's, and Traefik takes them over and renews them from then on. Every other change (Traefik or Apache to anything else) goes through removing the
 proxy: `system plugins proxy remove`, then set up the new one from the start.
+
+### When the changed proxy doesn't start
+
+If the proxy doesn't start with its new settings (its port is taken, say, or its image can't be
+downloaded), chemOrc goes back: it writes the settings the proxy last worked with, starts it with
+those, and tells you why the new ones failed. This holds for a new type, and for any other change of
+the proxy's settings. Remove the cause, then configure the proxy again.
 
 ### Your own containers behind chemOrc's Traefik
 

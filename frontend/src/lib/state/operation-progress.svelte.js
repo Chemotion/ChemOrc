@@ -1,4 +1,5 @@
 import { readJSON } from "../util/http-error.js";
+import { apiFetch } from "./api.js";
 // What the running operation is doing (GET /api/operations/current: its
 // title, the step it is on, how far it got, the end of its output), asked
 // once a second while the page waits for it. Reading it is exempt from the
@@ -12,7 +13,7 @@ const nothing = () => ({ title: "", step: "", done: 0, total: 0, lines: [], elap
 // outside the single-operation gate: it ends what holds it
 export const CANCEL_PULL_PATH = "/api/operations/current/cancel-pull";
 
-export function createOperationProgress({ backendUrl }) {
+export function createOperationProgress() {
   let now = $state(nothing());
   let timer = null;
   let run = 0; // a late answer for an operation that is over is dropped
@@ -20,7 +21,7 @@ export function createOperationProgress({ backendUrl }) {
 
   async function ask(mine) {
     try {
-      const res = await fetch(`${backendUrl}/api/operations/current`);
+      const res = await apiFetch("/api/operations/current");
       const data = res.ok ? await readJSON(res) : null;
       if (mine !== run) return;
       if (data?.active) {
@@ -54,7 +55,7 @@ export function createOperationProgress({ backendUrl }) {
     if (now.cancelling) return;
     now.cancelling = true;
     try {
-      const res = await fetch(`${backendUrl}${CANCEL_PULL_PATH}`, { method: "POST" });
+      const res = await apiFetch(CANCEL_PULL_PATH, { method: "POST" });
       if (!res.ok) now.cancelling = false; // nothing to cancel any more, or it was refused
     } catch {
       now.cancelling = false;

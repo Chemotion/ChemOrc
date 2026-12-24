@@ -26,8 +26,7 @@ var restartRootCmd = &cobra.Command{
 		if err := retiredRefusal(cmd, core.CurrentInstance); err != nil {
 			return err
 		}
-		engine.InstanceRestart(core.CurrentInstance)
-		return nil
+		return engine.InstanceRestart(core.CurrentInstance)
 	},
 }
 
@@ -42,21 +41,20 @@ var onRootCmd = &cobra.Command{
 		if err := retiredRefusal(cmd, core.CurrentInstance); err != nil {
 			return err
 		}
-		engine.InstanceStart(core.CurrentInstance)
-		return nil
+		return engine.InstanceStart(core.CurrentInstance)
 	},
 }
 
 var offRootCmd = &cobra.Command{
-	Use:   "off [-i <instance_name>]",
-	Args:  cobra.NoArgs,
-	Short: "Stop the selected instance of " + core.NameProject,
+	Use:         "off [-i <instance_name>]",
+	Annotations: traits(belowMinimum),
+	Args:        cobra.NoArgs,
+	Short:       "Stop the selected instance of " + core.NameProject,
 	RunE: func(_ *cobra.Command, _ []string) error {
 		if err := requireAnInstance(); err != nil {
 			return err
 		}
-		engine.InstanceStop(core.CurrentInstance)
-		return nil
+		return engine.InstanceStop(core.CurrentInstance)
 	},
 }
 

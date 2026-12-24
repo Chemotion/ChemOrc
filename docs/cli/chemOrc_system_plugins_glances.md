@@ -26,7 +26,7 @@ chemOrc system plugins glances [flags]
 
 ### SEE ALSO
 
-* [chemOrc system plugins](chemOrc_system_plugins.md)	 - The reverse proxy, the log viewer, the Network and the System Dashboard, and how users sign in
+* [chemOrc system plugins](chemOrc_system_plugins.md)	 - The reverse proxy, the log viewer, the Network and the System Dashboard, how users sign in, and alerts about failed jobs
 * [chemOrc system plugins glances configure](chemOrc_system_plugins_glances_configure.md)	 - Set up the System Dashboard
 * [chemOrc system plugins glances start](chemOrc_system_plugins_glances_start.md)	 - Start System Dashboard service
 * [chemOrc system plugins glances status](chemOrc_system_plugins_glances_status.md)	 - Check System Dashboard running status

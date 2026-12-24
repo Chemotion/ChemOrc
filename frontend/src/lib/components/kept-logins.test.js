@@ -30,7 +30,7 @@ describe("the kept logins panel", () => {
       }
       return reply({ error: "unexpected " + url }, 404);
     });
-    tools = createSystemToolsState({ backendUrl: "", notify });
+    tools = createSystemToolsState({ notify });
   });
 
   it("shows nothing when no instance left logins", async () => {

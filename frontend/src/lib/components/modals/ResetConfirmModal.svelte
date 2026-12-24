@@ -18,7 +18,7 @@
         <h2>Confirm Reset</h2>
         <button
           class="modal-close" aria-label="Close dialog"
-          on:click={() => (showResetConfirmModal = false)}>&times;</button
+          onclick={() => (showResetConfirmModal = false)}>&times;</button
         >
       </div>
       <div class="modal-body">
@@ -53,13 +53,13 @@
         <button
           type="button"
           class="btn btn-neutral"
-          on:click={() => (showResetConfirmModal = false)}>Cancel</button
+          onclick={() => (showResetConfirmModal = false)}>Cancel</button
         >
         <button
           type="button"
           class="btn btn-delete"
           disabled={!destructiveDryRun && destructiveConfirmText !== selectedInstance}
-          on:click={() => instanceActions.resetInstance()}
+          onclick={() => instanceActions.resetInstance()}
           >{destructiveDryRun ? "Preview Reset" : "Reset now"}</button
         >
       </div>

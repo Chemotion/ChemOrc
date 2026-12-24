@@ -8,8 +8,9 @@
 
 import { ask } from "../state/ask.svelte.js";
 import { errorText, isBusyAnswer, readAnswer } from "./http-error.js";
-import { createLoad, getJSON } from "../state/load-state.svelte.js";
+import { createLoad } from "../state/load-state.svelte.js";
 import { KIND_WORDS } from "./backup-place.js";
+import { getJSON, instancePath, sendJSON } from "../state/api.js";
 
 // newFolderState is the state of one kind's folder (kind: snapshot or
 // archive).
@@ -41,16 +42,16 @@ export function keptFolderLines(folders) {
 
 // fetchChosenFolders reads the folders of both kinds of an instance's
 // backups; one that can't be read is left out.
-export async function fetchChosenFolders(backendUrl, name) {
+export async function fetchChosenFolders(name) {
   const answers = await Promise.all(
     ["snapshot", "archive"].map((kind) =>
-      getJSON(`${backendUrl}/api/instances/${name}/backups/folder?kind=${kind}`).catch(() => null)
+      getJSON(`${instancePath(name, "backups", "folder")}?kind=${kind}`).catch(() => null)
     )
   );
   return answers.filter(Boolean);
 }
 
-export function createLocalFolderController({ backendUrl, getInstance, notify, state, afterChange }) {
+export function createLocalFolderController({ getInstance, notify, state, afterChange }) {
   const folderLoad = createLoad();
   const kinds = KIND_WORDS[state.kind];
 
@@ -67,7 +68,7 @@ export function createLocalFolderController({ backendUrl, getInstance, notify, s
     const name = getInstance();
     if (!name) return Promise.resolve(false);
     return folderLoad.load(
-      () => getJSON(`${backendUrl}/api/instances/${name}/backups/folder?kind=${state.kind}`),
+      () => getJSON(`${instancePath(name, "backups", "folder")}?kind=${state.kind}`),
       (folder) => {
         state.folder = folder;
       }
@@ -90,7 +91,7 @@ export function createLocalFolderController({ backendUrl, getInstance, notify, s
   async function post(url, body) {
     state.working = true;
     try {
-      const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      const res = await sendJSON(url, "POST", body);
       const data = await readAnswer(res);
       return { res, data };
     } catch (e) {
@@ -106,7 +107,7 @@ export function createLocalFolderController({ backendUrl, getInstance, notify, s
     const name = getInstance();
     if (!name) return false;
     state.result = null;
-    const answer = await post(`${backendUrl}/api/instances/${name}/backups/folder/check`, { kind: state.kind, path: state.path.trim() });
+    const answer = await post(instancePath(name, "backups", "folder", "check"), { kind: state.kind, path: state.path.trim() });
     if (!answer || getInstance() !== name) return false;
     const { res, data } = answer;
     if (res.status === 409 && isBusyAnswer(data)) return false;
@@ -122,7 +123,7 @@ export function createLocalFolderController({ backendUrl, getInstance, notify, s
     if (!name) return false;
     state.result = null;
     notify.setError("");
-    const url = `${backendUrl}/api/instances/${name}/backups/folder`;
+    const url = instancePath(name, "backups", "folder");
     let answer = await post(url, { kind: state.kind, path });
     if (!answer || getInstance() !== name) return false;
     let { res, data } = answer;

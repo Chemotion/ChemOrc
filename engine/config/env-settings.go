@@ -126,7 +126,8 @@ const (
 	EnvMailOff      = "DISABLE_MAIL_DELIVERY"
 	EnvMailSender   = "DEVISE_SENDER"
 	EnvMailPort     = "SMTP_PORT"
-	envMailUser     = "SMTP_USERNAME"
+	EnvMailUser     = "SMTP_USERNAME"
+	EnvMailTLS      = "SMTP_TLS"
 	envConfirm      = "DEVISE_ALLOW_UNCONFIRMED"
 	envNoSignUp     = "DEVISE_DISABLED_SIGN_UP"
 )
@@ -150,11 +151,11 @@ var EnvCatalogue = []EnvGroup{
 		{Name: EnvMailAddress, Title: "Mail server", Kind: EnvText, Example: "smtp.example.org", check: hostName, Help: "The name of the server that sends e-mails (SMTP), without a port."},
 		{Name: EnvMailPort, Title: "Port", Kind: EnvNumber, Min: 1, Max: 65535, Default: "25", check: mailPort, Help: "Usually 587, or 25 inside an organisation. The ELN can't use port 465."},
 		{Name: EnvMailSender, Title: "Sender's address", Kind: EnvText, Example: "eln@example.org", check: mailAddress, Help: "The address the e-mails come from. Many servers only accept one that belongs to the user name below."},
-		{Name: envMailUser, Title: "User name", Kind: EnvText, Help: "Leave it empty when the server needs no sign-in."},
+		{Name: EnvMailUser, Title: "User name", Kind: EnvText, Help: "Leave it empty when the server needs no sign-in."},
 		{Name: EnvMailPassword, Title: "Password", Kind: EnvSecret, Help: "The password of that user."},
 		{Name: "SMTP_AUTH", Title: "How the ELN signs in", Kind: EnvChoice, Choices: []EnvOption{{"", "The usual way (plain)"}, {"plain", "Plain"}, {"login", "Login"}, {"cram_md5", "CRAM-MD5"}},
 			Help: "Change it only when your mail server asks for it."},
-		{Name: "SMTP_TLS", Title: "Encrypt the connection", Kind: EnvSwitch, On: "true", Off: "false",
+		{Name: EnvMailTLS, Title: "Encrypt the connection", Kind: EnvSwitch, On: "true", Off: "false",
 			isOn: func(v string, _ bool) bool { return v == "" || strings.Contains(v, "true") },
 			Help: "On: the connection is encrypted when the server offers it (STARTTLS). Keep this on."},
 		{Name: "SMTP_SSL_MODE", Title: "Check the server's certificate", Kind: EnvChoice, Choices: []EnvOption{{"", "Yes"}, {"peer", "Yes (peer)"}, {"none", "No"}},
@@ -351,8 +352,8 @@ func EnvWarnings(values map[string]string) []EnvNote {
 	if EnvMailWorks(values) && values[EnvMailSender] == "" {
 		add(EnvMailSender, "The ELN sends e-mails, but has no sender's address. Most servers refuse them.")
 	}
-	if EnvMailWorks(values) && (values[envMailUser] == "") != (values[EnvMailPassword] == "") {
-		add(envMailUser, "The mail server's user name and password go together; one of them is missing.")
+	if EnvMailWorks(values) && (values[EnvMailUser] == "") != (values[EnvMailPassword] == "") {
+		add(EnvMailUser, "The mail server's user name and password go together; one of them is missing.")
 	}
 	for _, n := range append(append([]EnvNote{}, envManaged...), envNoEffect...) {
 		if _, set := values[n.Name]; !set {
@@ -388,6 +389,17 @@ func GetEnvValues(givenName string) (map[string]string, error) {
 		values[k] = fmt.Sprint(v)
 	}
 	return values, nil
+}
+
+// OwnEnvValues are the variables of the instance's own .env; false when it has
+// none. Unlike GetEnvValues it never looks into the image, which can take long.
+func OwnEnvValues(givenName string) (map[string]string, bool) {
+	path, err := GetConfigPath(givenName, envFile)
+	if err != nil || !core.ExistingFile(path) {
+		return nil, false
+	}
+	values, err := GetEnvValues(givenName)
+	return values, err == nil
 }
 
 // GetEnvSettings is what the form shows for an instance.

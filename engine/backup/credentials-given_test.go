@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Chemotion/chemOrc/core"
 	"github.com/Chemotion/chemOrc/core/coretest"
 )
 
@@ -40,9 +41,8 @@ func TestAddCredentialsFileRereadsTheSamePath(t *testing.T) {
 	}
 }
 
-// What a request gives (credentials files, key files) is forgotten when
-// the last request that is open ends; one that ends while another is open
-// leaves them to that one.
+// What a request gives (credentials files, key files) is forgotten when it
+// ends, and not when a request inside it does.
 func TestGivenForRequestForgetsWhatItGave(t *testing.T) {
 	coretest.CoreTestFixture(t)
 	t.Cleanup(ResetKeyringForTest)
@@ -72,5 +72,47 @@ func TestGivenForRequestForgetsWhatItGave(t *testing.T) {
 	outer()
 	if HaveKey(ids[0]) || !GivenCredentialsOf("chem-11111111").Empty() {
 		t.Error("what the request gave outlived it")
+	}
+}
+
+// Two requests at the same time don't see what the other was given; a
+// goroutine a request starts with core.Go does.
+func TestGivenForRequestIsForThatRequestOnly(t *testing.T) {
+	coretest.CoreTestFixture(t)
+	t.Cleanup(ResetKeyringForTest)
+	_, keyContent, err := newIdentity(time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyFile := filepath.Join(t.TempDir(), "key.txt")
+	if err := os.WriteFile(keyFile, keyContent, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	copyOf := filepath.Join(t.TempDir(), "copy.credentials")
+	givenCopy(t, copyOf, "chem-11111111", "pw")
+
+	end := GivenForRequest()
+	defer end()
+	ids, err := AddKeyFile(keyFile)
+	if err != nil || len(ids) != 1 {
+		t.Fatalf("AddKeyFile: %v, %v", ids, err)
+	}
+	if _, err := AddCredentialsFile(copyOf); err != nil {
+		t.Fatal(err)
+	}
+	sees := func() bool { return HaveKey(ids[0]) || !GivenCredentialsOf("chem-11111111").Empty() }
+
+	other := make(chan bool)
+	go func() {
+		defer GivenForRequest()()
+		other <- sees()
+	}()
+	if <-other {
+		t.Error("another request sees what this one was given")
+	}
+	own := make(chan bool)
+	core.Go(func() { own <- HaveKey(ids[0]) && !GivenCredentialsOf("chem-11111111").Empty() })
+	if !<-own {
+		t.Error("a goroutine of the request doesn't find what it was given")
 	}
 }

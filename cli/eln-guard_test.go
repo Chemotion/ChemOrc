@@ -21,12 +21,12 @@ func elnGuardSetup(t *testing.T, image string) {
 func TestELNGuardBelowMinimum(t *testing.T) {
 	elnGuardSetup(t, "complat/chemotion:eln-3.1.5")
 	for _, path := range []string{"instance upgrade", "off", "instance backup snapshot", "instance backup archive", "instance backup list", "instance backup prune", "instance check logs", "instance check log-dump", "instance", "instance maintain remove", "system instances", "switch", "instance new fresh", "system check info"} {
-		if err := refuseBelowMinimumELN(path, "testinst"); err != nil {
+		if err := refuseBelowMinimumELN(rootCmd, path, "testinst"); err != nil {
 			t.Errorf("%s refused on an ELN 3.1.5 instance: %v", path, err)
 		}
 	}
 	for _, path := range []string{"on", "restart", "instance backup restore", "instance maintain reset", "instance settings config set", "instance settings services", "instance users", "instance maintain console", "instance settings patch", "instance check status", "instance backup schedule", "instance new duplicate local", "instance new duplicate remote", "instance maintain files in"} {
-		err := refuseBelowMinimumELN(path, "testinst")
+		err := refuseBelowMinimumELN(rootCmd, path, "testinst")
 		if !errors.Is(err, core.ErrELNBelowMinimum) {
 			t.Errorf("%s on an ELN 3.1.5 instance: err = %v, want a refusal", path, err)
 			continue
@@ -43,7 +43,7 @@ func TestELNGuardAllowsSupportedAndUnknown(t *testing.T) {
 		t.Run(image, func(t *testing.T) {
 			elnGuardSetup(t, image)
 			for _, path := range []string{"on", "restart", "instance settings config set"} {
-				if err := refuseBelowMinimumELN(path, "testinst"); err != nil {
+				if err := refuseBelowMinimumELN(rootCmd, path, "testinst"); err != nil {
 					t.Errorf("%s refused: %v", path, err)
 				}
 			}
@@ -95,17 +95,6 @@ func TestELNGuardMenuOffersOnlyAllowed(t *testing.T) {
 	}
 }
 
-func TestELNGuardAllowedCommandsExist(t *testing.T) {
-	for path := range belowMinimumAllowed {
-		if cmd := findCommand(t, path); cmd == nil || commandPath(cmd) != path {
-			t.Errorf("allowed command %q not found in the command tree", path)
-		}
-		if !elnGuarded(path) {
-			t.Errorf("allowed command %q isn't guarded at all; drop it from the list", path)
-		}
-	}
-}
-
 // --name (-n) names the instance the command acts on, so it is the one checked.
 func TestELNGuardChecksTheNamedInstance(t *testing.T) {
 	elnGuardSetup(t, "complat/chemotion:eln-4.0.2")
@@ -119,5 +108,28 @@ func TestELNGuardChecksTheNamedInstance(t *testing.T) {
 	})
 	if err := elnGuardFor(listServicesCmd); !errors.Is(err, core.ErrELNBelowMinimum) {
 		t.Errorf("err = %v, want a refusal for oldinst", err)
+	}
+}
+
+// --all-instances acts on no one instance, so the selected one is not the one
+// checked; an instance below ELN 4 stays among those backed up.
+func TestELNGuardIgnoresTheSelectionForAllInstances(t *testing.T) {
+	elnGuardSetup(t, "complat/chemotion:eln-3.1.5")
+	t.Cleanup(func() { resetCommandFlagsRecursively(rootCmd) })
+	for _, path := range []string{"instance backup snapshot", "instance backup archive", "instance backup prune", "instance backup schedule"} {
+		cmd := findCommand(t, path)
+		if err := cmd.Flags().Set(core.AllInstancesFlag, "true"); err != nil {
+			t.Fatal(err)
+		}
+		if err := elnGuardFor(cmd); err != nil {
+			t.Errorf("%s --all-instances refused over the selected instance: %v", path, err)
+		}
+	}
+	if !slices.Contains(backupTargets(), "testinst") {
+		t.Errorf("the ELN 3.1.5 instance is not among %v", backupTargets())
+	}
+	resetCommandFlagsRecursively(rootCmd)
+	if err := elnGuardFor(findCommand(t, "instance backup schedule")); !errors.Is(err, core.ErrELNBelowMinimum) {
+		t.Errorf("schedule of the selected instance: err = %v, want a refusal", err)
 	}
 }

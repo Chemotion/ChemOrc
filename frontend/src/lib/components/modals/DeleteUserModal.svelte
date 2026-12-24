@@ -16,7 +16,7 @@
         <h2>Confirm Delete</h2>
         <button
           class="modal-close" aria-label="Close dialog"
-          on:click={() => (showDeleteUserConfirmModal = false)}>&times;</button
+          onclick={() => (showDeleteUserConfirmModal = false)}>&times;</button
         >
       </div>
       <div class="modal-body">
@@ -35,12 +35,12 @@
         <button
           type="button"
           class="btn btn-neutral"
-          on:click={() => (showDeleteUserConfirmModal = false)}>Cancel</button
+          onclick={() => (showDeleteUserConfirmModal = false)}>Cancel</button
         >
         <button
           type="button"
           class="btn btn-delete"
-          on:click={() => {
+          onclick={() => {
             showDeleteUserConfirmModal = false;
             usersState.deleteUser(selectedInstance);
           }}

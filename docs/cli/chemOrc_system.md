@@ -32,6 +32,6 @@ chemOrc system [flags]
 * [chemOrc system history](chemOrc_system_history.md)	 - Keep a history of chemOrc's own files (off by default)
 * [chemOrc system instances](chemOrc_system_instances.md)	 - Get a list of all instances of Chemotion ELN
 * [chemOrc system maintain](chemOrc_system_maintain.md)	 - Clean up, update chemOrc, move parcels, edit its files or uninstall it
-* [chemOrc system plugins](chemOrc_system_plugins.md)	 - The reverse proxy, the log viewer, the Network and the System Dashboard, and how users sign in
+* [chemOrc system plugins](chemOrc_system_plugins.md)	 - The reverse proxy, the log viewer, the Network and the System Dashboard, how users sign in, and alerts about failed jobs
 * [chemOrc system telemetry](chemOrc_system_telemetry.md)	 - Report, with your consent, how many instances run and which versions (off by default)
 

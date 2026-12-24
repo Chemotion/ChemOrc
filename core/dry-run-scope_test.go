@@ -46,7 +46,7 @@ func TestRunDryIsPerGoroutine(t *testing.T) {
 		}
 		// Both dry goroutines end and leave no dry run behind.
 		synctest.Wait()
-		if n := dryGoroutineCount.Load(); n != 0 {
+		if n := scopeCount.Load(); n != 0 {
 			t.Fatalf("%d dry goroutines left", n)
 		}
 	})
@@ -58,7 +58,7 @@ func TestRunDryNestsAndEnds(t *testing.T) {
 	origConf := Conf
 	t.Cleanup(func() { Conf = origConf })
 	Conf = NewSafeViper()
-	before := dryGoroutineCount.Load()
+	before := scopeCount.Load()
 
 	RunDry(func() {
 		RunDry(func() {})
@@ -69,7 +69,7 @@ func TestRunDryNestsAndEnds(t *testing.T) {
 	if DryRun() {
 		t.Error("still dry after RunDry returned")
 	}
-	if n := dryGoroutineCount.Load(); n != before {
+	if n := scopeCount.Load(); n != before {
 		t.Errorf("%d dry goroutines left, %d before", n, before)
 	}
 }
@@ -129,5 +129,44 @@ func TestRunDryWithUnreadableGoroutineIDs(t *testing.T) {
 	close(release)
 	if !<-dryAfter {
 		t.Error("the end of one RunDry ended the dry run of another")
+	}
+}
+
+// What a dry run sets is there for the rest of it and gone afterwards, so
+// that the next real change doesn't write it; also when it panics.
+func TestRunDryPutsTheSettingsBack(t *testing.T) {
+	origConf := Conf
+	t.Cleanup(func() { Conf = origConf })
+	Conf = NewSafeViper()
+	Conf.Set("instances.one.port", 4000)
+	before := Conf.settingAt("instances")
+
+	func() {
+		defer func() { _ = recover() }()
+		RunDry(func() {
+			Conf.Set("instances.one.port", 4001)
+			Conf.Set("instances.one.port", 4002)
+			Conf.Set("instances.two.port", 5000)
+			if err := UpdateConfig(func(c *ConfigChange) error { return c.Remove("instances.one") }); err != nil {
+				t.Error(err)
+			}
+			done := make(chan struct{})
+			Go(func() { defer close(done); Conf.Set("proxy.kind", "nginx") })
+			<-done
+			if Conf.IsSet("instances.one") || Conf.GetInt("instances.two.port") != 5000 {
+				t.Error("the dry run doesn't see what it set")
+			}
+			panic("stop")
+		})
+	}()
+	if after := Conf.settingAt("instances"); after == nil || Conf.GetInt("instances.one.port") != 4000 || Conf.IsSet("instances.two.port") {
+		t.Errorf("settings after the dry run: %v, before: %v", after, before)
+	}
+	if Conf.IsSet("proxy.kind") {
+		t.Error("what a goroutine of the dry run set stayed")
+	}
+	Conf.Set("instances.one.port", 4003) // outside of a dry run it stays
+	if Conf.GetInt("instances.one.port") != 4003 {
+		t.Error("a real change was lost")
 	}
 }

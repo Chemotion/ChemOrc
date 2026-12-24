@@ -1,36 +1,39 @@
 <script>
   import { modal } from "../../util/modal.js";
-  import { createEventDispatcher } from "svelte";
+  import { untrack } from "svelte";
   import DataState from "../DataState.svelte";
   import EnvSettingsForm from "../EnvSettingsForm.svelte";
   import { configKindForFilename } from "../../state/services-configs.js";
 
-  const dispatch = createEventDispatcher();
-
-  export let show = false;
-  export let selectedInstance = "";
-  export let selectedConfigName = "";
-  export let configs = [];
-  export let loading = false;
-  // the fetch of what the editor shows: {loading, error}
-  export let fetchState = { loading: false, error: "" };
-  // What the ELN reads from the file, as a (possibly nested) map: fetched by
-  // services-configs.js's openConfigEditor and refreshed after each change.
-  export let structuredConfigData = {};
-  // The file's two sections, {shared, production}, each a map (null for a
-  // file without sections: .env).
-  export let structuredSections = null;
-  // The dotted keys the image's own file has (null while unknown): only those
-  // can be reset to something; any other key can only be cleared.
-  export let structuredImageKeys = null;
-  // The same per section, {shared: [...], production: [...]} (null while
-  // unknown).
-  export let structuredImageSections = null;
-  // The dashboard's address of the API (for the form of the .env settings).
-  export let backendUrl = "";
+  let {
+    show = false,
+    selectedInstance = "",
+    selectedConfigName = "",
+    configs = [],
+    loading = false,
+    // the fetch of what the editor shows: {loading, error}
+    fetchState = { loading: false, error: "" },
+    // What the ELN reads from the file, as a (possibly nested) map: fetched by
+    // services-configs.js's openConfigEditor and refreshed after each change.
+    structuredConfigData = {},
+    // The file's two sections, {shared, production}, each a map (null for a
+    // file without sections: .env).
+    structuredSections = null,
+    // The dotted keys the image's own file has (null while unknown): only those
+    // can be reset to something; any other key can only be cleared.
+    structuredImageKeys = null,
+    // The same per section, {shared: [...], production: [...]} (null while
+    // unknown).
+    structuredImageSections = null,
+    onretry,
+    onclose,
+    onSaveStructuredKey,
+    onDeleteStructuredKey,
+    onEnvSaved
+  } = $props();
 
   // The file's structured kind comes from the API's config list (`kind`).
-  $: structuredKind = configKindForFilename(configs, selectedConfigName);
+  let structuredKind = $derived(configKindForFilename(configs, selectedConfigName));
 
   // Flattens a (possibly nested) config map into dotted-key rows for display,
   // e.g. {chemspectra: {url: "x"}} -> [["chemspectra.url", "x"]]. A dot
@@ -54,17 +57,19 @@
   // The ELN's .env has a form for the settings it knows; the list below it
   // then holds only the other variables. formNames are those of the form
   // (null while it isn't there: the list holds every variable).
-  $: isEnv = structuredKind === "env";
-  let formNames = null;
-  $: if (!show || !isEnv) formNames = null;
-  $: otherOnly = isEnv && formNames !== null;
+  let isEnv = $derived(structuredKind === "env");
+  let formNames = $state.raw(null);
+  $effect.pre(() => {
+    if (!show || !isEnv) formNames = null;
+  });
+  let otherOnly = $derived(isEnv && formNames !== null);
 
   const hasKeys = (m) => !!m && Object.keys(m).length > 0;
 
   // With keys in both sections the editor shows two groups, each row edited
   // in its own section; with keys in one only, one list, and a change goes
   // to the section the ELN reads the key from (chosen by the server).
-  $: twoGroups = !!structuredSections && hasKeys(structuredSections.shared) && hasKeys(structuredSections.production);
+  let twoGroups = $derived(!!structuredSections && hasKeys(structuredSections.shared) && hasKeys(structuredSections.production));
 
   const GROUPS = [
     { section: "shared", title: "Shared settings", hint: "Used unless production has its own value." },
@@ -73,15 +78,17 @@
 
   // The groups to show: each has its rows {id, key, value, section}. A row's
   // id is unique across groups, since the same key can be in both.
-  $: groups = twoGroups
-    ? GROUPS.map((g) => ({
-        ...g,
-        rows: flattenEntries(structuredSections[g.section]).map(([key, value]) => ({ id: `${g.section}:${key}`, key, value, section: g.section }))
-      }))
-    : [{ section: null, title: "", hint: "", rows: flattenEntries(structuredConfigData).filter(([key]) => !otherOnly || !formNames.has(key)).map(([key, value]) => ({ id: key, key, value, section: null })) }];
+  let groups = $derived(
+    twoGroups
+      ? GROUPS.map((g) => ({
+          ...g,
+          rows: flattenEntries(structuredSections[g.section]).map(([key, value]) => ({ id: `${g.section}:${key}`, key, value, section: g.section }))
+        }))
+      : [{ section: null, title: "", hint: "", rows: flattenEntries(structuredConfigData).filter(([key]) => !otherOnly || !formNames.has(key)).map(([key, value]) => ({ id: key, key, value, section: null })) }]
+  );
 
-  $: allRows = groups.flatMap((g) => g.rows);
-  $: productionKeys = new Set(twoGroups ? groups[1].rows.map((r) => r.key) : []);
+  let allRows = $derived(groups.flatMap((g) => g.rows));
+  let productionKeys = $derived(new Set(twoGroups ? groups[1].rows.map((r) => r.key) : []));
 
   // Lists of plain strings and numbers are edited as text, one entry per
   // line; a list holding anything else stays JSON text, like a mapping.
@@ -93,8 +100,8 @@
   // re-saving every edit as a plain string would quietly turn `pool: 5` into
   // `pool: "5"`. originalValueById remembers each existing row's real
   // (pre-edit) value so coerceValue can convert the edited text back to its
-  // type before dispatching a save.
-  $: originalValueById = Object.fromEntries(allRows.map((r) => [r.id, r.value]));
+  // type before it is saved.
+  let originalValueById = $derived(Object.fromEntries(allRows.map((r) => [r.id, r.value])));
 
   // Converts a text-input value back to the type `original` had (number,
   // boolean, or string). For a brand-new key (original === undefined, i.e.
@@ -134,7 +141,7 @@
   // that changes (modal (re)opened, or a save/delete round-trip refreshed
   // it), but a row the user is editing keeps its text as long as the value
   // under it is the same: saving one row must not wipe the others' edits.
-  let editedValues = {};
+  let editedValues = $state({});
   let baseTexts = {};
   function resetEdits(rows, shown) {
     if (!shown) editedValues = {}; // closed: the next opening starts from the data
@@ -147,24 +154,37 @@
     baseTexts = base;
     editedValues = next;
   }
-  $: resetEdits(allRows, show);
+  // before the DOM update, so a new row has its text when its field appears;
+  // what resetEdits reads and writes is not a dependency
+  $effect.pre(() => {
+    const rows = allRows;
+    const shown = show;
+    untrack(() => resetEdits(rows, shown));
+  });
 
-  let newKeyName = "";
-  let newKeyValue = "";
-  let newKeySection = "production";
+  let newKeyName = $state("");
+  let newKeyValue = $state("");
+  let newKeySection = $state("production");
+  // closed: what was typed for one file is not there for the next
+  $effect.pre(() => {
+    if (show) return;
+    newKeyName = "";
+    newKeyValue = "";
+    newKeySection = "production";
+  });
 
   function saveStructuredKey(row, text) {
-    dispatch("saveStructuredKey", { kind: structuredKind, key: row.key, section: row.section, value: coerceValue(text, originalValueById[row.id]) });
+    onSaveStructuredKey?.({ kind: structuredKind, key: row.key, section: row.section, value: coerceValue(text, originalValueById[row.id]) });
   }
 
   function deleteStructuredKey(row) {
-    dispatch("deleteStructuredKey", { kind: structuredKind, key: row.key, section: row.section });
+    onDeleteStructuredKey?.({ kind: structuredKind, key: row.key, section: row.section });
   }
 
   function addStructuredKey() {
     const key = newKeyName.trim();
     if (!key) return;
-    dispatch("saveStructuredKey", {
+    onSaveStructuredKey?.({
       kind: structuredKind,
       key,
       section: twoGroups ? newKeySection : null,
@@ -185,7 +205,7 @@
   const where = (row) => (row.section ? ` (${row.section})` : "");
 
   function handleClose() {
-    dispatch("close");
+    onclose?.();
   }
 </script>
 
@@ -194,7 +214,7 @@
     <div class="modal-card" use:modal style="max-width: 750px; width: 90%;">
       <div class="modal-header">
         <h2>Edit Configuration: {selectedConfigName}</h2>
-        <button class="modal-close" aria-label="Close dialog" on:click={handleClose}>&times;</button>
+        <button class="modal-close" aria-label="Close dialog" onclick={handleClose}>&times;</button>
       </div>
       <div class="modal-body" style="padding: 16px;">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
@@ -209,15 +229,14 @@
           error={fetchState.error}
           empty={fetchState.loading}
           failedText="The file could not be read."
-          onRetry={() => dispatch("retry")}
+          onRetry={() => onretry?.()}
         >
           <div class="structured-config-form">
             {#if isEnv}
               <EnvSettingsForm
                 instance={selectedInstance}
-                {backendUrl}
                 onnames={(names) => (formNames = names)}
-                onsaved={(res) => dispatch("envSaved", { kind: structuredKind, ...res })}
+                onsaved={(res) => onEnvSaved?.({ kind: structuredKind, ...res })}
               />
             {/if}
             {#if otherOnly}
@@ -263,7 +282,7 @@
                       class="btn btn-sm btn-save"
                       aria-label={row.section ? `Save ${row.key}${where(row)}` : undefined}
                       disabled={loading}
-                      on:click={() => saveStructuredKey(row, editedValues[row.id])}
+                      onclick={() => saveStructuredKey(row, editedValues[row.id])}
                     >
                       Save
                     </button>
@@ -275,7 +294,7 @@
                       title={imageHas(row)
                         ? "Give this key the value the image's own file has"
                         : "The image's own file doesn't have this key: this removes the key"}
-                      on:click={() => deleteStructuredKey(row)}
+                      onclick={() => deleteStructuredKey(row)}
                     >
                       {imageHas(row) ? "Reset" : "Clear"}
                     </button>
@@ -320,7 +339,7 @@
                 type="button"
                 class="btn btn-sm btn-save"
                 disabled={loading || !newKeyName.trim()}
-                on:click={addStructuredKey}
+                onclick={addStructuredKey}
               >
                 Add key
               </button>
@@ -332,7 +351,7 @@
         <button
           type="button"
           class="btn btn-neutral"
-          on:click={handleClose}
+          onclick={handleClose}
         >
           Close
         </button>

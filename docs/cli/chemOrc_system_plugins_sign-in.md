@@ -26,7 +26,7 @@ chemOrc system plugins sign-in [flags]
 
 ### SEE ALSO
 
-* [chemOrc system plugins](chemOrc_system_plugins.md)	 - The reverse proxy, the log viewer, the Network and the System Dashboard, and how users sign in
+* [chemOrc system plugins](chemOrc_system_plugins.md)	 - The reverse proxy, the log viewer, the Network and the System Dashboard, how users sign in, and alerts about failed jobs
 * [chemOrc system plugins sign-in oidc](chemOrc_system_plugins_sign-in_oidc.md)	 - Set up the OpenID Connect sign-in step by step: register the ELN, save the sign-in, test it
 * [chemOrc system plugins sign-in shibboleth](chemOrc_system_plugins_sign-in_shibboleth.md)	 - Set up the Shibboleth sign-in step by step: the Apache, the IdP, the registration, the ELN's button, the test
 

@@ -611,8 +611,7 @@ func HistoryEnable(iface string) error {
 		}
 	}
 	if !wasOn {
-		core.Conf.Set(core.JoinKey(core.HistoryWord, "enabled"), true)
-		if err := core.WriteConfig(false); err != nil {
+		if err := core.ReplaceAndWrite(core.JoinKey(core.HistoryWord, "enabled"), true); err != nil {
 			return core.ToError("cannot save %s: %w", core.JoinKey(core.HistoryWord, "enabled"), err)
 		}
 	}
@@ -646,8 +645,7 @@ func HistoryDisable(deleteRepo bool) error {
 		return nil
 	}
 	if HistoryEnabled() {
-		core.Conf.Set(core.JoinKey(core.HistoryWord, "enabled"), false)
-		if err := core.WriteConfig(false); err != nil {
+		if err := core.ReplaceAndWrite(core.JoinKey(core.HistoryWord, "enabled"), false); err != nil {
 			return core.ToError("cannot save %s: %w", core.JoinKey(core.HistoryWord, "enabled"), err)
 		}
 	}

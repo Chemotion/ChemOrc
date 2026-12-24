@@ -190,7 +190,8 @@ encrypted by restic: their password is their key, and the same warning holds.
 ## Keep a copy of the credentials file
 
 Everything that opens the backups is in one file in the chemOrc folder, `chem_orc.credentials`: the
-remote places with their logins, the archive passwords and the backup keys. It is readable by its owner
+remote places with their logins, the archive passwords and the backup keys (and, if you set up
+[alerts](../computer/alerts.md), their mail password and webhook address). It is readable by its owner
 only, and no backup, snapshot, archive, support bundle, log or history holds it.
 
 **Keep a copy of `chem_orc.credentials` apart from the backups, and a new copy whenever it changes.

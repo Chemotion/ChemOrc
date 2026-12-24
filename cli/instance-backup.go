@@ -13,9 +13,10 @@ import (
 
 // backupsCmd is the menu of `instance backup`.
 var backupsCmd = &cobra.Command{
-	Use:   "backup",
-	Short: "List, create, schedule, prune and restore the backups of an instance",
-	Args:  cobra.NoArgs,
+	Use:         "backup",
+	Annotations: traits(readOnly, belowMinimum),
+	Short:       "List, create, schedule, prune and restore the backups of an instance",
+	Args:        cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		return runMenu(cmd, labeledSubItems(cmd,
 			[2]string{"list", "list - the snapshots and archives, which ones a prune would remove, and whether they read back intact (see instance check backups)"},
@@ -161,8 +162,10 @@ func verifiedNote(r *backup.VerifyResult) string {
 // and verifying is a look, not a change): list shows what is there, check
 // backups says whether it reads back.
 var backupsVerifyCmd = &cobra.Command{
-	Use:   "backups [<stamp> | <archive id>]",
-	Short: "Read a snapshot set or the archive through without restoring it, and record whether it is intact",
+	Use: "backups [<stamp> | <archive id>]",
+	// the result of the check is kept next to the backups
+	Annotations: traits(readOnly, belowMinimum),
+	Short:       "Read a snapshot set or the archive through without restoring it, and record whether it is intact",
 	Long: "Reads a backup to its end without restoring anything: a snapshot set's files are decompressed and checked (an encrypted set is decrypted with its key, nothing plain is written), " +
 		"the archive is checked with `restic check` (its structure and index; the data packs are not read back). " +
 		"Without an argument the newest snapshot set is verified (the archive, when there is no snapshot). " +
@@ -170,7 +173,7 @@ var backupsVerifyCmd = &cobra.Command{
 		"A backup found damaged makes the command fail.",
 	Args: cobra.MaximumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		instanceName, err := getTargetInstance(cmd)
+		instanceName, err := targetInstance(cmd)
 		if err != nil {
 			return err
 		}
@@ -199,15 +202,16 @@ var backupsVerifyCmd = &cobra.Command{
 
 // backupsListCmd shows what is there and what a prune would remove; read-only.
 var backupsListCmd = &cobra.Command{
-	Use:   "list",
-	Short: "List the snapshots and restic archives of an instance, here or at their remote places, marked KEEP or PRUNE (deletes nothing)",
+	Use:         "list",
+	Annotations: traits(readOnly, belowMinimum),
+	Short:       "List the snapshots and restic archives of an instance, here or at their remote places, marked KEEP or PRUNE (deletes nothing)",
 	Long: "Lists the snapshots and restic archives of an instance, marked KEEP or PRUNE by the retention of their place; it deletes nothing. " +
 		"When a kind has a remote place, each backup also says where it is: \"here and there\", or, at the place (--remote), \"there only\". " +
 		"A full snapshot set or an archive on this computer that is not at the place yet is marked NOT YET SENT: the next run of its kind sends it. " +
 		"A database-only snapshot is never sent.",
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
-		instanceName, err := getTargetInstance(cmd)
+		instanceName, err := targetInstance(cmd)
 		if err != nil {
 			return err
 		}
@@ -237,8 +241,9 @@ var backupsListCmd = &cobra.Command{
 // backupsPruneCmd applies the retention rules (it was `instance backup list`; the
 // schedule has its own subcommand).
 var backupsPruneCmd = &cobra.Command{
-	Use:   "prune",
-	Short: "Apply age-based retention rules to prune older snapshots or restic archives",
+	Use:         "prune",
+	Annotations: traits(backupJob, belowMinimum),
+	Short:       "Apply age-based retention rules to prune older snapshots or restic archives",
 	Long: `Apply the retention rules of one place of the backups: delete the snapshots, or forget the
 restic archives, on this computer or, with --remote, at the remote place of their kind, that
 are past the place's retention. It asks first. Quiet mode can't ask: it prunes only with
@@ -304,7 +309,7 @@ are past the place's retention. It asks first. Quiet mode can't ask: it prunes o
 				return err
 			})
 		}
-		instanceName, err := getTargetInstance(cmd)
+		instanceName, err := targetInstance(cmd)
 		if err != nil {
 			return err
 		}
@@ -497,7 +502,7 @@ var backupsScheduleCmd = &cobra.Command{
 			}
 		} else {
 			var err error
-			if instanceName, err = getTargetInstance(cmd); err != nil {
+			if instanceName, err = targetInstance(cmd); err != nil {
 				return err
 			}
 			get = func() (backup.BackupSchedule, error) { return backup.GetBackupSchedule(instanceName) }

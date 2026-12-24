@@ -1,25 +1,28 @@
 <script>
   import Lede from "./Lede.svelte";
-  import { createEventDispatcher } from "svelte";
   import { errorText, isBusyAnswer, readJSON } from "../util/http-error.js";
   import { workspaceFilesError, workspaceFilesLoaded } from "../state/app-state.js";
   import DataState from "./DataState.svelte";
+  import { apiFetch, instancePath, serverUrl } from "../state/api.js";
 
-  const dispatch = createEventDispatcher();
+  let {
+    workspaceFiles = [],
+    workspaceFilesLoading = false,
+    loading = false,
+    onUploadStart,
+    onUploadSuccess,
+    onUploadError,
+    onOpenFile,
+    onretry
+  } = $props();
 
-  export let workspaceFiles = [];
-  export let workspaceFilesLoading = false;
-  export let BACKEND_URL = "";
-  export let loading = false;
-
-  let expandedFolders = {};
+  let expandedFolders = $state({});
   let fileInput;
   let uploadTargetInstance = "";
   let uploadTargetFolder = "";
 
   function toggleFolder(path) {
     expandedFolders[path] = !expandedFolders[path];
-    expandedFolders = { ...expandedFolders };
   }
 
   function isPathVisible(path, expanded) {
@@ -47,7 +50,7 @@
     const file = event.target.files[0];
     if (!file) return;
 
-    dispatch("uploadStart");
+    onUploadStart?.();
 
     const destPath = uploadTargetFolder ? `${uploadTargetFolder}/${file.name}` : file.name;
     const formData = new FormData();
@@ -55,32 +58,32 @@
     formData.append("destPath", destPath);
 
     try {
-      const res = await fetch(`${BACKEND_URL}/api/instances/${uploadTargetInstance}/copy/in`, {
+      const res = await apiFetch(instancePath(uploadTargetInstance, "copy", "in"), {
         method: "POST",
         body: formData
       });
       const data = await readJSON(res);
       if (res.ok) {
-        dispatch("uploadSuccess", { message: data.message || "File uploaded successfully." });
+        onUploadSuccess?.(data.message || "File uploaded successfully.");
       } else {
-        // on a 409 the fetch wrapper shows the busy message: no text here, but the
-        // event still ends the upload
-        dispatch("uploadError", { error: res.status === 409 && isBusyAnswer(data) ? "" : errorText(data, "Failed to upload file.") });
+        // on a 409 the API client shows the busy message: no text here, but the
+        // callback still ends the upload
+        onUploadError?.(res.status === 409 && isBusyAnswer(data) ? "" : errorText(data, "Failed to upload file."));
       }
     } catch (e) {
-      dispatch("uploadError", { error: "Upload failed: " + e.message });
+      onUploadError?.("Upload failed: " + e.message);
     } finally {
       event.target.value = "";
     }
   }
 
   function triggerDownload(instanceName, fileRelPath) {
-    const url = `${BACKEND_URL}/api/instances/${instanceName}/copy/out?srcPath=${encodeURIComponent(fileRelPath)}`;
+    const url = serverUrl(`${instancePath(instanceName, "copy", "out")}?srcPath=${encodeURIComponent(fileRelPath)}`);
     window.open(url, "_blank", "noopener,noreferrer");
   }
 
   function openFile(path) {
-    dispatch("openFile", { path });
+    onOpenFile?.(path);
   }
 </script>
 
@@ -90,7 +93,7 @@
   <input
     type="file"
     bind:this={fileInput}
-    on:change={handleFileUpload}
+    onchange={handleFileUpload}
     style="display: none;"
   />
   <div
@@ -103,7 +106,7 @@
       empty={workspaceFiles.length === 0}
       emptyText="No files found."
       failedText="The files could not be listed."
-      onRetry={() => dispatch("retry")}
+      onRetry={() => onretry?.()}
     >
       <div style="font-family: var(--font-body); font-size: 13px; display: flex; flex-direction: column; gap: 4px;">
         {#each workspaceFiles as file}
@@ -116,7 +119,7 @@
               type="button"
               class="explorer-item"
               style="display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; background: none; border: none; padding: 0; font: inherit; color: inherit; text-align: left; cursor: pointer;"
-              on:click={() => file.isDir ? toggleFolder(file.path) : openFile(file.path)}
+              onclick={() => file.isDir ? toggleFolder(file.path) : openFile(file.path)}
             >
               {#if file.isDir}
                 <span style="font-size: 14px; line-height: 1; user-select: none;">
@@ -142,7 +145,10 @@
                       class="btn-action"
                       title="Upload file to this folder"
                       disabled={loading}
-                      on:click|stopPropagation={() => triggerUpload(file.instance, parts.slice(2).join("/"))}
+                      onclick={(e) => {
+                        e.stopPropagation();
+                        triggerUpload(file.instance, parts.slice(2).join("/"));
+                      }}
                       style="background: none; border: none; color: var(--text-dark); cursor: pointer; padding: 2px; display: flex; align-items: center; justify-content: center; border-radius: 3px;"
                     >
                       <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -156,7 +162,10 @@
                       type="button"
                       class="btn-action"
                       title="Download file"
-                      on:click|stopPropagation={() => triggerDownload(file.instance, parts.slice(2).join("/"))}
+                      onclick={(e) => {
+                        e.stopPropagation();
+                        triggerDownload(file.instance, parts.slice(2).join("/"));
+                      }}
                       style="background: none; border: none; color: var(--text-dark); cursor: pointer; padding: 2px; display: flex; align-items: center; justify-content: center; border-radius: 3px; margin-left: 6px;"
                     >
                       <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">

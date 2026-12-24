@@ -4,6 +4,7 @@
   // is chosen; onuse gets another choice ({source, address}).
   import { ask } from "../state/ask.svelte.js";
   import { errorText, readJSON } from "../util/http-error.js";
+  import { instancePath, sendJSON } from "../state/api.js";
 
   let { instanceName, service, use, disabled = false, onuse } = $props();
 
@@ -31,11 +32,7 @@
     checking = true;
     check = null;
     try {
-      const res = await fetch(`/api/instances/${instanceName}/services/${service.name}/check`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ address: address.trim() })
-      });
+      const res = await sendJSON(instancePath(instanceName, "services", service.name, "check"), "POST", { address: address.trim() });
       const data = await readJSON(res);
       check = res.ok ? data : { error: errorText(data, "The server could not be checked.") };
     } catch (e) {

@@ -14,7 +14,7 @@ describe("the host's details and notices", () => {
 
   it("keeps the last answer when a later read fails, and says why until one succeeds", async () => {
     const onRead = vi.fn();
-    const host = createHostInfo({ backendUrl: "", onRead });
+    const host = createHostInfo({ onRead });
     await host.fetchInfo();
     const good = answers["/api/system/info"];
     answers["/api/system/info"] = () => new Response("oops", { status: 500 });
@@ -28,7 +28,7 @@ describe("the host's details and notices", () => {
   });
 
   it("shows no part as the whole answer: a change without an answer is dropped", async () => {
-    const host = createHostInfo({ backendUrl: "" });
+    const host = createHostInfo({});
     host.patch({ credentials: {} });
     expect(host.info).toBeNull();
     await host.fetchInfo();
@@ -40,7 +40,7 @@ describe("the host's details and notices", () => {
   });
 
   it("clears the failed jobs on the server, and dismisses the GitHub notice by its text", async () => {
-    const host = createHostInfo({ backendUrl: "" });
+    const host = createHostInfo({});
     await host.fetchInfo();
     await host.dismiss.cron();
     expect(fetch).toHaveBeenLastCalledWith("/api/system/cron-failures/clear", { method: "POST" });
@@ -63,7 +63,7 @@ describe("the notice of the changed credentials file", () => {
     };
     const errors = [];
     vi.stubGlobal("fetch", vi.fn(answer));
-    const notice = createCredentialsNotice({ backendUrl: "", host, notify: { setError: (m) => errors.push(m) }, isLoggedOut: () => false });
+    const notice = createCredentialsNotice({ host, notify: { setError: (m) => errors.push(m) }, isLoggedOut: () => false });
     return { host, errors, notice };
   }
 

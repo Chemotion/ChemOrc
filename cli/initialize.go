@@ -97,30 +97,15 @@ func confirmAirgap() bool {
 	return true
 }
 
-// startupFreeCommands touch only chemOrc's own log or the user's shell files
-// and need nothing of the
-// normal start: no Docker and Compose check, no configuration (a broken
-// chem_orc.yml is what the admin may be looking into), no locks, no history
-// hook, no welcome. The log is exactly what has to stay readable when those
-// fail. They never set lastCommand, so the deferred cleanups of Execute that
-// touch the configuration don't run for them.
-var startupFreeCommands = map[string]bool{
-	"system check log":          true,
-	"system completion":         true,
-	"system completion enable":  true,
-	"system completion disable": true,
-}
-
 // startupArgs are the command line the start-up check looks at; a variable
 // so tests can name another.
 var startupArgs = func() []string { return os.Args[1:] }
 
-// startupFreeRun reports whether this run is of a startupFreeCommands
-// command. InitConf (a cobra initializer) runs before any command hook and
+// startupFreeRun reports whether this run is of a startupFree command. InitConf (a cobra initializer) runs before any command hook and
 // has no command at hand, so it asks the command line.
 func startupFreeRun() bool {
 	found, _, err := rootCmd.Find(startupArgs())
-	return err == nil && found != nil && startupFreeCommands[commandPath(found)]
+	return err == nil && isStartupFree(found)
 }
 
 // initConf is core.InitConf, but not for a start-up-free command: a missing

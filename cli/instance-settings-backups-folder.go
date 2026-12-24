@@ -49,7 +49,7 @@ func newFolderCmd(kind string) *cobra.Command {
 // warning and a confirmation when there are any.
 func runFolder(cmd *cobra.Command, kind string) error {
 	kinds := kind + "s"
-	name, err := getTargetInstance(cmd)
+	name, err := targetInstance(cmd)
 	if err != nil {
 		return err
 	}

@@ -33,16 +33,6 @@ const (
 
 var shibbolethPath = []string{"system", "plugins", "sign-in", "shibboleth"}
 
-// shibbolethInstancePaths are the commands that read -i, for the warning of
-// `system`.
-func shibbolethInstancePaths() []string {
-	var paths []string
-	for _, sub := range []string{"register", "sign-in", "app-id", "check"} {
-		paths = append(paths, strings.Join(append(append([]string{}, shibbolethPath...), sub), " "))
-	}
-	return paths
-}
-
 // printChecklist prints the steps of the Apache and of each instance.
 func printChecklist(guide signin.ShibbolethGuide) {
 	printStep := func(number int, step signin.SetupStep) {
@@ -107,9 +97,10 @@ func nextShibbolethItem(guide signin.ShibbolethGuide) (menuItem, bool) {
 }
 
 var shibbolethCmd = &cobra.Command{
-	Use:   "shibboleth",
-	Args:  cobra.NoArgs,
-	Short: "Set up the Shibboleth sign-in step by step: the Apache, the IdP, the registration, the ELN's button, the test",
+	Use:         "shibboleth",
+	Annotations: traits(readOnly),
+	Args:        cobra.NoArgs,
+	Short:       "Set up the Shibboleth sign-in step by step: the Apache, the IdP, the registration, the ELN's button, the test",
 	Long: `Set up Shibboleth, so that users sign in to the ELN with their account at your institution. Registering with
 the identity provider (IdP) takes days, so the setup is a checklist that shows where you are, from what is there.
 First you choose the Apache the browsers reach: chemOrc's own one, or one of your institution. Then come the steps
@@ -141,9 +132,10 @@ Without a subcommand it shows the checklist and a menu whose first entry is the 
 }
 
 var shibbolethStatusCmd = &cobra.Command{
-	Use:   "status",
-	Args:  cobra.NoArgs,
-	Short: "Show the checklist of the Shibboleth setup for all instances",
+	Use:         "status",
+	Annotations: traits(readOnly),
+	Args:        cobra.NoArgs,
+	Short:       "Show the checklist of the Shibboleth setup for all instances",
 	RunE: func(_ *cobra.Command, _ []string) error {
 		guide, err := signin.ShibbolethSetup()
 		if err != nil {
@@ -361,7 +353,7 @@ func showOwnApache() error {
 
 // currentShibbolethInstance is the setup of the chosen instance.
 func currentShibbolethInstance(cmd *cobra.Command) (signin.ShibbolethInstance, signin.ShibbolethGuide, error) {
-	name, err := getTargetInstance(cmd)
+	name, err := targetInstance(cmd)
 	if err != nil {
 		return signin.ShibbolethInstance{}, signin.ShibbolethGuide{}, err
 	}
@@ -380,9 +372,10 @@ func currentShibbolethInstance(cmd *cobra.Command) (signin.ShibbolethInstance, s
 var registerStates = map[string]string{"sent": core.ShibbolethSent, "confirmed": core.ShibbolethConfirmed, "none": ""}
 
 var shibbolethRegisterCmd = &cobra.Command{
-	Use:   "register",
-	Args:  cobra.NoArgs,
-	Short: "Show what the IdP's people need for the registration, save the metadata file, note how far it is",
+	Use:         "register",
+	Annotations: traits(usesInstance),
+	Args:        cobra.NoArgs,
+	Short:       "Show what the IdP's people need for the registration, save the metadata file, note how far it is",
 	Long: `Print the values the IdP's people need and the text of the e-mail to them. --` + flagSave + ` <file> writes the
 metadata file to attach (it asks before it overwrites a file). --` + flagRegState + ` sent, confirmed or none notes how far the
 registration is; interactively you are asked.`,
@@ -466,9 +459,10 @@ func saveSPMetadata(name, file string) error {
 }
 
 var shibbolethSignInCmd = &cobra.Command{
-	Use:   "sign-in",
-	Args:  cobra.NoArgs,
-	Short: "Switch the ELN's Shibboleth button on or off, and name it",
+	Use:         "sign-in",
+	Annotations: traits(usesInstance),
+	Args:        cobra.NoArgs,
+	Short:       "Switch the ELN's Shibboleth button on or off, and name it",
 	Long: `Change the ELN's setting of the Shibboleth button: --` + flagLabel + ` names it ("Login with <label>"), --` + flagUID + `, --` + flagEmail + `,
 --` + flagFirstName + ` and --` + flagLastName + ` name the attributes the ELN takes the user's data from (what is not given
 stays). --` + flagOff + ` switches the button off. Other sign-in services stay as they are. The ELN reads the setting when it
@@ -543,13 +537,14 @@ starts, so the instance has to restart; you are asked.`,
 }
 
 var shibbolethAppIDCmd = &cobra.Command{
-	Use:   "app-id [id]",
-	Args:  cobra.MaximumNArgs(1),
-	Short: "Change the instance's applicationId, a name only inside the Apache",
+	Use:         "app-id [id]",
+	Annotations: traits(usesInstance),
+	Args:        cobra.MaximumNArgs(1),
+	Short:       "Change the instance's applicationId, a name only inside the Apache",
 	Long: `Change the applicationId of the instance: only a name inside the Apache, not the one the IdP knows. Change it
 only when it has to match an existing set-up.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		name, err := getTargetInstance(cmd)
+		name, err := targetInstance(cmd)
 		if err != nil {
 			return err
 		}
@@ -566,13 +561,14 @@ only when it has to match an existing set-up.`,
 }
 
 var shibbolethCheckCmd = &cobra.Command{
-	Use:   "check",
-	Args:  cobra.NoArgs,
-	Short: "Run the checks of the finished setup; fails when one fails",
+	Use:         "check",
+	Annotations: traits(readOnly, usesInstance),
+	Args:        cobra.NoArgs,
+	Short:       "Run the checks of the finished setup; fails when one fails",
 	Long: `Check what can be checked without a person who signs in: the IdP's metadata, the Apache's Shibboleth service,
 the ELN's button, the way from the button to the IdP, and that nobody gets past the Apache to the ELN. The exit status is not zero when a check fails.`,
 	RunE: func(cmd *cobra.Command, _ []string) error {
-		name, err := getTargetInstance(cmd)
+		name, err := targetInstance(cmd)
 		if err != nil {
 			return err
 		}

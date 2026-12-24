@@ -680,12 +680,12 @@ test.describe("services page", () => {
 
   test("switches of a running instance are noted, and leaving the page asks about them", async ({ app }) => {
     const { page } = app;
-    app.on("POST /api/instances/testinst/services/converter/source", { source: "off" });
+    app.on("POST /api/instances/testinst/services/sources", { services: { converter: { source: "off" } } });
     await app.open();
     await page.getByRole("button", { name: "Services", exact: true }).click();
     const panel = page.getByTestId("services-page");
     const slider = panel.getByLabel("Service converter on").locator("xpath=..").locator(".slider");
-    const toggles = () => app.sent("POST", "/api/instances/testinst/services/converter/source");
+    const toggles = () => app.sent("POST", "/api/instances/testinst/services/sources");
     await slider.click();
     await expect(panel.getByText("off after the restart")).toBeVisible();
     await expect(panel.getByRole("button", { name: "Refresh" })).toHaveCount(0);
@@ -749,7 +749,7 @@ test.describe("services page", () => {
   test("another server is asked, noted, and used after the restart", async ({ app }) => {
     const { page } = app;
     app.on("POST /api/instances/testinst/services/converter/check", ({ body }) => ({ address: `${body.address}/`, state: "fails", text: "it refuses the connection" }));
-    app.on("POST /api/instances/testinst/services/converter/source", { source: "elsewhere" });
+    app.on("POST /api/instances/testinst/services/sources", { services: { converter: { source: "elsewhere" } } });
     await app.open();
     const row = await openService(page, "converter");
     await row.getByLabel("Another server").check();
@@ -760,7 +760,7 @@ test.describe("services page", () => {
     await expect(row.getByText("on converter.example.org after the restart")).toBeVisible();
     await page.getByRole("button", { name: "Restart ELN to Apply Changes" }).click();
     await expect.poll(() => app.sent("POST", "/api/instances/testinst/restart").length).toBe(1);
-    expect(app.sent("POST", "/api/instances/testinst/services/converter/source")[0].body).toEqual({ source: "elsewhere", address: "https://converter.example.org/" });
+    expect(app.sent("POST", "/api/instances/testinst/services/sources")[0].body).toEqual({ services: { converter: { source: "elsewhere", address: "https://converter.example.org/" } } });
   });
 });
 

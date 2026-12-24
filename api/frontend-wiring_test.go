@@ -10,9 +10,7 @@ import (
 // another, a helper that takes the path as a variable. The key is the file
 // and the literal (or first argument) as written.
 var feDynamicCalls = map[string]feDynamic{
-	"lib/util/page-fetch.js `${backendUrl}${CLIENT_LOG_PATH}`": {why: "the path is the constant in lib/util/client-errors.js, listed there"},
-	"lib/util/page-fetch.js input":                             {why: "the page's own fetch wrapper passes on whatever the page requests; each request is read where it is made"},
-	"lib/components/TerminalConsole.svelte wsUri":              {why: "the socket address is built above; its literal is listed"},
+	"lib/components/TerminalConsole.svelte wsUri": {why: "the socket address is built above; its literal is listed"},
 	"lib/components/TerminalConsole.svelte /api/instances/${encodeURIComponent(selectedInstance)}/console/ws?type=${encodeURIComponent(activeConsoleType)}": {
 		requests: []string{"GET /api/instances/:p/console/ws"}, why: "the WebSocket address"},
 	"lib/components/WorkspaceExplorer.svelte url": {why: "the address is built above; its literal is listed"},
@@ -30,24 +28,27 @@ var feDynamicCalls = map[string]feDynamic{
 		requests: []string{"POST /api/instances/:p/backups/folder/check"}, why: "check() posts the folder of the form"},
 	"lib/util/backup-folder.js /api/instances/${name}/backups/folder": {
 		requests: []string{"POST /api/instances/:p/backups/folder"}, why: "save() posts the folder, and again with move once the move is confirmed"},
-	"lib/util/client-errors.js /api/system/client-log": {requests: []string{"POST /api/system/client-log"}, why: "the constant page-fetch.js posts to"},
+	"lib/util/client-errors.js /api/system/client-log": {requests: []string{"POST /api/system/client-log"}, why: "the constant the API client posts to"},
 	"lib/state/instance-actions.js url":                {why: "the helper posting a restore; its callers pass literals"},
 	"lib/state/instance-actions.js /api/instances/${name}/${action}": {
 		requests: []string{"POST /api/instances/:p/start", "POST /api/instances/:p/stop", "POST /api/instances/:p/restart"},
 		why:      "performAction() is called with start, stop and restart"},
 	"lib/state/instance-actions.js /api/instances/${name}/${action}?forceRetired=true": {
 		requests: []string{"POST /api/instances/:p/start"}, why: "the retry of a start the user confirmed"},
-	"lib/state/load-state.svelte.js url":                                         {why: "getJSON itself; its callers pass literals"},
-	"lib/state/operation-progress.svelte.js `${backendUrl}${CANCEL_PULL_PATH}`":  {why: "the path is the constant above, listed"},
+	"lib/state/api.js path":                                                      {why: "the client passes on the path it is given; each request is read where it is made"},
+	"lib/state/api.js url":                                                       {why: "the client passes on the path it is given; each request is read where it is made"},
+	"lib/state/api.js serverUrl(CLIENT_LOG_PATH)":                                {why: "the path is the constant in lib/util/client-errors.js, listed there"},
+	"lib/state/api.js /api/instances/":                                           {why: "instancePath itself; its uses are written out"},
+	"lib/state/operation-progress.svelte.js CANCEL_PULL_PATH":                    {why: "the path is the constant above, listed"},
 	"lib/state/operation-progress.svelte.js /api/operations/current/cancel-pull": {requests: []string{"POST /api/operations/current/cancel-pull"}, why: "a constant"},
-	"lib/util/service-versions.js /api/instances/${encodeURIComponent(instanceName)}/parcel-request${query}": {
+	"lib/util/service-versions.js /api/instances/${instanceName}/parcel-request${query}": {
 		requests: []string{"GET /api/instances/:p/parcel-request"}, why: "a download link"},
-	"lib/state/shibboleth-guide.svelte.js /api/instances/${encodeURIComponent(name)}/sign-in/shibboleth/metadata": {
+	"lib/state/shibboleth-guide.svelte.js /api/instances/${name}/sign-in/shibboleth/metadata": {
 		requests: []string{"GET /api/instances/:p/sign-in/shibboleth/metadata"}, why: "a download link"},
-	"lib/state/chemorc-update.svelte.js `${backendUrl}${PATH}`": {why: "the path is the constant below, listed"},
+	"lib/state/chemorc-update.svelte.js PATH": {why: "the path is the constant below, listed"},
 	"lib/state/chemorc-update.svelte.js /api/system/chemorc-update": {
 		requests: []string{"GET /api/system/chemorc-update", "POST /api/system/chemorc-update"}, why: "a constant: read to show the button and to find the new program, posted to update"},
-	"lib/state/system-tools.svelte.js `${backendUrl}${path}`": {why: "runParcel; its callers pass literals"},
+	"lib/state/system-tools.svelte.js path": {why: "runParcel; its callers pass literals"},
 	"lib/state/system-tools.svelte.js /api/system/parcel/download?id=${encodeURIComponent(id)}": {
 		requests: []string{"GET /api/system/parcel/download"}, why: "a download link"},
 	"lib/state/system-tools.svelte.js /api/system/support-bundle${withPII ? \"?with-pii=true\" : \"\"}": {
@@ -63,6 +64,9 @@ var feDynamicCalls = map[string]feDynamic{
 	"lib/components/ServicesPanel.svelte /api/instances/${instanceName}/services/${service}/${path}": {
 		requests: []string{"POST /api/instances/:p/services/:p/source", "POST /api/instances/:p/services/:p/version", "POST /api/instances/:p/services/:p/rollback"},
 		why:      "post() is called with source, version and rollback"},
+	"lib/state/alerts.svelte.js /api/system/alerts/${path}": {
+		requests: []string{"POST /api/system/alerts/mail", "POST /api/system/alerts/webhook", "POST /api/system/alerts/remove", "POST /api/system/alerts/test"},
+		why:      "post() is called with mail, webhook, remove and test"},
 	"lib/state/system-settings.svelte.js /api/system/telemetry/${action}": {
 		requests: []string{"POST /api/system/telemetry/enable", "POST /api/system/telemetry/disable"}, why: "setTelemetry() is called with enable and disable"},
 	"lib/state/web-tool.svelte.js /api/system/${name}/status": {

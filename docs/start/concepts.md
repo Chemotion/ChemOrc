@@ -41,6 +41,7 @@
   │   ├── instances
   │   ├── check           info · addresses · log
   │   ├── plugins         proxy · dozzle · goaccess · glances (status · configure · start · stop)
+  │   │                   · alerts (status · mail · webhook · test · remove)
   │   │                   · sign-in oidc (show · set · test · disable)
   │   │                   · sign-in shibboleth (status · apache · idp · register · sign-in · app-id · check)
   │   ├── history         list · show · diff · enable · disable · restore · prune

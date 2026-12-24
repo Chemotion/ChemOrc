@@ -9,7 +9,6 @@
     removeForce = $bindable(),
     selectedInstance,
     showRemoveInstanceConfirmModal = $bindable(),
-    backendUrl = "",
   } = $props();
 
   // the folders chosen for its backups, named as kept
@@ -18,7 +17,7 @@
     keptLines = [];
     if (!showRemoveInstanceConfirmModal || !selectedInstance) return;
     const name = selectedInstance;
-    fetchChosenFolders(backendUrl, name).then((folders) => {
+    fetchChosenFolders(name).then((folders) => {
       if (name === selectedInstance) keptLines = keptFolderLines(folders);
     });
   });
@@ -32,7 +31,7 @@
         <h2>Confirm Delete</h2>
         <button
           class="modal-close" aria-label="Close dialog"
-          on:click={() => (showRemoveInstanceConfirmModal = false)}
+          onclick={() => (showRemoveInstanceConfirmModal = false)}
           >&times;</button
         >
       </div>
@@ -75,14 +74,14 @@
         <button
           type="button"
           class="btn btn-neutral"
-          on:click={() => (showRemoveInstanceConfirmModal = false)}
+          onclick={() => (showRemoveInstanceConfirmModal = false)}
           >Cancel</button
         >
         <button
           type="button"
           class="btn btn-delete"
           disabled={!destructiveDryRun && destructiveConfirmText !== selectedInstance}
-          on:click={() => instanceActions.removeInstance()}
+          onclick={() => instanceActions.removeInstance()}
           >{destructiveDryRun ? "Preview Removal" : "Remove Permanently"}</button
         >
       </div>

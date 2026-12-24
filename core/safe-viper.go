@@ -139,6 +139,7 @@ func (c *SafeViper) ConfigFileUsed() string {
 // alone, because pinning them would freeze the flags' values; they're only
 // read leaf by leaf, where this problem doesn't occur.
 func (c *SafeViper) Set(key string, value any) {
+	noteDrySetting(c, key)
 	c.rmu.Lock()
 	defer c.rmu.Unlock()
 	path := strings.Split(strings.ToLower(key), ".")
@@ -169,6 +170,7 @@ func (c *SafeViper) Set(key string, value any) {
 // Viper whose file layer is the current settings with the change made, binds
 // the flags again and pins again what was Set under them.
 func (c *SafeViper) Replace(key string, value any) error {
+	noteDrySetting(c, key)
 	c.rmu.Lock()
 	defer c.rmu.Unlock()
 	path := strings.Split(strings.ToLower(key), ".")
@@ -188,15 +190,40 @@ func (c *SafeViper) Replace(key string, value any) error {
 	for bound, flag := range c.boundFlags {
 		_ = fresh.BindPFlag(bound, flag) // bound before: can't fail
 	}
+	whole := strings.Join(path, ".")
 	for pinnedKey, v := range c.pinned {
-		if value == nil && (pinnedKey == strings.Join(path, ".") || strings.HasPrefix(pinnedKey, strings.Join(path, ".")+".")) {
+		// an older pinned value would win over the one given now
+		if pinnedKey == whole || strings.HasPrefix(pinnedKey, whole+".") {
 			delete(c.pinned, pinnedKey)
 			continue
 		}
 		fresh.Set(pinnedKey, v)
 	}
+	if value != nil && len(path) > 1 && c.hasBoundFlagUnderLocked(path[0]) {
+		if c.pinned == nil {
+			c.pinned = map[string]any{}
+		}
+		c.pinned[whole] = value
+		fresh.Set(whole, value)
+	}
 	c.v = fresh
 	return nil
+}
+
+// settingAt is the value of key, a section as a map of its own; nil when it
+// is not set.
+func (c *SafeViper) settingAt(key string) any {
+	c.rmu.RLock()
+	defer c.rmu.RUnlock()
+	var value any = c.v.AllSettings()
+	for _, seg := range strings.Split(strings.ToLower(key), ".") {
+		tree, ok := value.(map[string]any)
+		if !ok {
+			return nil
+		}
+		value = tree[seg]
+	}
+	return value
 }
 
 // deleteInTree removes tree[path...], if there.

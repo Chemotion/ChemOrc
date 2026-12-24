@@ -248,7 +248,7 @@ func runSetup(name string, start bool) {
 		}
 		if start {
 			setSetup(name, setupInfo{State: setupStarting, Start: start})
-			engine.InstanceStart(name)
+			return engine.InstanceStart(name)
 		}
 		return nil
 	})

@@ -32,7 +32,7 @@ describe("the folder of the snapshots on the Backups page", () => {
   let notify;
 
   function setup() {
-    const backups = createBackupsState({ backendUrl: "", notify, getSelectedInstance: () => "inst", getCurrentPage: () => "backups" });
+    const backups = createBackupsState({ notify, getSelectedInstance: () => "inst", getCurrentPage: () => "backups" });
     render(BackupsView, { backups, onOpenRestoreBackupModal() {}, onExecuteRestoreArchive() {} });
     return backups;
   }
@@ -118,7 +118,7 @@ describe("the folder form's answers", () => {
       if (!/\/backups\/folder(\/check)?(\?kind=(\w+))?$/.test(url)) return reply([]);
       return respond(options.method || "GET") || reply(chosen);
     });
-    backups = createBackupsState({ backendUrl: "", notify, getSelectedInstance: () => "inst", getCurrentPage: () => "backups" });
+    backups = createBackupsState({ notify, getSelectedInstance: () => "inst", getCurrentPage: () => "backups" });
     render(BackupsView, { backups, onOpenRestoreBackupModal() {}, onExecuteRestoreArchive() {} });
     await backups.folders.snapshot.fetchFolder();
   });

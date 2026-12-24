@@ -26,7 +26,7 @@ chemOrc system plugins proxy [flags]
 
 ### SEE ALSO
 
-* [chemOrc system plugins](chemOrc_system_plugins.md)	 - The reverse proxy, the log viewer, the Network and the System Dashboard, and how users sign in
+* [chemOrc system plugins](chemOrc_system_plugins.md)	 - The reverse proxy, the log viewer, the Network and the System Dashboard, how users sign in, and alerts about failed jobs
 * [chemOrc system plugins proxy configure](chemOrc_system_plugins_proxy_configure.md)	 - Set up reverse proxy parameters
 * [chemOrc system plugins proxy remove](chemOrc_system_plugins_proxy_remove.md)	 - Take the reverse proxy away; each instance gets its own address back
 * [chemOrc system plugins proxy start](chemOrc_system_plugins_proxy_start.md)	 - Start proxy service

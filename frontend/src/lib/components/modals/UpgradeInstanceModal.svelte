@@ -20,9 +20,9 @@
     <div class="modal-card" use:modal>
       <div class="modal-header">
         <h2>Upgrade Instance: <span class="instance-name">{selectedInstance}</span></h2>
-        <button class="modal-close" aria-label="Close dialog" on:click={() => (showUpgradeModal = false)}>&times;</button>
+        <button class="modal-close" aria-label="Close dialog" onclick={() => (showUpgradeModal = false)}>&times;</button>
       </div>
-      <form on:submit|preventDefault={() => instanceActions.executeUpgradeInstance()}>
+      <form onsubmit={(e) => { e.preventDefault(); instanceActions.executeUpgradeInstance(); }}>
         <div class="modal-body">
           <ComposeSourcePicker purpose="upgrade" instance={selectedInstance} bind:value={upgradeUse} />
           <div class="form-group">
@@ -58,7 +58,7 @@
           </label>
         </div>
         <div class="modal-footer">
-          <button type="button" class="btn btn-neutral" on:click={() => (showUpgradeModal = false)}>Cancel</button>
+          <button type="button" class="btn btn-neutral" onclick={() => (showUpgradeModal = false)}>Cancel</button>
           <button type="submit" class="btn btn-start" disabled={loading}>
             {upgradeAction === "all" ? "Upgrade" : upgradeAction === "prepare" ? "Prepare" : upgradeAction === "upgrade-only" ? "Upgrade (prepared)" : "Pull Image"}
           </button>

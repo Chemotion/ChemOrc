@@ -311,7 +311,7 @@ What stands behind the branch is its protection on GitHub:
 chemOrc never applies a feed patch on its own: you choose each one, and every change takes
 a snapshot first. A patch file whose sha256 does not match is refused and logged. Signing
 the binaries, the release list and the patch list with one offline maintainer key is
-planned for 3.1.
+planned for a later release.
 
 ## Backups
 

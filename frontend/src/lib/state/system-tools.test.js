@@ -46,7 +46,7 @@ describe("history and support bundle panels", () => {
       }
       return reply({ error: "unexpected " + url }, 404);
     });
-    tools = createSystemToolsState({ backendUrl: "", notify });
+    tools = createSystemToolsState({ notify });
   });
   afterEach(() => vi.unstubAllGlobals());
 
@@ -110,7 +110,7 @@ describe("history and support bundle panels", () => {
     expect(link.getAttribute("href")).toBe("/api/system/support-bundle");
     await fireEvent.click(screen.getByLabelText("Include the ELN's own log files"));
     await waitFor(() => expect(link.getAttribute("href")).toBe("/api/system/support-bundle?with-pii=true"));
-    expect(supportBundleUrl("http://h", true)).toBe("http://h/api/system/support-bundle?with-pii=true");
+    expect(supportBundleUrl(true)).toBe("/api/system/support-bundle?with-pii=true");
   });
 
   it("names every instance whose log files the support bundle would hold, and says what is always in it", async () => {

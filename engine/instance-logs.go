@@ -17,7 +17,7 @@ import (
 )
 
 // InstanceLog fetches and outputs docker container logs.
-func InstanceLog(givenName string, args []string, logOf *[]string, follow bool) {
+func InstanceLog(givenName string, args []string, logOf *[]string, follow bool) error {
 	for _, service := range *logOf {
 		core.LogInfo("Printing logs for the instance-service called %s-%s.", givenName, service)
 		argv := []string{"logs"}
@@ -37,10 +37,11 @@ func InstanceLog(givenName string, args []string, logOf *[]string, follow bool) 
 					core.LogWarn(errPrint, "Error while printing logs for the instance-container called %s-%s.", givenName, service)
 				}
 			} else {
-				core.LogFatal(err, "Failed to get logs for the instance-container called %s-%s.", givenName, service)
+				return core.Failure(err, "Failed to get logs for the instance-container called %s-%s.", givenName, service)
 			}
 		}
 	}
+	return nil
 }
 
 // logContainer is the container of a service of an instance, found by its

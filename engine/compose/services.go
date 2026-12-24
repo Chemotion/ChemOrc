@@ -2,9 +2,8 @@ package compose
 
 import (
 	"cmp"
+	"maps"
 	"net/url"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 
@@ -186,146 +185,203 @@ func withoutLogin(address string) (bare string, held bool) {
 	return address, false
 }
 
-// SetServiceUse says where the ELN of an instance gets a service: from the
-// container of this instance, from another server, or not at all. It writes
-// the service model to chem_orc.yml, generates compose.orc.yml from it
-// (spectra together with msconvert) and tells the ELN the address in its own
-// file (syncElnFile). Only a service used from here has a container: one that
-// was there is stopped and removed first, so it does not keep running. The
-// ELN reads its files at boot: a changed file means a restart is due. When a
-// service goes off it says what stops working.
-func SetServiceUse(givenName, serviceName string, use ServiceUse) (res ServiceToggleResult, err error) {
+// SetServiceUse is SetServiceUses for one service.
+func SetServiceUse(givenName, serviceName string, use ServiceUse) (ServiceToggleResult, error) {
+	results, err := SetServiceUses(givenName, map[string]ServiceUse{serviceName: use})
+	return results[serviceName], err
+}
+
+// serviceUseChange is the change of one service in SetServiceUses.
+type serviceUseChange struct {
+	service    string
+	use        ServiceUse
+	before     ServiceUse
+	remembered string   // the address the service model keeps
+	members    []string // the service and those switched with it, as far as the instance has them
+	turnedOff  []string // the members whose containers were on and are not any more
+	result     ServiceToggleResult
+}
+
+// SetServiceUses says where the ELN of an instance gets services: from the
+// container of this instance, from another server, or not at all. All of
+// them are changed or, on an error, none. It writes the service models to
+// chem_orc.yml, generates compose.orc.yml from them (spectra together with
+// msconvert) and tells the ELN the addresses in its own files (syncElnFile).
+// Only a service used from here has a container: one that was there is
+// stopped and removed first, so it does not keep running (after an error it
+// comes back with the next start). The ELN reads its files at boot: a changed
+// file means a restart is due. When a service goes off its result says what
+// stops working.
+func SetServiceUses(givenName string, uses map[string]ServiceUse) (results map[string]ServiceToggleResult, err error) {
 	defer core.HoldInterrupt("service change of " + givenName)(&err)
 	done := core.ActionStart("service configure", givenName)
 	defer func() { done(err, recover()) }()
-	enable := use.Source == core.ServiceHere
-	if !enable && slices.Contains(coreServices, serviceName) {
-		return res, core.ToError("service %s is a core service and cannot be disabled", serviceName)
-	}
 	name := core.InternalNameOrEmpty(givenName)
 	if name == "" {
-		return res, core.ToError("invalid instance name")
-	}
-	compServices, orcServices, err := instanceServiceFiles(givenName)
-	if err != nil {
-		return res, err
-	}
-	if core.FindMapValue(compServices, serviceName) == nil {
-		return res, core.ToError("%s has no service %s", givenName, serviceName)
-	}
-	if use.Source == core.ServiceElsewhere {
-		if use.Address, err = CheckedServiceAddress(givenName, serviceName, use.Address); err != nil {
-			return res, err
-		}
-	} else {
-		use.Address = ""
+		return nil, core.ToError("invalid instance name")
 	}
 	models, err := core.ServiceModels(givenName)
 	if err != nil {
-		return res, err
+		return nil, err
+	}
+	changes, err := planServiceUses(givenName, uses, models)
+	if err != nil {
+		return nil, err
 	}
 	if err := checkOrcFile(givenName, name); err != nil {
-		return res, err
+		return nil, err
 	}
-	wasOn, _ := serviceEnabled(models, orcServices, serviceName)
-	before := serviceUse(givenName, serviceName, wasOn)
-	remembered := use.Address
-	if use.Source == core.ServiceOff {
-		if remembered = before.Address; remembered == "" && before.Source == core.ServiceOff {
-			remembered = models[serviceName].Address
-		}
-	}
-	if bare, held := withoutLogin(remembered); held {
-		remembered = bare
-		res.Warnings = append(res.Warnings, core.ToSprintf("The address of %s held a user name or password. It is remembered without them", serviceName))
-	}
-	// The ELN's file first: if it can't be written nothing else changes
+	// The ELN's files first: if one can't be written nothing else changes
 	// (pdftext off without its file would answer 503 to every upload).
-	var undoFile func()
-	if res.ElnFile, res.ElnFileChanged, undoFile, err = syncElnFile(givenName, serviceName, use); err != nil {
-		link, _ := core.ServiceElnLinkFor(serviceName)
-		if use.Source != core.ServiceOff || before.Source == core.ServiceElsewhere || link.Fallback {
-			return res, err
-		}
-		// without its container the service is off all the same
-		core.LogWarn(err, "%s goes off, but the ELN of %s keeps its address and tries it in vain", serviceName, givenName)
+	undoFiles, err := syncElnFiles(givenName, changes)
+	if err != nil {
+		return nil, err
 	}
-	res.Source, res.Address = use.Source, use.Address
 	instanceDir := core.WorkPath(core.InstancesWord, name)
-
 	var turnedOff []string
-	for _, service := range CompanionsOf(serviceName) {
-		if core.FindMapValue(compServices, service) == nil {
-			continue
-		}
-		if was, _ := serviceEnabled(models, orcServices, service); was && !enable {
-			turnedOff = append(turnedOff, service)
-		}
+	for _, c := range changes {
+		turnedOff = append(turnedOff, c.turnedOff...)
 	}
 	if errRm := removeServiceContainers(givenName, instanceDir, turnedOff); errRm != nil {
 		core.LogWarn(errRm, "The containers of %v of %s could not be stopped and removed; they are off from the next restart on", turnedOff, givenName)
 	}
-	orcPath := filepath.Join(instanceDir, core.OrcComposeFilename)
-	orcBefore, _ := os.ReadFile(orcPath)
-	previous := map[string]core.ServiceModel{}
-	for _, service := range CompanionsOf(serviceName) {
+	if err = writeServiceUses(givenName, name, changes, models); err != nil {
+		undoFiles()
+		return nil, err
+	}
+	results = map[string]ServiceToggleResult{}
+	for _, c := range changes {
+		if c.use.Source == core.ServiceOff && (c.before.Source != core.ServiceOff || slices.Contains(c.turnedOff, c.service)) {
+			if msg := warnServiceOff(givenName, c.service); msg != "" {
+				c.result.Warnings = append(c.result.Warnings, msg)
+			}
+		}
+		results[c.service] = c.result
+	}
+	return results, nil
+}
+
+// planServiceUses checks all of uses and works out what each changes, by the
+// name of the service. It changes nothing.
+func planServiceUses(givenName string, uses map[string]ServiceUse, models map[string]core.ServiceModel) ([]*serviceUseChange, error) {
+	compServices, orcServices, err := instanceServiceFiles(givenName)
+	if err != nil {
+		return nil, err
+	}
+	var changes []*serviceUseChange
+	for _, service := range slices.Sorted(maps.Keys(uses)) {
+		c := &serviceUseChange{service: service, use: uses[service]}
+		if c.use.Source != core.ServiceHere && slices.Contains(coreServices, service) {
+			return nil, core.ToError("service %s is a core service and cannot be disabled", service)
+		}
 		if core.FindMapValue(compServices, service) == nil {
+			return nil, core.ToError("%s has no service %s", givenName, service)
+		}
+		for _, member := range CompanionsOf(service) {
+			if _, both := uses[member]; both && member != service {
+				return nil, core.ToError("%s goes on and off with %s: change %s only", member, service, service)
+			}
+			if core.FindMapValue(compServices, member) == nil {
+				continue
+			}
+			c.members = append(c.members, member)
+			if was, _ := serviceEnabled(models, orcServices, member); was && c.use.Source != core.ServiceHere {
+				c.turnedOff = append(c.turnedOff, member)
+			}
+		}
+		if c.use.Source == core.ServiceElsewhere {
+			if c.use.Address, err = CheckedServiceAddress(givenName, service, c.use.Address); err != nil {
+				return nil, err
+			}
+		} else {
+			c.use.Address = ""
+		}
+		wasOn, _ := serviceEnabled(models, orcServices, service)
+		c.before = serviceUse(givenName, service, wasOn)
+		c.remembered = c.use.Address
+		if c.use.Source == core.ServiceOff {
+			if c.remembered = c.before.Address; c.remembered == "" && c.before.Source == core.ServiceOff {
+				c.remembered = models[service].Address
+			}
+		}
+		if bare, held := withoutLogin(c.remembered); held {
+			c.remembered = bare
+			c.result.Warnings = append(c.result.Warnings, core.ToSprintf("The address of %s held a user name or password. It is remembered without them", service))
+		}
+		c.result.Source, c.result.Address = c.use.Source, c.use.Address
+		changes = append(changes, c)
+	}
+	return changes, nil
+}
+
+// syncElnFiles tells the ELN of each change (syncElnFile); undo takes all of
+// it back. When one of them fails, what was done before it is taken back.
+func syncElnFiles(givenName string, changes []*serviceUseChange) (undo func(), err error) {
+	var undos []func()
+	undo = func() {
+		if len(undos) == 0 {
+			return
+		}
+		for _, u := range slices.Backward(undos) {
+			u()
+		}
+		// each edit saved its record on its own: take those out again too
+		if errSave := core.WriteConfig(false); errSave != nil {
+			core.LogWarn(errSave, "Could not take the changed services of %s out of the configuration file", givenName)
+		}
+	}
+	for _, c := range changes {
+		file, changed, undoFile, errFile := syncElnFile(givenName, c.service, c.use)
+		c.result.ElnFile, c.result.ElnFileChanged = file, changed
+		if errFile == nil {
+			undos = append(undos, undoFile)
 			continue
 		}
-		m := models[service]
-		previous[service] = m
-		m.Enabled = enable
-		if service == serviceName {
-			m.Address = remembered
+		link, _ := core.ServiceElnLinkFor(c.service)
+		if c.use.Source != core.ServiceOff || c.before.Source == core.ServiceElsewhere || link.Fallback {
+			undo()
+			return nil, errFile
 		}
-		core.SetServiceModel(givenName, service, m)
+		// without its container the service is off all the same
+		core.LogWarn(errFile, "%s goes off, but the ELN of %s keeps its address and tries it in vain", c.service, givenName)
 	}
-	// What a failure from here on takes back: the settings in memory, the
-	// ELN's file and compose.orc.yml. The containers that were removed
-	// come back with the next start.
-	rollback := func() {
-		for service, m := range previous {
-			core.SetServiceModel(givenName, service, m)
-		}
-		undoFile()
-		if errBack := restoreOrcFile(orcPath, orcBefore); errBack != nil {
-			core.LogWarn(errBack, "Could not put %s back", core.OrcComposeFilename)
-		}
-		// the edit of the ELN's file was saved already
-		if errSave := core.WriteConfig(false); errSave != nil {
-			core.LogWarn(errSave, "Could not take the change of %s out of the configuration file", serviceName)
-		}
-	}
+	return undo, nil
+}
 
-	var accessAddr string
-	if inst, errInst := core.GetInstance(givenName); errInst == nil {
-		accessAddr = inst.AccessAddress
-	} else {
-		accessAddr = core.Conf.GetString(core.JoinKey(core.InstancesWord, givenName, "accessAddress"))
-	}
-	details := map[string]string{
-		"name":          name,
-		"accessAddress": accessAddr,
-	}
-	if err := WriteOverrideCompose(givenName, details); err != nil {
-		rollback()
-		return res, err
-	}
-	if use.Source == core.ServiceOff && (before.Source != core.ServiceOff || slices.Contains(turnedOff, serviceName)) {
-		if msg := warnServiceOff(givenName, serviceName); msg != "" {
-			res.Warnings = append(res.Warnings, msg)
+// writeServiceUses writes the service models of the changes to chem_orc.yml
+// and compose.orc.yml from them: both or neither.
+func writeServiceUses(givenName, internalName string, changes []*serviceUseChange, models map[string]core.ServiceModel) error {
+	previous := map[string]core.ServiceModel{}
+	err := core.UpdateConfig(func(c *core.ConfigChange) error {
+		for _, change := range changes {
+			for _, service := range change.members {
+				m := models[service]
+				previous[service] = m
+				m.Enabled = change.use.Source == core.ServiceHere
+				if service == change.service {
+					m.Address = change.remembered
+				}
+				c.KeepSetting(core.ServiceModelKey(givenName, service))
+				core.SetServiceModel(givenName, service, m)
+			}
 		}
-	}
-	if err := core.WriteConfig(false); err != nil {
-		rollback()
-		return res, err
-	}
-	if core.DryRun() {
+		var accessAddr string
+		if inst, errInst := core.GetInstance(givenName); errInst == nil {
+			accessAddr = inst.AccessAddress
+		} else {
+			accessAddr = core.Conf.GetString(core.JoinKey(core.InstancesWord, givenName, "accessAddress"))
+		}
+		if err := c.KeepFile(core.WorkPath(core.InstancesWord, internalName, core.OrcComposeFilename)); err != nil {
+			return err
+		}
+		return WriteOverrideCompose(givenName, map[string]string{"name": internalName, "accessAddress": accessAddr})
+	})
+	if err == nil && core.DryRun() {
 		for service, m := range previous { // nothing was written: nothing stays recorded
 			core.SetServiceModel(givenName, service, m)
 		}
 	}
-	return res, nil
+	return err
 }
 
 // ElnOneOffArgv is the argv of a one-off command in a fresh eln container:

@@ -41,7 +41,7 @@ flag alone leaves the address as it is; asked interactively, the question comes 
 when a proxy is set up.`,
 	Args: cobra.MaximumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		instanceName, err := getTargetInstance(cmd)
+		instanceName, err := targetInstance(cmd)
 		if err != nil {
 			return err
 		}
@@ -151,8 +151,7 @@ func offerRestartAfterAddress(cmd *cobra.Command, instanceName string) error {
 		core.ZBoth.Info().Msgf("Restart needed: %s uses the new address after `%s restart -i %s`.", instanceName, core.CommandForCLI, instanceName)
 		return nil
 	}
-	restartInstance(instanceName)
-	return nil
+	return restartInstance(instanceName)
 }
 
 func init() {

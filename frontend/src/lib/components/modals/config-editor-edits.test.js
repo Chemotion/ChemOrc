@@ -12,9 +12,9 @@ function open(data) {
       selectedInstance: "alpha",
       selectedConfigName: "config/spectra.yml",
       configs,
-      structuredConfigData: data
-    },
-    events: { saveStructuredKey: (e) => saved(e.detail) }
+      structuredConfigData: data,
+      onSaveStructuredKey: saved
+    }
   });
   return { saved, view };
 }
@@ -26,6 +26,23 @@ describe("config editor edits", () => {
     await fireEvent.input(input, { target: { value: "Infinity" } });
     await fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(saved).toHaveBeenCalledWith(expect.objectContaining({ key: "pool", value: "Infinity" }));
+  });
+
+  it("drops what was typed once the editor is closed", async () => {
+    const { view } = open({ a: "1" });
+    await fireEvent.input(screen.getByLabelText("a"), { target: { value: "typed but not saved" } });
+    await view.rerender({ show: false });
+    await view.rerender({ show: true });
+    expect(screen.getByLabelText("a").value).toBe("1");
+  });
+
+  it("drops a new key that was typed but not added once the editor is closed", async () => {
+    const { view } = open({ a: "1" });
+    const fields = () => [screen.getByLabelText("New configuration key name"), screen.getByLabelText("New configuration key value")];
+    for (const field of fields()) await fireEvent.input(field, { target: { value: "secret" } });
+    await view.rerender({ show: false });
+    await view.rerender({ show: true });
+    expect(fields().map((field) => field.value)).toEqual(["", ""]);
   });
 
   it("keeps what is typed in other rows when the data is refreshed after one row was saved", async () => {

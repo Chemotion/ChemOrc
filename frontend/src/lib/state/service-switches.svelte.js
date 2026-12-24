@@ -4,6 +4,7 @@
 // drops it. Leaving the page meanwhile asks which of the two (mayLeave).
 import { askChoice } from "./ask.svelte.js";
 import { errorText, isBusyAnswer, readJSON } from "../util/http-error.js";
+import { apiFetch, instancePath, sendJSON } from "./api.js";
 
 export const APPLY_LABEL = "Restart ELN to Apply Changes";
 export const DISCARD_LABEL = "Discard Changes";
@@ -23,17 +24,17 @@ export function flipped(service, use = useOf(service)) {
 
 // getInstance names the instance shown; restart restarts it and resolves to
 // whether that worked.
-export function createServiceSwitches({ backendUrl, notify, getInstance, restart }) {
+export function createServiceSwitches({ notify, getInstance, restart }) {
   // service -> {from, to}: the use when it was first changed, and as decided
   let noted = $state({});
-  let written = false; // a decision was sent, but the restart did not follow
+  let written = false; // the decisions were sent, but the restart did not follow
   let working = $state(false);
   let revision = $state(0); // counts what may have changed the services
 
   const pending = $derived(Object.keys(noted).length > 0);
 
-  // settle brings each noted service to its `side` ("to" or "from"), and
-  // leaves alone what is there already.
+  // settle brings the noted services to their `side` ("to" or "from"), all of
+  // them or none, and leaves alone what is there already.
   async function settle(side) {
     const instance = getInstance();
     const failed = (res, data, text) => {
@@ -44,21 +45,21 @@ export function createServiceSwitches({ backendUrl, notify, getInstance, restart
     notify.setSuccess("");
     notify.setLoading(true);
     try {
-      const res = await fetch(`${backendUrl}/api/instances/${instance}/services`);
+      const res = await apiFetch(instancePath(instance, "services"));
       const services = await readJSON(res);
       if (!res.ok) return failed(res, services, "The services could not be listed.");
       const now = Object.fromEntries((services || []).map((s) => [s.name, useOf(s)]));
-      for (const [name, note] of Object.entries(noted)) {
-        if (!now[name] || same(now[name], note[side])) continue;
-        const answer = await fetch(`${backendUrl}/api/instances/${instance}/services/${name}/source`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(note[side])
-        });
-        const data = await readJSON(answer);
-        if (!answer.ok) return failed(answer, data, `Failed to change ${name}`);
-        // taken back is known only once all of them are (reset)
-        if (side === "to") written = true;
+      const changes = Object.entries(noted).filter(([name, note]) => now[name] && !same(now[name], note[side]));
+      if (changes.length === 0) return true;
+      // without an answer the changes may have been made all the same
+      if (side === "to") written = true;
+      const answer = await sendJSON(instancePath(instance, "services", "sources"), "POST", {
+        services: Object.fromEntries(changes.map(([name, note]) => [name, note[side]]))
+      });
+      const data = await readJSON(answer);
+      if (!answer.ok) {
+        if (side === "to") written = false;
+        return failed(answer, data, "The services could not be changed");
       }
       return true;
     } catch (e) {

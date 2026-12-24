@@ -27,7 +27,7 @@ func stubRestartInstance(t *testing.T) *[]string {
 	var restarted []string
 	orig := restartInstance
 	t.Cleanup(func() { restartInstance = orig })
-	restartInstance = func(givenName string) { restarted = append(restarted, givenName) }
+	restartInstance = func(givenName string) error { restarted = append(restarted, givenName); return nil }
 	return &restarted
 }
 

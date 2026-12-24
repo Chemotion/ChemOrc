@@ -42,7 +42,6 @@ describe("backup schedule periods", () => {
   function setup() {
     const notify = { setLoading: vi.fn(), setError: vi.fn(), setSuccess: vi.fn() };
     const backups = createBackupsState({
-      backendUrl: "",
       notify,
       getSelectedInstance: () => "inst",
       getCurrentPage: () => "backups"

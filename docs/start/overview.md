@@ -18,11 +18,11 @@ minutes, and the ELN keeps running without it. [The dashboard](dashboard.md) des
 | **Logs**, **Consoles** | Read the logs, live. Open a shell, the Rails console or `psql` in the instance. |
 | **Help** | Find the documentation and the helpdesk, and make a support bundle. |
 | **Workspace File Explorer** | Look at and edit the files in chemOrc's folder. |
-| **Plugins** | Set up the reverse proxy with HTTPS and sign-in, and the dashboards for logs, visitors and the load of the computer. |
+| **Plugins** | Set up the reverse proxy with HTTPS and sign-in, the dashboards for logs, visitors and the load of the computer, and alerts when a scheduled job fails. |
 | **Isolated Installations (Beta)** | Carry the images to a computer without internet access. |
 | **Advanced** | The history of chemOrc's files, the cleanup, the outgoing addresses and telemetry. |
 
-![Plugins: reverse proxy, log viewer, Network and System Dashboards](../images/dashboard-plugins.png)
+![Plugins: reverse proxy, System Dashboard, log viewer, Network Dashboard and alerts](../images/dashboard-plugins.png)
 
 For a server without a screen, see [Remote access to the dashboard](remote-access.md).
 

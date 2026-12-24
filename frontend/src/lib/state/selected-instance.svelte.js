@@ -10,6 +10,7 @@ import {
   selectedInstanceUpgradeRequired
 } from "./app-state.js";
 import { errorText, isBusyAnswer, readJSON } from "../util/http-error.js";
+import { apiFetch, instancePath } from "./api.js";
 
 const UNKNOWN = "Unknown"; // the status until it is read
 const HEALTH_EVERY = 60000; // ms
@@ -17,7 +18,7 @@ const HEALTH_EVERY = 60000; // ms
 // areas, users, backups: what is read of the instance (instance-areas,
 // users and backups .svelte.js); refreshInstances reads the list of instances
 // again; onSwitched is told of another instance before it is read.
-export function createSelectedInstance({ backendUrl, notify, areas, users, backups, getCurrentPage, refreshInstances, onSwitched }) {
+export function createSelectedInstance({ notify, areas, users, backups, getCurrentPage, refreshInstances, onSwitched }) {
   let name = $state("");
   let status = $state(UNKNOWN);
   let healthReadAt = 0;
@@ -66,7 +67,7 @@ export function createSelectedInstance({ backendUrl, notify, areas, users, backu
       if (status === UNKNOWN) areas.setFetchState("status", { loading: false, error });
     };
     try {
-      const res = await fetch(`${backendUrl}/api/instances/${asked}`);
+      const res = await apiFetch(instancePath(asked));
       if (asked !== name) return;
       if (res.ok) {
         const data = await readJSON(res);
@@ -90,7 +91,7 @@ export function createSelectedInstance({ backendUrl, notify, areas, users, backu
   // switch leaves the dashboard on the instance it showed (the server still
   // manages that one) and shows the error.
   async function askSwitch(wanted) {
-    const res = await fetch(`${backendUrl}/api/instances/${wanted}/switch`, { method: "POST" });
+    const res = await apiFetch(instancePath(wanted, "switch"), { method: "POST" });
     if (res.ok) return true;
     let reason = `HTTP ${res.status}`;
     let data = null;
@@ -100,7 +101,7 @@ export function createSelectedInstance({ backendUrl, notify, areas, users, backu
     } catch (e) {
       // not JSON: keep the status
     }
-    // the busy answer is already shown by the fetch wrapper
+    // the busy answer is already shown by the API client
     if (res.status === 409 && isBusyAnswer(data)) return false;
     // a 400 says the name isn't an instance (any more): the list is stale
     if (res.status === 400) await refreshInstances();

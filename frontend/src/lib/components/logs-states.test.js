@@ -3,6 +3,7 @@ import { render, screen, fireEvent } from "@testing-library/svelte";
 import { describe, it, expect, afterEach, vi } from "vitest";
 import ServiceLogs from "./ServiceLogs.svelte";
 import ChemOrcLog from "./ChemOrcLog.svelte";
+import { flushPromises } from "../../test-flush.js";
 
 const json = (data, status = 200) => Promise.resolve(new Response(JSON.stringify(data), { status }));
 const defer = () => {
@@ -55,6 +56,48 @@ describe("service logs states", () => {
     await view.rerender({ selectedInstance: "b" });
     expect(await screen.findByText(/from b/)).toBeInTheDocument();
     expect(screen.queryByText(/from a/)).toBeNull();
+  });
+});
+
+describe("when the service logs are read", () => {
+  const orig = globalThis.fetch;
+  afterEach(() => (globalThis.fetch = orig));
+  const services = [{ name: "eln" }, { name: "db" }];
+
+  it("reads once when a service or a filter is chosen", async () => {
+    globalThis.fetch = vi.fn(() => json({ logs: "lines" }));
+    const view = render(ServiceLogs, { selectedInstance: "a", services });
+    await flushPromises();
+    expect(fetch).toHaveBeenCalledTimes(1);
+    await fireEvent.change(screen.getByLabelText("Service"), { target: { value: "db" } });
+    await flushPromises();
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(String(fetch.mock.calls[1][0])).toContain("service=db");
+    await fireEvent.change(screen.getByLabelText("Tail Lines"), { target: { value: "500" } });
+    await flushPromises();
+    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(String(fetch.mock.calls[2][0])).toContain("tail=500");
+    await view.rerender({ service: "eln" });
+    await flushPromises();
+    expect(fetch).toHaveBeenCalledTimes(4);
+    expect(String(fetch.mock.calls[3][0])).toContain("service=eln");
+  });
+
+  it("stops following when all services are chosen", async () => {
+    let signal;
+    globalThis.fetch = vi.fn((url, init) => {
+      if (String(url).includes("follow=true")) {
+        signal = init.signal;
+        return new Promise(() => {});
+      }
+      return json({ logs: "" });
+    });
+    const view = render(ServiceLogs, { selectedInstance: "a", services, service: "eln" });
+    await fireEvent.click(await screen.findByRole("button", { name: "Follow Live" }));
+    expect(signal.aborted).toBe(false);
+    await view.rerender({ service: "all" });
+    expect(signal.aborted).toBe(true);
+    expect(screen.getByRole("button", { name: "Follow Live" })).toBeDisabled();
   });
 });
 

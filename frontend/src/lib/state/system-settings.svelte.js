@@ -6,18 +6,19 @@
 import { ask } from "./ask.svelte.js";
 import { reportError, errorText, streamResult, readJSON } from "../util/http-error.js";
 import { restartInstance } from "../util/restart-instance.js";
-import { createLoad, getJSON } from "./load-state.svelte.js";
+import { createLoad } from "./load-state.svelte.js";
 import { createWebTool } from "./web-tool.svelte.js";
 import { createProxyCertificate } from "./proxy-certificate.svelte.js";
 import { createShibbolethGuide } from "./shibboleth-guide.svelte.js";
 import { createOidcGuide } from "./oidc-guide.svelte.js";
+import { apiFetch, getJSON, instancePath, sendJSON, serverUrl } from "./api.js";
 
 // onInstancesChanged runs after a change of the instances (a removal): the
 // dashboard reads the list and the selection again.
 // isReady: false until the page knows it is logged in; the cards that read
 // themselves when shown wait for it (a read before the login would only be
 // refused, and counted against the address).
-export function createSettingsState({ backendUrl, notify, onInstancesChanged, isReady = () => true }) {
+export function createSettingsState({ notify, onInstancesChanged, isReady = () => true }) {
   let proxyStatus = $state("Unknown");
   let proxyType = $state("nginx");
   let proxyHttpPort = $state(80);
@@ -30,7 +31,7 @@ export function createSettingsState({ backendUrl, notify, onInstancesChanged, is
   // is no default. The two texts explain what Let's Encrypt needs, the same
   // as in the CLI.
   let proxySSLEmail = $state("");
-  const proxyCertificate = createProxyCertificate(backendUrl);
+  const proxyCertificate = createProxyCertificate();
   let letsEncryptEmailHelp = $state("");
   let letsEncryptHostHelp = $state("");
   let customCertificateHelp = $state("");
@@ -64,9 +65,9 @@ export function createSettingsState({ backendUrl, notify, onInstancesChanged, is
   let otherContainersAsk = $state(null);
 
   // The plugins that are web tools.
-  const dozzle = createWebTool({ backendUrl, notify, name: "dozzle", title: "Dozzle", settings: { scopeChemOrc: true } });
-  const goaccess = createWebTool({ backendUrl, notify, name: "goaccess", title: "Network Dashboard", settings: { anonymize: true } });
-  const glances = createWebTool({ backendUrl, notify, name: "glances", title: "System Dashboard" });
+  const dozzle = createWebTool({ notify, name: "dozzle", title: "Dozzle", settings: { scopeChemOrc: true } });
+  const goaccess = createWebTool({ notify, name: "goaccess", title: "Network Dashboard", settings: { anonymize: true } });
+  const glances = createWebTool({ notify, name: "glances", title: "System Dashboard" });
 
   let staleResources = $state([]);
   const staleLoad = createLoad();
@@ -99,7 +100,6 @@ export function createSettingsState({ backendUrl, notify, onInstancesChanged, is
   let registerEmail = $state("");
 
   const shibbolethGuide = createShibbolethGuide({
-    backendUrl,
     notify,
     noteRestartInstances: (names) => {
       restartInstances = names;
@@ -108,13 +108,13 @@ export function createSettingsState({ backendUrl, notify, onInstancesChanged, is
     onProxyChanged: () => fetchProxyStatus()
   });
 
-  const oidcGuide = createOidcGuide({ backendUrl, notify });
+  const oidcGuide = createOidcGuide({ notify });
 
   let configuredProxyType = ""; // the proxy type of the last read
   const proxyLoad = createLoad();
   function fetchProxyStatus() {
     return proxyLoad.load(
-      () => getJSON(`${backendUrl}/api/system/proxy/status`),
+      () => getJSON("/api/system/proxy/status"),
       (data) => {
         proxyStatus = data.status || "Unknown";
         airgapped = data.airgapped === true;
@@ -150,13 +150,14 @@ export function createSettingsState({ backendUrl, notify, onInstancesChanged, is
     notify.setError("");
     notify.setSuccess("");
     try {
-      const res = await fetch(`${backendUrl}/api/system/proxy/start`, { method: "POST" });
+      const res = await apiFetch("/api/system/proxy/start", { method: "POST" });
       if (res.ok) {
         notify.setSuccess("Proxy started successfully");
         await fetchProxyStatus();
       } else {
         const data = await readJSON(res);
         reportError(res, data, notify.setError, "Failed to start proxy");
+        if (data.wentBack) await fetchProxyStatus();
       }
     } catch (e) {
       notify.setError(e.message);
@@ -173,7 +174,7 @@ export function createSettingsState({ backendUrl, notify, onInstancesChanged, is
     notify.setError("");
     notify.setSuccess("");
     try {
-      const res = await fetch(`${backendUrl}/api/system/proxy/stop`, force ? forceRequest : { method: "POST" });
+      const res = await apiFetch("/api/system/proxy/stop", force ? forceRequest : { method: "POST" });
       if (res.ok) {
         notify.setSuccess("Proxy stopped successfully");
         await fetchProxyStatus();
@@ -224,7 +225,7 @@ export function createSettingsState({ backendUrl, notify, onInstancesChanged, is
     notify.setError("");
     notify.setSuccess("");
     try {
-      const res = await fetch(`${backendUrl}/api/system/proxy/remove`, force ? forceRequest : { method: "POST" });
+      const res = await apiFetch("/api/system/proxy/remove", force ? forceRequest : { method: "POST" });
       const data = await readJSON(res);
       if (res.ok) {
         proxiedInstances = [];
@@ -254,19 +255,15 @@ export function createSettingsState({ backendUrl, notify, onInstancesChanged, is
     proxyRemovedRestart = false;
     proxyWarnings = [];
     try {
-      const res = await fetch(`${backendUrl}/api/system/proxy/configure`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          proxyType,
-          httpPort: parseInt(proxyHttpPort) || 80,
-          httpsPort: parseInt(proxyHttpsPort) || 443,
-          dashboardPort: proxyType === "traefik" ? parseInt(proxyDashboardPort) || 0 : 0,
-          ssl: proxySSLType !== "none",
-          sslType: proxySSLType,
-          sslEmail: proxySSLEmail,
-          ...(proxySSLType === "custom" && proxyCertificate.chosen ? { certificate: proxyCertificate.body() } : {})
-        })
+      const res = await sendJSON("/api/system/proxy/configure", "POST", {
+        proxyType,
+        httpPort: parseInt(proxyHttpPort) || 80,
+        httpsPort: parseInt(proxyHttpsPort) || 443,
+        dashboardPort: proxyType === "traefik" ? parseInt(proxyDashboardPort) || 0 : 0,
+        ssl: proxySSLType !== "none",
+        sslType: proxySSLType,
+        sslEmail: proxySSLEmail,
+        ...(proxySSLType === "custom" && proxyCertificate.chosen ? { certificate: proxyCertificate.body() } : {})
       });
       if (res.ok) {
         const data = await readJSON(res);
@@ -280,6 +277,7 @@ export function createSettingsState({ backendUrl, notify, onInstancesChanged, is
       } else {
         const data = await readJSON(res);
         reportError(res, data, notify.setError, "Failed to configure proxy");
+        if (data.wentBack) await fetchProxyStatus();
       }
     } catch (e) {
       notify.setError(e.message);
@@ -304,7 +302,7 @@ export function createSettingsState({ backendUrl, notify, onInstancesChanged, is
     let done = "";
     try {
       for (const name of names) {
-        const failure = await restartInstance(backendUrl, name);
+        const failure = await restartInstance(name);
         if (failure) {
           failed = failure;
           break;
@@ -325,7 +323,7 @@ export function createSettingsState({ backendUrl, notify, onInstancesChanged, is
 
   function fetchStaleResources() {
     return staleLoad.load(
-      () => getJSON(`${backendUrl}/api/system/cleanup/stale`),
+      () => getJSON("/api/system/cleanup/stale"),
       (data) => {
         staleResources = data ?? [];
         staleLoaded = true;
@@ -360,7 +358,7 @@ export function createSettingsState({ backendUrl, notify, onInstancesChanged, is
     notify.setError("");
     notify.setSuccess("");
     try {
-      const res = await fetch(`${backendUrl}/api/system/cleanup/prune`, {
+      const res = await apiFetch("/api/system/cleanup/prune", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         // only what was shown: a resource that became stale since is not removed
@@ -382,7 +380,7 @@ export function createSettingsState({ backendUrl, notify, onInstancesChanged, is
 
   function fetchImageCandidates() {
     return imagesLoad.load(
-      () => getJSON(`${backendUrl}/api/system/cleanup/images`),
+      () => getJSON("/api/system/cleanup/images"),
       (data) => {
         imageCleanup = data;
         selectedImages = (data.tracked || []).map((c) => c.id);
@@ -392,7 +390,7 @@ export function createSettingsState({ backendUrl, notify, onInstancesChanged, is
 
   function fetchRetiredInstances() {
     return retiredLoad.load(
-      () => getJSON(`${backendUrl}/api/system/cleanup/retired`),
+      () => getJSON("/api/system/cleanup/retired"),
       (data) => {
         retiredCleanup = data;
       }
@@ -405,7 +403,7 @@ export function createSettingsState({ backendUrl, notify, onInstancesChanged, is
     notify.setError("");
     notify.setSuccess("");
     try {
-      const res = await fetch(`${backendUrl}/api/instances/${givenName}?force=true`, { method: "DELETE" });
+      const res = await apiFetch(`${instancePath(givenName)}?force=true`, { method: "DELETE" });
       if (res.ok) {
         // the removal is a stream: its result is the closing status line
         const result = streamResult(await res.text());
@@ -456,11 +454,7 @@ export function createSettingsState({ backendUrl, notify, onInstancesChanged, is
     notify.setError("");
     notify.setSuccess("");
     try {
-      const res = await fetch(`${backendUrl}/api/system/cleanup/images/remove`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ids })
-      });
+      const res = await sendJSON("/api/system/cleanup/images/remove", "POST", { ids });
       const data = await readJSON(res);
       if (res.ok) {
         const failed = (data.removed || []).filter((r) => r.error).length;
@@ -479,7 +473,7 @@ export function createSettingsState({ backendUrl, notify, onInstancesChanged, is
 
   function fetchTelemetry() {
     return telemetryLoad.load(
-      () => getJSON(`${backendUrl}/api/system/telemetry`),
+      () => getJSON("/api/system/telemetry"),
       (data) => {
         telemetry = data.state || null;
         telemetryPreview = data.preview || null;
@@ -495,7 +489,7 @@ export function createSettingsState({ backendUrl, notify, onInstancesChanged, is
     notify.setError("");
     notify.setSuccess("");
     try {
-      const res = await fetch(`${backendUrl}/api/system/telemetry/${action}`, { method: "POST" });
+      const res = await apiFetch(`/api/system/telemetry/${action}`, { method: "POST" });
       const data = await readJSON(res);
       if (res.ok) {
         notify.setSuccess(success(data));
@@ -532,11 +526,7 @@ export function createSettingsState({ backendUrl, notify, onInstancesChanged, is
     notify.setError("");
     notify.setSuccess("");
     try {
-      const res = await fetch(`${backendUrl}/api/system/telemetry/register`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: registerEmail.trim() })
-      });
+      const res = await sendJSON("/api/system/telemetry/register", "POST", { email: registerEmail.trim() });
       const data = await readJSON(res);
       if (!res.ok) {
         reportError(res, data, notify.setError, "Failed to register for the mailing list");
@@ -693,7 +683,7 @@ export function createSettingsState({ backendUrl, notify, onInstancesChanged, is
     glances,
     // The link to Traefik's dashboard while Traefik is the configured proxy.
     get traefikDashboardUrl() {
-      return traefikDashboardPath ? `${backendUrl}${traefikDashboardPath}` : "";
+      return traefikDashboardPath ? serverUrl(traefikDashboardPath) : "";
     },
     get staleResources() {
       return staleResources;

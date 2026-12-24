@@ -13,7 +13,7 @@
     <div class="alert alert-success floating-alert">
       <span class="alert-icon">✓</span>
       <div class="alert-content">{feedback.success}</div>
-      <button class="alert-close" aria-label="Dismiss" on:click={() => (feedback.success = "")}
+      <button class="alert-close" aria-label="Dismiss" onclick={() => (feedback.success = "")}
         >&times;</button
       >
     </div>
@@ -29,7 +29,7 @@
           </div>
         {/each}
       </div>
-      <button class="alert-close" aria-label="Dismiss" on:click={host.dismiss.patches}>&times;</button>
+      <button class="alert-close" aria-label="Dismiss" onclick={host.dismiss.patches}>&times;</button>
     </div>
   {/if}
 
@@ -44,7 +44,7 @@
           <div>{w.message}</div>
         {/each}
       </div>
-      <button class="alert-close" aria-label="Dismiss" on:click={host.dismiss.certificates}>&times;</button>
+      <button class="alert-close" aria-label="Dismiss" onclick={host.dismiss.certificates}>&times;</button>
     </div>
   {/if}
 
@@ -54,8 +54,8 @@
       <div class="alert-content">
         <div>{host.info.credentials.filename} changed (version {host.info.credentials.version}). {host.info.credentials.warning}</div>
         <div style="margin-top: 8px; display: flex; gap: 8px; flex-wrap: wrap;">
-          <button class="btn btn-neutral" disabled={credentials.busy} on:click={() => credentials.keep(true)}>Download a copy</button>
-          <button class="btn btn-neutral" disabled={credentials.busy} on:click={() => credentials.keep(false)}>I keep a copy already</button>
+          <button class="btn btn-neutral" disabled={credentials.busy} onclick={() => credentials.keep(true)}>Download a copy</button>
+          <button class="btn btn-neutral" disabled={credentials.busy} onclick={() => credentials.keep(false)}>I keep a copy already</button>
         </div>
       </div>
     </div>
@@ -65,7 +65,7 @@
     <div class="alert alert-danger floating-alert" data-testid="notice-cron">
       <span class="alert-icon">⚠</span>
       <div class="alert-content"><ErrorText text={host.info.cronFailures.join(" ")} {onOpenReference} /></div>
-      <button class="alert-close" aria-label="Dismiss" on:click={host.dismiss.cron}>&times;</button>
+      <button class="alert-close" aria-label="Dismiss" onclick={host.dismiss.cron}>&times;</button>
     </div>
   {/if}
 
@@ -73,7 +73,7 @@
     <div class="alert alert-danger floating-alert" data-testid="notice-github">
       <span class="alert-icon">⚠</span>
       <div class="alert-content">{host.info.githubNotice}</div>
-      <button class="alert-close" aria-label="Dismiss" on:click={host.dismiss.github}>&times;</button>
+      <button class="alert-close" aria-label="Dismiss" onclick={host.dismiss.github}>&times;</button>
     </div>
   {/if}
 
@@ -81,7 +81,7 @@
     <div class="alert alert-danger floating-alert" data-testid="notice-images">
       <span class="alert-icon">⚠</span>
       <div class="alert-content">{host.info.knownBadImages.join(" ")}</div>
-      <button class="alert-close" aria-label="Dismiss" on:click={host.dismiss.images}>&times;</button>
+      <button class="alert-close" aria-label="Dismiss" onclick={host.dismiss.images}>&times;</button>
     </div>
   {/if}
 
@@ -89,7 +89,7 @@
     <div class="alert alert-danger floating-alert">
       <span class="alert-icon">⚠</span>
       <div class="alert-content"><ErrorText text={feedback.error} {onOpenReference} /></div>
-      <button class="alert-close" aria-label="Dismiss" on:click={() => (feedback.error = "")}
+      <button class="alert-close" aria-label="Dismiss" onclick={() => (feedback.error = "")}
         >&times;</button
       >
     </div>

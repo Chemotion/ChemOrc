@@ -10,7 +10,7 @@ import { ENV_FILE, configKindForFilename, createServicesConfigsController } from
 
 const NO_ROUTING = { routed: false, noProxy: false };
 
-export function createInstanceAreas({ backendUrl, notify, dialogs, getSelectedInstance }) {
+export function createInstanceAreas({ notify, dialogs, getSelectedInstance }) {
   let services = $state([]);
   let configs = $state([]);
   let fileRevision = $state(0); // counts the changes of the files
@@ -32,7 +32,6 @@ export function createInstanceAreas({ backendUrl, notify, dialogs, getSelectedIn
   const file = $state(closedFile());
 
   const servicesConfigs = createServicesConfigsController({
-    backendUrl,
     notify,
     bindings: {
       setFetchState,
@@ -49,11 +48,10 @@ export function createInstanceAreas({ backendUrl, notify, dialogs, getSelectedIn
       setShowConfigDeleteConfirmModal: (show) => (dialogs.open.configDelete = show)
     }
   });
-  const healthController = createHealthController({ backendUrl, bindings: { setHealth: (v) => (health = v), setFetchState } });
-  const privilegesController = createPrivilegesController({ backendUrl, notify, bindings: { setPrivileges: (v) => (privileges = v), setFetchState } });
-  const networksController = createNetworksController({ backendUrl, notify, bindings: { setNetworks: (v) => (networks = v), setFetchState } });
+  const healthController = createHealthController({ bindings: { setHealth: (v) => (health = v), setFetchState } });
+  const privilegesController = createPrivilegesController({ notify, bindings: { setPrivileges: (v) => (privileges = v), setFetchState } });
+  const networksController = createNetworksController({ notify, bindings: { setNetworks: (v) => (networks = v), setFetchState } });
   const addressController = createAddressController({
-    backendUrl,
     notify,
     bindings: { setAddress: (v) => (address = v), setRouting: (v) => (routing = v), setFetchState }
   });

@@ -13,7 +13,7 @@ describe("the watch of the running operation", () => {
     finished = vi.fn(async () => {});
     jobs = [];
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(current), { status: 200 })));
-    w = createOperationWatch({ backendUrl: "", onRemoteFinished: finished, onBackgroundJob: (...job) => jobs.push(job) });
+    w = createOperationWatch({ onRemoteFinished: finished, onBackgroundJob: (...job) => jobs.push(job) });
   });
   afterEach(() => {
     vi.useRealTimers();

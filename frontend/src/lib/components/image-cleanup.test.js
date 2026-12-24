@@ -49,7 +49,7 @@ describe('image cleanup panel', () => {
       }
       return reply([]);
     });
-    state = createSettingsState({ backendUrl: '', notify });
+    state = createSettingsState({ notify });
   });
 
   it('selects this installation\'s images only, warns for the others, removes the IDs selected', async () => {

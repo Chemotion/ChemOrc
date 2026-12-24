@@ -3,7 +3,8 @@
   // /api/system/help-links) and the support bundle for whoever answers.
   import SupportBundlePanel from "../components/SupportBundlePanel.svelte";
   import DataState from "../components/DataState.svelte";
-  import { createLoad, getJSON } from "../state/load-state.svelte.js";
+  import { createLoad } from "../state/load-state.svelte.js";
+  import { getJSON } from "../state/api.js";
 
   let { tools, instanceNames = [] } = $props();
 

@@ -2,8 +2,9 @@
 // side bar and the notices about the host, which are not errors of an action:
 // they stay until the user dismisses them.
 import { errorText, readJSON } from "../util/http-error.js";
+import { apiFetch } from "./api.js";
 
-export function createHostInfo({ backendUrl, onRead = () => {} }) {
+export function createHostInfo({ onRead = () => {} }) {
   let info = $state(null);
   // why the host details could not be read ("" when they could, or not yet asked)
   let error = $state("");
@@ -20,7 +21,7 @@ export function createHostInfo({ backendUrl, onRead = () => {} }) {
 
   async function fetchInfo() {
     try {
-      const res = await fetch(`${backendUrl}/api/system/info`);
+      const res = await apiFetch("/api/system/info");
       if (!res.ok) {
         let body = null;
         try {
@@ -57,8 +58,8 @@ export function createHostInfo({ backendUrl, onRead = () => {} }) {
     certificates: () => (dismissed.certificates = true),
     // the server keeps this one while it holds: the text is remembered here
     github: () => (dismissed.github = info?.githubNotice || ""),
-    cron: () => clearOnServer(() => fetch(`${backendUrl}/api/system/cron-failures/clear`, { method: "POST" }), { cronFailures: [] }),
-    images: () => clearOnServer(() => fetch(`${backendUrl}/api/system/known-bad-images/clear`, { method: "POST" }), { knownBadImages: [] })
+    cron: () => clearOnServer(() => apiFetch("/api/system/cron-failures/clear", { method: "POST" }), { cronFailures: [] }),
+    images: () => clearOnServer(() => apiFetch("/api/system/known-bad-images/clear", { method: "POST" }), { knownBadImages: [] })
   };
 
   return {

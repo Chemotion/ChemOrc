@@ -135,7 +135,9 @@ func UpgradeFromParcel(parcelPath, givenName string) (err error) {
 	if !wasOff {
 		core.LogDecision(givenName, "parcel upgrade stop").Str("choice", "stop").Str("status", status).
 			Str("reason", "an upgrade needs the instance off").Msg("instance turned off for the parcel upgrade")
-		InstanceStop(givenName)
+		if err := InstanceStop(givenName); err != nil {
+			return err
+		}
 	}
 
 	// the way back: an upgrade migrates the database
@@ -143,7 +145,9 @@ func UpgradeFromParcel(parcelPath, givenName string) (err error) {
 	if err != nil {
 		if !wasOff {
 			core.LogWarn(err, "The snapshot before the upgrade failed; turning %s on again.", givenName)
-			InstanceStart(givenName)
+			if errStart := InstanceStart(givenName); errStart != nil {
+				core.LogWarn(errStart, "%s could not be turned on again", givenName)
+			}
 		}
 		return core.ToError("the snapshot before the upgrade failed, %s was not upgraded: %w", givenName, err)
 	}

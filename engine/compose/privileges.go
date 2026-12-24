@@ -425,17 +425,16 @@ func SetPrivileges(givenName, level string) (state PrivilegesState, changed bool
 		return state, false, err
 	}
 	recorded := core.InstancePrivileges(givenName)
-	core.SetInstancePrivileges(givenName, level)
-	if err := WriteOverrideCompose(givenName, map[string]string{"name": name, "accessAddress": inst.AccessAddress}); err != nil {
-		core.SetInstancePrivileges(givenName, recorded)
-		return state, false, err
-	}
-	if err := core.WriteConfig(false); err != nil {
-		// not recorded: the files go back to what the recorded level gives
-		core.SetInstancePrivileges(givenName, recorded)
-		if errBack := restoreOrcFile(orcPath, orcBefore); errBack != nil {
-			core.LogWarn(errBack, "Could not put %s back after the privileges could not be recorded", core.OrcComposeFilename)
+	err = core.UpdateConfig(func(c *core.ConfigChange) error {
+		if err := c.Set(core.PrivilegesKey(givenName), level); err != nil {
+			return err
 		}
+		if err := c.KeepFile(orcPath); err != nil {
+			return err
+		}
+		return WriteOverrideCompose(givenName, map[string]string{"name": name, "accessAddress": inst.AccessAddress})
+	})
+	if err != nil {
 		return state, false, err
 	}
 	if core.DryRun() {
@@ -455,18 +454,6 @@ func SetPrivileges(givenName, level string) (state PrivilegesState, changed bool
 	}
 	reportState(givenName, state)
 	return state, changed, nil
-}
-
-// restoreOrcFile puts compose.orc.yml back as it was read (a file that did
-// not exist is removed).
-func restoreOrcFile(path string, content []byte) error {
-	if content == nil {
-		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-			return err
-		}
-		return nil
-	}
-	return core.WriteFileAtomic(path, content, core.PrivateFileMode)
 }
 
 // reportState names the admin's keys and what a service lacks.

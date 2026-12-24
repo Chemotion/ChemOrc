@@ -10,9 +10,10 @@ import (
 )
 
 var restoreInstanceRootCmd = &cobra.Command{
-	Use:   "from-backup",
-	Args:  cobra.NoArgs,
-	Short: "Restore an instance of " + core.NameCLI + " from backup files, or rebuild a site from its copied backups (--scan)",
+	Use:         "from-backup",
+	Annotations: traits(namesNewInstance),
+	Args:        cobra.NoArgs,
+	Short:       "Restore an instance of " + core.NameCLI + " from backup files, or rebuild a site from its copied backups (--scan)",
 	Long: "Restore one instance from named backup files (--db, --data; the rest of their snapshot set is found next to them), " +
 		"or, with --snapshot-location <location>, rebuild the instances whose snapshots are at a remote place, the same way, " +
 		"or, with --archive-location <location>, rebuild the instances whose archives are in a bucket or on a server (their password, and logins in files, are asked for: --storage-logins-file, --storage-key-file, --archive-password-file, or all taken from a copy of the old installation's " + core.CredentialsFilename + " given with --credentials-file; the archives stay there and the new instance goes on using them), " +

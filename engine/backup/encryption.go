@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"filippo.io/age"
@@ -134,15 +133,6 @@ func newIdentity(now time.Time) (recipient string, keyFile []byte, err error) {
 	return recipient, []byte(content), nil
 }
 
-// The keys given for this run (--key-file, or asked for), by key id. The
-// keys kept are in the credentials file (core.CredentialsFilename), in the
-// entry of the instance folder whose snapshots they open; a credentials
-// file given for the run (AddCredentialsFile) brings its keys too.
-var (
-	keyringMu sync.Mutex
-	givenKeys = map[string]age.Identity{}
-)
-
 // parseKeyFile reads an age identity file: its identities by key id.
 func parseKeyFile(path string) (map[string]age.Identity, error) {
 	content, err := core.ReadGivenFile(path)
@@ -179,14 +169,8 @@ func AddKeyFile(path string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	keyringMu.Lock()
-	defer keyringMu.Unlock()
-	var ids []string
-	for id, k := range byID {
-		givenKeys[id] = k
-		ids = append(ids, id)
-	}
-	slices.Sort(ids)
+	givenStores()[0].addKeys(byID)
+	ids := slices.Sorted(maps.Keys(byID))
 	core.LogDecision("", "backup key").Str("choice", "given").Strs("key_ids", ids).Str("file", path).
 		Msgf("Using the backup key(s) %s from %s for this run.", strings.Join(ids, ", "), path)
 	return ids, nil
@@ -194,12 +178,7 @@ func AddKeyFile(path string) ([]string, error) {
 
 // ResetKeyringForTest forgets the keys and credentials files given for
 // this run.
-func ResetKeyringForTest() {
-	keyringMu.Lock()
-	givenKeys = map[string]age.Identity{}
-	keyringMu.Unlock()
-	ResetGivenCredentialsForTest()
-}
+func ResetKeyringForTest() { givenForRun = &givenStore{} }
 
 // keysIn are the backup keys of every entry of c, by key id (the content of
 // their key files).
@@ -259,10 +238,7 @@ func identityOf(keyID, content string) age.Identity {
 // findIdentity finds the key of keyID: given for this run, or in a
 // credentials file.
 func findIdentity(keyID string) (age.Identity, bool) {
-	keyringMu.Lock()
-	k, ok := givenKeys[keyID]
-	keyringMu.Unlock()
-	if ok {
+	if k, ok := givenKeys()[keyID]; ok {
 		return k, true
 	}
 	if content, ok := keyContents()[keyID]; ok {
@@ -276,12 +252,7 @@ func findIdentity(keyID string) (age.Identity, bool) {
 // allIdentities are every key known for this run (for a set without a
 // manifest).
 func allIdentities() []age.Identity {
-	keyringMu.Lock()
-	var ids []age.Identity
-	for _, k := range givenKeys {
-		ids = append(ids, k)
-	}
-	keyringMu.Unlock()
+	ids := slices.Collect(maps.Values(givenKeys()))
 	for id, content := range keyContents() {
 		if k := identityOf(id, content); k != nil {
 			ids = append(ids, k)

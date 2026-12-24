@@ -1,19 +1,21 @@
 <script>
   // The Plugins page: the reverse proxy and the web tools (`system plugins
-  // proxy`, `dozzle`, `goaccess` and `glances`).
+  // proxy`, `dozzle`, `goaccess` and `glances`), and the alerts about failed
+  // scheduled jobs (`alerts`).
   import { loading } from "../state/app-state.js";
   import OpenToolButton from "../components/OpenToolButton.svelte";
   import PluginBadge from "../components/PluginBadge.svelte";
   import Lede from "../components/Lede.svelte";
   import WebToolCard from "../components/WebToolCard.svelte";
   import DataState from "../components/DataState.svelte";
+  import AlertsCard from "../components/AlertsCard.svelte";
   import ProxyCertificate from "../components/ProxyCertificate.svelte";
   import ShibbolethGuide from "../components/ShibbolethGuide.svelte";
   import OidcGuide from "../components/OidcGuide.svelte";
   import ProxyOtherContainersModal from "../components/modals/ProxyOtherContainersModal.svelte";
 
   // certificateWarnings: [{message, expired}] of the proxy (system info)
-  let { settings, certificateWarnings = [] } = $props();
+  let { settings, alerts = null, certificateWarnings = [] } = $props();
 </script>
 
 <div class="page-layout" style="display: flex; flex-direction: column; gap: 24px;">
@@ -265,6 +267,7 @@
     </div>
   </section>
 
+  {#if alerts}<AlertsCard {alerts} />{/if}
 </div>
 
 <ProxyOtherContainersModal pending={settings.otherContainersAsk} onConfirm={() => settings.confirmOtherContainers()} onCancel={() => settings.cancelOtherContainers()} />

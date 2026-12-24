@@ -35,6 +35,7 @@ var layers = []struct {
 	{"engine/signin", 96},
 	{"engine/takeover", 96},
 	{"engine/history", 50},
+	{"engine/alerts", 55},
 	{"engine", 100},
 	{"api", 200},
 	{"cli", 300},

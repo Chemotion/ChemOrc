@@ -14,9 +14,11 @@ import (
 )
 
 var completionRootCmd = &cobra.Command{
-	Use:   "completion",
-	Args:  cobra.NoArgs,
-	Short: "Complete commands, flags and instance names with the Tab key",
+	Use: "completion",
+	// the user's shell files only
+	Annotations: traits(readOnly, startupFree),
+	Args:        cobra.NoArgs,
+	Short:       "Complete commands, flags and instance names with the Tab key",
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		on := engine.CompletionEnabled()
 		items := [][2]string{{"enable", "enable - for the shell you use"}}
@@ -37,9 +39,10 @@ var completionArgs = cobra.MatchAll(cobra.MaximumNArgs(1), func(_ *cobra.Command
 })
 
 var completionEnableCmd = &cobra.Command{
-	Use:   "enable [bash|zsh|fish|powershell]",
-	Args:  completionArgs,
-	Short: "Switch completion with Tab on (default: for your login shell)",
+	Use:         "enable [bash|zsh|fish|powershell]",
+	Annotations: traits(readOnly, startupFree),
+	Args:        completionArgs,
+	Short:       "Switch completion with Tab on (default: for your login shell)",
 	Long: "Switch completion with Tab on, for your user and every installation of yours. It writes one script to your configuration folder and, " +
 		"except for fish, adds a marked block that loads it to your shell's start-up file (.bashrc, .zshrc or the PowerShell profile). " +
 		"`system completion disable` takes both away again.",
@@ -78,9 +81,10 @@ var completionEnableCmd = &cobra.Command{
 }
 
 var completionDisableCmd = &cobra.Command{
-	Use:   "disable [bash|zsh|fish|powershell]",
-	Args:  completionArgs,
-	Short: "Switch completion with Tab off again (default: in every shell it is on for)",
+	Use:         "disable [bash|zsh|fish|powershell]",
+	Annotations: traits(readOnly, startupFree),
+	Args:        completionArgs,
+	Short:       "Switch completion with Tab off again (default: in every shell it is on for)",
 	RunE: func(_ *cobra.Command, args []string) error {
 		shells := args
 		if len(shells) == 0 {

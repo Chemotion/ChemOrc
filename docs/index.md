@@ -37,6 +37,7 @@ One page for each task. Most start in the dashboard and end with the same steps 
 - **[Sign-in with the institution's account](computer/sign-in.md)**: which way to take; then
   [Shibboleth](computer/shibboleth.md) or [OpenID Connect](computer/oidc.md).
 - **[Dashboards](computer/dashboards.md)**: logs, visitors, how busy the computer is.
+- **[Alerts](computer/alerts.md)**: a message when a scheduled job fails.
 - **[Updating, cleaning up and removing chemOrc](computer/maintenance.md)**, and the history of its files.
 - **[Isolated installations](computer/isolated-installations.md)** (Beta): computers without internet access.
 - **[Outgoing addresses](computer/outgoing-addresses.md)**: what a strict firewall has to let through.

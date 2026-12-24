@@ -91,7 +91,8 @@ from them.
 ### Uninstalling removes everything except backups
 
 What chemOrc created, it removes: containers, networks, volumes, scheduled jobs, its own files. Backups
-and archives stay.
+and archives stay. So does the empty crontab lock file in the user's cache folder
+(`chemorc/crontab.lock`), which other work folders of the same user use too.
 
 **Why:** people try a tool more readily if they can get rid of it. Research data is the exception,
 because deleting it can't be undone.

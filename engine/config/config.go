@@ -394,13 +394,7 @@ func DeleteInstanceConfig(givenName string, filename string) (err error) {
 	if f, ok := fileByName(filename); ok && f.Kind != "" {
 		key := recordKey(givenName, f.Kind)
 		if core.Conf.IsSet(key) {
-			recorded := core.Conf.Get(key)
-			core.Conf.Set(key, []string{})
-			err := core.WriteConfig(false)
-			if err != nil || core.DryRun() {
-				core.Conf.Set(key, recorded) // not written: nothing stays recorded
-			}
-			return err
+			return core.ReplaceAndWrite(key, []string{})
 		}
 	}
 	return nil
@@ -713,6 +707,7 @@ func SetStructuredConfigValue(givenName, kind, dottedKey string, value any, sect
 	undo := SnapshotEdit(givenName, kind, f.Name)
 	if changed || source != SourcePulledIn {
 		if err := writePulledIn(givenName, f.Name, newContent); err != nil {
+			undo() // it may be half written
 			return false, err
 		}
 	}
@@ -813,6 +808,7 @@ func DeleteStructuredConfigKey(givenName, kind, dottedKey, section string) (chan
 	undo := SnapshotEdit(givenName, kind, f.Name)
 	if changed {
 		if err := writePulledIn(givenName, f.Name, newContent); err != nil {
+			undo() // it may be half written
 			return false, err
 		}
 	}

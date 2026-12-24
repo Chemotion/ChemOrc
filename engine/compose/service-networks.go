@@ -1,7 +1,6 @@
 package compose
 
 import (
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -285,18 +284,16 @@ func SetNetworks(givenName, mode string) (changed bool, err error) {
 		}
 	}
 	orcPath := filepath.Join(instanceDir, core.OrcComposeFilename)
-	orcBefore, _ := os.ReadFile(orcPath)
-	core.SetInstanceNetworks(givenName, mode)
-	if err := WriteOverrideCompose(givenName, map[string]string{"name": name, "accessAddress": inst.AccessAddress}); err != nil {
-		core.SetInstanceNetworks(givenName, before)
-		return false, err
-	}
-	if err := core.WriteConfig(false); err != nil {
-		// not recorded: the instance stays as it was
-		core.SetInstanceNetworks(givenName, before)
-		if errBack := restoreOrcFile(orcPath, orcBefore); errBack != nil {
-			core.LogWarn(errBack, "Could not put %s back after the networks could not be recorded", core.OrcComposeFilename)
+	err = core.UpdateConfig(func(c *core.ConfigChange) error {
+		if err := c.Set(core.NetworksKey(givenName), mode); err != nil {
+			return err
 		}
+		if err := c.KeepFile(orcPath); err != nil {
+			return err
+		}
+		return WriteOverrideCompose(givenName, map[string]string{"name": name, "accessAddress": inst.AccessAddress})
+	})
+	if err != nil {
 		return false, err
 	}
 	if core.DryRun() {

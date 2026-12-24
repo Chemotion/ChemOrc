@@ -14,12 +14,13 @@
 //                    unreachable for CLI_UNRESPONSIVE_TIMEOUT_MS; the login
 //                    gate is shown and every locally-held credential is
 //                    dropped.
+import { apiFetch } from "./api.js";
 import { withApiHeaders } from "../util/api-headers.js";
 import { readJSON } from "../util/http-error.js";
 
 const CLI_UNRESPONSIVE_TIMEOUT_MS = 5 * 60 * 1000;
 
-export function createSessionController({ backendUrl, onTokenChange, onConnectionStateChange, getConnectionState }) {
+export function createSessionController({ onTokenChange, onConnectionStateChange, getConnectionState }) {
   let unreachableSince = null;
 
   // Call when a request completes with an actual HTTP response (any status)
@@ -68,8 +69,9 @@ export function createSessionController({ backendUrl, onTokenChange, onConnectio
     lastExchangeStatus = 0;
     lastExchangeError = "";
     try {
-      // runs before App installs its fetch wrapper: add the GUI header here
-      const res = await fetch(`${backendUrl}/api/auth/exchange`, withApiHeaders({
+      // the header the server wants on it, whether or not the client is
+      // configured (state/api.js)
+      const res = await apiFetch("/api/auth/exchange", withApiHeaders({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ token: rawToken })
@@ -108,7 +110,7 @@ export function createSessionController({ backendUrl, onTokenChange, onConnectio
   // won the race, not that the request failed.
   async function logout(currentToken) {
     try {
-      await fetch(`${backendUrl}/api/shutdown`, withApiHeaders({ method: "POST" }, currentToken));
+      await apiFetch("/api/shutdown", withApiHeaders({ method: "POST" }, currentToken));
     } catch (e) {
       // expected once the server actually stops
     }

@@ -2,6 +2,7 @@
 // list|enable|disable|address|version|rollback`. The server decides everything (the
 // service matrix, the coupling of eln and worker, what may move); these
 // helpers only turn GET /api/instances/:name/services into words.
+import { instancePath, serverUrl } from "../state/api.js";
 
 // stateText is a container's state in a few words.
 export function stateText(runtime) {
@@ -75,7 +76,7 @@ export function changeOutcome(ok, data) {
 // air-gapped host carries to a connected machine.
 export function parcelRequestUrl(instanceName, version) {
   const query = version ? `?eln_version=${encodeURIComponent(version)}` : "";
-  return `/api/instances/${encodeURIComponent(instanceName)}/parcel-request${query}`;
+  return serverUrl(`${instancePath(instanceName, "parcel-request")}${query}`);
 }
 
 // parcelTargetLabel names a target of a parcel request ({version, upgrade}

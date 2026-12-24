@@ -11,9 +11,9 @@
 
   // onsaved gets {changed, wasRunning} after a save; onnames the names of the
   // variables the form sets (null while it has none).
-  let { instance = "", backendUrl = "", onsaved = () => {}, onnames = () => {} } = $props();
+  let { instance = "", onsaved = () => {}, onnames = () => {} } = $props();
 
-  const env = createEnvSettings(backendUrl);
+  const env = createEnvSettings();
 
   $effect(() => {
     const name = instance;

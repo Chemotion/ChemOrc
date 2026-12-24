@@ -229,7 +229,9 @@ func TestInstanceLog_PrintsLogsToStdout(t *testing.T) {
 
 	logOf := []string{"web"}
 	out := logTestCaptureStdout(t, func() {
-		InstanceLog("inst1", nil, &logOf, false)
+		if err := InstanceLog("inst1", nil, &logOf, false); err != nil {
+			t.Error(err)
+		}
 	})
 
 	if !strings.Contains(out, "hello from web") {

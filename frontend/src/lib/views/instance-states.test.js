@@ -1,6 +1,7 @@
 import "@testing-library/jest-dom";
 import { render, screen, fireEvent } from "@testing-library/svelte";
 import { describe, it, expect, beforeEach, vi } from "vitest";
+import { tick } from "svelte";
 import InstanceView from "./InstanceView.svelte";
 import ConfigEditorModal from "../components/modals/ConfigEditorModal.svelte";
 import { createServicesConfigsController } from "../state/services-configs.js";
@@ -26,7 +27,7 @@ describe("the Instance page states", () => {
 
   it("counts the optional services the ELN uses, and leads to them", async () => {
     const onOpen = vi.fn();
-    const view = render(InstanceView, { props: { services: [], fetches: { services: { loading: true, error: "" } } }, events: { openServices: onOpen } });
+    const view = render(InstanceView, { props: { services: [], fetches: { services: { loading: true, error: "" } }, onOpenServices: onOpen } });
     expect(fact()).toHaveTextContent("–");
     await view.rerender({ services });
     expect(fact()).toHaveTextContent("1 of 2");
@@ -36,15 +37,58 @@ describe("the Instance page states", () => {
 
   it("services that could not be read have no count but Try again", async () => {
     const onRetry = vi.fn();
-    render(InstanceView, { props: { services, fetches: { services: { loading: false, error: "docker down" } } }, events: { retry: (e) => onRetry(e.detail) } });
+    render(InstanceView, { props: { services, fetches: { services: { loading: false, error: "docker down" } }, onretry: onRetry } });
     expect(fact()).toHaveTextContent("–");
     await fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-    expect(onRetry).toHaveBeenCalledWith({ area: "services" });
+    expect(onRetry).toHaveBeenCalledWith("services");
+  });
+
+  it("tells the page's owner what each operation asks for", async () => {
+    selectedInstanceStatus.set("Exited");
+    const asked = [];
+    const names = ["onPerformAction", "onPingInstance", "onOpenUpgradeModal", "onOpenPatchModal", "onOpenDuplicateModal", "onOpenRollbackModal",
+      "onResetVolumeConfirm", "onRemoveInstanceConfirm", "onSetPrivileges", "onSetNetworks", "onSetProxyRouting", "onConfirmDeleteConfig"];
+    const callbacks = Object.fromEntries(names.map((name) => [name, (...args) => asked.push([name, ...args])]));
+    render(InstanceView, {
+      envFile: { name: ".env", kind: "env", exists: true },
+      privileges: { level: "standard" },
+      networks: { mode: "shared" },
+      address: "https://eln.example.org",
+      addressRouting: { routed: true, noProxy: false },
+      proxyType: "nginx",
+      ...callbacks
+    });
+    const click = (name, role = "button") => fireEvent.click(screen.getByRole(role, { name }));
+    await click("Start");
+    selectedInstanceStatus.set("Up");
+    await tick();
+    for (const name of ["Stop", "Restart", "Ping", "Upgrade", "Patch", "Duplicate", "Restore from Backup", "Restore", "Reset ELN's code", "Remove Instance"]) {
+      await click(name);
+    }
+    await click("Minimal privileges", "checkbox");
+    await click("Per-link networks", "checkbox");
+    await click("Through the reverse proxy (nginx)", "checkbox");
+    expect(asked).toEqual([
+      ["onPerformAction", "start"],
+      ["onPerformAction", "stop"],
+      ["onPerformAction", "restart"],
+      ["onPingInstance"],
+      ["onOpenUpgradeModal"],
+      ["onOpenPatchModal"],
+      ["onOpenDuplicateModal"],
+      ["onOpenRollbackModal"],
+      ["onConfirmDeleteConfig", ".env"],
+      ["onResetVolumeConfirm"],
+      ["onRemoveInstanceConfirm"],
+      ["onSetPrivileges", "minimal"],
+      ["onSetNetworks", "per-link"],
+      ["onSetProxyRouting", false]
+    ]);
   });
 
   it("has the .env among the operations", async () => {
     const onEdit = vi.fn();
-    const view = render(InstanceView, { props: { envFile: null }, events: { openConfigEditor: (e) => onEdit(e.detail) } });
+    const view = render(InstanceView, { props: { envFile: null, onOpenConfigEditor: onEdit } });
     const entry = () => screen.getByText("Settings File (.env)").closest("li");
     const button = (name) => [...entry().querySelectorAll("button.btn")].find((b) => b.textContent === name);
     expect(button("Edit")).toBeDisabled();
@@ -70,7 +114,7 @@ describe("controllers report their fetch state and drop stale answers", () => {
   it("privileges: loading, data, then a failure keeps the earlier value untouched", async () => {
     const states = [];
     const bindings = { setPrivileges: vi.fn(), setFetchState: (a, s) => states.push([a, s]) };
-    const c = createPrivilegesController({ backendUrl: "", notify, bindings });
+    const c = createPrivilegesController({ notify, bindings });
     globalThis.fetch = vi.fn(() => json({ level: "minimal" }));
     await c.fetchPrivileges("i");
     expect(states[0]).toEqual(["privileges", { loading: true, error: "" }]);
@@ -85,7 +129,7 @@ describe("controllers report their fetch state and drop stale answers", () => {
     let resolve;
     globalThis.fetch = vi.fn(() => new Promise((r) => (resolve = r)));
     const bindings = { setPrivileges: vi.fn(), setFetchState: vi.fn() };
-    const c = createPrivilegesController({ backendUrl: "", notify, bindings });
+    const c = createPrivilegesController({ notify, bindings });
     const p = c.fetchPrivileges("old");
     c.reset();
     resolve(new Response(JSON.stringify({ level: "minimal" }), { status: 200 }));
@@ -104,7 +148,7 @@ describe("controllers report their fetch state and drop stale answers", () => {
       setShowConfigEditorModal: vi.fn(),
       setConfigFetch: (v) => states.push(v)
     };
-    const c = createServicesConfigsController({ backendUrl: "", notify, bindings });
+    const c = createServicesConfigsController({ notify, bindings });
     globalThis.fetch = vi.fn(() => new Promise((r) => (resolve = r)));
     const p = c.openConfigEditor("i", "config/converter.yml", "converter");
     expect(bindings.setShowConfigEditorModal).toHaveBeenCalledWith(true);
@@ -130,7 +174,7 @@ describe("controllers report their fetch state and drop stale answers", () => {
       setShowConfigEditorModal: vi.fn(),
       setConfigFetch: (v) => states.push(v)
     };
-    const c = createServicesConfigsController({ backendUrl: "", notify, bindings });
+    const c = createServicesConfigsController({ notify, bindings });
     globalThis.fetch = vi.fn((url) => (url.endsWith("/sections") ? json({ error: "no sections" }, 500) : json({ a: 1 })));
     await c.openConfigEditor("i", "config/converter.yml", "converter");
     expect(states.at(-1)).toEqual({ loading: false, error: "no sections" });
@@ -141,8 +185,7 @@ describe("controllers report their fetch state and drop stale answers", () => {
   it("the editor shows Loading… and, after a failure, Try again", async () => {
     const onRetry = vi.fn();
     const view = render(ConfigEditorModal, {
-      props: { show: true, selectedInstance: "i", selectedConfigName: "x.yml", configs: [], fetchState: { loading: true, error: "" } },
-      events: { retry: onRetry }
+      props: { show: true, selectedInstance: "i", selectedConfigName: "x.yml", configs: [], fetchState: { loading: true, error: "" }, onretry: onRetry }
     });
     expect(screen.getByRole("status")).toHaveTextContent("Loading…");
     expect(screen.queryByRole("button", { name: "Add key" })).toBeNull();

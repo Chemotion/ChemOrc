@@ -1,39 +1,55 @@
 <script>
+  import { untrack } from "svelte";
   import TerminalConsole from "../components/TerminalConsole.svelte";
   import NoInstance from "../components/NoInstance.svelte";
   import { selectedInstance, selectedInstanceStatus, apiToken, loading, instances } from "../state/app-state.js";
 
-  // Props. The buttons switch the console embedded below (bound back to
-  // App, which starts with the shell).
-  export let activeConsoleType = "shell";
-  export let BACKEND_URL = "";
-  // App keeps this view mounted while other pages are shown, so the consoles
-  // keep running; visible is whether the Console page is the one shown.
-  export let visible = true;
-  // the empty state's "+ New Instance"
-  export let onNewInstance = undefined;
-  // logged out: every console is closed (its connection with it)
-  export let loggedOut = false;
+  let {
+    // The buttons switch the console embedded below (bound back to App, which
+    // starts with the shell).
+    activeConsoleType = $bindable("shell"),
+    BACKEND_URL = "",
+    // App keeps this view mounted while other pages are shown, so the consoles
+    // keep running; visible is whether the Console page is the one shown.
+    visible = true,
+    // the empty state's "+ New Instance"
+    onNewInstance = undefined,
+    // logged out: every console is closed (its connection with it)
+    loggedOut = false
+  } = $props();
 
   // The consoles started so far, one per instance and type. A console starts
   // the first time it is shown and runs until it is exited (and replaced by
   // a fresh one), its instance stops, or chemOrc shuts down.
-  let sessions = [];
+  let sessions = $state.raw([]);
   const keyOf = (instance, type) => `${instance}\n${type}`;
-  $: if (loggedOut && sessions.length > 0) sessions = [];
-  $: if (!loggedOut && visible && $selectedInstance && $instances.includes($selectedInstance) && $selectedInstanceStatus === "Up" &&
-         !sessions.some((s) => s.key === keyOf($selectedInstance, activeConsoleType))) {
-    sessions = [...sessions, { key: keyOf($selectedInstance, activeConsoleType), instance: $selectedInstance, type: activeConsoleType }];
-  }
-  // a removed instance takes its consoles with it
-  $: if (sessions.some((s) => !$instances.includes(s.instance))) {
-    sessions = sessions.filter((s) => $instances.includes(s.instance));
-  }
-  // a stopped instance takes its consoles with it; "Unknown" is only the
-  // moment of a switch or refresh, when nothing is known yet
-  $: if ($selectedInstance && $selectedInstanceStatus !== "Up" && $selectedInstanceStatus !== "Unknown" && sessions.some((s) => s.instance === $selectedInstance)) {
-    sessions = sessions.filter((s) => s.instance !== $selectedInstance);
-  }
+  // Before the DOM update, so that a console that goes is gone before its
+  // properties change. The list itself is not a dependency.
+  $effect.pre(() => {
+    const instance = $selectedInstance;
+    const status = $selectedInstanceStatus;
+    const known = $instances;
+    const type = activeConsoleType;
+    const out = loggedOut;
+    const shown = visible;
+    untrack(() => {
+      let next = sessions;
+      if (out && next.length > 0) next = [];
+      if (!out && shown && instance && known.includes(instance) && status === "Up" && !next.some((s) => s.key === keyOf(instance, type))) {
+        next = [...next, { key: keyOf(instance, type), instance, type }];
+      }
+      // a removed instance takes its consoles with it
+      if (next.some((s) => !known.includes(s.instance))) {
+        next = next.filter((s) => known.includes(s.instance));
+      }
+      // a stopped instance takes its consoles with it; "Unknown" is only the
+      // moment of a switch or refresh, when nothing is known yet
+      if (instance && status !== "Up" && status !== "Unknown" && next.some((s) => s.instance === instance)) {
+        next = next.filter((s) => s.instance !== instance);
+      }
+      sessions = next;
+    });
+  });
 </script>
 
 {#if visible && !$selectedInstance}
@@ -52,7 +68,7 @@
         class="btn btn-neutral"
         aria-pressed={activeConsoleType === "shell"}
         disabled={$loading || $selectedInstanceStatus !== "Up"}
-        on:click={() => (activeConsoleType = "shell")}
+        onclick={() => (activeConsoleType = "shell")}
       >
         Shell
       </button>
@@ -60,7 +76,7 @@
         class="btn btn-neutral"
         aria-pressed={activeConsoleType === "railsc"}
         disabled={$loading || $selectedInstanceStatus !== "Up"}
-        on:click={() => (activeConsoleType = "railsc")}
+        onclick={() => (activeConsoleType = "railsc")}
       >
         Rails Console
       </button>
@@ -68,7 +84,7 @@
         class="btn btn-neutral"
         aria-pressed={activeConsoleType === "psql"}
         disabled={$loading || $selectedInstanceStatus !== "Up"}
-        on:click={() => (activeConsoleType = "psql")}
+        onclick={() => (activeConsoleType = "psql")}
       >
         PostgreSQL
       </button>

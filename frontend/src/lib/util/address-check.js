@@ -1,4 +1,5 @@
 import { readJSON } from "./http-error.js";
+import { apiFetch } from "../state/api.js";
 // The check of a web address as it is typed (POST /api/system/address-check
 // {address} -> {ok, reason}). The server owns the rules; this only asks, after
 // a short pause in the typing, and keeps the answer for the newest text.
@@ -18,7 +19,7 @@ export const addressUntouched = (text) => /^\s*(https?:\/\/)?\s*$/i.test(text ||
 // `signal` stops a request whose answer is no longer wanted.
 export async function askAddress(address, signal) {
   try {
-    const res = await fetch("/api/system/address-check", {
+    const res = await apiFetch("/api/system/address-check", {
       signal,
       method: "POST",
       headers: { "Content-Type": "application/json" },

@@ -117,7 +117,9 @@ func handleUpgradeFromParcel(c *marten.Ctx) error {
 		}
 		started := req.StartAfter && !core.DryRun()
 		if started {
-			engine.InstanceStart(name)
+			if err := engine.InstanceStart(name); err != nil {
+				return "", err
+			}
 		}
 		return parcelUpgradeResult(name, !shutDown, started), nil
 	})

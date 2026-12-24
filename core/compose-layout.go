@@ -269,5 +269,8 @@ func SupportedComposeURL(version string, embedded bool) (supported, url string, 
 			return candidate, ElnComposeURLs[candidate], nil
 		}
 	}
+	if err := RefuseNewerELN(version); err != nil {
+		return "", "", err
+	}
 	return "", "", ToError("ELN %s is no longer supported (supported: %s)", version, strings.Join(OrderVersions, ", "))
 }

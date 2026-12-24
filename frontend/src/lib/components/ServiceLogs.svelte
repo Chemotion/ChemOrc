@@ -3,23 +3,21 @@
   // service or all of them, with live follow and the log dump
   // (`instance check log-dump`). Shown on the Logs page; following stops
   // when the page is left.
-  import { onDestroy } from "svelte";
+  import { onDestroy, untrack } from "svelte";
   import DataState from "./DataState.svelte";
   import { errorText, readJSON } from "../util/http-error.js";
   import { loggedOut } from "../state/app-state.js";
+  import { apiFetch, instancePath, serverUrl } from "../state/api.js";
 
-  export let selectedInstance = "";
-  export let BACKEND_URL = "";
-  export let services = [];
+  let { selectedInstance = "", services = [], service = $bindable("all") } = $props();
 
-  export let service = "all";
-  let tail = "100";
-  let since = "";
-  let until = "";
-  let timestamps = false;
-  let logsLoading = false;
-  let logsError = "";
-  let content = "";
+  let tail = $state("100");
+  let since = $state("");
+  let until = $state("");
+  let timestamps = $state(false);
+  let logsLoading = $state(false);
+  let logsError = $state("");
+  let content = $state("");
   // which instance the content belongs to, and the newest request: an answer
   // for another instance, or an older request, is dropped
   let contentFor = "";
@@ -28,7 +26,7 @@
   let terminal;
 
   // live follow state: streamed chunked response, aborted on stop/leave
-  let following = false;
+  let following = $state(false);
   let followController = null;
 
   function logQuery(extra = {}) {
@@ -61,7 +59,7 @@
     logsLoading = true;
     logsError = "";
     try {
-      const res = await fetch(`${BACKEND_URL}/api/instances/${name}/logs?${logQuery()}`);
+      const res = await apiFetch(`${instancePath(name, "logs")}?${logQuery()}`);
       if (mine !== run) return;
       if (res.ok) {
         const data = await readJSON(res);
@@ -91,7 +89,7 @@
     content = "";
     followController = new AbortController();
     try {
-      const res = await fetch(`${BACKEND_URL}/api/instances/${name}/logs?${logQuery({ follow: "true" })}`, {
+      const res = await apiFetch(`${instancePath(name, "logs")}?${logQuery({ follow: "true" })}`, {
         signal: followController.signal
       });
       if (!res.ok || !res.body) {
@@ -142,19 +140,27 @@
 
   function downloadLogsDump() {
     if (!selectedInstance) return;
-    window.open(`${BACKEND_URL}/api/instances/${selectedInstance}/logs/dump`, "_blank", "noopener,noreferrer");
+    window.open(serverUrl(instancePath(selectedInstance, "logs", "dump")), "_blank", "noopener,noreferrer");
   }
 
   onDestroy(stopFollow);
 
   // read the logs when the page opens and whenever the instance changes
   // and whenever the service is chosen, also by a link on the page it is open on
-  $: logsKey = selectedInstance ? `${selectedInstance}:${service}` : "";
-  $: if (logsKey) fetchLogs();
+  let logsKey = $derived(selectedInstance ? `${selectedInstance}:${service}` : "");
+  // before the DOM update, so another instance's lines are never shown under
+  // the new name; what the fetch reads is not a dependency
+  $effect.pre(() => {
+    if (logsKey) untrack(fetchLogs);
+  });
   // the stream ends with the session
-  $: if ($loggedOut) stopFollow();
+  $effect.pre(() => {
+    if ($loggedOut) untrack(stopFollow);
+  });
   // follow needs one concrete service; drop out of follow when switching to "all"
-  $: if (service === "all" && following) stopFollow();
+  $effect.pre(() => {
+    if (service === "all" && following) untrack(stopFollow);
+  });
 </script>
 
 <div class="panel logs-panel" data-testid="service-logs">
@@ -175,7 +181,7 @@
 
     <div class="logs-field">
       <label for="logs-tail-select">Tail Lines</label>
-      <select id="logs-tail-select" bind:value={tail} on:change={fetchLogs}>
+      <select id="logs-tail-select" bind:value={tail} onchange={fetchLogs}>
         <option value="50">50 lines</option>
         <option value="100">100 lines</option>
         <option value="500">500 lines</option>
@@ -191,18 +197,18 @@
         type="text"
         placeholder="e.g. 2h or 2026-07-13T10:00"
         bind:value={since}
-        on:change={fetchLogs}
+        onchange={fetchLogs}
         style="width: 150px;"
       />
     </div>
 
     <div class="logs-field">
       <label for="logs-until">Until</label>
-      <input id="logs-until" type="text" placeholder="e.g. 30m" bind:value={until} on:change={fetchLogs} style="width: 110px;" />
+      <input id="logs-until" type="text" placeholder="e.g. 30m" bind:value={until} onchange={fetchLogs} style="width: 110px;" />
     </div>
 
     <label class="check logs-check">
-      <input type="checkbox" bind:checked={timestamps} on:change={fetchLogs} />
+      <input type="checkbox" bind:checked={timestamps} onchange={fetchLogs} />
       Timestamps
     </label>
 
@@ -211,17 +217,17 @@
         class="btn btn-neutral"
         disabled={service === "all"}
         title={service === "all" ? "Select a specific service to follow its logs live" : ""}
-        on:click={toggleFollow}
+        onclick={toggleFollow}
       >
         {following ? "Stop Following" : "Follow Live"}
       </button>
-      <button class="btn btn-neutral" disabled={logsLoading || following} on:click={fetchLogs}>
+      <button class="btn btn-neutral" disabled={logsLoading || following} onclick={fetchLogs}>
         {logsLoading ? "Refreshing..." : "Refresh"}
       </button>
       <button
         class="btn btn-neutral"
         title="Download every service's full log as one archive"
-        on:click={downloadLogsDump}>Dump Logs</button
+        onclick={downloadLogsDump}>Dump Logs</button
       >
     </div>
   </div>

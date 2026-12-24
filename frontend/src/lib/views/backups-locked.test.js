@@ -32,7 +32,7 @@ describe("the Backups page of an instance below the ELN version chemOrc manages"
 
   it("says its settings need the upgrade instead of offering Retry and live Save buttons", async () => {
     const notify = { setLoading() {}, setError() {}, setSuccess() {} };
-    const backups = createBackupsState({ backendUrl: "", notify, getSelectedInstance: () => "inst", getCurrentPage: () => "backups" });
+    const backups = createBackupsState({ notify, getSelectedInstance: () => "inst", getCurrentPage: () => "backups" });
     render(BackupsView, { backups, onOpenRestoreBackupModal() {}, onExecuteRestoreArchive() {} });
     await backups.fetchBackupSchedule();
     await backups.fetchPlaces();
@@ -63,7 +63,7 @@ describe("a retired instance", () => {
 
   it("cannot start a restore or an archive from the Backups page", async () => {
     const notify = { setLoading() {}, setError() {}, setSuccess() {} };
-    const backups = createBackupsState({ backendUrl: "", notify, getSelectedInstance: () => "inst", getCurrentPage: () => "backups" });
+    const backups = createBackupsState({ notify, getSelectedInstance: () => "inst", getCurrentPage: () => "backups" });
     render(BackupsView, { backups, onOpenRestoreBackupModal() {}, onExecuteRestoreArchive() {} });
     await backups.fetchBackupsList();
     await tick();

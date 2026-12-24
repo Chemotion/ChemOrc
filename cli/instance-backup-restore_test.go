@@ -160,7 +160,7 @@ func stubStartInstance(t *testing.T) *[]string {
 	var started []string
 	orig := startInstance
 	t.Cleanup(func() { startInstance = orig })
-	startInstance = func(givenName string) { started = append(started, givenName) }
+	startInstance = func(givenName string) error { started = append(started, givenName); return nil }
 	return &started
 }
 

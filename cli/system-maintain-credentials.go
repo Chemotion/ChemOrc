@@ -12,9 +12,10 @@ import (
 // credentialsRootCmd looks after the credentials file: whether a copy of
 // it is kept, and a copy for safekeeping.
 var credentialsRootCmd = &cobra.Command{
-	Use:   "credentials",
-	Args:  cobra.NoArgs,
-	Short: "Keep a copy of " + core.CredentialsFilename + ", which opens the backups",
+	Use:         "credentials",
+	Annotations: traits(readOnly),
+	Args:        cobra.NoArgs,
+	Short:       "Keep a copy of " + core.CredentialsFilename + ", which opens the backups",
 	Long: core.CredentialsFilename + " in the work folder holds what opens the backups of every instance: the remote places with their logins, " +
 		"the archive passwords and the backup keys. " + core.CredentialsLossWarning,
 	RunE: func(cmd *cobra.Command, _ []string) error {
@@ -23,9 +24,10 @@ var credentialsRootCmd = &cobra.Command{
 }
 
 var credentialsStatusCmd = &cobra.Command{
-	Use:   "status",
-	Args:  cobra.NoArgs,
-	Short: "Say whether a copy of the current " + core.CredentialsFilename + " is kept",
+	Use:         "status",
+	Annotations: traits(readOnly),
+	Args:        cobra.NoArgs,
+	Short:       "Say whether a copy of the current " + core.CredentialsFilename + " is kept",
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		version, exists := core.CredentialsVersion()
 		if !exists {

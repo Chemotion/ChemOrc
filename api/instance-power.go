@@ -14,7 +14,9 @@ func handleStartInstance(c *marten.Ctx) error {
 		return err
 	}
 	return streamVirtualizerAction(c, name, func() error {
-		engine.InstanceStart(name)
+		if err := engine.InstanceStart(name); err != nil {
+			return err
+		}
 		afterStartFromDashboard(name) // the ELN answers now
 		return nil
 	})
@@ -26,8 +28,7 @@ func handleStopInstance(c *marten.Ctx) error {
 		return c.BadRequest(err.Error())
 	}
 	return streamVirtualizerAction(c, name, func() error {
-		engine.InstanceStop(name)
-		return nil
+		return engine.InstanceStop(name)
 	})
 }
 
@@ -40,7 +41,9 @@ func handleRestartInstance(c *marten.Ctx) error {
 		return err
 	}
 	return streamVirtualizerAction(c, name, func() error {
-		engine.InstanceRestart(name)
+		if err := engine.InstanceRestart(name); err != nil {
+			return err
+		}
 		afterStartFromDashboard(name) // the ELN answers now
 		return nil
 	})

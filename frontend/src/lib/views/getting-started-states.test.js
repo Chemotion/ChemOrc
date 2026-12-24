@@ -20,7 +20,7 @@ describe("Getting started states", () => {
   it("Loading…, then the steps; a failure says so with Try again", async () => {
     const d = defer();
     globalThis.fetch = vi.fn(() => d.promise);
-    const onboarding = createOnboardingState({ backendUrl: "", notify });
+    const onboarding = createOnboardingState({ notify });
     render(GettingStartedView, { onboarding, settings: {}, onNewInstance() {}, onSetUpProxy() {} });
     const p = onboarding.fetchOnboarding();
     expect(await screen.findByRole("status")).toHaveTextContent("Loading…");

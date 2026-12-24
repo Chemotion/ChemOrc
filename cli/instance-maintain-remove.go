@@ -12,9 +12,11 @@ import (
 )
 
 var removeInstanceRootCmd = &cobra.Command{
-	Use:   "remove",
-	Args:  cobra.NoArgs,
-	Short: "Remove an existing instance of " + core.NameProject,
+	Use: "remove",
+	// removing an instance was never guarded
+	Annotations: traits(belowMinimum),
+	Args:        cobra.NoArgs,
+	Short:       "Remove an existing instance of " + core.NameProject,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		if len(core.AllInstances()) == 1 {
 			return toError("cannot delete the only instance; use `%s system maintain uninstall` to remove %s entirely", core.CommandForCLI, core.NameCLI)

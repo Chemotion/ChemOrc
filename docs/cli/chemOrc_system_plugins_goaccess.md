@@ -26,7 +26,7 @@ chemOrc system plugins goaccess [flags]
 
 ### SEE ALSO
 
-* [chemOrc system plugins](chemOrc_system_plugins.md)	 - The reverse proxy, the log viewer, the Network and the System Dashboard, and how users sign in
+* [chemOrc system plugins](chemOrc_system_plugins.md)	 - The reverse proxy, the log viewer, the Network and the System Dashboard, how users sign in, and alerts about failed jobs
 * [chemOrc system plugins goaccess configure](chemOrc_system_plugins_goaccess_configure.md)	 - Set up the Network Dashboard
 * [chemOrc system plugins goaccess start](chemOrc_system_plugins_goaccess_start.md)	 - Start Network Dashboard service
 * [chemOrc system plugins goaccess status](chemOrc_system_plugins_goaccess_status.md)	 - Check Network Dashboard running status

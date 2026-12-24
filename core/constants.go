@@ -566,6 +566,16 @@ const (
 	LockFilePrefix     = "."
 	LockFileSuffix     = ".lock"
 	ConfigLockFilename = LockFilePrefix + "chem_orc" + LockFileSuffix
+	// UserCacheFolderName is chemOrc's folder in the user's cache folder
+	// (os.UserCacheDir), for what belongs to the user rather than to one work
+	// folder. CrontabLockFilename, in it, is held while the user's crontab is
+	// read and written back; CrontabLockWait bounds the wait for it and
+	// CrontabLockPoll is how often it is tried meanwhile.
+	UserCacheFolderName = "chemorc"
+	CrontabLockFilename = "crontab" + LockFileSuffix
+	CrontabLockDirMode  = 0o700
+	CrontabLockWait     = 10 * time.Second
+	CrontabLockPoll     = 100 * time.Millisecond
 	// MaxPort: the highest TCP port number.
 	MaxPort = 65535
 	// SSHDMaxIncludeDepth: how deep Include lines of the SSH server's
@@ -999,7 +1009,13 @@ const (
 	ProxyDocsReverseProxyURL  = DocsSiteURL + "/computer/reverse-proxy.html"
 	// ProxyLoadedFile, in the proxy's folder, holds the fingerprint of the
 	// configuration its web server last started with.
-	ProxyLoadedFile     = ".loaded"
+	ProxyLoadedFile = ".loaded"
+	// ProxyWorkedFile, in the proxy's folder, holds the settings the proxy
+	// last started with, which it goes back to when it does not start with
+	// others. After a change it is watched for ProxySettleTime.
+	ProxyWorkedFile     = ".worked.yml"
+	ProxySettleTime     = 5 * time.Second
+	ProxySettlePoll     = time.Second
 	ProxyPagesComponent = "proxy-pages"
 	// StatePageReload is how often such a page reloads. StatePageLease is how
 	// long "starting" and "under maintenance" hold unless chemOrc renews
@@ -1320,6 +1336,23 @@ const (
 	// the user has been told (core/cron-failures.go): a private
 	// file in the work folder, removed by uninstall.
 	CronFailuresFilename = ".chemorc-cron-failures.json"
+
+	// Alerts about failed scheduled jobs (engine/alerts): AlertsWord is
+	// their section of chem_orc.yml, AlertMail and AlertWebhook its ways. The
+	// mail password and the webhook's address are in the credentials file.
+	// A job that keeps failing is told about once per AlertRepeatAfter.
+	AlertsWord        = "alerts"
+	AlertMail         = "mail"
+	AlertWebhook      = "webhook"
+	AlertRepeatAfter  = 20 * time.Hour // a daily job is told about on each day it fails
+	AlertTimeout      = 20 * time.Second
+	AlertsMaxAnswer   = 4096
+	AlertMailPort     = 587
+	AlertMailPortTLS  = 465
+	ELNMailPort       = 25 // the ELN's own, when its settings name none
+	AlertMailStartTLS = "starttls"
+	AlertMailTLS      = "tls"
+	AlertMailPlain    = "none"
 	// ImageRecordFilename is the record of the images this installation
 	// referenced (core/image-record.go): a private file in the
 	// work folder next to InstallationFilename, schema ImageRecordSchema,
@@ -1683,7 +1716,7 @@ var (
 	SecretCommandFlags = map[string][]string{RegisterCommand: {RegisterEmailFlag}}
 	// PersonalFlags are flags whose values name a person: they are left out
 	// of the logged command line, but an error may repeat them.
-	PersonalFlags = []string{AdminEmailFlag, AdminFirstNameFlag, AdminLastNameFlag}
+	PersonalFlags = []string{AdminEmailFlag, AdminFirstNameFlag, AdminLastNameFlag, "to"}
 )
 
 // Privileges of an instance (engine/compose/privileges.go), recorded in
@@ -1995,10 +2028,10 @@ const (
 // instance's folder: what restic's location starts with (Scheme), and what it
 // needs to get in, as restic's environment variables and perhaps a key file.
 type RemoteBackend struct {
-	Scheme  string            `json:"scheme"`
-	Title   string            `json:"title"`
-	Example string            `json:"example"`
-	Vars    []ArchiveVariable `json:"variables"`
+	Scheme  string          `json:"scheme"`
+	Title   string          `json:"title"`
+	Example string          `json:"example"`
+	Vars    []PlaceVariable `json:"variables"`
 	// KeyFile says what the key file holds; "" when there is none.
 	KeyFile         string `json:"keyFile"`
 	KeyFileRequired bool   `json:"keyFileRequired"`
@@ -2006,8 +2039,8 @@ type RemoteBackend struct {
 	Prefixes []string `json:"prefixes"`
 }
 
-// ArchiveVariable is one environment variable of a RemoteBackend.
-type ArchiveVariable struct {
+// PlaceVariable is one environment variable of a RemoteBackend.
+type PlaceVariable struct {
 	Name     string `json:"name"`
 	Label    string `json:"label"`
 	Secret   bool   `json:"secret"`
@@ -2019,7 +2052,7 @@ type ArchiveVariable struct {
 // RemoteBackends are the storages restic reaches with a location,
 // environment variables and at most one key file.
 var RemoteBackends = []RemoteBackend{
-	{Scheme: "s3", Title: "S3 (AWS or your institute's S3 storage)", Example: "s3:https://s3.example.org/my-bucket/my-eln", Prefixes: []string{"AWS_"}, Vars: []ArchiveVariable{
+	{Scheme: "s3", Title: "S3 (AWS or your institute's S3 storage)", Example: "s3:https://s3.example.org/my-bucket/my-eln", Prefixes: []string{"AWS_"}, Vars: []PlaceVariable{
 		{Name: "AWS_ACCESS_KEY_ID", Label: "Access Key ID", Required: true,
 			Hint: "AWS: IAM > Users > Security credentials > Access keys. MinIO: Access Keys in its console. Wasabi: Access Keys in its console. Backblaze B2 (S3 API): the keyID of an application key."},
 		{Name: "AWS_SECRET_ACCESS_KEY", Label: "Secret Access Key", Secret: true, Required: true,
@@ -2027,25 +2060,25 @@ var RemoteBackends = []RemoteBackend{
 		{Name: "AWS_DEFAULT_REGION", Label: "Region (if your storage needs one)"},
 	}},
 	{Scheme: "sftp", Title: "SFTP (any server you reach with SSH)", Example: "sftp://backup@server.example.org:22//backups/my-eln",
-		KeyFile: "The private SSH key that may sign in there, without a passphrase", KeyFileRequired: true, Vars: []ArchiveVariable{}, Prefixes: []string{}},
-	{Scheme: "rest", Title: "restic REST server", Example: "rest:https://backup.example.org:8000/my-eln/", Prefixes: []string{"RESTIC_REST_"}, Vars: []ArchiveVariable{
+		KeyFile: "The private SSH key that may sign in there, without a passphrase", KeyFileRequired: true, Vars: []PlaceVariable{}, Prefixes: []string{}},
+	{Scheme: "rest", Title: "restic REST server", Example: "rest:https://backup.example.org:8000/my-eln/", Prefixes: []string{"RESTIC_REST_"}, Vars: []PlaceVariable{
 		{Name: "RESTIC_REST_USERNAME", Label: "User name"},
 		{Name: "RESTIC_REST_PASSWORD", Label: "Password", Secret: true},
 	}},
-	{Scheme: "azure", Title: "Microsoft Azure Blob Storage", Example: "azure:my-container:/my-eln", Prefixes: []string{"AZURE_"}, Vars: []ArchiveVariable{
+	{Scheme: "azure", Title: "Microsoft Azure Blob Storage", Example: "azure:my-container:/my-eln", Prefixes: []string{"AZURE_"}, Vars: []PlaceVariable{
 		{Name: "AZURE_ACCOUNT_NAME", Label: "Account name", Required: true},
 		{Name: "AZURE_ACCOUNT_KEY", Label: "Account key", Secret: true},
 		{Name: "AZURE_ACCOUNT_SAS", Label: "SAS token (instead of the key)", Secret: true},
 	}},
 	{Scheme: "gs", Title: "Google Cloud Storage", Example: "gs:my-bucket:/my-eln", Prefixes: []string{"GOOGLE_"},
-		KeyFile: "The JSON key file of a service account", KeyFileRequired: true, Vars: []ArchiveVariable{
+		KeyFile: "The JSON key file of a service account", KeyFileRequired: true, Vars: []PlaceVariable{
 			{Name: "GOOGLE_PROJECT_ID", Label: "Project id"},
 		}},
-	{Scheme: "b2", Title: "Backblaze B2", Example: "b2:my-bucket:my-eln", Prefixes: []string{"B2_"}, Vars: []ArchiveVariable{
+	{Scheme: "b2", Title: "Backblaze B2", Example: "b2:my-bucket:my-eln", Prefixes: []string{"B2_"}, Vars: []PlaceVariable{
 		{Name: "B2_ACCOUNT_ID", Label: "Key id", Required: true},
 		{Name: "B2_ACCOUNT_KEY", Label: "Application key", Secret: true, Required: true},
 	}},
-	{Scheme: "swift", Title: "OpenStack Swift", Example: "swift:my-container:/my-eln", Prefixes: []string{"OS_", "ST_"}, Vars: []ArchiveVariable{
+	{Scheme: "swift", Title: "OpenStack Swift", Example: "swift:my-container:/my-eln", Prefixes: []string{"OS_", "ST_"}, Vars: []PlaceVariable{
 		{Name: "OS_AUTH_URL", Label: "Sign-in address", Required: true},
 		{Name: "OS_REGION_NAME", Label: "Region"},
 		{Name: "OS_APPLICATION_CREDENTIAL_ID", Label: "Application credential id", Required: true},

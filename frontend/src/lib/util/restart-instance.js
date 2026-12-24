@@ -2,9 +2,10 @@
 // API and waits for its end. It resolves to "" when the instance came back and
 // to the reason when it did not; the caller says it.
 import { errorText, streamResult } from "./http-error.js";
+import { apiFetch, instancePath } from "../state/api.js";
 
-export async function restartInstance(backendUrl, name) {
-  const res = await fetch(`${backendUrl}/api/instances/${encodeURIComponent(name)}/restart`, { method: "POST" });
+export async function restartInstance(name) {
+  const res = await apiFetch(instancePath(name, "restart"), { method: "POST" });
   if (!res.ok) {
     const text = await res.text();
     try {

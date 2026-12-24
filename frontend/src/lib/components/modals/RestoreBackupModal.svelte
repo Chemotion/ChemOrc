@@ -28,9 +28,9 @@
     <div class="modal-card" use:modal style="max-width: 600px;">
       <div class="modal-header">
         <h2>Restore Instance from Backup</h2>
-        <button class="modal-close" aria-label="Close dialog" on:click={() => (showRestoreBackupModal = false)}>&times;</button>
+        <button class="modal-close" aria-label="Close dialog" onclick={() => (showRestoreBackupModal = false)}>&times;</button>
       </div>
-      <form on:submit|preventDefault={submit}>
+      <form onsubmit={(e) => { e.preventDefault(); submit(); }}>
         <div class="modal-body" style="display: flex; flex-direction: column; gap: 16px;">
           <div class="form-group">
             <label for="restore-given-name">New Instance Name</label>
@@ -87,7 +87,7 @@
           </div>
         </div>
         <div class="modal-footer">
-          <button type="button" class="btn btn-neutral" on:click={() => (showRestoreBackupModal = false)}>Cancel</button>
+          <button type="button" class="btn btn-neutral" onclick={() => (showRestoreBackupModal = false)}>Cancel</button>
           <button type="submit" class="btn btn-start" disabled={loading || !addressOk}>Restore & Create</button>
         </div>
       </form>

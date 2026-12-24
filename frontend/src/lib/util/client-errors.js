@@ -6,8 +6,8 @@
 // same call can be put together.
 //
 // A report must never make more reports. Three things keep it so: the
-// request that carries a report is sent with the page's original fetch, which
-// the failed-call hook doesn't see; the hook skips the report's own URL
+// request that carries a report is sent with fetch itself, which the API client
+// (state/api.js) doesn't see; the client skips the report's own URL
 // anyway; and a report that fails is dropped, not retried. On top of that a
 // page stuck in an error loop is rate-limited here (the server limits too).
 

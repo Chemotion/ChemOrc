@@ -4,6 +4,7 @@
 // answers and reloads, so it runs the new page too.
 import { ask } from "./ask.svelte.js";
 import { errorText, readJSON } from "../util/http-error.js";
+import { apiFetch } from "./api.js";
 
 const PATH = "/api/system/chemorc-update";
 
@@ -11,11 +12,10 @@ const PATH = "/api/system/chemorc-update";
 const bare = (version) => String(version || "").replace(/^v/, "");
 
 export function createChemOrcUpdateState({
-  backendUrl,
   reload = () => window.location.reload(),
   pollMs = 1000,
   giveUpMs = 120000
-}) {
+} = {}) {
   let info = $state(null); // {current, latest, available, airgapped, checkFailed}
   let updating = $state(""); // the version being installed while the dashboard restarts
   let error = $state("");
@@ -24,7 +24,7 @@ export function createChemOrcUpdateState({
 
   async function load() {
     try {
-      const res = await fetch(`${backendUrl}${PATH}`);
+      const res = await apiFetch(PATH);
       if (res.ok) info = await readJSON(res);
     } catch (e) {
       // the host details have their own message when the server is gone
@@ -38,7 +38,7 @@ export function createChemOrcUpdateState({
       await new Promise((resolve) => setTimeout(resolve, pollMs));
       if (stopped) return;
       try {
-        const res = await fetch(`${backendUrl}${PATH}`);
+        const res = await apiFetch(PATH);
         if (res.ok) {
           const data = await readJSON(res);
           if (bare(data.current) === bare(target)) {
@@ -68,7 +68,7 @@ export function createChemOrcUpdateState({
     let res;
     let data = null;
     try {
-      res = await fetch(`${backendUrl}${PATH}`, { method: "POST" });
+      res = await apiFetch(PATH, { method: "POST" });
       data = await readJSON(res);
     } catch (e) {
       error = `chemOrc could not be updated: ${e.message}`;

@@ -1,5 +1,5 @@
-// A 409 with {"status": "busy"} means another operation is running. The fetch
-// wrapper (page-fetch.js) is the one place that shows that message (it names the
+// A 409 with {"status": "busy"} means another operation is running. The API
+// client (state/api.js) is the one place that shows that message (it names the
 // operation), so every handler of a non-OK response goes through here and
 // stays silent on it. Other 409s (unsupported, no index, several matches) are
 // real answers and are shown; a retired instance or a change that needs the

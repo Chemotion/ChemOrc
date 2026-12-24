@@ -13,23 +13,25 @@ import (
 )
 
 var configInstanceCmd = &cobra.Command{
-	Use:   "config",
-	Short: "Manage configuration files for an instance",
-	Args:  cobra.NoArgs,
+	Use:         "config",
+	Annotations: traits(readOnly),
+	Short:       "Manage configuration files for an instance",
+	Args:        cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		return runMenu(cmd, subItems(cmd, "list", "view", "set", "test-mail", "delete"), "Choose a config operation:")
 	},
 }
 
 var configListCmd = &cobra.Command{
-	Use:   "list",
-	Short: "List the ELN config files chemOrc edits and whether the instance has its own copy",
+	Use:         "list",
+	Annotations: traits(readOnly),
+	Short:       "List the ELN config files chemOrc edits and whether the instance has its own copy",
 	Long: "List the ELN config files chemOrc edits. A file the instance has a copy of (in shared/pullin) " +
 		"replaces the eln image's own file at every start; the others are the image's. " +
 		"Each file is edited key by key with `config set --key --value`.",
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		instanceName, err := getTargetInstance(cmd)
+		instanceName, err := targetInstance(cmd)
 		if err != nil {
 			return err
 		}
@@ -50,13 +52,14 @@ var configListCmd = &cobra.Command{
 }
 
 var configViewCmd = &cobra.Command{
-	Use:   "view [filename]",
-	Short: "View an ELN config file: the settings the ELN reads",
+	Use:         "view [filename]",
+	Annotations: traits(readOnly),
+	Short:       "View an ELN config file: the settings the ELN reads",
 	Long: "View an ELN config file: the settings the ELN reads from it (shared with production laid over it). " +
 		"With --sections the two sections are shown apart, and a shared key that production overrides is marked.",
 	Args: cobra.MaximumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		instanceName, err := getTargetInstance(cmd)
+		instanceName, err := targetInstance(cmd)
 		if err != nil {
 			return err
 		}
@@ -203,7 +206,7 @@ func offerConfigRestart(instanceName string, wasRunning, changed bool) error {
 		return err
 	}
 	if restart {
-		engine.InstanceRestart(instanceName)
+		return engine.InstanceRestart(instanceName)
 	}
 	return nil
 }
@@ -216,7 +219,7 @@ var configSetCmd = &cobra.Command{
 		"explains each one and saves the answers together; a password you leave empty stays as it is.",
 	Args: cobra.MaximumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		instanceName, err := getTargetInstance(cmd)
+		instanceName, err := targetInstance(cmd)
 		if err != nil {
 			return err
 		}
@@ -283,7 +286,7 @@ var configDeleteCmd = &cobra.Command{
 		"image's file has (or goes, when the image's file doesn't have it); the rest of the file stays.",
 	Args: cobra.MaximumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		instanceName, err := getTargetInstance(cmd)
+		instanceName, err := targetInstance(cmd)
 		if err != nil {
 			return err
 		}

@@ -16,6 +16,23 @@ describe("the upgrade entry of the Instance page", () => {
     loading.set(false);
   });
 
+  it("forgets the version at once on a switch, and reads again when an operation ends", async () => {
+    globalThis.fetch = vi.fn((url) => Promise.resolve(json(sources(String(url).includes("instance=a") ? "9.9.9" : "8.8.8"))));
+    const component = mount(InstanceView, { target: document.body, props: { address: "http://localhost:4000" } });
+    await waitFor(() => expect(document.body.innerHTML).toContain("9.9.9"));
+    const reads = () => fetch.mock.calls.filter((c) => String(c[0]).includes("instance=")).length;
+    expect(reads()).toBe(1);
+    loading.set(true);
+    selectedInstance.set("b");
+    await tick();
+    expect(document.body.innerHTML).not.toContain("9.9.9");
+    expect(reads()).toBe(1);
+    loading.set(false);
+    await waitFor(() => expect(document.body.innerHTML).toContain("8.8.8"));
+    expect(reads()).toBe(2);
+    unmount(component);
+  });
+
   it("does not take the answer for the instance that was selected before", async () => {
     let answerA;
     globalThis.fetch = vi.fn((url) => {

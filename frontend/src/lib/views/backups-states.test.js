@@ -19,7 +19,7 @@ describe("the Backups page states", () => {
   let instance;
   function setup() {
     const notify = { setLoading() {}, setError() {}, setSuccess() {} };
-    const backups = createBackupsState({ backendUrl: "", notify, getSelectedInstance: () => instance, getCurrentPage: () => "backups" });
+    const backups = createBackupsState({ notify, getSelectedInstance: () => instance, getCurrentPage: () => "backups" });
     render(BackupsView, { backups, onOpenRestoreBackupModal() {}, onExecuteRestoreArchive() {} });
     return backups;
   }

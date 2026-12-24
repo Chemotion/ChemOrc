@@ -4,8 +4,9 @@
 // (GET /api/instances/{name}/setup).
 import { adminReport, watchAdmin } from "./admin-report.js";
 import { readJSON } from "../util/http-error.js";
+import { apiFetch, instancePath } from "./api.js";
 
-export function createAdminFollowUp({ backendUrl, notify }) {
+export function createAdminFollowUp({ notify }) {
   // the instances created with an admin account: when their setup ends
   // without word of it, the server restarted and the details were dropped
   const asked = new Set();
@@ -41,7 +42,7 @@ export function createAdminFollowUp({ backendUrl, notify }) {
       const mine = session;
       let gone = false;
       const read = async () => {
-        const res = await fetch(`${backendUrl}/api/instances/${encodeURIComponent(name)}/setup`);
+        const res = await apiFetch(instancePath(name, "setup"));
         if (res.ok) return readJSON(res);
         // the server says so when there is no such instance (any more); any
         // other refusal says nothing about the account: ask again

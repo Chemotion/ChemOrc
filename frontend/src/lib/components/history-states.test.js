@@ -16,7 +16,7 @@ describe("the history panel states", () => {
   const orig = globalThis.fetch;
   let tools;
   beforeEach(() => {
-    tools = createSystemToolsState({ backendUrl: "", notify: { setLoading() {}, setError() {}, setSuccess() {} } });
+    tools = createSystemToolsState({ notify: { setLoading() {}, setError() {}, setSuccess() {} } });
   });
   afterEach(() => (globalThis.fetch = orig));
 

@@ -9,7 +9,7 @@ import { selectedInstance, selectedInstanceStatus, selectedInstanceUpgradeRequir
 const json = (data) => Promise.resolve(new Response(JSON.stringify(data), { status: 200 }));
 
 const notify = { setError: vi.fn(), setSuccess: vi.fn(), setLoading: vi.fn() };
-const switchesOf = (restart = async () => true) => createServiceSwitches({ backendUrl: "", notify, getInstance: () => "first", restart });
+const switchesOf = (restart = async () => true) => createServiceSwitches({ notify, getInstance: () => "first", restart });
 
 beforeEach(() => {
   globalThis.fetch = vi.fn((url) => json(url.endsWith("/services") ? [] : { targets: [] }));
@@ -66,7 +66,9 @@ describe("switching services of a running instance", () => {
   const service = (name, enabled, more = {}) => ({ name, enabled, source: enabled ? "here" : "off", optional: name !== "eln", image: name, default_image: name, options: [], runtime: { state: enabled ? "running" : "" }, ...more });
   let on; // what the server has
   let refuse; // the service whose switch fails
-  const changes = () => globalThis.fetch.mock.calls.filter(([url]) => url.endsWith("/source")).map(([url]) => url.split("/").at(-2));
+  let lost; // the answer to a change does not arrive
+  // the services of each request that changed some
+  const changes = () => globalThis.fetch.mock.calls.filter(([url]) => url.endsWith("/services/sources")).map(([, options]) => Object.keys(JSON.parse(options.body).services));
   const switchOf = (name) => screen.getByRole("checkbox", { name: `Service ${name} on` });
   const button = (name) => screen.queryByRole("button", { name });
   const APPLY = "Restart ELN to Apply Changes";
@@ -74,14 +76,15 @@ describe("switching services of a running instance", () => {
   beforeEach(() => {
     on = { spectra: true, converter: false };
     refuse = "";
+    lost = false;
     vi.clearAllMocks();
     globalThis.fetch = vi.fn((url, options) => {
       if (url.endsWith("/services"))
         return json([service("eln", true), service("spectra", on.spectra), service("msconvert", on.spectra, { goes_with: "spectra" }), service("converter", on.converter)]);
-      const name = url.split("/").at(-2);
-      if (name === refuse) return Promise.resolve(new Response(JSON.stringify({ error: "compose is locked" }), { status: 500 }));
-      on[name] = JSON.parse(options.body).source === "here";
-      return json({ message: "ok" });
+      const { services } = JSON.parse(options.body); // all or none
+      if (refuse in services) return Promise.resolve(new Response(JSON.stringify({ error: "compose is locked" }), { status: 500 }));
+      for (const [name, use] of Object.entries(services)) on[name] = use.source === "here";
+      return lost ? Promise.reject(new Error("connection lost")) : json({ services: {} });
     });
   });
 
@@ -129,7 +132,7 @@ describe("switching services of a running instance", () => {
     await fireEvent.click(switchOf("converter"));
     await fireEvent.click(button(APPLY));
     await waitFor(() => expect(button("Refresh")).toBeEnabled());
-    expect(changes()).toEqual(["spectra", "converter"]);
+    expect(changes()).toEqual([["spectra", "converter"]]);
     expect(restart).toHaveBeenCalledTimes(1);
     expect(switchOf("converter")).toBeChecked();
     expect(switchOf("spectra")).not.toBeChecked();
@@ -145,7 +148,7 @@ describe("switching services of a running instance", () => {
     expect(globalThis.fetch.mock.calls.map(([url]) => url)).toEqual(["/api/instances/first/services"]);
   });
 
-  it("a refused switch restarts nothing, and discarding takes back what was sent", async () => {
+  it("a refused switch changes and restarts nothing", async () => {
     const restart = vi.fn(async () => true);
     await open(restart);
     await fireEvent.click(switchOf("spectra"));
@@ -155,10 +158,23 @@ describe("switching services of a running instance", () => {
     await waitFor(() => expect(notify.setError).toHaveBeenCalledWith("compose is locked"));
     expect(restart).not.toHaveBeenCalled();
     await waitFor(() => expect(button("Discard Changes")).toBeEnabled());
-    expect(on.spectra).toBe(false);
+    expect(on).toEqual({ spectra: true, converter: false });
     await fireEvent.click(button("Discard Changes"));
     await waitFor(() => expect(button("Refresh")).toBeEnabled());
-    expect(on).toEqual({ spectra: true, converter: false });
+    expect(changes()).toHaveLength(1);
+  });
+
+  it("discarding takes back a change whose answer was lost", async () => {
+    await open(vi.fn(async () => true));
+    await fireEvent.click(switchOf("spectra"));
+    lost = true;
+    await fireEvent.click(button(APPLY));
+    await waitFor(() => expect(notify.setError).toHaveBeenCalledWith("Request failed: connection lost"));
+    await waitFor(() => expect(button("Discard Changes")).toBeEnabled());
+    expect(on.spectra).toBe(false);
+    lost = false;
+    await fireEvent.click(button("Discard Changes"));
+    await waitFor(() => expect(on.spectra).toBe(true));
   });
 
   it("discarding again takes back what a failed discard left", async () => {
@@ -187,7 +203,7 @@ describe("switching services of a running instance", () => {
     expect(switchOf("converter")).toBePartiallyChecked();
     await fireEvent.click(button(APPLY));
     await waitFor(() => expect(button("Refresh")).toBeEnabled());
-    expect(changes()).toEqual(["converter"]);
+    expect(changes()).toEqual([["converter"]]);
     expect(restart).toHaveBeenCalledTimes(2);
   });
 
@@ -210,7 +226,7 @@ describe("switching services of a running instance", () => {
     expect(changes()).toEqual([]);
     await waitFor(() => expect(button("Refresh")).toBeEnabled());
     expect(await answer(APPLY)).toBe(true);
-    expect(changes()).toEqual(["converter"]);
+    expect(changes()).toEqual([["converter"]]);
     expect(restart).toHaveBeenCalledTimes(1);
   });
 
@@ -219,7 +235,7 @@ describe("switching services of a running instance", () => {
     globalThis.fetch = vi.fn((url) => json(url.endsWith("/services") ? [service("converter", on.converter)] : { source: "here" }));
     await openOff();
     await fireEvent.click(switchOf("converter"));
-    await waitFor(() => expect(changes()).toEqual(["converter"]));
+    await waitFor(() => expect(globalThis.fetch.mock.calls.filter(([url]) => url.endsWith("/services/converter/source"))).toHaveLength(1));
     expect(button("Refresh")).toBeInTheDocument();
   });
   async function openOff() {

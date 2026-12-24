@@ -7,8 +7,9 @@
 // it is saved.
 import { ask } from "./ask.svelte.js";
 import { errorText, readJSON } from "../util/http-error.js";
-import { createLoad, getJSON } from "./load-state.svelte.js";
+import { createLoad } from "./load-state.svelte.js";
 import { restartInstance } from "../util/restart-instance.js";
+import { apiFetch, getJSON, instancePath, sendJSON } from "./api.js";
 
 // describeChange lists, in words, what saving `draft` changes of the sign-in
 // `current`; empty when nothing. The secret is only ever said to be changed.
@@ -29,9 +30,6 @@ export function canSave(current, draft) {
   return draft.issuer.trim() !== "" && draft.clientId.trim() !== "" && (draft.secret !== "" || current.hasSecret);
 }
 
-// asJSON: the headers and body of a request with a JSON body
-const asJSON = (body) => ({ headers: { "Content-Type": "application/json" }, body: JSON.stringify(body ?? {}) });
-
 // reply: the parsed answer, or an Error with the server's words
 async function reply(res) {
   // a refusal whose body is no JSON has the status for its words; an
@@ -51,7 +49,7 @@ const idle = () => ({ busy: "", problem: "", checks: null, draft: null, baseline
 const formOf = (signIn, defaultLabel) => ({ label: signIn.label || defaultLabel, issuer: signIn.issuer, clientId: signIn.clientId, secret: "" });
 
 // notify: the dashboard's messages (setLoading, setError, setSuccess)
-export function createOidcGuide({ backendUrl, notify }) {
+export function createOidcGuide({ notify }) {
   let open = $state(false);
   let guide = $state(null);
   let announcement = $state("");
@@ -87,7 +85,7 @@ export function createOidcGuide({ backendUrl, notify }) {
 
   function refresh() {
     return load.load(
-      () => getJSON(`${backendUrl}/api/system/sign-in/oidc`),
+      () => getJSON("/api/system/sign-in/oidc"),
       (data) => {
         guide = data;
         syncDrafts();
@@ -129,7 +127,7 @@ export function createOidcGuide({ backendUrl, notify }) {
     patch(name, { busy: "restart", problem: "" });
     notify.setLoading(true);
     try {
-      const failure = await restartInstance(backendUrl, name);
+      const failure = await restartInstance(name);
       if (failure) {
         patch(name, { busy: "", problem: failure });
         return;
@@ -149,10 +147,7 @@ export function createOidcGuide({ backendUrl, notify }) {
     patch(name, { busy: "sign-in", problem: "" });
     try {
       const answer = await reply(
-        await fetch(`${backendUrl}/api/instances/${encodeURIComponent(name)}/sign-in/oidc`, {
-          method: "POST",
-          ...asJSON({ label: mine.draft.label.trim(), issuer: mine.draft.issuer.trim(), clientId: mine.draft.clientId.trim(), secret: mine.draft.secret })
-        })
+        await sendJSON(instancePath(name, "sign-in", "oidc"), "POST", { label: mine.draft.label.trim(), issuer: mine.draft.issuer.trim(), clientId: mine.draft.clientId.trim(), secret: mine.draft.secret })
       );
       // saved: the secret is not kept in the form, and the form is the server's now
       patch(name, { draft: { ...mine.draft, secret: "" } });
@@ -174,7 +169,7 @@ export function createOidcGuide({ backendUrl, notify }) {
     if (!(await ask(`Switch the OpenID Connect button off for ${name}? What is saved stays, so you can switch it on again.`, { action: "Switch Off", role: "apply", title: "Switch the Sign-in Off" }))) return;
     patch(name, { busy: "disable", problem: "" });
     try {
-      const answer = await reply(await fetch(`${backendUrl}/api/instances/${encodeURIComponent(name)}/sign-in/oidc/disable`, { method: "POST" }));
+      const answer = await reply(await apiFetch(instancePath(name, "sign-in", "oidc", "disable"), { method: "POST" }));
       await refresh();
       patch(name, { busy: "" });
       if (!answer?.changed) {
@@ -191,7 +186,7 @@ export function createOidcGuide({ backendUrl, notify }) {
   async function runChecks(name) {
     patch(name, { busy: "check", problem: "", checks: null });
     try {
-      const answer = await reply(await fetch(`${backendUrl}/api/instances/${encodeURIComponent(name)}/sign-in/oidc/test`, { method: "POST" }));
+      const answer = await reply(await apiFetch(instancePath(name, "sign-in", "oidc", "test"), { method: "POST" }));
       const checks = Array.isArray(answer.checks) ? answer.checks : [];
       patch(name, { busy: "", checks });
       const failed = checks.filter((c) => !c.ok).length;

@@ -17,7 +17,7 @@ describe("settings areas: loading, empty, failed", () => {
   const orig = globalThis.fetch;
   let settings;
   beforeEach(() => {
-    settings = createSettingsState({ backendUrl: "", notify: { setLoading() {}, setError() {}, setSuccess() {} } });
+    settings = createSettingsState({ notify: { setLoading() {}, setError() {}, setSuccess() {} } });
   });
   afterEach(() => (globalThis.fetch = orig));
 
@@ -97,7 +97,7 @@ describe("settings areas: loading, empty, failed", () => {
     expect(within(card).queryByText("Loading…")).toBeNull();
 
     globalThis.fetch = vi.fn(() => json({ error: "nope" }, 500));
-    const s2 = createSettingsState({ backendUrl: "", notify: { setLoading() {}, setError() {}, setSuccess() {} } });
+    const s2 = createSettingsState({ notify: { setLoading() {}, setError() {}, setSuccess() {} } });
     const { container } = render(TelemetryPanel, { settings: s2 });
     expect(await within(container).findByText(/The telemetry state could not be loaded\. nope/)).toBeInTheDocument();
     globalThis.fetch = vi.fn(() => json({ state: { enabled: true, endpointSet: true } }));

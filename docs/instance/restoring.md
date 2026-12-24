@@ -33,6 +33,10 @@ restoring the newest snapshot brings the old state back. There is no way back in
 
 ![Restore from Backup, step 1: which snapshot to restore](../images/restore-wizard.png)
 
+Before it extracts the instance folder from a snapshot, chemOrc reads the archive through and
+refuses one that is damaged or would write outside the instance's folder; the error names the
+entry. Links you made in the folder yourself are fine.
+
 > ### On the command line
 >
 > ```bash
@@ -201,7 +205,10 @@ Removing a retired instance keeps the backups it still has.
 **The compose files of a new instance made from a snapshot** (a restore, `instance new
 from-backup`, `instance new duplicate`): it gets the snapshot's `compose.yml` when it
 runs ELN 4 or newer, so a rollback works even when this chemOrc no longer offers that
-ELN version; a compose file you name with `--use` wins. `compose.orc.yml` is written
+ELN version; a compose file you name with `--use` wins. A snapshot of an ELN **newer** than
+the one this chemOrc ships is refused: update chemOrc first (`system maintain update`), because an
+older chemOrc may not carry over what the newer ELN needs. An instance that already runs such an ELN
+can still go back to its own snapshots. `compose.orc.yml` is written
 new, with the keys of the snapshot. `compose.override.yml` is **copied whole**. Entries
 in it that belong to the old instance are marked with a comment, for example
 `container_name: chemotion # tied to "retired-main-20261207": same container_name`:

@@ -64,11 +64,7 @@ func TestCancelledPullUpgradesNothing(t *testing.T) {
 	calls := stopAtPull(t)
 	core.ExecCommand = shutDown
 	before, _ := os.ReadDir(core.WorkDir)
-	var err error
-	func() {
-		defer func() { err = core.FatalToError(recover()) }()
-		err = InstanceUpgrade(fx.givenName, fx.newComposeSource, true)
-	}()
+	err := InstanceUpgrade(fx.givenName, fx.newComposeSource, true)
 	if !errors.Is(err, core.ErrPullCancelled) {
 		t.Fatalf("%v", err)
 	}

@@ -1,5 +1,5 @@
 import { mount, unmount, tick } from "svelte";
-import { screen, fireEvent, waitFor } from "@testing-library/svelte";
+import { render, screen, fireEvent, waitFor } from "@testing-library/svelte";
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import InstanceView from "./InstanceView.svelte";
 import { selectedInstance, selectedInstanceStatus, selectedInstanceUpgradeRequired, loading } from "../state/app-state.js";
@@ -17,8 +17,7 @@ describe("address entry of the Instance page", () => {
     const changed = vi.fn();
     const component = mount(InstanceView, {
       target: document.body,
-      props: { address: "http://localhost:4000" },
-      events: { setAddress: (e) => changed(e.detail) }
+      props: { address: "http://localhost:4000", onSetAddress: changed }
     });
     const field = screen.getByLabelText("Access address");
     const button = screen.getByRole("button", { name: "Change" });
@@ -29,7 +28,7 @@ describe("address entry of the Instance page", () => {
     expect(button.disabled).toBe(true);
     await waitFor(() => expect(button.disabled).toBe(false));
     await fireEvent.click(button);
-    expect(changed).toHaveBeenCalledWith({ address: "https://eln.example.org" });
+    expect(changed).toHaveBeenCalledWith("https://eln.example.org");
     unmount(component);
   });
 
@@ -45,5 +44,25 @@ describe("address entry of the Instance page", () => {
     await tick();
     expect(screen.getByLabelText("Access address").disabled).toBe(true);
     unmount(locked);
+  });
+});
+
+describe("the address field of the Instance page", () => {
+  beforeEach(() => {
+    globalThis.fetch = vi.fn(() => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ ok: true, reason: "" }) }));
+    selectedInstance.set("inst");
+    selectedInstanceStatus.set("Up");
+    selectedInstanceUpgradeRequired.set("");
+    loading.set(false);
+  });
+
+  it("keeps what is typed until the instance's address changes", async () => {
+    const view = render(InstanceView, { address: "http://localhost:4000" });
+    const field = screen.getByLabelText("Access address");
+    await fireEvent.input(field, { target: { value: "https://eln.example.org" } });
+    await view.rerender({ address: "http://localhost:4000", proxyType: "nginx" });
+    expect(field.value).toBe("https://eln.example.org");
+    await view.rerender({ address: "http://localhost:4100" });
+    expect(field.value).toBe("http://localhost:4100");
   });
 });

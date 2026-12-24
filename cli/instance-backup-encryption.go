@@ -25,10 +25,12 @@ const archivesAlwaysEncrypted = "This switch is for snapshot sets. Restic archiv
 
 // backupEncryptionCmd is the menu of `instance backup encryption`.
 var backupEncryptionCmd = &cobra.Command{
-	Use:   "encryption",
-	Short: "Encrypt the snapshot sets of an instance (off by default), and export its key",
-	Long:  "Encrypt the snapshot sets of an instance with age. " + archivesAlwaysEncrypted + " " + core.BackupKeyLossWarning,
-	Args:  cobra.NoArgs,
+	Use: "encryption",
+	// the key and the settings are only read; a menu's choice is checked on its own
+	Annotations: traits(readOnly),
+	Short:       "Encrypt the snapshot sets of an instance (off by default), and export its key",
+	Long:        "Encrypt the snapshot sets of an instance with age. " + archivesAlwaysEncrypted + " " + core.BackupKeyLossWarning,
+	Args:        cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		return runMenu(cmd, labeledSubItems(cmd,
 			[2]string{"status", "status - whether new snapshots are encrypted, and with which key"},
@@ -61,11 +63,12 @@ func showEncryptionStatus(instanceName string) {
 }
 
 var backupEncryptionStatusCmd = &cobra.Command{
-	Use:   "status",
-	Short: "Show whether new snapshots of an instance are encrypted, and with which key",
-	Args:  cobra.NoArgs,
+	Use:         "status",
+	Annotations: traits(readOnly),
+	Short:       "Show whether new snapshots of an instance are encrypted, and with which key",
+	Args:        cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
-		instanceName, err := getTargetInstance(cmd)
+		instanceName, err := targetInstance(cmd)
 		if err != nil {
 			return err
 		}
@@ -82,7 +85,7 @@ var backupEncryptionOnCmd = &cobra.Command{
 		core.BackupKeyLossWarning + " Quiet mode needs --" + flagIUnderstandKeyLoss + ". " + archivesAlwaysEncrypted,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
-		instanceName, err := getTargetInstance(cmd)
+		instanceName, err := targetInstance(cmd)
 		if err != nil {
 			return err
 		}
@@ -128,7 +131,7 @@ var backupEncryptionOffCmd = &cobra.Command{
 	Short: "Stop encrypting the new snapshots of an instance (the encrypted ones stay restorable with their key)",
 	Args:  cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
-		instanceName, err := getTargetInstance(cmd)
+		instanceName, err := targetInstance(cmd)
 		if err != nil {
 			return err
 		}
@@ -149,23 +152,25 @@ var backupEncryptionOffCmd = &cobra.Command{
 
 // backupEncryptionKeyCmd groups what is done with the key.
 var backupEncryptionKeyCmd = &cobra.Command{
-	Use:   "key",
-	Short: "Export the backup key of an instance",
-	Args:  cobra.NoArgs,
+	Use:         "key",
+	Annotations: traits(readOnly),
+	Short:       "Export the backup key of an instance",
+	Args:        cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		return runMenu(cmd, labeledSubItems(cmd, [2]string{"export", "export - show the key or write it to a file"}), "Choose a key operation:")
 	},
 }
 
 var backupEncryptionKeyExportCmd = &cobra.Command{
-	Use:   "export",
-	Short: "Show the backup key of an instance, or write it to a file (--" + flagOutput + "), to keep a copy apart from the backups",
+	Use:         "export",
+	Annotations: traits(readOnly),
+	Short:       "Show the backup key of an instance, or write it to a file (--" + flagOutput + "), to keep a copy apart from the backups",
 	Long: "Show the backup key of an instance (an age identity file), or write it to a new, read-only file with --" + flagOutput + ". " +
 		"Decrypt a file of a set without " + core.NameCLI + " with `age -d -i <key file> <file>.age > <file>` (age " + core.BackupAgeMinVersion + " or newer). " +
 		core.BackupKeyLossWarning,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
-		instanceName, err := getTargetInstance(cmd)
+		instanceName, err := targetInstance(cmd)
 		if err != nil {
 			return err
 		}

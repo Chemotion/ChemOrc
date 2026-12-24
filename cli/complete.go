@@ -57,11 +57,7 @@ var instanceNames = values(func() []string {
 })
 
 func serviceNames(cmd *cobra.Command) ([]string, cobra.ShellCompDirective) {
-	instance := core.CurrentInstance
-	if flag := cmd.Flags().Lookup("name"); flag != nil && flag.Changed {
-		instance = flag.Value.String()
-	}
-	return engine.ComposeServiceNames(instance), cobra.ShellCompDirectiveNoFileComp
+	return engine.ComposeServiceNames(namedInstance(cmd)), cobra.ShellCompDirectiveNoFileComp
 }
 
 var configNames = values(config.AllowedConfigNames)
@@ -100,7 +96,7 @@ var periodWords = []string{"disabled", "hourly", "daily", "weekly", "monthly"}
 var fileFlags = []string{
 	flagKeyFile, flagOutput, flagScan, flagCredentialsFile, flagStorageLoginsFile, flagStorageKeyFile, flagArchivePasswordFile, flagAdminPasswordFile, flagFolderPath,
 	"db", "data", "folder", "settings", "secrets", "from", "out", "output", "request", flagSave, flagSecretFile,
-	flagSSLCert, flagSSLKey, flagSSLChain,
+	flagSSLCert, flagSSLKey, flagSSLChain, "password-file", "url-file",
 }
 
 // flagSuggestion is what Tab offers as the value of a flag of the command at

@@ -34,7 +34,7 @@ function setup() {
     resetUsersForInstanceSwitch: () => {},
     fetchUsers: async () => {}
   };
-  const c = createInstanceActionsController({ backendUrl: "", notify, bindings, callbacks });
+  const c = createInstanceActionsController({ notify, bindings, callbacks });
   return { s, c };
 }
 
@@ -89,7 +89,7 @@ describe("instance actions stream handling", () => {
       getRemoveForce: () => false,
       getDestructiveDryRun: () => true
     };
-    const c = createInstanceActionsController({ backendUrl: "", notify, bindings, callbacks: { initDashboard: async () => reinit++ } });
+    const c = createInstanceActionsController({ notify, bindings, callbacks: { initDashboard: async () => reinit++ } });
     vi.stubGlobal("fetch", async () => streamOf('would remove\n{"status":"success","message":"preview done"}\n'));
     await c.removeInstance();
     expect(shown).toEqual([true]);
@@ -106,7 +106,7 @@ describe("instance actions stream handling", () => {
     expect(s.refreshed).toBe(1);
   });
 
-  it("leaves the 409 busy message to the fetch wrapper", async () => {
+  it("leaves the 409 busy message to the API client", async () => {
     const { s, c } = setup();
     vi.stubGlobal("fetch", async () => ({
       ok: false,
@@ -177,7 +177,6 @@ describe("a database-only snapshot", () => {
   it("reads the list of snapshots again when the Backups page shows it", async () => {
     const refreshBackupsList = vi.fn(async () => {});
     const c = createInstanceActionsController({
-      backendUrl: "",
       notify: { setError() {}, setSuccess() {}, setLoading() {} },
       bindings: { getSelectedInstance: () => "inst", getCurrentPage: () => "backups" },
       callbacks: { refreshBackupsList }

@@ -30,7 +30,7 @@
     <div class="modal-card" use:modal>
       <div class="modal-header">
         <h2>Restore <span class="instance-name">{selectedInstance}</span>{restoreStep === 3 ? ": done" : ` (step ${restoreStep} of 2)`}</h2>
-        <button class="modal-close" aria-label="Close dialog" on:click={() => (showRollbackModal = false)}>&times;</button>
+        <button class="modal-close" aria-label="Close dialog" onclick={() => (showRollbackModal = false)}>&times;</button>
       </div>
       {#if restoreStep === 1}
         <div class="modal-body">
@@ -52,7 +52,7 @@
                 <div class="empty-state-sm" role="alert">
                   <span class="danger-text">The snapshots could not be listed. {rollbackSnapshotsError}</span>
                   <div style="margin-top: 8px;">
-                    <button type="button" class="btn btn-neutral btn-sm" on:click={() => instanceActions.loadRestoreSnapshots()}>Try again</button>
+                    <button type="button" class="btn btn-neutral btn-sm" onclick={() => instanceActions.loadRestoreSnapshots()}>Try again</button>
                   </div>
                 </div>
               {:else if rollbackSnapshots === null}
@@ -75,20 +75,20 @@
           {/if}
         </div>
         <div class="modal-footer">
-          <button type="button" class="btn btn-neutral" on:click={() => (showRollbackModal = false)}>Cancel</button>
+          <button type="button" class="btn btn-neutral" onclick={() => (showRollbackModal = false)}>Cancel</button>
           <button
             type="button"
             class="btn btn-neutral"
             disabled={!restoreArchiveId && !restoreRemote && (!rollbackSnapshots || rollbackSnapshots.length === 0 || !rollbackSnapshot)}
-            on:click={() => (restoreStep = 2)}>Next</button
+            onclick={() => (restoreStep = 2)}>Next</button
           >
         </div>
       {:else if restoreStep === 2}
-        <form on:submit|preventDefault={() => instanceActions.executeReplaceInstance()}>
+        <form onsubmit={(e) => { e.preventDefault(); instanceActions.executeReplaceInstance(); }}>
           <div class="modal-body">
             <div class="form-group">
               <label class="check top">
-                <input type="checkbox" bind:checked={restoreTakeName} on:change={() => (restoreNameWarned = !restoreTakeName)} />
+                <input type="checkbox" bind:checked={restoreTakeName} onchange={() => (restoreNameWarned = !restoreTakeName)} />
                 The new instance takes the name <strong class="instance-name">{selectedInstance}</strong>
               </label>
               {#if !restoreTakeName}
@@ -120,7 +120,7 @@
             </div>
           </div>
           <div class="modal-footer">
-            <button type="button" class="btn btn-neutral" on:click={() => (restoreStep = 1)}>Back</button>
+            <button type="button" class="btn btn-neutral" onclick={() => (restoreStep = 1)}>Back</button>
             <button type="submit" class="btn btn-start" disabled={loading || (!restoreTakeName && !rollbackName.trim())}>Restore</button>
           </div>
         </form>
@@ -141,7 +141,7 @@
           {/if}
         </div>
         <div class="modal-footer">
-          <button type="button" class="btn btn-neutral" on:click={() => (showRollbackModal = false)}>Close</button>
+          <button type="button" class="btn btn-neutral" onclick={() => (showRollbackModal = false)}>Close</button>
         </div>
       {/if}
     </div>

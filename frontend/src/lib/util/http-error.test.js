@@ -52,11 +52,11 @@ describe("a module with a parsed-body handler", () => {
     globalThis.fetch = origFetch;
   });
 
-  it("leaves the 409 busy message to the fetch wrapper", async () => {
+  it("leaves the 409 busy message to the API client", async () => {
     globalThis.fetch = vi.fn(() => Promise.resolve(new Response(body409, { status: 409 })));
     let error = "";
     const notify = { setLoading() {}, setError: (v) => (error = v), setSuccess() {} };
-    const users = createUsersState({ backendUrl: "", notify });
+    const users = createUsersState({ notify });
     await users.deleteUser("inst");
     expect(error).toBe("");
 

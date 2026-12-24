@@ -8,9 +8,10 @@ import (
 )
 
 var duplicateInstanceRootCmd = &cobra.Command{
-	Use:   "duplicate",
-	Args:  cobra.NoArgs,
-	Short: "Duplicate an instance of " + core.NameCLI + " (local/remote)",
+	Use:         "duplicate",
+	Annotations: traits(readOnly),
+	Args:        cobra.NoArgs,
+	Short:       "Duplicate an instance of " + core.NameCLI + " (local/remote)",
 	RunE: func(cmd *cobra.Command, args []string) error {
 		// runMenu appends back/exit and re-dispatches the choice through cobra;
 		// in quiet mode it errors out with a usage hint instead of prompting.
@@ -19,9 +20,10 @@ var duplicateInstanceRootCmd = &cobra.Command{
 }
 
 var duplicateLocalCmd = &cobra.Command{
-	Use:   "local",
-	Args:  cobra.NoArgs,
-	Short: "Duplicate an instance of " + core.NameCLI + " on this host",
+	Use:         "local",
+	Annotations: traits(namesNewInstance),
+	Args:        cobra.NoArgs,
+	Short:       "Duplicate an instance of " + core.NameCLI + " on this host",
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		duplicateName, err := resolveString(cmd, "name", "Please enter the name of the new duplicate instance", newInstanceValidate)
 		if err != nil {

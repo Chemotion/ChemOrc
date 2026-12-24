@@ -65,14 +65,14 @@ func GenerateTraefikComposeAt(dashboardPort, httpPort, httpsPort int, sslType st
 	sb.WriteString("      - \"--accesslog.format=common\"\n")
 	switch sslType {
 	case core.SSLLetsEncrypt:
-		sb.WriteString("      - \"--certificatesresolvers.myresolver.acme.tlschallenge=true\"\n")
-		sb.WriteString(fmt.Sprintf("      - \"--certificatesresolvers.myresolver.acme.email=%s\"\n", sanitizeEmail(sslEmail)))
-		sb.WriteString("      - \"--certificatesresolvers.myresolver.acme.storage=/letsencrypt/acme.json\"\n")
+		sb.WriteString("      - \"--certificatesresolvers." + traefikResolver + ".acme.tlschallenge=true\"\n")
+		sb.WriteString(fmt.Sprintf("      - \"--certificatesresolvers."+traefikResolver+".acme.email=%s\"\n", sanitizeEmail(sslEmail)))
+		sb.WriteString("      - \"--certificatesresolvers." + traefikResolver + ".acme.storage=/letsencrypt/acme.json\"\n")
 		// The certificates' key, when chemOrc names one (else Traefik's
 		// default, RSA 4096). Those in acme.json keep theirs until Traefik
 		// renews them.
 		if core.TraefikACMEKeyType != "" {
-			sb.WriteString(fmt.Sprintf("      - \"--certificatesresolvers.myresolver.acme.keytype=%s\"\n", core.TraefikACMEKeyType))
+			sb.WriteString(fmt.Sprintf("      - \"--certificatesresolvers."+traefikResolver+".acme.keytype=%s\"\n", core.TraefikACMEKeyType))
 		}
 	}
 	if sslEnabled {
@@ -196,7 +196,7 @@ func traefikRouterEntry(router, host, sslType string) []string {
 		fmt.Sprintf("traefik.http.routers.%s.tls=true", router),
 	}
 	if sslType == core.SSLLetsEncrypt && core.PublicHostNameProblem(host) == "" {
-		labels = append(labels, fmt.Sprintf("traefik.http.routers.%s.tls.certresolver=myresolver", router))
+		labels = append(labels, fmt.Sprintf("traefik.http.routers.%s.tls.certresolver=%s", router, traefikResolver))
 	}
 	return labels
 }

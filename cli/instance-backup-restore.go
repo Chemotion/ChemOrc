@@ -36,7 +36,7 @@ var restoreActiveCmd = &cobra.Command{
 		"With --" + core.RemoteFlag + " the snapshot or archive comes from the remote place of its kind (`instance backup list --" + core.RemoteFlag + "`).",
 	Args: cobra.MaximumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		instanceName, err := getTargetInstance(cmd)
+		instanceName, err := targetInstance(cmd)
 		if err != nil {
 			return err
 		}
@@ -416,8 +416,7 @@ func offerStart(cmd *cobra.Command, givenName, question string) error {
 		core.ZBoth.Info().Msgf("%s is stopped: start it with `%s on -i %s`.", givenName, core.CommandForCLI, givenName)
 		return nil
 	}
-	startInstance(givenName)
-	return nil
+	return startInstance(givenName)
 }
 
 func init() {

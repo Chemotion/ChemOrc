@@ -12,35 +12,34 @@ import (
 )
 
 // ParseCompose parses a compose file without pulling images
-func ParseCompose(use string) viper.Viper {
+func ParseCompose(use string) (viper.Viper, error) {
 	return parseComposeWithPull(use, false)
 }
 
 // ParseAndPullCompose parses a compose file and pulls images
-func ParseAndPullCompose(use string) viper.Viper {
+func ParseAndPullCompose(use string) (viper.Viper, error) {
 	return parseComposeWithPull(use, true)
 }
 
 // Dry-run safe: it reads the compose file, writes only a temp file it removes
 // before returning, and its pull goes through the virtualizer seam, which
 // logs instead of running under --dry-run.
-func parseComposeWithPull(use string, pull bool) (compose viper.Viper) {
+func parseComposeWithPull(use string, pull bool) (compose viper.Viper, err error) {
 	var (
 		composeFilepath string
 		isTemp          bool
-		err             error
 	)
 	if use == "embedded" {
 		dest := core.JoinPath(".", core.ToSprintf("%s.%s", core.GetNewUniqueID(), core.ComposeFilename))
 		content, err := config.GetEmbeddedCompose()
 		if err != nil {
-			core.LogFatal(err, "Failed to load embedded compose template.")
+			return compose, core.Failure(err, "Failed to load embedded compose template.")
 		}
 		if err := os.WriteFile(dest, []byte(content), 0644); err == nil {
 			composeFilepath = dest
 			isTemp = true
 		} else {
-			core.LogFatal(err, "Failed to write embedded compose template to disk.")
+			return compose, core.Failure(err, "Failed to write embedded compose template to disk.")
 		}
 	} else if core.ExistingFile(use) {
 		composeFilepath = use
@@ -48,15 +47,22 @@ func parseComposeWithPull(use string, pull bool) (compose viper.Viper) {
 		var errDownload error
 		composeFilepath, errDownload = core.DownloadFile(use, core.JoinPath(".", core.ToSprintf("%s.%s", core.GetNewUniqueID(), core.ComposeFilename)))
 		if errDownload != nil {
-			core.LogFatal(errDownload, "Failed to download compose file from %s", use)
+			return compose, core.Failure(errDownload, "Failed to download compose file from %s", use)
 		}
 		isTemp = true
 	} else {
-		core.LogFatal(nil, "Failed: %s file not found.", use)
+		return compose, core.Failure(nil, "Failed: %s file not found.", use)
+	}
+	if isTemp {
+		defer func() {
+			if errRemove := os.Remove(composeFilepath); errRemove != nil {
+				core.LogWarn(errRemove, "Failed to clean up temporary file: %s", composeFilepath)
+			}
+		}()
 	}
 	compose, err = core.ReadYAML(composeFilepath)
 	if err != nil {
-		core.LogFatal(err, "Failed to read the file: %s", compose.ConfigFileUsed())
+		return compose, core.Failure(err, "Failed to read the file: %s", compose.ConfigFileUsed())
 	}
 	var imagesNotFound []string
 	if pull && core.Airgapped() {
@@ -69,10 +75,7 @@ func parseComposeWithPull(use string, pull bool) (compose viper.Viper) {
 		errPull := core.CallVirtualizer([]string{"compose", "-f", composeFilepath, "pull"})
 		timed(errPull)
 		if errors.Is(errPull, core.ErrPullCancelled) {
-			if isTemp {
-				_ = os.Remove(composeFilepath)
-			}
-			core.StopCancelled(errPull)
+			return compose, core.Stopped(errPull)
 		}
 		if err := errPull; err != nil {
 			core.LogWarn(err, "Could not pull the images of the compose file %s; checking which are already on this host", filepath.Base(composeFilepath))
@@ -86,15 +89,8 @@ func parseComposeWithPull(use string, pull bool) (compose viper.Viper) {
 			}
 		}
 	}
-	if isTemp {
-		if errRemove := os.Remove(composeFilepath); errRemove != nil {
-			core.LogWarn(errRemove, "Failed to clean up temporary file: %s", composeFilepath)
-		}
+	if len(imagesNotFound) > 0 {
+		return compose, core.Failure(core.ToError("the image %s is not on this host; please pull it by hand", imagesNotFound[0]), "Cannot use the compose file %s", filepath.Base(composeFilepath))
 	}
-	if pull && len(imagesNotFound) > 0 {
-		for _, image := range imagesNotFound {
-			core.LogFatal(core.ToError("the image %s is not on this host; please pull it by hand", image), "Cannot use the compose file %s", filepath.Base(composeFilepath))
-		}
-	}
-	return
+	return compose, nil
 }

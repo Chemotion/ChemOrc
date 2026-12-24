@@ -578,9 +578,12 @@ func SetShibbolethRegistration(givenName, state string) (err error) {
 		return nil
 	}
 	s := shibbolethInstance(givenName, inst, settings)
-	core.SetShibbolethRegistration(givenName, core.ShibbolethRegistration{State: state, Since: time.Now().Format(time.DateOnly), As: s.as})
-	core.LogDecision(givenName, "shibboleth registration").Str("idp", settings.IdpEntityID).Str("choice", state).Str("reason", "noted by the user").Msg("Noted the registration at the IdP.")
-	return core.WriteConfig(false)
+	return core.UpdateConfig(func(c *core.ConfigChange) error {
+		c.KeepSetting(core.JoinKey(core.InstancesWord, givenName, core.ShibbolethRegistrationKey))
+		core.SetShibbolethRegistration(givenName, core.ShibbolethRegistration{State: state, Since: time.Now().Format(time.DateOnly), As: s.as})
+		core.LogDecision(givenName, "shibboleth registration").Str("idp", settings.IdpEntityID).Str("choice", state).Str("reason", "noted by the user").Msg("Noted the registration at the IdP.")
+		return nil
+	})
 }
 
 // ChangeShibbolethAppID sets an instance's applicationId and applies it to

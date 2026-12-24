@@ -11,7 +11,6 @@ describe("createSessionController", () => {
     token = "";
     connectionState = "connected";
     controller = createSessionController({
-      backendUrl: "",
       onTokenChange: (v) => (token = v),
       onConnectionStateChange: (v) => (connectionState = v),
       getConnectionState: () => connectionState

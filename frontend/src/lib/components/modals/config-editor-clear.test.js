@@ -49,7 +49,7 @@ describe("opening the structured editor", () => {
       setShowConfigEditorModal: vi.fn()
     };
     const notify = { setLoading: vi.fn(), setError: vi.fn(), setSuccess: vi.fn() };
-    const c = createServicesConfigsController({ backendUrl: "", notify, bindings });
+    const c = createServicesConfigsController({ notify, bindings });
     await c.openConfigEditor("alpha", "config/spectra.yml", "spectra");
     return { bindings, notify };
   }

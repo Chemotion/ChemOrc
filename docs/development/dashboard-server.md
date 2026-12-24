@@ -34,8 +34,9 @@ It starts only when `chemOrc gui` or `chemOrc gui headless` runs, binds to
   pre-run, before the `menuDepth` guard so menu-dispatched commands are checked too;
   released when the top-level `Execute` returns). Reason: the dashboard loads
   `chem_orc.yml` once and writes its whole in-memory copy back on every change, so a
-  concurrent CLI change would be silently undone. Commands are writers unless listed in
-  `readOnlyCommands` (kept honest by `TestReadOnlyCommandsExist`); `gui`/`gui headless`
+  concurrent CLI change would be silently undone. Commands are writers unless marked
+  `readOnly` where they are defined (`cli/command-traits.go`; `TestCommandTraitsSnapshot`
+  lists the traits of every command); `gui`/`gui headless`
   take the lock themselves (through `AcquireConfigLock`, so `HoldsConfigLock` is true in
   the dashboard process); dry runs don't lock. `WriteConfig` itself refuses
   (`ErrConfigLocked`) while another process holds the lock, so no path can undo the
@@ -53,7 +54,7 @@ It starts only when `chemOrc gui` or `chemOrc gui headless` runs, binds to
   every config-changing CLI command for its whole run (taken in `lockConfigFor` after
   the config lock, waiting up to `core.OpsLockWait`), and by the dashboard per
   operation (`beginOperation`, no wait: the frontend shows "busy"). The backup commands
-  cron runs (`backupCommands`: `instance backup snapshot`, `instance backup archive`, `instance backup list`)
+  cron runs (marked `backupJob`: `instance backup snapshot`, `instance backup archive`, `instance backup prune`)
   are allowed to run without the config lock while the dashboard holds it, and rely on
   the operation lock alone; that's why it's separate from `.chem_orc.lock`. It's one lock
   per folder, not per instance: simpler, and a backup at worst waits for an action on
@@ -311,7 +312,7 @@ What has a concern of its own is a module in `lib/state/` or `lib/util/`:
 |---|---|
 | `feedback.svelte.js` | the green and the red message and whether a request is on its way; its `notify` is what every module reports through |
 | `session.js` | the token exchange, log-out, and whether the server answers |
-| `page-fetch.js` (`lib/util/`) | the page's `window.fetch`: session headers, the "busy" answer, failed calls to the server's log |
+| `api.js` (`lib/state/`) | the dashboard's API client, the only caller of `fetch` (`apiFetch`, `getJSON`, `sendJSON`, `instancePath`): session headers, reachability, the "busy" answer, failed calls to the server's log |
 | `operation-watch.svelte.js` | whether an operation holds the page, its own or another session's; hands over the background jobs |
 | `operation-progress.svelte.js` | what the running operation is doing |
 | `selected-instance.svelte.js` | the instance shown: name, status, and switching to another one |

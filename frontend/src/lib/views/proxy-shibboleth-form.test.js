@@ -22,7 +22,7 @@ describe('proxy form and Shibboleth', () => {
       if (url.endsWith('/api/system/proxy/status')) return reply(status);
       return reply({});
     });
-    state = createSettingsState({ backendUrl: '', notify: { setLoading: vi.fn(), setError: vi.fn(), setSuccess: vi.fn() } });
+    state = createSettingsState({ notify: { setLoading: vi.fn(), setError: vi.fn(), setSuccess: vi.fn() } });
   });
 
   async function setup() {

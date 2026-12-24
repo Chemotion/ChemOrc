@@ -24,9 +24,10 @@ func instanceList() {
 }
 
 var listInstanceRootCmd = &cobra.Command{
-	Use:   "instances",
-	Args:  cobra.NoArgs,
-	Short: "Get a list of all instances of " + core.NameProject,
+	Use:         "instances",
+	Annotations: traits(readOnly),
+	Args:        cobra.NoArgs,
+	Short:       "Get a list of all instances of " + core.NameProject,
 	RunE: func(_ *cobra.Command, _ []string) error {
 		instanceList()
 		return nil

@@ -5,7 +5,8 @@
 // CLI's --restart / prompt).
 
 import { reportError, readJSON } from "../util/http-error.js";
-import { createAreaFetcher, getJSON } from "./load-state.svelte.js";
+import { createAreaFetcher } from "./load-state.svelte.js";
+import { getJSON, instancePath, sendJSON } from "./api.js";
 
 export const NETWORKS_SHARED = "shared";
 export const NETWORKS_PER_LINK = "per-link";
@@ -16,12 +17,12 @@ export function describeNetworks(state) {
   return "Shared (default)";
 }
 
-export function createNetworksController({ backendUrl, notify, bindings }) {
+export function createNetworksController({ notify, bindings }) {
   const fetcher = createAreaFetcher(bindings);
   const fetchNetworks = (instanceName) =>
     fetcher.fetchArea(
       "networks",
-      () => getJSON(`${backendUrl}/api/instances/${instanceName}/networks`),
+      () => getJSON(instancePath(instanceName, "networks")),
       (data) => bindings.setNetworks(data)
     );
 
@@ -33,11 +34,7 @@ export function createNetworksController({ backendUrl, notify, bindings }) {
     notify.setError("");
     notify.setSuccess("");
     try {
-      const res = await fetch(`${backendUrl}/api/instances/${instanceName}/networks`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ mode })
-      });
+      const res = await sendJSON(instancePath(instanceName, "networks"), "POST", { mode });
       const data = await readJSON(res);
       if (!res.ok) {
         reportError(res, data, notify.setError, `Failed to set the networks to ${mode}`);

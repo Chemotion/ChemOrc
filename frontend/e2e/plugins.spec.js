@@ -147,6 +147,17 @@ test.describe("reverse proxy", () => {
     expect(state.proxyStatus).toBe("Stopped");
   });
 
+  test("after a failed start that went back, the status is read again", async ({ app }) => {
+    const { page, state } = app;
+    state.proxyConfigured = true;
+    app.on("POST /api/system/proxy/start", apiError(500, "chemOrc went back: the nginx proxy runs again", { wentBack: true }));
+    await openPlugins(app);
+    const before = app.sent("GET", "/api/system/proxy/status").length;
+    await page.getByRole("button", { name: "Start Proxy" }).click();
+    await expect(toasts(page).getByText("the nginx proxy runs again")).toBeVisible();
+    await expect.poll(() => app.sent("GET", "/api/system/proxy/status").length).toBeGreaterThan(before);
+  });
+
   test("a refused start and a refused configuration show the error", async ({ app }) => {
     const { page, state } = app;
     state.proxyConfigured = true;
@@ -233,4 +244,32 @@ test("the sign-in is part of the reverse proxy, and the tools are Dashboards", a
   const dashboards = page.getByRole("region", { name: "Dashboards" });
   await expect(dashboards.getByRole("heading", { level: 4 })).toHaveText([/^System Dashboard \(Glances\)/, /^Log Viewer \(Dozzle\)/, /^Network Dashboard \(GoAccess\)/, "Traefik"]);
   await expect(dashboards.getByRole("link", { name: "Open Traefik Dashboard" })).toHaveAttribute("href", "/traefik/");
+});
+
+test.describe("alerts", () => {
+  test("set up by e-mail, tested, and stopped after the question", async ({ app }) => {
+    const { page } = app;
+    let status = { mail: null, hasPassword: false, webhook: false, webhookHost: "", airgapped: false };
+    app.on("GET /api/system/alerts", () => ({ status }));
+    app.on("POST /api/system/alerts/mail", (request) => {
+      const { password, ...mail } = request.body;
+      status = { ...status, mail: { ...mail, to: [mail.to] }, hasPassword: password !== "" };
+      return { status };
+    });
+    app.on("POST /api/system/alerts/test", { sent: ["mail"], problem: "", dryRun: false });
+    app.on("POST /api/system/alerts/remove", () => ((status = { ...status, mail: null, hasPassword: false }), { status }));
+    await openPlugins(app);
+    await page.getByLabel("Send to").fill("admin@example.org");
+    await page.getByLabel("Sender").fill("orc@example.org");
+    await page.getByLabel("Mail server").fill("smtp.example.org");
+    await page.getByRole("button", { name: "Save E-mail Settings" }).click();
+    await expect(toasts(page).getByText("Alerts go out by e-mail")).toBeVisible();
+    expect(app.sent("POST", "/api/system/alerts/mail")[0].body).toEqual({ to: "admin@example.org", from: "orc@example.org", host: "smtp.example.org", port: 587, security: "starttls", username: "", password: "", passwordFrom: "" });
+    await page.getByRole("button", { name: "Send a Test Alert" }).click();
+    await expect(toasts(page).getByText("Sent a test alert")).toBeVisible();
+    await page.getByRole("button", { name: "Stop E-mail Alerts" }).click();
+    await page.getByRole("button", { name: "Stop", exact: true }).click();
+    await expect(toasts(page).getByText("No more alerts by e-mail")).toBeVisible();
+    expect(app.sent("POST", "/api/system/alerts/remove")[0].body).toEqual({ way: "mail" });
+  });
 });

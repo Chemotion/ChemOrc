@@ -7,7 +7,8 @@
 // that needs one (the CLI's --restart / prompt).
 
 import { reportError, readJSON } from "../util/http-error.js";
-import { createAreaFetcher, getJSON } from "./load-state.svelte.js";
+import { createAreaFetcher } from "./load-state.svelte.js";
+import { getJSON, instancePath, sendJSON } from "./api.js";
 
 export const PRIVILEGES_MINIMAL = "minimal";
 export const PRIVILEGES_STANDARD = "standard";
@@ -18,12 +19,12 @@ export function describePrivileges(state) {
   return "Minimal";
 }
 
-export function createPrivilegesController({ backendUrl, notify, bindings }) {
+export function createPrivilegesController({ notify, bindings }) {
   const fetcher = createAreaFetcher(bindings);
   const fetchPrivileges = (instanceName) =>
     fetcher.fetchArea(
       "privileges",
-      () => getJSON(`${backendUrl}/api/instances/${instanceName}/privileges`),
+      () => getJSON(instancePath(instanceName, "privileges")),
       (data) => bindings.setPrivileges(data)
     );
 
@@ -35,11 +36,7 @@ export function createPrivilegesController({ backendUrl, notify, bindings }) {
     notify.setError("");
     notify.setSuccess("");
     try {
-      const res = await fetch(`${backendUrl}/api/instances/${instanceName}/privileges`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ level })
-      });
+      const res = await sendJSON(instancePath(instanceName, "privileges"), "POST", { level });
       const data = await readJSON(res);
       if (!res.ok) {
         reportError(res, data, notify.setError, `Failed to set the privileges to ${level}`);

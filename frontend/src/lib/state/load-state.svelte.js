@@ -2,21 +2,6 @@
 // fail, and with what. A newer run (or a reset, e.g. when another instance is
 // selected) makes any answer still on its way stale: it is dropped, so data of
 // a former selection never shows up as the current one's.
-import { errorText, readJSON } from "../util/http-error.js";
-
-// getJSON: the parsed body of a GET, or an Error carrying the server's error.
-export async function getJSON(url) {
-  const res = await fetch(url);
-  if (res.ok) return readJSON(res);
-  let data = null;
-  try {
-    data = await readJSON(res);
-  } catch (e) {
-    data = null;
-  }
-  throw new Error(errorText(data, `The request failed (HTTP ${res.status}).`));
-}
-
 export function createLoad() {
   let loading = $state(false);
   let error = $state("");

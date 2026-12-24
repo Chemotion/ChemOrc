@@ -41,6 +41,7 @@
         <h4>{title}</h4>
       </div>
       <p class="guide-text">{text}</p>
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
       <pre tabindex="0" aria-label={`The commands of step ${n}`}><code>{commands.join("\n")}</code></pre>
     </div>
     {#if carry}{@render handover(carry)}{/if}

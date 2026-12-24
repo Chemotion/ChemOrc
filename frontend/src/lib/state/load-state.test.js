@@ -1,5 +1,5 @@
-import { describe, it, expect, vi, afterEach } from "vitest";
-import { createLoad, getJSON } from "./load-state.svelte.js";
+import { describe, it, expect, vi } from "vitest";
+import { createLoad } from "./load-state.svelte.js";
 
 const defer = () => {
   let resolve, reject;
@@ -51,19 +51,5 @@ describe("createLoad", () => {
     await pa;
     expect(apply).toHaveBeenCalledTimes(1);
     expect(apply).toHaveBeenCalledWith("new");
-  });
-});
-
-describe("getJSON", () => {
-  const orig = globalThis.fetch;
-  afterEach(() => (globalThis.fetch = orig));
-
-  it("throws the server's error with its reference", async () => {
-    globalThis.fetch = vi.fn(() => Promise.resolve(new Response(JSON.stringify({ error: "nope", ref: "r/1" }), { status: 500 })));
-    await expect(getJSON("/x")).rejects.toThrow("nope (reference r/1)");
-  });
-  it("returns the parsed body", async () => {
-    globalThis.fetch = vi.fn(() => Promise.resolve(new Response("[1]", { status: 200 })));
-    expect(await getJSON("/x")).toEqual([1]);
   });
 });

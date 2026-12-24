@@ -25,24 +25,6 @@ func powerTestSetup(t *testing.T) {
 	core.Conf.Set(core.JoinKey(core.InstancesWord, "inst1", "accessAddress"), "http://localhost:4000")
 }
 
-// powerTestRecoverFatal runs f and, if it panics with a logFatal-raised
-// *fatalError, converts that into a returned error. Any other panic value is
-// re-raised, since that would indicate a real bug rather than a controlled
-// abort.
-func powerTestRecoverFatal(f func()) (ferr error) {
-	defer func() {
-		if r := recover(); r != nil {
-			if fe := core.FatalToError(r); fe != nil {
-				ferr = fe
-			} else {
-				panic(r)
-			}
-		}
-	}()
-	f()
-	return
-}
-
 // --- IsInstancePingable ---
 
 func TestIsInstancePingable_Success(t *testing.T) {
@@ -178,7 +160,9 @@ func TestInstanceStart_Success(t *testing.T) {
 		return nil
 	}
 
-	InstanceStart("inst1")
+	if err := InstanceStart("inst1"); err != nil {
+		t.Fatal(err)
+	}
 
 	expectedDir := core.WorkPath(core.InstancesWord, "inst1-123")
 	if capturedDir != expectedDir {
@@ -210,7 +194,7 @@ func TestInstanceStart_VirtualizerFails(t *testing.T) {
 	}
 	core.CallVirtualizerDir = func(dir string, args []string) error { return coretest.ErrStubFailed }
 
-	err := powerTestRecoverFatal(func() { InstanceStart("inst1") })
+	err := InstanceStart("inst1")
 	if err == nil {
 		t.Fatalf("expected a fatal error when the virtualizer call fails")
 	}
@@ -238,7 +222,9 @@ func TestInstanceStop_Success(t *testing.T) {
 		return nil
 	}
 
-	InstanceStop("inst1")
+	if err := InstanceStop("inst1"); err != nil {
+		t.Fatal(err)
+	}
 
 	joined := strings.Join(capturedArgs, " ")
 	if !strings.Contains(joined, "compose stop") {
@@ -260,7 +246,7 @@ func TestInstanceStop_VirtualizerFails(t *testing.T) {
 	}
 	core.CallVirtualizerDir = func(dir string, args []string) error { return coretest.ErrStubFailed }
 
-	err := powerTestRecoverFatal(func() { InstanceStop("inst1") })
+	err := InstanceStop("inst1")
 	if err == nil {
 		t.Fatalf("expected a fatal error when the virtualizer call fails")
 	}
@@ -294,7 +280,9 @@ func TestInstanceRestart_Success(t *testing.T) {
 		return nil
 	}
 
-	InstanceRestart("inst1")
+	if err := InstanceRestart("inst1"); err != nil {
+		t.Fatal(err)
+	}
 
 	if len(calls) != 2 {
 		t.Fatalf("expected exactly 2 virtualizer calls (stop then start), got %d: %v", len(calls), calls)
@@ -321,7 +309,7 @@ func TestInstanceRestart_StopFails(t *testing.T) {
 	}
 	core.CallVirtualizerDir = func(dir string, args []string) error { return coretest.ErrStubFailed }
 
-	err := powerTestRecoverFatal(func() { InstanceRestart("inst1") })
+	err := InstanceRestart("inst1")
 	if err == nil {
 		t.Fatalf("expected a fatal error when the stop step fails")
 	}
@@ -347,17 +335,13 @@ func TestInstanceStartReportsRealPingError(t *testing.T) {
 		return errors.New("could not open TTY")
 	}
 
-	defer func() {
-		r := recover()
-		err := core.FatalToError(r)
-		if err == nil {
-			t.Fatalf("expected a startup failure, got %v", r)
-		}
-		if strings.Contains(err.Error(), "timed out") || !strings.Contains(err.Error(), "could not open TTY") {
-			t.Errorf("failure message = %q, want the real cause, not a timeout", err.Error())
-		}
-	}()
-	InstanceStart("inst1")
+	err := InstanceStart("inst1")
+	if err == nil {
+		t.Fatal("expected a startup failure")
+	}
+	if strings.Contains(err.Error(), "timed out") || !strings.Contains(err.Error(), "could not open TTY") {
+		t.Errorf("failure message = %q, want the real cause, not a timeout", err.Error())
+	}
 }
 
 // `on` makes sure every service that should run is
@@ -394,7 +378,9 @@ func TestInstanceStart_AlreadyUpStartsRemainingServices(t *testing.T) {
 		return nil
 	}
 
-	InstanceStart("inst1")
+	if err := InstanceStart("inst1"); err != nil {
+		t.Fatal(err)
+	}
 
 	if len(calls) != 1 || strings.Join(calls[0], " ") != "compose up -d" {
 		t.Errorf("want exactly `compose up -d` (no --no-recreate), got %v", calls)
@@ -445,7 +431,7 @@ func TestInstanceStartWaitsForAPreparingELN(t *testing.T) {
 	InstancePing = func(string) string { return "200 OK" }
 
 	phases = 5
-	if err := powerTestRecoverFatal(func() { InstanceStart("inst1") }); err != nil || ups != 2 || phases != 0 {
+	if err := InstanceStart("inst1"); err != nil || ups != 2 || phases != 0 {
 		t.Errorf("unhealthy while preparing: err %v, %d ups, %d phases left", err, ups, phases)
 	}
 
@@ -457,13 +443,13 @@ func TestInstanceStartWaitsForAPreparingELN(t *testing.T) {
 		}
 		return "200 OK"
 	}
-	if err := powerTestRecoverFatal(func() { InstanceStart("inst1") }); err != nil || ups != 1 {
+	if err := InstanceStart("inst1"); err != nil || ups != 1 {
 		t.Errorf("no answer while preparing: err %v, %d ups", err, ups)
 	}
 
 	// another reason is not waited for
 	ups, phases, output = 0, 5, "port is already allocated"
-	if err := powerTestRecoverFatal(func() { InstanceStart("inst1") }); err == nil || phases != 5 {
+	if err := InstanceStart("inst1"); err == nil || phases != 5 {
 		t.Errorf("another failure: err %v, %d phases left", err, phases)
 	}
 }
@@ -509,14 +495,14 @@ func TestInstanceStartWaitsForASlowELN(t *testing.T) {
 
 	unhealthy := "eln\trunning\tUp 9 minutes (unhealthy)"
 	ps = []string{unhealthy, unhealthy, unhealthy}
-	if err := powerTestRecoverFatal(func() { InstanceStart("inst1") }); err != nil || ups != 2 {
+	if err := InstanceStart("inst1"); err != nil || ups != 2 {
 		t.Errorf("slow ELN: err %v, %d ups", err, ups)
 	}
 
 	// the container has stopped: no waiting
 	ups, ps = 0, []string{"eln\texited\tExited (1) 2 minutes ago"}
 	start := time.Now()
-	err := powerTestRecoverFatal(func() { InstanceStart("inst1") })
+	err := InstanceStart("inst1")
 	if err == nil || ups != 1 || time.Since(start) > 100*time.Millisecond || !strings.Contains(err.Error(), core.LogFilename) {
 		t.Errorf("exited ELN: err %v, %d ups, %s", err, ups, time.Since(start))
 	}
@@ -528,7 +514,7 @@ func TestInstanceStartWaitsForASlowELN(t *testing.T) {
 		ps[i] = unhealthy
 	}
 	start = time.Now()
-	err = powerTestRecoverFatal(func() { InstanceStart("inst1") })
+	err = InstanceStart("inst1")
 	if err == nil || ups != 1 || time.Since(start) < 150*time.Millisecond {
 		t.Errorf("ELN stays unhealthy: err %v, %d ups, %s", err, ups, time.Since(start))
 	}
@@ -575,14 +561,14 @@ func TestInstanceStartDoesNotLoopOnAnotherUnhealthyService(t *testing.T) {
 	}
 
 	// the ELN is healthy: no second compose up
-	err := powerTestRecoverFatal(func() { InstanceStart("inst1") })
+	err := InstanceStart("inst1")
 	if err == nil || ups != 1 || !strings.Contains(err.Error(), "helper") {
 		t.Errorf("ELN healthy, helper unhealthy: err %v, %d ups", err, ups)
 	}
 
 	// the ELN gets healthy each time, compose still fails: bounded
 	flips, ups = true, 0
-	err = powerTestRecoverFatal(func() { InstanceStart("inst1") })
+	err = InstanceStart("inst1")
 	if err == nil || ups != 1+core.StartUnhealthyRetries || !strings.Contains(err.Error(), "helper") {
 		t.Errorf("ELN healthy after each wait: err %v, %d ups, want %d", err, ups, 1+core.StartUnhealthyRetries)
 	}
@@ -623,7 +609,7 @@ func TestInstanceStartAfterANetworkWasMadeAgain(t *testing.T) {
 				}
 				return tc.second
 			}
-			err := powerTestRecoverFatal(func() { InstanceStart("inst1") })
+			err := InstanceStart("inst1")
 			if !slices.Equal(ups, tc.want) || (err == nil) != tc.started {
 				t.Errorf("ran %q, error %v; want %q, started %v", ups, err, tc.want, tc.started)
 			}

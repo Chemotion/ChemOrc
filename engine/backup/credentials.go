@@ -8,23 +8,93 @@ import (
 	"strings"
 	"sync"
 
+	"filippo.io/age"
 	"github.com/Chemotion/chemOrc/core"
 )
 
-// Credentials files given for this run besides the work folder's own: a copy
-// a recovery was given (--credentials-file), or the one of a work folder it
-// scans. They are read, never changed; what a recovery keeps of them goes
-// into this work folder's file. The work folder's own file is looked in
-// after them, read as it is at each look: it keeps the entries of removed
-// instances, under <internal>.removed-<stamp>, whose backups stayed here.
-var (
-	givenCredentialsMu sync.Mutex
-	givenCredentials   []givenCredentialsFile
-)
+// givenStore holds the files given for a command-line run or for one request
+// of the dashboard; they are read, never changed or stored.
+//
+// credentials are the credentials files given besides the work folder's own:
+// a copy a recovery was given (--credentials-file), or the one of a work
+// folder it scans. What a recovery keeps of them goes into this work
+// folder's file. The work folder's own file is looked in after them, read as
+// it is at each look: it keeps the entries of removed instances, under
+// <internal>.removed-<stamp>, whose backups stayed here.
+//
+// keys are the backup keys given (--key-file, or asked for), by key id. The
+// keys kept are in the credentials file (core.CredentialsFilename), in the
+// entry of the instance folder whose snapshots they open; a credentials file
+// that was given brings its keys too.
+type givenStore struct {
+	mu          sync.Mutex
+	credentials []givenCredentialsFile
+	keys        map[string]age.Identity
+}
 
 type givenCredentialsFile struct {
 	path string
 	c    core.Credentials
+}
+
+// givenForRun is the store of a command-line run; a request has its own
+// (GivenForRequest), under requestStore.
+var (
+	givenForRun  = &givenStore{}
+	requestStore = new(core.ScopeKey)
+)
+
+// givenStores are the stores the calling goroutine looks in: its request's,
+// then the run's.
+func givenStores() []*givenStore {
+	var stores []*givenStore
+	for _, v := range core.ScopedValues(requestStore) {
+		stores = append(stores, v.(*givenStore))
+	}
+	return append(stores, givenForRun)
+}
+
+// addCredentials keeps the content of the credentials file at path, in
+// place of what was read from there before.
+func (g *givenStore) addCredentials(path string, c core.Credentials) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if i := slices.IndexFunc(g.credentials, func(f givenCredentialsFile) bool { return f.path == path }); i >= 0 {
+		g.credentials[i].c = c
+		return
+	}
+	g.credentials = append(g.credentials, givenCredentialsFile{path: path, c: c})
+}
+
+func (g *givenStore) addKeys(keys map[string]age.Identity) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.keys == nil {
+		g.keys = map[string]age.Identity{}
+	}
+	maps.Copy(g.keys, keys)
+}
+
+// GivenForRequest marks a request of a long-running process that may give
+// credentials files (AddCredentialsFile) or key files (AddKeyFile): until
+// the function it returns is called, on the same goroutine, what is given is
+// for that request only. Requests that overlap don't see each other's, and a
+// copy of another installation's logins and keys lives no longer than the
+// request that brought it. A command-line run never calls it: what it is
+// given lasts for the run.
+func GivenForRequest() (end func()) {
+	return core.Scoped(requestStore, &givenStore{})
+}
+
+// givenKeys are the keys given, by key id.
+func givenKeys() map[string]age.Identity {
+	keys := map[string]age.Identity{}
+	for _, g := range slices.Backward(givenStores()) {
+		g.mu.Lock()
+		maps.Copy(keys, g.keys)
+		g.mu.Unlock()
+	}
+	return keys
 }
 
 // AddCredentialsFile reads a credentials file given for this run (it is not
@@ -55,13 +125,7 @@ func AddCredentialsFile(path string) ([]string, error) {
 		return nil, err
 	}
 	folders := slices.Sorted(maps.Keys(c.Instances))
-	givenCredentialsMu.Lock()
-	defer givenCredentialsMu.Unlock()
-	if i := slices.IndexFunc(givenCredentials, func(g givenCredentialsFile) bool { return g.path == abs }); i >= 0 {
-		givenCredentials[i].c = c
-	} else {
-		givenCredentials = append(givenCredentials, givenCredentialsFile{path: abs, c: c})
-	}
+	givenStores()[0].addCredentials(abs, c)
 	core.LogDecision("", "credentials file").Str("choice", "given").Str("file", abs).Strs("folders", folders).
 		Msgf("Using the credentials in %s for this run (%s).", abs, strings.Join(folders, ", "))
 	return folders, nil
@@ -77,55 +141,6 @@ func mustEval(path string) string {
 		return resolved
 	}
 	return abs
-}
-
-// openRequests counts the requests of a long-running process (the
-// dashboard) that may give credentials or key files (GivenForRequest).
-var (
-	openRequestsMu sync.Mutex
-	openRequests   int
-)
-
-// GivenForRequest marks a request of a long-running process that may give
-// credentials files (AddCredentialsFile) or key files (AddKeyFile) for its
-// own use; the function it returns ends it. When the last request that is
-// open ends, everything given is forgotten: a copy of another
-// installation's logins and keys lives no longer than the requests that
-// use it, and requests that overlap share what they gave. A command-line
-// run never calls it: what it is given lasts for the run.
-func GivenForRequest() (end func()) {
-	openRequestsMu.Lock()
-	openRequests++
-	openRequestsMu.Unlock()
-	var once sync.Once
-	return func() {
-		once.Do(func() {
-			openRequestsMu.Lock()
-			defer openRequestsMu.Unlock()
-			if openRequests--; openRequests == 0 {
-				forgetGiven()
-				core.LogDebug("Forgot the credentials and key files given for the requests that ended.")
-			}
-		})
-	}
-}
-
-// forgetGiven forgets the credentials and key files given so far.
-func forgetGiven() {
-	keyringMu.Lock()
-	clear(givenKeys)
-	keyringMu.Unlock()
-	givenCredentialsMu.Lock()
-	givenCredentials = nil
-	givenCredentialsMu.Unlock()
-}
-
-// ResetGivenCredentialsForTest forgets the credentials files given for this
-// run.
-func ResetGivenCredentialsForTest() {
-	givenCredentialsMu.Lock()
-	defer givenCredentialsMu.Unlock()
-	givenCredentials = nil
 }
 
 // GivenCredentialsOf is the entry of the instance folder folder in the
@@ -187,13 +202,15 @@ func GivenPlaceAt(kind, location string) (l RemotePlace, password string, ok boo
 	return RemotePlace{}, "", false
 }
 
-// givenCredentialsList are the files given for this run.
+// givenCredentialsList are the credentials files given.
 func givenCredentialsList() []core.Credentials {
-	givenCredentialsMu.Lock()
-	defer givenCredentialsMu.Unlock()
-	list := make([]core.Credentials, 0, len(givenCredentials))
-	for _, g := range givenCredentials {
-		list = append(list, g.c)
+	var list []core.Credentials
+	for _, g := range givenStores() {
+		g.mu.Lock()
+		for _, f := range g.credentials {
+			list = append(list, f.c)
+		}
+		g.mu.Unlock()
 	}
 	return list
 }

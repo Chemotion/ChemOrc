@@ -3,6 +3,7 @@
 // the two requests: save the changed values, and send a test e-mail with them.
 // Titles and explanations come from the server; nothing here repeats them.
 import { errorText, isQuiet409, readJSON } from "../util/http-error.js";
+import { apiFetch, instancePath, sendJSON } from "./api.js";
 
 // What each setting of the form starts as: a switch its position, a secret
 // nothing (the server never sends it), anything else its text.
@@ -52,7 +53,7 @@ export function settingNames(settings) {
   return (settings?.groups || []).flatMap((g) => g.settings.map((s) => s.name));
 }
 
-export function createEnvSettings(backendUrl) {
+export function createEnvSettings() {
   let settings = $state(null);
   let draft = $state({});
   let removed = $state({}); // secrets to remove at the next save
@@ -79,7 +80,7 @@ export function createEnvSettings(backendUrl) {
     loading = true;
     loadError = "";
     try {
-      const res = await fetch(`${backendUrl}/api/instances/${instance}/env-settings`);
+      const res = await apiFetch(instancePath(instance, "env-settings"));
       const data = await readJSON(res);
       if (mine !== run) return;
       if (!res.ok) throw new Error(errorText(data, "The settings could not be read."));
@@ -99,11 +100,7 @@ export function createEnvSettings(backendUrl) {
     saveError = "";
     saved = false;
     try {
-      const res = await fetch(`${backendUrl}/api/instances/${instance}/env-settings`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ values: changes })
-      });
+      const res = await sendJSON(instancePath(instance, "env-settings"), "POST", { values: changes });
       const data = await readJSON(res);
       if (!res.ok) {
         if (!isQuiet409(res, data)) saveError = errorText(data, "The settings could not be saved.");
@@ -127,11 +124,7 @@ export function createEnvSettings(backendUrl) {
     testing = true;
     testResult = null;
     try {
-      const res = await fetch(`${backendUrl}/api/instances/${instance}/env-settings/test-mail`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ to: testTo.trim(), values: changes })
-      });
+      const res = await sendJSON(instancePath(instance, "env-settings", "test-mail"), "POST", { to: testTo.trim(), values: changes });
       const data = await readJSON(res);
       if (res.ok) testResult = { ok: true, text: data.message || "The mail server accepted the e-mail." };
       else if (!isQuiet409(res, data)) testResult = { ok: false, text: errorText(data, "The test e-mail could not be sent.") };

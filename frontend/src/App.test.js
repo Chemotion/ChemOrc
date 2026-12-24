@@ -3,6 +3,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import App from './App.svelte';
 import { tick } from 'svelte';
 import { flushPromises } from './test-flush.js';
+import { apiFetch } from './lib/state/api.js';
 
 // xterm needs canvas and matchMedia, which jsdom lacks; the tests only
 // look at the console's websocket
@@ -32,11 +33,8 @@ const openBackups = async () => {
 };
 
 describe('App Dashboard', () => {
-  // App.svelte wraps window.fetch on mount (unconditionally, since a reload with
-  // no ?token= still needs the mutation-tracking wrapper — see App.svelte's fetch
-  // interception comment). That means globalThis.fetch is not this spy while
-  // App is mounted (unmount restores it); capture the spy itself so assertions
-  // keep working.
+  // The API client calls globalThis.fetch for every request, so this spy sees
+  // them all.
   let fetchSpy;
   let upgradeWarning; // the upgrade endpoint's "warning" field
   let mockProxyStatus;
@@ -177,8 +175,8 @@ describe('App Dashboard', () => {
           { name: 'indigo_service', enabled: false, source: 'off', optional: true, file: 'config/indigo_service.yml' },
           { name: 'pdftext', enabled: true, source: 'here', optional: true, file: 'config/sds_text_service.yml' }
         ];
-      } else if (url.endsWith('/api/instances/testinst/services/ketchersvc/source')) {
-        data = { source: 'here' };
+      } else if (url.endsWith('/api/instances/testinst/services/sources')) {
+        data = { services: { ketchersvc: { source: 'here' } } };
       } else if (url.endsWith('/api/instances/testinst/networks')) {
         if (options && options.method === 'POST') {
           lastNetworksBody = JSON.parse(options.body);
@@ -400,8 +398,8 @@ describe('App Dashboard', () => {
     await fireEvent.click(toggle);
     await fireEvent.click(screen.getByRole('button', { name: 'Restart ELN to Apply Changes' }));
     await waitFor(() => expect(fetchSpy).toHaveBeenCalledWith(
-      expect.stringContaining('/api/instances/testinst/services/ketchersvc/source'),
-      expect.objectContaining({ method: 'POST', body: JSON.stringify({ source: 'here', address: '' }) })
+      expect.stringContaining('/api/instances/testinst/services/sources'),
+      expect.objectContaining({ method: 'POST', body: JSON.stringify({ services: { ketchersvc: { source: 'here', address: '' } } }) })
     ));
     await waitFor(() => expect(fetchSpy).toHaveBeenCalledWith(expect.stringContaining('/api/instances/testinst/restart'), expect.any(Object)));
   });
@@ -2121,13 +2119,16 @@ describe('App Dashboard', () => {
     await waitFor(() => expect(screen.queryByDisplayValue('5001')).not.toBeInTheDocument());
   });
 
-  // The fetch wrapper must not stay installed after unmount, or wrappers
-  // chain across remounts (every test render would wrap the previous one).
-  it('restores window.fetch on unmount', async () => {
+  // The client must not stay configured after unmount: requests would go on
+  // to report to a page that is gone.
+  it('takes the API client\'s configuration back on unmount', async () => {
     const { unmount } = render(App);
-    await waitFor(() => expect(globalThis.fetch).not.toBe(fetchSpy));
-    unmount();
+    await apiFetch('/api/instances');
+    expect(fetchSpy.mock.lastCall[1].headers.get('X-Requested-With')).toBe('chemOrc');
     expect(globalThis.fetch).toBe(fetchSpy);
+    unmount();
+    await apiFetch('/api/instances');
+    expect(fetchSpy.mock.lastCall).toEqual(['/api/instances']);
   });
 });
 
@@ -2216,7 +2217,7 @@ describe('App operation-in-progress overlay', () => {
         };
       } else if (url.endsWith('/api/workspace/files')) {
         data = [];
-      } else if (url.endsWith('/api/instances/testinst/services/ketchersvc/source')) {
+      } else if (url.endsWith('/api/instances/testinst/services/sources')) {
         // The single-operation gate rejects this tab's own mutation because
         // another session already holds it.
         status = 409;
@@ -2260,7 +2261,7 @@ describe('App operation-in-progress overlay', () => {
 // restore, prune) with an empty instance name — surfacing the backend's raw
 // "can not accept empty value" validation error instead of a graceful message.
 describe('App blank slate (no instances installed)', () => {
-  let blankFetch; // the spy itself: App wraps window.fetch while mounted
+  let blankFetch;
   beforeEach(() => {
     blankFetch = globalThis.fetch = vi.fn((url) => {
       let data = {};
@@ -2492,7 +2493,7 @@ describe('App login/logout gate', () => {
       return original(url, options);
     });
     controller.abort();
-    await window.fetch('/api/stream', { signal: controller.signal }).catch(() => {});
+    await apiFetch('/api/stream', { signal: controller.signal }).catch(() => {});
     await new Promise((r) => setTimeout(r, 20));
     expect(screen.queryByText('Connection Failed')).not.toBeInTheDocument();
   });

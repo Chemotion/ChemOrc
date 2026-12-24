@@ -78,7 +78,8 @@ create or upgrade an instance, the CLI menu and the dashboard offer the same lis
    a line above the CLI menu, a note under the dashboard's select. Update chemOrc, then
    upgrade.
 4. **A compose file of your own (path or URL)**: `--use <path|URL>`; in the menu it asks
-   for the path or URL, in the dashboard it opens a field for it.
+   for the path or URL, in the dashboard it opens a field for it. chemOrc warns when its ELN is newer
+   than the one it ships.
 
 An upgrade also renders the config files you changed through `instance settings config set`
 again from the new release's file plus the keys you set, so paths of the old release (the

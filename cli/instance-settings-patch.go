@@ -32,10 +32,11 @@ from a file or a commit are local patches: chemOrc records them and warns before
 with feed patches, but does not check whether they fit together.`
 
 var patchRootCmd = &cobra.Command{
-	Use:   "patch",
-	Short: "Patch the ELN code of an instance (" + "`chemotion patch`" + " in the image)",
-	Long:  patchLong,
-	Args:  cobra.NoArgs,
+	Use:         "patch",
+	Annotations: traits(readOnly),
+	Short:       "Patch the ELN code of an instance (" + "`chemotion patch`" + " in the image)",
+	Long:        patchLong,
+	Args:        cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		return runMenu(cmd, labeledSubItems(cmd,
 			[2]string{"list", "list the patches"},
@@ -58,11 +59,12 @@ func patchSay(format string, args ...any) {
 }
 
 var patchListCmd = &cobra.Command{
-	Use:   "list",
-	Short: "List the patches of an instance",
-	Args:  cobra.NoArgs,
+	Use:         "list",
+	Annotations: traits(readOnly),
+	Short:       "List the patches of an instance",
+	Args:        cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
-		instanceName, err := getTargetInstance(cmd)
+		instanceName, err := targetInstance(cmd)
 		if err != nil {
 			return err
 		}
@@ -110,7 +112,7 @@ A version upgrade of a feed patch, or one that supersedes an applied patch, reve
 one first; one snapshot covers the whole change.`,
 	Args: cobra.ArbitraryArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		instanceName, err := getTargetInstance(cmd)
+		instanceName, err := targetInstance(cmd)
 		if err != nil {
 			return err
 		}
@@ -242,8 +244,11 @@ func addFeedPatch(cmd *cobra.Command, instanceName, id string) error {
 }
 
 var patchAvailableCmd = &cobra.Command{
-	Use:   "available",
-	Short: "List the patches of the feed for an instance, as a dependency tree",
+	Use: "available",
+	// writes only the record of local patches, through WriteConfig's own
+	// lock when free, and its own files in the work folder
+	Annotations: traits(readOnly),
+	Short:       "List the patches of the feed for an instance, as a dependency tree",
 	Long: `List the patches the maintainers published in the ELN patch feed for an instance:
 those that apply to its ELN version and that it lacks or has at an older version, and those
 it has. Each patch is indented under the patches it requires. With --all it also lists
@@ -254,7 +259,7 @@ air-gapped installation, --from reads a copy of the feed from a folder. While th
 has published no index yet it says so; that is no error.`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
-		instanceName, err := getTargetInstance(cmd)
+		instanceName, err := targetInstance(cmd)
 		if err != nil {
 			return err
 		}
@@ -368,7 +373,7 @@ var patchRevertCmd = &cobra.Command{
 	Short: "Revert a patch",
 	Args:  cobra.MaximumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		instanceName, err := getTargetInstance(cmd)
+		instanceName, err := targetInstance(cmd)
 		if err != nil {
 			return err
 		}
@@ -419,7 +424,7 @@ var patchResetCmd = &cobra.Command{
 	Short: "Remove all patches (back to the release)",
 	Args:  cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
-		instanceName, err := getTargetInstance(cmd)
+		instanceName, err := targetInstance(cmd)
 		if err != nil {
 			return err
 		}

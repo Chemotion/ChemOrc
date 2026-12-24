@@ -50,7 +50,6 @@ describe("snapshot encryption card", () => {
   function setup() {
     const notify = { setLoading: vi.fn(), setError: vi.fn(), setSuccess: vi.fn() };
     const backups = createBackupsState({
-      backendUrl: "",
       notify,
       getSelectedInstance: () => "inst",
       getCurrentPage: () => "backups"
@@ -93,7 +92,6 @@ describe("restore of an encrypted set without its key", () => {
     askText.mockResolvedValue("/keys/inst.age-key");
     const s = { error: "", success: "" };
     const c = createInstanceActionsController({
-      backendUrl: "",
       notify: { setError: (v) => (s.error = v), setSuccess: (v) => (s.success = v), setLoading: () => {} },
       bindings: {
         getSelectedInstance: () => "inst",

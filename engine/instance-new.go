@@ -222,14 +222,16 @@ func assignPort(details map[string]string) (port uint64, kept bool, err error) {
 }
 
 // prepareNewCompose refuses a fetched compose file with an ELN below
-// MinimumELNVersion and publishes it at the port of details: kept, as the
+// MinimumELNVersion, warns of one newer than chemOrc ships, and publishes it at the port of details: kept, as the
 // replaced instance was, bind address included. A failure removes the file.
 func prepareNewCompose(details map[string]string, composeFile string, kept bool) error {
 	if prepared, errRead := core.ReadYAML(composeFile); errRead == nil {
-		if err := core.RefuseImageBelowMinimum(prepared.GetString(core.JoinKey("services", core.PrimaryService, "image")), "create an instance with"); err != nil {
+		image := prepared.GetString(core.JoinKey("services", core.PrimaryService, "image"))
+		if err := core.RefuseImageBelowMinimum(image, "create an instance with"); err != nil {
 			os.Remove(composeFile)
 			return err
 		}
+		core.WarnNewerELN(details["givenName"], image)
 	}
 	err := core.ChangeExposedPort(composeFile, details["port"])
 	if kept {

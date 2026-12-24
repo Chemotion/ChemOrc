@@ -2,6 +2,7 @@ package api
 
 import (
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"sync"
@@ -88,37 +89,77 @@ func handleToggleService(c *marten.Ctx) error {
 // `address` in one: {source: "here", "elsewhere" (with address) or "off"}.
 // Unlike toggle it says what shall be, so asking twice changes nothing more.
 func handleServiceSource(c *marten.Ctx) error {
-	name := c.Param("name")
+	name, service := c.Param("name"), c.Param("service")
 	if err := instanceValidate(name); err != nil {
 		return c.BadRequest(err.Error())
 	}
-	service := c.Param("service")
-	var req struct {
-		Source  string `json:"source"`
-		Address string `json:"address"`
-	}
+	var req serviceSource
 	if err := c.Bind(&req); err != nil {
 		return c.BadRequest("invalid request body: " + err.Error())
 	}
-	if !slices.Contains([]string{core.ServiceHere, core.ServiceElsewhere, core.ServiceOff}, req.Source) {
-		return c.BadRequest(fmt.Sprintf("source must be %s, %s or %s", core.ServiceHere, core.ServiceElsewhere, core.ServiceOff))
+	if err := req.check(name, service); err != nil {
+		return c.BadRequest(err.Error())
 	}
-	if host, err := compose.GoesWith(name, service); err == nil && host != "" {
-		return c.BadRequest(fmt.Sprintf("%s goes on and off with %s: change %s instead.", service, host, host))
-	}
-	if _, ok := core.ServiceElnLinkFor(service); !ok {
-		return c.BadRequest(fmt.Sprintf("%s is no service that can be turned off or come from another server", service))
-	}
-	if req.Source == core.ServiceElsewhere {
-		if _, err := compose.CheckedServiceAddress(name, service, req.Address); err != nil {
-			return c.BadRequest(err.Error())
-		}
-	}
-	res, err := compose.SetServiceUse(name, service, compose.ServiceUse{Source: req.Source, Address: req.Address})
+	res, err := compose.SetServiceUse(name, service, compose.ServiceUse(req))
 	if err != nil {
 		return c.ServerError(err.Error())
 	}
 	return c.OK(res)
+}
+
+// serviceSource is where the ELN is to get a service, as a request says it.
+type serviceSource struct {
+	Source  string `json:"source"`
+	Address string `json:"address"`
+}
+
+// check says why the service can't be had like that.
+func (s serviceSource) check(instance, service string) error {
+	if !slices.Contains([]string{core.ServiceHere, core.ServiceElsewhere, core.ServiceOff}, s.Source) {
+		return fmt.Errorf("source must be %s, %s or %s", core.ServiceHere, core.ServiceElsewhere, core.ServiceOff)
+	}
+	if host, err := compose.GoesWith(instance, service); err == nil && host != "" {
+		return fmt.Errorf("%s goes on and off with %s: change %s instead", service, host, host)
+	}
+	if _, ok := core.ServiceElnLinkFor(service); !ok {
+		return fmt.Errorf("%s is no service that can be turned off or come from another server", service)
+	}
+	if s.Source == core.ServiceElsewhere {
+		_, err := compose.CheckedServiceAddress(instance, service, s.Address)
+		return err
+	}
+	return nil
+}
+
+// handleServiceSources is handleServiceSource for several services, which
+// are changed together or not at all: {services: {<service>: {source,
+// address}}}. The answer has the result of each.
+func handleServiceSources(c *marten.Ctx) error {
+	name := c.Param("name")
+	if err := instanceValidate(name); err != nil {
+		return c.BadRequest(err.Error())
+	}
+	var req struct {
+		Services map[string]serviceSource `json:"services"`
+	}
+	if err := c.Bind(&req); err != nil {
+		return c.BadRequest("invalid request body: " + err.Error())
+	}
+	if len(req.Services) == 0 {
+		return c.BadRequest("name the services to change")
+	}
+	uses := map[string]compose.ServiceUse{}
+	for _, service := range slices.Sorted(maps.Keys(req.Services)) {
+		if err := req.Services[service].check(name, service); err != nil {
+			return c.BadRequest(err.Error())
+		}
+		uses[service] = compose.ServiceUse(req.Services[service])
+	}
+	results, err := compose.SetServiceUses(name, uses)
+	if err != nil {
+		return c.ServerError(err.Error())
+	}
+	return c.OK(marten.M{"services": results})
 }
 
 // handleServiceCheck asks a server whether it is the service, before or after

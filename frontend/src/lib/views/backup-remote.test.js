@@ -36,7 +36,7 @@ describe("the backups kept at a remote place", () => {
 
   function setup() {
     const notify = { setLoading() {}, setError: vi.fn(), setSuccess: vi.fn() };
-    const backups = createBackupsState({ backendUrl: "", notify, getSelectedInstance: () => "inst", getCurrentPage: () => "backups" });
+    const backups = createBackupsState({ notify, getSelectedInstance: () => "inst", getCurrentPage: () => "backups" });
     opened = [];
     render(BackupsView, { backups, onOpenRestoreBackupModal() {}, onExecuteRestoreArchive: (id, remote) => opened.push({ id, remote }) });
     return { backups, notify };

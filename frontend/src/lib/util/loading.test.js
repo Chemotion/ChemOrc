@@ -30,7 +30,7 @@ describe("loading tracks in-flight work", () => {
       setShowTerminalLogs() {}
     };
     const callbacks = { fetchInstanceStatus: async () => {}, resetUsersForInstanceSwitch() {}, fetchUsers: async () => {} };
-    const c = createInstanceActionsController({ backendUrl: "", notify, bindings, callbacks });
+    const c = createInstanceActionsController({ notify, bindings, callbacks });
 
     // the ping is quick, the reset stays pending until released
     let release;

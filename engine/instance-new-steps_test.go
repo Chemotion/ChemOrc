@@ -36,7 +36,7 @@ func createSteps(t *testing.T) *stepTrace {
 	writeInWork(t, "candidate.compose.yml", stepsNewCompose)
 	writeInWork(t, "admin.yml", "volumes:\n  chemotion_db:\n    name: lab-db\n")
 	writeInWork(t, "instances/alpha-a1b2c3/compose.yml", stepsOldCompose)
-	s.missing, s.networks = []string{"eln-4.1.0"}, "gamma-0a0b0c_chemotion|chemotion\n"
+	s.missing, s.networks = []string{"eln-4.0.2"}, "gamma-0a0b0c_chemotion|chemotion\n"
 	origFS, origDownload := config.DefaultConfigsFS, core.DownloadFile
 	t.Cleanup(func() { config.DefaultConfigsFS, core.DownloadFile = origFS, origDownload })
 	return s
@@ -129,7 +129,7 @@ func (tc createFailure) run(t *testing.T) {
 		t.Fatalf("the second try: %v", r.err)
 	}
 	wantLines(t, "Docker commands of the second try", r.commands, []string{createUp})
-	if !strings.Contains(r.config, `"gamma":{"accessaddress":"http://localhost:4001","image":"org/chemotion:eln-4.1.0","name":"gamma-0a0b0c","port":4001,`) {
+	if !strings.Contains(r.config, `"gamma":{"accessaddress":"http://localhost:4001","image":"org/chemotion:eln-4.0.2","name":"gamma-0a0b0c","port":4001,`) {
 		t.Errorf("in memory after the second try:\n%s", r.config)
 	}
 }
@@ -227,7 +227,7 @@ func TestInstanceCreateFailuresAtEveryStep(t *testing.T) {
 		},
 		{
 			name:  "the file publishes no port",
-			setup: newFile("services:\n  eln:\n    image: org/chemotion:eln-4.1.0\n"),
+			setup: newFile("services:\n  eln:\n    image: org/chemotion:eln-4.0.2\n"),
 			err:   []string{"Failed to update the downloaded compose file: services.eln.ports[0] not found in <work>/<id>.compose.yml"},
 		},
 		{
@@ -328,8 +328,7 @@ func TestInstanceCreateFailuresAtEveryStep(t *testing.T) {
 		{
 			name:     "chem_orc.yml is unreadable",
 			setup:    func(t *testing.T, s *stepTrace) { s.during["compose up"] = func() { unreadableConfig(t) } },
-			fatal:    true,
-			err:      []string{"Unable to read the existing configuration file. To avoid data loss, the configuration was not overwritten: "},
+			err:      []string{"Failed to write config file: unable to read the existing configuration file; to avoid data loss, it was not overwritten: "},
 			changes:  []string{"modified: chem_orc.yml"},
 			commands: createdAndTakenBack,
 			repair: func(t *testing.T) {
@@ -403,7 +402,7 @@ var createEvents = []string{
 func TestInstanceCreateVariants(t *testing.T) {
 	const services = `"services":{"eln":{"enabled":true},"ketchersvc":{"enabled":true}}`
 	made := func(address string, port int, more string) string {
-		return fmt.Sprintf(`"gamma":{"accessaddress":"%s","image":"org/chemotion:eln-4.1.0","name":"gamma-0a0b0c",%s}`, address, strings.Replace(more, "<port>", fmt.Sprintf(`"port":%d`, port), 1))
+		return fmt.Sprintf(`"gamma":{"accessaddress":"%s","image":"org/chemotion:eln-4.0.2","name":"gamma-0a0b0c",%s}`, address, strings.Replace(more, "<port>", fmt.Sprintf(`"port":%d`, port), 1))
 	}
 	const plain = `<port>,` + services
 	with := func(replace map[string][]string) (out []string) {

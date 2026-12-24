@@ -19,6 +19,19 @@ func ELNBelowMinimum(version string) bool {
 	return have.Core().LessThan(minimum)
 }
 
+// ELNNewerThanShipped reports whether version is a readable ELN version newer
+// than LatestForThisCLIRelease: one this chemOrc wasn't made for. An
+// unreadable one is not, as in ELNBelowMinimum, and a pre-release of the
+// shipped version counts as that version.
+func ELNNewerThanShipped(version string) bool {
+	have, err := vercompare.NewVersion(version)
+	if err != nil {
+		return false
+	}
+	shipped, _ := vercompare.NewVersion(LatestForThisCLIRelease)
+	return have.Core().GreaterThan(shipped)
+}
+
 // ImageTag is the tag of an image reference: what follows the last ":" that
 // comes after the last "/", so a registry's port isn't mistaken for it; a
 // digest ("@sha256:...") is ignored. "" when the reference has no tag.

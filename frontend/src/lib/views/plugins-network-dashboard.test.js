@@ -19,7 +19,7 @@ describe("the Network Dashboard on the Plugins page", () => {
       if (url.endsWith("/api/system/goaccess/status")) return reply({ status: goaccess, port: 24368, anonymize: true });
       return reply({ status: "Not Configured" });
     });
-    const settings = createSettingsState({ backendUrl: "", notify });
+    const settings = createSettingsState({ notify });
     render(PluginsView, { settings });
     await settings.fetchProxyStatus?.();
     await settings.goaccess.fetchStatus();

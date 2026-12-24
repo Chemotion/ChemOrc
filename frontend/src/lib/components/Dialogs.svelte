@@ -24,7 +24,6 @@
   import RestoreBackupModal from "./modals/RestoreBackupModal.svelte";
 
   let {
-    backendUrl,
     dialogs,
     feedback,
     commandLog,
@@ -47,14 +46,13 @@
 <NewInstanceModal
   show={dialogs.open.newInstance}
   loading={feedback.loading}
-  {backendUrl}
   localAddress={host.info?.localAddress || ""}
   defaultAdmin={host.info?.defaultAdmin || { email: "" }}
   {proxyType}
-  on:close={() => {
+  onclose={() => {
     dialogs.open.newInstance = false;
   }}
-  on:create={(e) => onCreateInstance(e.detail)}
+  oncreate={onCreateInstance}
 />
 
 <CommandLogModal
@@ -72,10 +70,10 @@
 <NewUserModal
   show={dialogs.open.newUser}
   loading={feedback.loading}
-  on:close={() => (dialogs.open.newUser = false)}
-  on:create={(e) => {
+  onclose={() => (dialogs.open.newUser = false)}
+  oncreate={(user) => {
     dialogs.open.newUser = false;
-    users.createUser(selected.name, e.detail);
+    users.createUser(selected.name, user);
   }}
 />
 
@@ -88,7 +86,6 @@
 />
 
 <RemoveInstanceModal
-  {backendUrl}
   bind:destructiveConfirmText={forms.destructive.confirmText}
   bind:destructiveDryRun={forms.destructive.dryRun}
   {instanceActions}
@@ -121,13 +118,12 @@
   structuredImageKeys={areas.file.imageKeys}
   structuredImageSections={areas.file.imageSections}
   structuredSections={areas.file.sections}
-  {backendUrl}
   fetchState={areas.file.fetch}
-  on:retry={areas.readFileAgain}
-  on:close={areas.closeFile}
-  on:saveStructuredKey={(e) => areas.saveKey(e.detail)}
-  on:envSaved={(e) => areas.envSaved(e.detail)}
-  on:deleteStructuredKey={(e) => areas.deleteKey(e.detail)}
+  onretry={areas.readFileAgain}
+  onclose={areas.closeFile}
+  onSaveStructuredKey={(key) => areas.saveKey(key)}
+  onEnvSaved={(saved) => areas.envSaved(saved)}
+  onDeleteStructuredKey={(key) => areas.deleteKey(key)}
 />
 
 <!-- Patches (the image's chemotion patch command) -->

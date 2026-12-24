@@ -77,9 +77,10 @@ is 🔃, which lists the instances to switch to, and **New instance**.
   a snapshot's `.secrets.env`, an exported backup key) are listed with a lock: opening one shows the
   `cat` command that prints it in a terminal on that machine, never its content. The ELN's own
   configuration files are shown and edited as they are.
-- **Plugins**: two sections. *Reverse Proxy Settings* has the proxy and, under it, *Sign-in*.
+- **Plugins**: three sections. *Reverse Proxy Settings* has the proxy and, under it, *Sign-in*.
   *Dashboards* has the System Dashboard, the Log Viewer (Dozzle), the Network Dashboard and, while
-  Traefik is the proxy, Traefik's dashboard.
+  Traefik is the proxy, Traefik's dashboard. *Alerts* sends a message when a scheduled job fails
+  ([Alerts](../computer/alerts.md)).
 - **Isolated Installations (Beta)**: whether this installation is air-gapped, and the path of a parcel
   (`system maintain parcel`), step by step: *This Computer* with buttons for the steps done here (a built
   parcel is downloaded by your browser), and *Remote computer* with the commands for the steps done on the

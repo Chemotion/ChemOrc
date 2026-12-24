@@ -62,8 +62,8 @@ type ReplaceResult struct {
 // Seams of the restore by replacement; tests replace them. Start and stop
 // turn a fatal log line into an error.
 var (
-	replaceStart        = func(givenName string) error { return catchFatal(func() { InstanceStart(givenName) }) }
-	replaceStop         = func(givenName string) error { return catchFatal(func() { InstanceStop(givenName) }) }
+	replaceStart        = InstanceStart
+	replaceStop         = InstanceStop
 	replaceRefreshProxy = proxy.RefreshProxy
 	replaceNow          = time.Now
 )

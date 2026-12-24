@@ -48,14 +48,11 @@ func backupTypeFlag(cmd *cobra.Command) (string, error) {
 // EnableTraverseRunHooks means persistent hooks run for every command in the
 // invocation chain, not just the nearest one).
 //
-// usesSelection names the commands below treeName (paths as commandPath gives
-// them) that do read -i: no warning for those.
-func warnIfSelectedInstanceIgnored(treeName string, usesSelection ...string) func(cmd *cobra.Command, args []string) error {
+// A command with usesInstance does read -i: no warning for it.
+func warnIfSelectedInstanceIgnored(treeName string) func(cmd *cobra.Command, args []string) error {
 	return func(cmd *cobra.Command, _ []string) error {
-		for _, path := range usesSelection {
-			if commandPath(cmd) == path {
-				return nil
-			}
+		if readsInstance(cmd) {
+			return nil
 		}
 		if flagChanged(cmd, "selected-instance") {
 			core.ZBoth.Warn().Msgf("You used `-i`/`--selected-instance`. It has no effect on `%s %s` commands.", core.CommandForCLI, treeName)

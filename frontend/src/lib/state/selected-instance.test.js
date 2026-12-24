@@ -30,9 +30,8 @@ describe("the selected instance", () => {
     }));
     const part = (...names) => Object.fromEntries(names.map((n) => [n, vi.fn(async () => void log.push(n))]));
     const notify = { setLoading: () => {}, setSuccess: () => {}, setError: (m) => m && errors.push(m) };
-    areas = createInstanceAreas({ backendUrl: "", notify, dialogs, getSelectedInstance: () => selected.name });
+    areas = createInstanceAreas({ notify, dialogs, getSelectedInstance: () => selected.name });
     selected = createSelectedInstance({
-      backendUrl: "",
       notify,
       areas,
       users: { resetForInstanceSwitch: () => {}, ...part("fetchUsers") },

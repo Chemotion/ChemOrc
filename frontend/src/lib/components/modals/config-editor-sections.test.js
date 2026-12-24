@@ -21,11 +21,9 @@ function open(props = {}) {
       structuredSections: { shared, production },
       structuredImageKeys: ["ext", "url", "timeout"],
       structuredImageSections: { shared: ["ext", "url", "timeout"], production: ["ext"] },
+      onSaveStructuredKey: (key) => saved.push(key),
+      onDeleteStructuredKey: (key) => deleted.push(key),
       ...props
-    },
-    events: {
-      saveStructuredKey: (e) => saved.push(e.detail),
-      deleteStructuredKey: (e) => deleted.push(e.detail)
     }
   });
   return { saved, deleted };
@@ -170,7 +168,7 @@ describe("sending the section", () => {
     const bindings = { setStructuredConfigData: vi.fn(), setStructuredSections: vi.fn() };
     const notify = { setLoading: vi.fn(), setError: vi.fn(), setSuccess: vi.fn() };
     globalThis.fetch = vi.fn((url) => ok(url.includes("/sections") ? { shared: { a: 1 }, production: {} } : { a: 1 }));
-    return { bindings, c: createServicesConfigsController({ backendUrl: "", notify, bindings }) };
+    return { bindings, c: createServicesConfigsController({ notify, bindings }) };
   }
 
   it("puts the section in the body of a set and the query of a delete, and refreshes both views", async () => {

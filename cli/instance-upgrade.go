@@ -15,9 +15,10 @@ import (
 var snapshotBeforeUpgrade = backup.InstanceSnapshot
 
 var upgradeInstanceRootCmd = &cobra.Command{
-	Use:   "upgrade",
-	Args:  cobra.NoArgs,
-	Short: "Upgrade (the selected) instance of " + core.NameCLI,
+	Use:         "upgrade",
+	Annotations: traits(belowMinimum),
+	Args:        cobra.NoArgs,
+	Short:       "Upgrade (the selected) instance of " + core.NameCLI,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		use := flagVal(cmd, "use")
 		check := !flagChanged(cmd, "use")
@@ -75,7 +76,9 @@ var upgradeInstanceRootCmd = &cobra.Command{
 			warnBeforeUpgrade(currentVersion, use)
 		}
 		if pull {
-			compose.ParseAndPullCompose(use)
+			if _, err := compose.ParseAndPullCompose(use); err != nil {
+				return err
+			}
 		}
 		if backup {
 			if err := snapshotBeforeUpgrade(core.CurrentInstance, core.PortionFull); err != nil {
@@ -83,7 +86,9 @@ var upgradeInstanceRootCmd = &cobra.Command{
 			}
 		}
 		if stop {
-			engine.InstanceStop(core.CurrentInstance)
+			if err := engine.InstanceStop(core.CurrentInstance); err != nil {
+				return err
+			}
 		}
 		if upgrade {
 			if status, shutDown := engine.InstanceShutDownStatus(core.CurrentInstance); !shutDown {

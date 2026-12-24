@@ -8,8 +8,9 @@
 
 import { ask } from "../state/ask.svelte.js";
 import { errorText, isBusyAnswer, isQuiet409, readAnswer } from "./http-error.js";
-import { createLoad, getJSON } from "../state/load-state.svelte.js";
+import { createLoad } from "../state/load-state.svelte.js";
 import { startPlaceWait, endPlaceWait } from "../state/place-wait.svelte.js";
+import { apiFetch, getJSON, instancePath, sendJSON } from "../state/api.js";
 
 const KEEP_STORED_HINT = "Stored; leave empty to keep it";
 
@@ -101,9 +102,9 @@ export function clearSecrets(state) {
   state.password = "";
 }
 
-export function createPlaceController({ backendUrl, getInstance, notify, state, afterChange }) {
+export function createPlaceController({ getInstance, notify, state, afterChange }) {
   const placeLoad = createLoad();
-  const url = (name, suffix = "") => `${backendUrl}/api/instances/${name}/backups/location${suffix}`;
+  const url = (name, suffix = "") => `${instancePath(name, "backups", "location")}${suffix}`;
   const kind = state.kind || "archive";
   const kinds = KIND_WORDS[kind];
   // GET and DELETE name the kind in the query; the archives are the default
@@ -175,11 +176,7 @@ export function createPlaceController({ backendUrl, getInstance, notify, state, 
     // the page's overlay shows how long the place may take
     startPlaceWait(state.place && state.place.reachSeconds);
     try {
-      const res = await fetch(url(name, suffix), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body)
-      });
+      const res = await sendJSON(url(name, suffix), "POST", body);
       const data = await readAnswer(res);
       return { res, data };
     } catch (e) {
@@ -265,7 +262,7 @@ export function createPlaceController({ backendUrl, getInstance, notify, state, 
     }
     const send = async (leave) => {
       const suffix = leave ? `${query ? query + "&" : "?"}leaveOnlyCopies=true` : query;
-      const res = await fetch(url(name, suffix), { method: "DELETE" });
+      const res = await apiFetch(url(name, suffix), { method: "DELETE" });
       const data = await readAnswer(res);
       return { res, data };
     };

@@ -74,3 +74,26 @@ func TestMatchingFindsMissingRoutesAndWrongMethods(t *testing.T) {
 		}
 	}
 }
+
+func TestExtractorReadsTheClientsPathHelpers(t *testing.T) {
+	src := "apiFetch(instancePath(name, \"sign-in\", \"oidc\"), { method: \"POST\" });\n" +
+		"sendJSON(instancePath(name, \"users\", email), \"PUT\", body);\n" +
+		"getJSON(`${instancePath(name, \"backups\")}?type=${kind}`);\n" +
+		"window.open(serverUrl(instancePath(name, \"logs\", \"dump\")), \"_blank\");\n" +
+		"apiFetch(\"/api/instances\");\n"
+	calls, problems := feRun(t, src, nil)
+	if len(problems) != 0 {
+		t.Fatalf("problems: %v", problems)
+	}
+	var got []string
+	for _, c := range calls {
+		got = append(got, c.method+" "+c.path)
+	}
+	want := "POST /api/instances/:p/sign-in/oidc|PUT /api/instances/:p/users/:p|GET /api/instances/:p/backups|GET /api/instances/:p/logs/dump|GET /api/instances"
+	if strings.Join(got, "|") != want {
+		t.Fatalf("got %v, want %s", got, want)
+	}
+	if _, problems := feRun(t, "sendJSON(\"/api/x\", verb, body);", nil); len(problems) == 0 {
+		t.Error("a method from a variable: no problem reported")
+	}
+}

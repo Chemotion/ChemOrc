@@ -1,86 +1,72 @@
 package core
 
 import (
-	"bytes"
-	"runtime"
-	"strconv"
+	"slices"
 	"sync"
-	"sync/atomic"
 )
 
 // A dry run is either the whole process's (--dry-run, cli_state.dry-run in
 // Conf) or one operation's: the dashboard runs a request with ?dry-run=true
 // dry while it answers other requests for real at the same time. The
-// operation's dry run belongs to the goroutine that runs it (RunDry), so
+// operation's dry run belongs to the goroutine that runs it (Scoped), so
 // DryRun answers per goroutine and no core function needs a parameter for
 // it. A goroutine an operation starts runs dry with it only when started
 // with Go.
-var (
-	dryMu             sync.RWMutex
-	dryGoroutines     = map[uint64]int{} // goroutine id -> how many RunDry are running on it
-	dryGoroutineCount atomic.Int64
-)
+var dryScope = new(ScopeKey)
 
 // RunDry runs fn as a dry run on the calling goroutine: DryRun reports true
 // to everything fn runs there (and on goroutines it starts with Go), and is
-// unchanged everywhere else.
+// unchanged everywhere else. What fn sets in Conf holds until it returns and is
+// then put back: Conf outlives the operation, and the next real change would
+// write it to the configuration file.
 func RunDry(fn func()) {
-	id := goroutineID()
-	dryMu.Lock()
-	dryGoroutines[id]++
-	dryMu.Unlock()
-	dryGoroutineCount.Add(1)
+	run := &dryRun{}
+	end := Scoped(dryScope, run)
 	defer func() {
-		dryMu.Lock()
-		if dryGoroutines[id]--; dryGoroutines[id] <= 0 {
-			delete(dryGoroutines, id)
-		}
-		dryMu.Unlock()
-		dryGoroutineCount.Add(-1)
+		end()
+		run.undo()
 	}()
 	fn()
 }
 
-// Go runs fn on a new goroutine, dry when the calling goroutine runs dry.
-// Code that an operation runs on a goroutine of its own starts it with Go,
-// so that a dry run of the operation stays dry there too.
-func Go(fn func()) {
-	if runsDry() {
-		go RunDry(fn)
+// dryRun is one RunDry: the settings changed in it, as they were before.
+type dryRun struct {
+	mu      sync.Mutex
+	changed []drySetting
+}
+
+type drySetting struct {
+	conf   *SafeViper
+	key    string
+	before any // nil when it was not set
+}
+
+func (r *dryRun) undo() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, s := range slices.Backward(r.changed) {
+		if err := s.conf.Replace(s.key, s.before); err != nil {
+			LogWarn(err, "The setting %s was not put back after a dry run", s.key)
+		}
+	}
+	r.changed = nil
+}
+
+// noteDrySetting keeps the value of key for the end of the RunDry that the
+// calling goroutine runs in, if any.
+func noteDrySetting(conf *SafeViper, key string) {
+	runs := ScopedValues(dryScope)
+	if len(runs) == 0 {
 		return
 	}
-	go fn()
+	run := runs[0].(*dryRun)
+	run.mu.Lock()
+	defer run.mu.Unlock()
+	run.changed = append(run.changed, drySetting{conf, key, conf.settingAt(key)})
 }
 
 // runsDry reports whether the calling goroutine runs inside RunDry.
-func runsDry() bool {
-	if dryGoroutineCount.Load() == 0 {
-		return false // no operation runs dry: skip reading the stack
-	}
-	id := goroutineID()
-	dryMu.RLock()
-	defer dryMu.RUnlock()
-	return dryGoroutines[id] > 0
-}
-
-// goroutineID is readGoroutineID, as a variable so that a test can make the
-// id unreadable. It is the calling goroutine's id, read from the first line of
-// its stack trace ("goroutine 18 [running]:"), which has had that form
-// since Go 1. Go has no other way to name the goroutine that runs. It is 0
-// if the line cannot be read; then every goroutine reads 0, and a RunDry
-// makes all of them dry, as --dry-run would: never fewer than it should.
-var goroutineID = readGoroutineID
-
-func readGoroutineID() uint64 {
-	var buf [64]byte
-	line := bytes.TrimPrefix(buf[:runtime.Stack(buf[:], false)], []byte("goroutine "))
-	if end := bytes.IndexByte(line, ' '); end > 0 {
-		if id, err := strconv.ParseUint(string(line[:end]), 10, 64); err == nil {
-			return id
-		}
-	}
-	return 0
-}
+func runsDry() bool { return len(ScopedValues(dryScope)) > 0 }
 
 // DryRun reports whether the caller runs in dry-run mode: commands and
 // destructive filesystem/config changes are logged instead of executed. All

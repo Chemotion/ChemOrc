@@ -73,7 +73,6 @@ describe("the place of the archives on the Backups page", () => {
 
   function setup() {
     const backups = createBackupsState({
-      backendUrl: "",
       notify,
       getSelectedInstance: () => "inst",
       getCurrentPage: () => "backups",
@@ -142,7 +141,7 @@ describe("the place of the archives on the Backups page", () => {
     const state = newLocationState();
     state.place = folderPlace();
     const notify = { setError: vi.fn(), setSuccess: vi.fn() };
-    const c = createPlaceController({ backendUrl: "", getInstance: () => current, notify, state });
+    const c = createPlaceController({ getInstance: () => current, notify, state });
     c.openForm();
     state.location = "s3:https://h/b";
     const saved = c.save();

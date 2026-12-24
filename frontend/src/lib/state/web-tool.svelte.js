@@ -3,12 +3,13 @@
 // configure. The dashboard's server serves the tool's pages under `path`, so
 // the same link works locally and through `gui connect`.
 import { reportError, readJSON } from "../util/http-error.js";
-import { createLoad, getJSON } from "./load-state.svelte.js";
+import { createLoad } from "./load-state.svelte.js";
+import { apiFetch, getJSON, serverUrl } from "./api.js";
 
 // name: the API's; title: in messages. settings: the tool's own settings
 // with their values until the server says otherwise; each is sent with
 // configure and read back from the status when that has it.
-export function createWebTool({ backendUrl, notify, name, title, settings: initial = {} }) {
+export function createWebTool({ notify, name, title, settings: initial = {} }) {
   let status = $state("Unknown");
   // the configured port, else the server's default: no copy of it here
   let port = $state("");
@@ -23,7 +24,7 @@ export function createWebTool({ backendUrl, notify, name, title, settings: initi
 
   function fetchStatus(reload = false) {
     return statusLoad.load(
-      () => getJSON(`${backendUrl}/api/system/${name}/status`),
+      () => getJSON(`/api/system/${name}/status`),
       (data) => {
         status = data.status || "Unknown";
         path = data.path || "";
@@ -48,7 +49,7 @@ export function createWebTool({ backendUrl, notify, name, title, settings: initi
         options.headers = { "Content-Type": "application/json" };
         options.body = JSON.stringify(body);
       }
-      const res = await fetch(`${backendUrl}/api/system/${name}/${action}`, options);
+      const res = await apiFetch(`/api/system/${name}/${action}`, options);
       if (res.ok) {
         notify.setSuccess(done);
         await fetchStatus(Boolean(body));
@@ -82,7 +83,7 @@ export function createWebTool({ backendUrl, notify, name, title, settings: initi
     },
     // where its pages are, "" until the server has said so
     get url() {
-      return path ? `${backendUrl}${path}` : "";
+      return path ? serverUrl(path) : "";
     },
     get info() {
       return info;

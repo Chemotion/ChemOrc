@@ -33,9 +33,10 @@ func systemInfo() {
 }
 
 var infoAdvancedRootCmd = &cobra.Command{
-	Use:   "info",
-	Args:  cobra.NoArgs,
-	Short: "get information about the system",
+	Use:         "info",
+	Annotations: traits(readOnly),
+	Args:        cobra.NoArgs,
+	Short:       "get information about the system",
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		watch, _ := cmd.Flags().GetBool("watch")
 		if watch {

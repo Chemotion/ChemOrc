@@ -51,7 +51,7 @@ func (l *RemotePlace) hide(out string) string {
 	}
 	b, _ := l.Backend()
 	for name, value := range l.Variables {
-		public := slices.ContainsFunc(b.Vars, func(v core.ArchiveVariable) bool { return v.Name == name && !v.Secret })
+		public := slices.ContainsFunc(b.Vars, func(v core.PlaceVariable) bool { return v.Name == name && !v.Secret })
 		if value != "" && !public {
 			out = strings.ReplaceAll(out, value, "***")
 		}
@@ -86,7 +86,7 @@ func (l RemotePlace) Validate() error {
 		return core.ToError("the location must not hold a password: it is shown and logged. Give the user name and the password (or the key file) apart from it")
 	}
 	for name, value := range l.Variables {
-		known := slices.ContainsFunc(b.Vars, func(v core.ArchiveVariable) bool { return v.Name == name })
+		known := slices.ContainsFunc(b.Vars, func(v core.PlaceVariable) bool { return v.Name == name })
 		if !archiveVariableName.MatchString(name) || !(known || slices.ContainsFunc(b.Prefixes, func(p string) bool { return strings.HasPrefix(name, p) })) {
 			return core.ToError("%s is no setting of %s", name, b.Title)
 		}
@@ -512,10 +512,10 @@ func CheckLocation(givenName, kind string, l RemotePlace, password string) (res 
 		return res, core.ToError("invalid instance name")
 	}
 	l = completeLocation(givenName, kind, l)
-	return checkArchiveLocation(givenName, name, kind, l, password)
+	return checkPlaceAt(givenName, name, kind, l, password)
 }
 
-func checkArchiveLocation(givenName, name, kind string, l RemotePlace, password string) (res PlaceCheck, err error) {
+func checkPlaceAt(givenName, name, kind string, l RemotePlace, password string) (res PlaceCheck, err error) {
 	res.Others = []string{}
 	if err := l.Validate(); err != nil {
 		return res, err
@@ -625,7 +625,7 @@ func SetLocation(givenName, kind string, l RemotePlace, password string, takeOve
 		return res, core.ToError("invalid instance name")
 	}
 	l = completeLocation(givenName, kind, l)
-	if res, err = checkArchiveLocation(givenName, name, kind, l, password); err != nil || core.DryRun() {
+	if res, err = checkPlaceAt(givenName, name, kind, l, password); err != nil || core.DryRun() {
 		return res, err
 	}
 	if len(res.Others) > 0 && !takeOver {

@@ -8,6 +8,7 @@
   import InfoTip from "./InfoTip.svelte";
   import StepNumber from "./StepNumber.svelte";
   import { parcelRequestUrl, parcelTargetLabel } from "../util/service-versions.js";
+  import { apiFetch, instancePath } from "../state/api.js";
 
   let { step } = $props(); // the number of this part on its page
 
@@ -25,7 +26,7 @@
     if (!name) return;
     (async () => {
       try {
-        const res = await fetch(`/api/instances/${encodeURIComponent(name)}/parcel-request/targets`);
+        const res = await apiFetch(instancePath(name, "parcel-request", "targets"));
         const data = await readJSON(res);
         if (mine !== run) return;
         targets = res.ok ? data.targets || [] : [];

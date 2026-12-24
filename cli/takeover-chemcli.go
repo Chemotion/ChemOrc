@@ -130,7 +130,9 @@ func reportTakeover(t takenOver) {
 	} else if len(startable) > 0 {
 		if ok, err := prompter.Confirm(toSprintf("Start %s again now, with %s?", strings.Join(startable, ", "), core.NameCLI), true); err == nil && ok {
 			for _, name := range startable {
-				engine.InstanceStart(name)
+				if err := engine.InstanceStart(name); err != nil {
+					core.LogWarn(err, "%s was not started; try `%s on -i %s`", name, core.CommandForCLI, name)
+				}
 			}
 		} else {
 			core.ZBoth.Info().Msgf("Start them when you are ready: `%s on -i <name>`.", core.CommandForCLI)

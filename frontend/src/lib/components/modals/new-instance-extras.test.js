@@ -16,7 +16,7 @@ function open(onCreate, props = {}) {
       return { ok: true, json: async () => ({}) };
     })
   );
-  render(NewInstanceModal, { props: { show: true, backendUrl: "", ...props }, events: { create: onCreate } });
+  render(NewInstanceModal, { props: { show: true, oncreate: onCreate, ...props } });
 }
 
 async function fillAndSubmit() {
@@ -48,7 +48,7 @@ describe("the extra options of the new-instance form", () => {
     await fireEvent.click(spectra);
     await fillAndSubmit();
     await waitFor(() => expect(onCreate).toHaveBeenCalled());
-    expect(onCreate.mock.calls[0][0].detail).toMatchObject({ name: "lab", skipServices: ["spectra"] });
+    expect(onCreate.mock.calls[0][0]).toMatchObject({ name: "lab", skipServices: ["spectra"] });
   });
 
   it("offer no start: the instance is started with its Start button", async () => {
@@ -57,7 +57,7 @@ describe("the extra options of the new-instance form", () => {
     expect(screen.queryByRole("checkbox", { name: /Start when ready/ })).toBeNull();
     await fillAndSubmit();
     await waitFor(() => expect(onCreate).toHaveBeenCalled());
-    expect("start" in onCreate.mock.calls[0][0].detail).toBe(false);
+    expect("start" in onCreate.mock.calls[0][0]).toBe(false);
   });
 
   it("send every service when nothing was changed", async () => {
@@ -65,7 +65,7 @@ describe("the extra options of the new-instance form", () => {
     open(onCreate);
     await fillAndSubmit();
     await waitFor(() => expect(onCreate).toHaveBeenCalled());
-    expect(onCreate.mock.calls[0][0].detail).toMatchObject({ skipServices: [], port: "" });
+    expect(onCreate.mock.calls[0][0]).toMatchObject({ skipServices: [], port: "" });
   });
 
   it("read the services again when the first read failed", async () => {
@@ -77,7 +77,7 @@ describe("the extra options of the new-instance form", () => {
         return { ok: true, json: async () => ({}) };
       })
     );
-    render(NewInstanceModal, { props: { show: true, backendUrl: "" } });
+    render(NewInstanceModal, { props: { show: true } });
     const details = screen.getByText("Extra options").closest("details");
     await fireEvent(details, new Event("toggle"));
     details.open = true;
@@ -114,7 +114,7 @@ describe("the steps of the new-instance form", () => {
         return { ok: true, json: async () => ({}) };
       })
     );
-    render(NewInstanceModal, { props: { show: true, backendUrl: "" } });
+    render(NewInstanceModal, { props: { show: true } });
     const details = screen.getByText("Extra options").closest("details");
     details.open = true;
     await fireEvent(details, new Event("toggle"));
@@ -148,7 +148,7 @@ describe("the web access switch of the new-instance form", () => {
     expect(create).toBeEnabled();
     await fireEvent.click(create);
     await waitFor(() => expect(onCreate).toHaveBeenCalled());
-    expect(onCreate.mock.calls[0][0].detail).toMatchObject({ name: "lab", address: "" });
+    expect(onCreate.mock.calls[0][0]).toMatchObject({ name: "lab", address: "" });
     expect(fetch.mock.calls.map((c) => String(c[0]))).not.toContain("/api/system/address-check");
   });
 });
@@ -175,7 +175,7 @@ describe("the admin account of the new-instance form", () => {
     expect(screen.getByText("Admin account (optional)").closest("details")).not.toHaveAttribute("open");
     await fillAndSubmit();
     await waitFor(() => expect(onCreate).toHaveBeenCalled());
-    expect(onCreate.mock.calls[0][0].detail.admin).toBeNull();
+    expect(onCreate.mock.calls[0][0].admin).toBeNull();
   });
 
   it("is sent when complete", async () => {
@@ -184,7 +184,7 @@ describe("the admin account of the new-instance form", () => {
     await fillAdmin(complete);
     await fillAndSubmit();
     await waitFor(() => expect(onCreate).toHaveBeenCalled());
-    expect(onCreate.mock.calls[0][0].detail.admin).toEqual({ email: "boss@example.org", firstname: "Ada", lastname: "Boss", password: "s3cret" });
+    expect(onCreate.mock.calls[0][0].admin).toEqual({ email: "boss@example.org", firstname: "Ada", lastname: "Boss", password: "s3cret" });
   });
 
   it("keeps Create off while it is incomplete or uses a default", async () => {
@@ -223,7 +223,7 @@ describe("the reverse proxy step of the new-instance form", () => {
         return { ok: true, json: async () => ({}) };
       })
     );
-    render(NewInstanceModal, { props: { show: true, backendUrl: "", proxyType }, events: { create: onCreate } });
+    render(NewInstanceModal, { props: { show: true, proxyType, oncreate: onCreate } });
   }
 
   async function fill(address) {
@@ -247,7 +247,7 @@ describe("the reverse proxy step of the new-instance form", () => {
     await waitFor(() => expect(create).toBeEnabled());
     await fireEvent.click(create);
     await waitFor(() => expect(onCreate).toHaveBeenCalled());
-    expect(onCreate.mock.calls[0][0].detail.proxy).toBe(false);
+    expect(onCreate.mock.calls[0][0].proxy).toBe(false);
   });
 
   it("says a localhost address keeps its own port, and sends no opt-out", async () => {
@@ -260,6 +260,6 @@ describe("the reverse proxy step of the new-instance form", () => {
     expect(screen.queryByRole("checkbox", { name: /Reach it through/ })).toBeNull();
     await fireEvent.click(create);
     await waitFor(() => expect(onCreate).toHaveBeenCalled());
-    expect(onCreate.mock.calls[0][0].detail.proxy).toBe(true);
+    expect(onCreate.mock.calls[0][0].proxy).toBe(true);
   });
 });
