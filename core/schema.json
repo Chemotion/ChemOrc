@@ -81,6 +81,30 @@
       },
       "additionalProperties": false
     },
+    "alerts": {
+      "type": "object",
+      "properties": {
+        "mail": {
+          "type": "object",
+          "properties": {
+            "to": { "type": "array", "items": { "type": "string" } },
+            "from": { "type": "string" },
+            "host": { "type": "string" },
+            "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+            "security": { "type": "string", "enum": ["starttls", "tls", "none"] },
+            "username": { "type": "string" }
+          },
+          "required": ["to", "from", "host", "port", "security"],
+          "additionalProperties": false
+        },
+        "webhook": {
+          "type": "object",
+          "properties": { "enabled": { "type": "boolean" } },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
     "shibboleth": {
       "type": "object",
       "properties": {

@@ -205,7 +205,7 @@ func TestEnvWarnings(t *testing.T) {
 	if !warned(envSettingsOf(map[string]string{EnvMailAddress: "smtp.example.org"}), EnvMailSender) {
 		t.Error("no sender: no warning")
 	}
-	if !warned(with(map[string]string{envMailUser: "eln"}), envMailUser) {
+	if !warned(with(map[string]string{EnvMailUser: "eln"}), EnvMailUser) {
 		t.Error("a user name without a password: no warning")
 	}
 	s := with(map[string]string{"PUBLIC_URL": "http://x.example.org", "SMTP_HOST": "x"})

@@ -157,10 +157,9 @@ func TestSelfUpdateKeepsTheOldBinaryWhenTheDownloadFails(t *testing.T) {
 			exe := selfUpdateFixture(t, makeHandler(release))
 			t.Cleanup(func() { close(release) }) // runs before the server closes
 			started := time.Now()
-			func() {
-				defer func() { _ = recover() }() // the failure ends the command
-				SelfUpdate("v9.9.9")
-			}()
+			if err := SelfUpdate("v9.9.9"); err == nil {
+				t.Error("no error")
+			}
 			if took := time.Since(started); took > 2*time.Second {
 				t.Errorf("took %s", took)
 			}

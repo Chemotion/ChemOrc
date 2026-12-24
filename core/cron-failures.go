@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"time"
 )
@@ -24,6 +25,9 @@ type CronFailure struct {
 	Time     string `json:"time"`
 	Ref      string `json:"ref"`
 	Reason   string `json:"reason"`
+	// Alerted is when an alert about it was last delivered (engine/alerts),
+	// "" if none was; it stays while the job keeps failing.
+	Alerted string `json:"alerted,omitempty"`
 }
 
 // cronFailureReasonMax bounds the reason kept: the log has the rest.
@@ -90,6 +94,12 @@ func withCronFailures(create bool, change func([]CronFailure) []CronFailure) ([]
 // RecordCronFailure remembers that job failed for instance with err,
 // replacing an earlier failure of the same job.
 func RecordCronFailure(job, instance, ref string, err error) error {
+	_, errRecord := RecordedCronFailure(job, instance, ref, err)
+	return errRecord
+}
+
+// RecordedCronFailure is RecordCronFailure, and returns what is remembered.
+func RecordedCronFailure(job, instance, ref string, err error) (CronFailure, error) {
 	reason := ""
 	if err != nil {
 		reason = RedactSecrets(err.Error())
@@ -99,9 +109,27 @@ func RecordCronFailure(job, instance, ref string, err error) error {
 	}
 	failure := CronFailure{Job: job, Instance: instance, Time: time.Now().Format(time.RFC3339), Ref: ref, Reason: reason}
 	_, errWrite := withCronFailures(true, func(failures []CronFailure) []CronFailure {
+		if i := slices.IndexFunc(failures, func(f CronFailure) bool { return f.Job == job && f.Instance == instance }); i >= 0 {
+			failure.Alerted = failures[i].Alerted
+		}
 		return append(withoutCronFailure(failures, job, instance), failure)
 	})
-	return errWrite
+	return failure, errWrite
+}
+
+// MarkCronFailureAlerted remembers that an alert about the failure of job for
+// instance was delivered at at. A failure that was shown and forgotten
+// meanwhile stays forgotten.
+func MarkCronFailureAlerted(job, instance string, at time.Time) error {
+	_, err := withCronFailures(true, func(failures []CronFailure) []CronFailure {
+		for i := range failures {
+			if failures[i].Job == job && failures[i].Instance == instance {
+				failures[i].Alerted = at.Format(time.RFC3339)
+			}
+		}
+		return failures
+	})
+	return err
 }
 
 // ClearCronFailure forgets the failure of job for instance (it succeeded).

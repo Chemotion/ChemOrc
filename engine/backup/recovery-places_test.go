@@ -14,7 +14,7 @@ import (
 // slash ends it, and only for its kind; the password is its instance's.
 func TestGivenPlaceAtFindsThePlaceByLocation(t *testing.T) {
 	resticTestSetup(t)
-	t.Cleanup(ResetGivenCredentialsForTest)
+	t.Cleanup(ResetKeyringForTest)
 	file := filepath.Join(t.TempDir(), core.CredentialsFilename)
 	content := "version: 1\ninstances:\n  old-1:\n    archive_password: their-password\n    places:\n      snapshot:\n        location: s3:https://s3.example.org/bucket/old-snapshots\n        local: true\n        variables:\n          AWS_ACCESS_KEY_ID: id\n          AWS_SECRET_ACCESS_KEY: secret\n"
 	if err := os.WriteFile(file, []byte(content), 0o600); err != nil {

@@ -3,6 +3,7 @@
 package core
 
 import (
+	"errors"
 	"os"
 
 	"golang.org/x/sys/windows"
@@ -28,3 +29,7 @@ func UnlockFile(file *os.File) error {
 	var overlapped windows.Overlapped
 	return windows.UnlockFileEx(windows.Handle(file.Fd()), 0, 1, 0, &overlapped)
 }
+
+// isLockHeld reports whether LockFileNonBlock failed because another holder
+// has the lock, not because the file can't be locked at all.
+func isLockHeld(err error) bool { return errors.Is(err, windows.ERROR_LOCK_VIOLATION) }

@@ -144,10 +144,7 @@ func SetLocalFolder(givenName, kind, path string, move bool) (change LocalFolder
 		removeMade(made, change.To) // empty again: the folders made for it go
 		return change, core.ToError("could not move the %ss of %s to %s, they are all still in %s: %w", kind, givenName, change.To, change.From, err)
 	}
-	key := core.BackupFolderKey(givenName, kind)
-	before := core.Conf.Get(key)
 	if errRecord := recordLocalFolder(givenName, kind, change); errRecord != nil {
-		_ = core.Conf.Replace(key, before)
 		if errBack := back(); errBack != nil {
 			return change, core.ToError("could not record the new folder of the %ss of %s: %w; moving them back failed, they are in %s: %w", kind, givenName, errRecord, change.To, errBack)
 		}
@@ -509,25 +506,22 @@ func moveFolderEntries(from, to string) (back func() error, err error) {
 }
 
 // recordLocalFolder records the folder of the change in chem_orc.yml: none
-// for the instance's own folder.
+// for the instance's own folder. A failed write leaves the setting as it was.
 func recordLocalFolder(givenName, kind string, change LocalFolderChange) error {
 	key := core.BackupFolderKey(givenName, kind)
-	if !change.Default {
-		if err := core.Conf.Replace(key, change.To); err != nil {
+	return core.UpdateConfig(func(c *core.ConfigChange) error {
+		if !change.Default {
+			return c.Set(key, change.To)
+		}
+		if err := c.Remove(key); err != nil {
 			return err
 		}
-		return core.WriteConfig(false)
-	}
-	if err := core.Conf.Replace(key, nil); err != nil {
-		return err
-	}
-	section := core.JoinKey(core.InstancesWord, givenName, core.BackupFoldersKey)
-	if len(core.Conf.GetStringMap(section)) == 0 {
-		if err := core.Conf.Replace(section, nil); err != nil {
-			return err
+		section := core.JoinKey(core.InstancesWord, givenName, core.BackupFoldersKey)
+		if len(core.Conf.GetStringMap(section)) == 0 {
+			return c.Remove(section)
 		}
-	}
-	return core.WriteConfig(false)
+		return nil
+	})
 }
 
 // rewriteOrcCompose writes compose.orc.yml of the instance again, when it

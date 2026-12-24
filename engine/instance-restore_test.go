@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"archive/tar"
+	"bytes"
 	"compress/gzip"
 	"io"
 	"os"
@@ -141,9 +143,7 @@ func TestInstanceRestore_ExternalSuccess(t *testing.T) {
 	db, data, use := restoreTestFixture(t)
 
 	externalFile := core.JoinPath(core.WorkDir, "mock-external.tar.gz")
-	if err := core.WriteFileDefault(externalFile, []byte("mock external")); err != nil {
-		t.Fatalf("failed to write mock external file: %v", err)
-	}
+	writeFolderArchive(t, externalFile, tar.Header{Name: "./.env", Typeflag: tar.TypeReg})
 
 	details := map[string]string{
 		"givenName":     "restoredinst2",
@@ -173,6 +173,57 @@ func TestInstanceRestore_ExternalSuccess(t *testing.T) {
 	}
 	if exists, _ := core.PathExists(core.JoinPath(instDir, "backup", restoreStagingName)); exists {
 		t.Error("the staged data archive was left in the new instance")
+	}
+}
+
+// writeFolderArchive writes a folder archive with these (empty) entries.
+func writeFolderArchive(t *testing.T, path string, entries ...tar.Header) {
+	t.Helper()
+	var content bytes.Buffer
+	gz := gzip.NewWriter(&content)
+	tw := tar.NewWriter(gz)
+	for _, h := range entries {
+		if err := tw.WriteHeader(&h); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := core.WriteFileDefault(path, content.Bytes()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A folder archive that reaches outside the folder is refused before an
+// instance is created for it.
+func TestInstanceRestore_HostileFolderArchiveCreatesNoInstance(t *testing.T) {
+	db, data, use := restoreTestFixture(t)
+	folder := core.JoinPath(core.WorkDir, "hostile.folder.tar.gz")
+	writeFolderArchive(t, folder, tar.Header{Name: "../out", Typeflag: tar.TypeReg})
+	core.CallVirtualizer = func(args []string) error {
+		t.Errorf("a container ran: %v", args)
+		return nil
+	}
+	core.CallVirtualizerDir = func(dir string, args []string) error {
+		t.Errorf("compose ran: %v", args)
+		return nil
+	}
+	details := map[string]string{
+		"givenName":     "hostileinst",
+		"name":          "hostileinst-1",
+		"accessAddress": "http://localhost:4014",
+		"use":           use,
+	}
+	err := InstanceRestore(details, db, data, folder)
+	if err == nil || !strings.Contains(err.Error(), "../out") {
+		t.Fatalf("a hostile folder archive: %v", err)
+	}
+	if exists, _ := core.PathExists(core.JoinPath(core.WorkDir, core.InstancesWord, "hostileinst-1")); exists {
+		t.Error("an instance folder was made")
 	}
 }
 

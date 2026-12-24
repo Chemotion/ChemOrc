@@ -467,20 +467,24 @@ func changeServiceImage(givenName, service, image string, unsupported bool, acti
 	return applyServiceImage(givenName, services, before, after, res)
 }
 
-// writeServiceModels puts models into Conf, writes chem_orc.yml and
-// regenerates compose.orc.yml.
+// writeServiceModels records models in chem_orc.yml and regenerates
+// compose.orc.yml from them: both or neither.
 func writeServiceModels(givenName string, models map[string]core.ServiceModel) error {
-	for service, m := range models {
-		core.SetServiceModel(givenName, service, m)
-	}
-	if err := core.WriteConfig(false); err != nil {
-		return err
-	}
-	details := map[string]string{"name": core.GetInternalName(givenName)}
-	if inst, errInst := core.GetInstance(givenName); errInst == nil {
-		details["accessAddress"] = inst.AccessAddress
-	}
-	return WriteOverrideCompose(givenName, details)
+	name := core.GetInternalName(givenName)
+	return core.UpdateConfig(func(c *core.ConfigChange) error {
+		for service, m := range models {
+			c.KeepSetting(core.ServiceModelKey(givenName, service))
+			core.SetServiceModel(givenName, service, m)
+		}
+		if err := c.KeepFile(core.WorkPath(core.InstancesWord, name, core.OrcComposeFilename)); err != nil {
+			return err
+		}
+		details := map[string]string{"name": name}
+		if inst, errInst := core.GetInstance(givenName); errInst == nil {
+			details["accessAddress"] = inst.AccessAddress
+		}
+		return WriteOverrideCompose(givenName, details)
+	})
 }
 
 // SnapshotBeforeELN takes a full snapshot of an instance before its eln and
@@ -544,9 +548,6 @@ func applyServiceImage(givenName string, services []string, before, after map[st
 	}
 
 	if err := writeServiceModels(givenName, after); err != nil {
-		if errBack := writeServiceModels(givenName, before); errBack != nil {
-			core.LogWarn(errBack, "Could not write the services of %s back as they were", givenName)
-		}
 		return res, core.ToError("could not write the new image of %s into %s: %w", strings.Join(services, " and "), core.OrcComposeFilename, err)
 	}
 

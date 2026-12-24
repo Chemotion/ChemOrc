@@ -51,7 +51,7 @@ func TestInstanceStartRefusesABusyPort(t *testing.T) {
 	}))
 	defer srv.Close()
 	ups := portProbeFixture(t, portOf(t, srv), "")
-	err := powerTestRecoverFatal(func() { InstanceStart("inst1") })
+	err := InstanceStart("inst1")
 	if err == nil || !strings.Contains(err.Error(), portOf(t, srv)) || !strings.Contains(err.Error(), "SimpleHTTP/0.6") {
 		t.Errorf("err = %v; want a refusal naming the port and the server", err)
 	}
@@ -66,7 +66,7 @@ func TestInstanceStartProceedsOnAFreePort(t *testing.T) {
 	port := portOf(t, srv)
 	srv.Close()
 	ups := portProbeFixture(t, port, "")
-	if err := powerTestRecoverFatal(func() { InstanceStart("inst1") }); err != nil || *ups != 1 {
+	if err := InstanceStart("inst1"); err != nil || *ups != 1 {
 		t.Errorf("err %v, %d starts; want a start", err, *ups)
 	}
 }
@@ -77,7 +77,7 @@ func TestInstanceStartDoesNotProbeARunningInstance(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hits++ }))
 	defer srv.Close()
 	ups := portProbeFixture(t, portOf(t, srv), "eln\tUp 3 minutes inst1-123-eln-1\n")
-	if err := powerTestRecoverFatal(func() { InstanceStart("inst1") }); err != nil || *ups != 1 || hits != 0 {
+	if err := InstanceStart("inst1"); err != nil || *ups != 1 || hits != 0 {
 		t.Errorf("err %v, %d starts, %d probes; want a start without a probe", err, *ups, hits)
 	}
 }

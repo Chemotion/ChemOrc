@@ -41,19 +41,18 @@ func ReleaseAssetName(goos, goarch string) (string, error) {
 // the asset named after itself, i.e. the wrong one or none), and the swap
 // happens in the executable's own directory, whatever the current directory
 // is: the download lands next to it as <name>.new, the old one becomes
-// <name>.old. The error says why the new version is not in place, for a
-// failure that is only warned about (the old one still runs); a failure it
-// stops on panics like every engine fatal.
+// <name>.old. The error says why the new version is not in place; the old one
+// still runs then.
 func SelfUpdate(version string) (swapErr error) {
 	done := core.ActionStart("self-update", "")
-	defer func() { done(nil, recover()) }()
+	defer func() { done(swapErr, recover()) }()
 	exe, err := CurrentExecutable()
 	if err != nil {
-		core.LogFatal(err, "Could not locate the running %s executable. Download version %s by hand from %s/releases.", core.NameCLI, version, core.RepositoryGH)
+		return core.Failure(err, "Could not locate the running %s executable. Download version %s by hand from %s/releases.", core.NameCLI, version, core.RepositoryGH)
 	}
 	asset, err := ReleaseAssetName(runtime.GOOS, runtime.GOARCH)
 	if err != nil {
-		core.LogFatal(err, "Cannot update %s automatically.", core.NameCLI)
+		return core.Failure(err, "Cannot update %s automatically.", core.NameCLI)
 	}
 	// Keep the current permissions; fall back to 0755 if they can't be read.
 	mode := os.FileMode(0755)
@@ -77,7 +76,7 @@ func SelfUpdate(version string) (swapErr error) {
 		return errDigest
 	}
 	if _, errDownload := core.DownloadFile(url, newPath); errDownload != nil {
-		core.LogFatal(errDownload, "Could not download the update from %s into %s. The running %s has not been changed.", url, dir, core.NameCLI)
+		return core.Failure(errDownload, "Could not download the update from %s into %s. The running %s has not been changed.", url, dir, core.NameCLI)
 	}
 	if err := checkDownload(newPath, digest, size); err != nil {
 		_ = os.Remove(newPath)

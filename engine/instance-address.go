@@ -29,26 +29,17 @@ func InstanceSetProxyRouting(givenName string, routed bool) (publicURL string, e
 		core.LogInfo("[DRY-RUN] would set the proxy routing of %s to %s and rewrite its %s", givenName, choice, core.OrcComposeFilename)
 		return inst.PublicURL(), nil
 	}
-	old := core.Conf.Get(key)
 	// routed is the default: the key goes, so chem_orc.yml says nothing
 	var value any
 	if !routed {
 		value = true
 	}
-	if err = core.Conf.Replace(key, value); err != nil {
-		return "", core.ToError("could not change the proxy routing: %w", err)
+	errOrc, err := setWithOrcFile(givenName, inst.Name, key, value, inst.AccessAddress)
+	if errOrc != nil {
+		return "", core.ToError("could not update PUBLIC_URL of %s: %w", givenName, err)
 	}
-	restore := func() { _ = core.Conf.Replace(key, old) }
-	if err = core.WriteConfig(false); err != nil {
-		restore()
+	if err != nil {
 		return "", core.ToError("could not save the proxy routing: %w", err)
-	}
-	if exists, _ := core.PathExists(core.WorkPath(core.InstancesWord, inst.Name, core.ComposeFilename)); exists {
-		if err = compose.WriteOverrideCompose(givenName, map[string]string{"name": inst.Name, "accessAddress": inst.AccessAddress}); err != nil {
-			restore()
-			_ = core.WriteConfig(false)
-			return "", core.ToError("could not update PUBLIC_URL of %s: %w", givenName, err)
-		}
 	}
 	proxy.RefreshProxy()
 	publicURL = core.InstancePublicURL(givenName, inst.AccessAddress)
@@ -104,22 +95,34 @@ func InstanceSetAddress(givenName, address string) (accessAddress, publicURL str
 	}
 
 	key := core.JoinKey(core.InstancesWord, givenName, "accessAddress")
-	old := core.Conf.GetString(key)
-	core.Conf.Set(key, accessAddress)
-	if err = core.WriteConfig(false); err != nil {
-		core.Conf.Set(key, old)
-		return "", "", core.ToError("could not save the new address: %w", err)
+	errOrc, err := setWithOrcFile(givenName, name, key, accessAddress, accessAddress)
+	if errOrc != nil {
+		return "", "", core.ToError("could not update PUBLIC_URL of %s: %w", givenName, err)
 	}
-	if exists, _ := core.PathExists(core.WorkPath(core.InstancesWord, name, core.ComposeFilename)); exists {
-		details := map[string]string{"name": name, "accessAddress": accessAddress}
-		if err = compose.WriteOverrideCompose(givenName, details); err != nil {
-			// keep the two files in step: take the address back
-			core.Conf.Set(key, old)
-			_ = core.WriteConfig(false)
-			return "", "", core.ToError("could not update PUBLIC_URL of %s: %w", givenName, err)
-		}
+	if err != nil {
+		return "", "", core.ToError("could not save the new address: %w", err)
 	}
 	proxy.RefreshProxy()
 	core.LogInfo("The address of %s is now %s (PUBLIC_URL %s).", givenName, accessAddress, publicURL)
 	return accessAddress, publicURL, nil
+}
+
+// setWithOrcFile sets key (nil removes it) and writes compose.orc.yml of the
+// instance, whose folder is name, to follow it: both or neither. An instance
+// without compose files has none. errOrc is set when compose.orc.yml was what
+// failed.
+func setWithOrcFile(givenName, name, key string, value any, accessAddress string) (errOrc, err error) {
+	err = core.UpdateConfig(func(c *core.ConfigChange) error {
+		if err := c.Set(key, value); err != nil {
+			return err
+		}
+		if exists, _ := core.PathExists(core.WorkPath(core.InstancesWord, name, core.ComposeFilename)); !exists {
+			return nil
+		}
+		if errOrc = c.KeepFile(core.WorkPath(core.InstancesWord, name, core.OrcComposeFilename)); errOrc == nil {
+			errOrc = compose.WriteOverrideCompose(givenName, map[string]string{"name": name, "accessAddress": accessAddress})
+		}
+		return errOrc
+	})
+	return errOrc, err
 }

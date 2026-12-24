@@ -231,7 +231,10 @@ func TestAirgappedParseAndPullComposeSkipsPull(t *testing.T) {
 		t.Fatalf("failed to write test compose file: %v", err)
 	}
 
-	compose := compose.ParseAndPullCompose(composePath)
+	compose, err := compose.ParseAndPullCompose(composePath)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if pullCalled {
 		t.Errorf("expected ParseAndPullCompose to skip pulling when air-gapped")
 	}

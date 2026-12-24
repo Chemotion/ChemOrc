@@ -353,8 +353,8 @@ func TestDryRunParseComposeWithPullChangesNothing(t *testing.T) {
 	t.Cleanup(srv.Close)
 	t.Chdir(core.WorkDir)
 	assertDryRunNoChanges(t, func() error {
-		compose.ParseAndPullCompose(srv.URL + "/compose.yml")
-		return nil
+		_, err := compose.ParseAndPullCompose(srv.URL + "/compose.yml")
+		return err
 	})
 }
 
@@ -364,7 +364,7 @@ func TestDryRunInstanceStartChangesNothing(t *testing.T) {
 	dryRunGapsFixture(t)
 	calls := stubDockerSeams(t)
 	writeAlphaCompose(t)
-	assertDryRunNoChanges(t, func() error { InstanceStart("alpha"); return nil })
+	assertDryRunNoChanges(t, func() error { return InstanceStart("alpha") })
 	if len(*calls) > 0 {
 		t.Errorf("a dry-run start ran docker: %q", *calls)
 	}
@@ -576,7 +576,7 @@ func TestDryRunNoChanges_ConfigWrites(t *testing.T) {
 	coretest.ConfigBaselineFixture(t)
 	assertDryRunNoChanges(t, func() error { return core.WriteConfig(false) })
 	assertDryRunNoChanges(t, func() error { return core.PersistAirgap(true) })
-	assertDryRunNoChanges(t, func() error { InstanceSwitch("beta"); return nil })
+	assertDryRunNoChanges(t, func() error { return InstanceSwitch("beta") })
 }
 
 // TestDryRunNoChanges_StructuredConfig: SetStructuredConfigValue/

@@ -5,6 +5,8 @@ import (
 	"io"
 	"regexp"
 	"strconv"
+
+	"github.com/Chemotion/chemOrc/core"
 )
 
 // pg_dump since 17.6, 16.10, 15.14, 14.19 and 13.22 (August 2025,
@@ -45,7 +47,7 @@ var restrictLinePattern = regexp.MustCompile(`^\\(un)?restrict [A-Za-z0-9]+\r?\n
 func dropRestrictLines(r io.Reader) io.ReadCloser {
 	pr, pw := io.Pipe()
 	done := make(chan struct{})
-	go func() {
+	core.Go(func() {
 		defer close(done)
 		br := bufio.NewReaderSize(r, 1<<16)
 		for {
@@ -64,7 +66,7 @@ func dropRestrictLines(r io.Reader) io.ReadCloser {
 				return
 			}
 		}
-	}()
+	})
 	return &restrictFilter{PipeReader: pr, done: done}
 }
 

@@ -237,6 +237,13 @@ func InstanceRestore(details map[string]string, db string, data string, folder s
 			return core.ToError("the archive %s cannot be restored: %w", f, err)
 		}
 	}
+	// an archive RestoreFolderInto would refuse is refused before an
+	// instance is made for it
+	if folder != "" {
+		if err := backup.CheckFolderArchive(details["givenName"], folder); err != nil {
+			return err
+		}
+	}
 	settings, err := readRestoreSettings(details, db)
 	if err != nil {
 		return err

@@ -85,7 +85,8 @@ func composeOriginOf(details map[string]string) (owner, decision string) {
 //
 //   - compose.yml: the one the user named (DetailUseExplicit); else the
 //     set's own when its ELN version can be read (one below the minimum is
-//     refused: no way back to ELN 3); else the supported release of the set's
+//     refused: no way back to ELN 3; so is one newer than this chemOrc
+//     ships, unless the instance copied from already runs such an ELN); else the supported release of the set's
 //     line (DetailELNVersion), else "use" as given. details["use"] is set to it.
 //   - compose.override.yml: the set's copied whole, with its entries tied
 //     to the old instance labelled (compose.LabelTiedEntries); InstanceCreate
@@ -200,6 +201,8 @@ func chooseComposeFile(details map[string]string, setCompose []byte, owner, orig
 			core.LogWarn(err, "%s %s can't be read", owner, core.ComposeFilename)
 		case core.ELNBelowMinimum(version):
 			return core.RefuseImageBelowMinimum(image, "make an instance with")
+		case core.ELNNewerThanShipped(version) && !runsNewerELN(details[DetailCopiedFrom]):
+			return core.RefuseNewerELN(version)
 		case version == "" || errVersion != nil:
 			reason = "ELN version unreadable"
 		default:
@@ -225,6 +228,13 @@ func chooseComposeFile(details map[string]string, setCompose []byte, owner, orig
 	}
 	decide("given", reason).Msgf("%s uses the %s %s (%s %s: %s).", givenName, core.ComposeFilename, details["use"], owner, core.ComposeFilename, reason)
 	return nil
+}
+
+// runsNewerELN says whether the instance givenName of this work folder, the
+// one a rollback or a duplicate copies, has an ELN newer than this chemOrc
+// ships: whoever chose that must still be able to go back to its snapshots.
+func runsNewerELN(givenName string) bool {
+	return givenName != "" && core.ELNNewerThanShipped(core.GetELNVersion(givenName))
 }
 
 // elnImageOf is the eln image of a compose file's content.

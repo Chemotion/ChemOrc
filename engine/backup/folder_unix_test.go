@@ -3,6 +3,7 @@
 package backup
 
 import (
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -101,4 +102,92 @@ func TestFolderArchiveAndRestoreScripts_RoundTrip(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dst, ".folder_restore_tmp")); !os.IsNotExist(err) {
 		t.Error("the temp folder was left behind")
 	}
+}
+
+// The contents of shared/backup and shared/log stay the instance's own, also
+// with an archive that holds some.
+func TestFolderRestoreScriptKeepsTheInstancesOwnDumpsAndLogs(t *testing.T) {
+	src, dst := t.TempDir(), t.TempDir()
+	writeTree(t, src, map[string]string{"shared/log/production.log": "theirs", "shared/log/other.log": "theirs", "shared/backup/.hidden": "theirs"})
+	writeTree(t, dst, map[string]string{"shared/log/production.log": "mine", "shared/backup/dump": "mine"})
+	if out, err := runFolderRestore(t, src, dst); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	got := readTree(t, dst)
+	want := map[string]string{"shared/log/production.log": "mine", "shared/backup/dump": "mine"}
+	if !maps.Equal(got, want) {
+		t.Errorf("the folder holds %v, want %v", got, want)
+	}
+}
+
+// A file where the archive has a folder, or the other way round, is found
+// before anything is changed.
+func TestFolderRestoreScriptFindsAConflictBeforeAnyChange(t *testing.T) {
+	for name, c := range map[string]struct{ src, dst map[string]string }{
+		"folder here":  {map[string]string{"shared/x": "a"}, map[string]string{"shared/x/f": "mine"}},
+		"file here":    {map[string]string{"shared/x/f": "a"}, map[string]string{"shared/x": "mine"}},
+		"file at root": {map[string]string{".env/f": "a"}, map[string]string{".env": "mine"}},
+	} {
+		src, dst := t.TempDir(), t.TempDir()
+		writeTree(t, src, c.src)
+		writeTree(t, src, map[string]string{"aaa": "new", "services/new": "new"})
+		writeTree(t, dst, c.dst)
+		writeTree(t, dst, map[string]string{"services/old": "mine"})
+		before := readTree(t, dst)
+		out, err := runFolderRestore(t, src, dst)
+		if err == nil || !strings.Contains(out, "nothing was changed") {
+			t.Errorf("%s: %v\n%s", name, err, out)
+		}
+		if after := readTree(t, dst); !maps.Equal(after, before) {
+			t.Errorf("%s: the folder changed from %v to %v", name, before, after)
+		}
+	}
+}
+
+// A copy that fails in the middle says so, has removed no file yet and
+// leaves no temp folder.
+func TestFolderRestoreScriptSaysWhenItStoppedHalfWay(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root writes into a read-only folder")
+	}
+	src, dst := t.TempDir(), t.TempDir()
+	writeTree(t, src, map[string]string{"shared/ro/new": "a"})
+	writeTree(t, dst, map[string]string{"shared/ro/old": "mine", "services/old": "mine"})
+	if err := os.MkdirAll(filepath.Join(dst, "services"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeTree(t, src, map[string]string{"services/new": "a"})
+	ro := filepath.Join(dst, "shared", "ro")
+	if err := os.Chmod(ro, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(ro, 0o755) })
+	out, err := runFolderRestore(t, src, dst)
+	if err == nil || !strings.Contains(out, "partly restored") {
+		t.Errorf("%v\n%s", err, out)
+	}
+	got := readTree(t, dst)
+	for _, kept := range []string{"shared/ro/old", "services/old"} {
+		if got[kept] != "mine" {
+			t.Errorf("%s was removed although the copy failed", kept)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dst, ".folder_restore_tmp")); !os.IsNotExist(err) {
+		t.Error("the temp folder was left behind")
+	}
+}
+
+// runFolderRestore packs src and runs the restore script on dst with the
+// host's sh.
+func runFolderRestore(t *testing.T, src, dst string) (string, error) {
+	t.Helper()
+	for _, tool := range []string{"sh", "tar"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skip("no " + tool)
+		}
+	}
+	archive := filepath.Join(t.TempDir(), "f.tar.gz")
+	tarGzOf(t, src, archive)
+	out, err := exec.Command("sh", "-c", FolderRestoreScript(), "sh", dst, archive).CombinedOutput()
+	return string(out), err
 }

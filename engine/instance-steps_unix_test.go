@@ -69,7 +69,7 @@ func TestInstanceUpgradeInterruptedAtEveryStep(t *testing.T) {
 			}
 			wantLines(t, "changed files", r.changes, upgradeSuccess)
 			wantLines(t, "Docker commands", r.commands, upgradeCommands(upgradeUp))
-			if !strings.Contains(r.config, "eln-4.1.0") {
+			if !strings.Contains(r.config, "eln-4.0.2") {
 				t.Errorf("in memory: %s", r.config)
 			}
 		})

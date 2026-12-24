@@ -34,15 +34,17 @@ func RedactText(text string) string {
 
 // RedactYAML is a YAML document (chem_orc.yml, a compose file, the output of
 // `docker compose config`) with every value under a secret-named key
-// replaced by Redacted, whole sections included, and RedactText applied to
-// every other value ("KEY=value" list items, URLs with a password). Text
-// that isn't YAML gets RedactText line by line.
+// replaced by Redacted, whole sections included (also where an alias leads
+// there from a secret name), and RedactText applied to every other value
+// ("KEY=value" list items, URLs with a password). Comments are redacted like
+// commented-out settings. Text that isn't YAML gets RedactText line by
+// line.
 func RedactYAML(content []byte) []byte {
 	var doc yaml.Node
 	if err := yaml.Unmarshal(content, &doc); err != nil || len(doc.Content) == 0 {
 		return []byte(RedactText(string(content)))
 	}
-	redactYAMLNode(&doc, false)
+	redactYAMLDocument(&doc)
 	var out bytes.Buffer
 	enc := yaml.NewEncoder(&out)
 	enc.SetIndent(2)
@@ -51,31 +53,6 @@ func RedactYAML(content []byte) []byte {
 	}
 	_ = enc.Close()
 	return out.Bytes()
-}
-
-func redactYAMLNode(node *yaml.Node, secret bool) {
-	switch node.Kind {
-	case yaml.ScalarNode:
-		if secret {
-			if node.Value != "" {
-				node.Value, node.Style, node.Tag = Redacted, 0, "!!str"
-			}
-			return
-		}
-		if redacted := RedactText(node.Value); redacted != node.Value {
-			node.Value, node.Style, node.Tag = redacted, 0, "!!str"
-		}
-	case yaml.MappingNode:
-		for i := 0; i+1 < len(node.Content); i += 2 {
-			redactYAMLNode(node.Content[i+1], secret || IsSecretName(node.Content[i].Value))
-		}
-	case yaml.DocumentNode, yaml.SequenceNode:
-		for _, child := range node.Content {
-			redactYAMLNode(child, secret)
-		}
-	case yaml.AliasNode:
-		// the anchor it points to is redacted where it is defined
-	}
 }
 
 // IsSecretFile reports whether the file at path holds one of chemOrc's own

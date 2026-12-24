@@ -190,7 +190,10 @@ func pullCompose(use, platform string) ([]string, ParcelManifest, error) {
 		defer os.Remove(composeFile)
 	}
 
-	compose := compose.ParseCompose(composeFile)
+	compose, err := compose.ParseCompose(composeFile)
+	if err != nil {
+		return nil, ParcelManifest{}, err
+	}
 	images := composeImages(&compose)
 	if len(images) == 0 {
 		return nil, ParcelManifest{}, core.ToError("no images found in the resolved compose file %s", composeFile)

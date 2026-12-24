@@ -29,7 +29,7 @@ func rdkitMolsRebuilt(elnVersion string) bool {
 func dropRdkitMolsRows(r io.Reader) io.ReadCloser {
 	pr, pw := io.Pipe()
 	done := make(chan struct{})
-	go func() {
+	core.Go(func() {
 		defer close(done)
 		br := bufio.NewReaderSize(r, 1<<16)
 		skipping := false
@@ -58,6 +58,6 @@ func dropRdkitMolsRows(r io.Reader) io.ReadCloser {
 				return
 			}
 		}
-	}()
+	})
 	return &restrictFilter{PipeReader: pr, done: done}
 }

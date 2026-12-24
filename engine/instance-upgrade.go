@@ -188,8 +188,7 @@ func warnOfLostPatches(givenName string) {
 
 // readUpgradeTarget reads the fetched compose file: an upgrade to an ELN
 // below MinimumELNVersion is refused before anything is pulled or changed. A
-// refusal removes the file, and so does one that can't be read, which ends the
-// operation (ParseCompose).
+// refusal removes the file, and so does one that can't be read.
 func readUpgradeTarget(givenName, use, newComposeFile string) (newCompose viper.Viper, newImage string, err error) {
 	usable := false
 	defer func() {
@@ -197,7 +196,9 @@ func readUpgradeTarget(givenName, use, newComposeFile string) (newCompose viper.
 			os.Remove(newComposeFile)
 		}
 	}()
-	newCompose = compose.ParseCompose(newComposeFile)
+	if newCompose, err = compose.ParseCompose(newComposeFile); err != nil {
+		return newCompose, "", err
+	}
 	newImage = newCompose.GetString(core.JoinKey("services", core.PrimaryService, "image"))
 	if newImage == "" {
 		return newCompose, "", core.ToError("Failed to identify %s image in the compose file.", core.PrimaryService)
@@ -205,6 +206,7 @@ func readUpgradeTarget(givenName, use, newComposeFile string) (newCompose viper.
 	if err := core.RefuseImageBelowMinimum(newImage, "upgrade to"); err != nil {
 		return newCompose, "", err
 	}
+	core.WarnNewerELN(givenName, newImage)
 	core.LogDecision(givenName, "upgrade image").Str("image", newImage).Str("compose", use).
 		Str("reason", "the image of "+core.PrimaryService+" in the new compose file").Msgf("Upgrading %s to %s", givenName, newImage)
 	usable = true
@@ -228,13 +230,10 @@ func pullForUpgrade(givenName string, newCompose *viper.Viper, newComposeFile st
 		os.Remove(newComposeFile)
 		return err
 	}
-	defer func() { // the pull ends the operation when it fails or is cancelled
-		if r := recover(); r != nil {
-			os.Remove(newComposeFile)
-			panic(r)
-		}
-	}()
-	compose.ParseAndPullCompose(newComposeFile)
+	if _, err := compose.ParseAndPullCompose(newComposeFile); err != nil { // it failed or was cancelled
+		os.Remove(newComposeFile)
+		return err
+	}
 	return nil
 }
 
@@ -384,18 +383,9 @@ func recordLostAppVolume(givenName string) {
 	if !patch.AfterFreshAppVolume(givenName) {
 		return
 	}
-	if err := saveConfig(); err != nil {
+	if err := core.WriteConfig(false); err != nil {
 		core.LogWarn(err, "Could not save that %s has no local patches any more", givenName)
 	}
-}
-
-// saveConfig is core.WriteConfig that returns every failure as an error, the
-// unreadable file included, on which WriteConfig ends the operation.
-func saveConfig() (err error) {
-	if errFatal := catchFatal(func() { err = core.WriteConfig(false) }); errFatal != nil {
-		return errFatal
-	}
-	return err
 }
 
 // putOldComposeFilesBack undoes swapComposeFiles and overrideForUpgrade, and
@@ -429,7 +419,7 @@ func recordUpgrade(givenName, use, newImage string) error {
 	patch.AfterFreshAppVolume(givenName)
 	newVersion := core.GetELNVersion(givenName)
 	history.HistoryNote(core.ToSprintf("ELN %s → %s", oldVersion, newVersion))
-	errWrite := saveConfig()
+	errWrite := core.WriteConfig(false)
 	// pulled-in config copies replace the image's files whole: render
 	// them again from the new image plus the keys the admin set, so
 	// the old release's paths don't survive

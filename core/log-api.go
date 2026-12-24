@@ -129,10 +129,18 @@ func LogFatal(err error, format string, args ...any) {
 	panic(&fatalError{msg: msg, err: err})
 }
 
-// StopCancelled ends the operation like LogFatal, for a download that was
-// cancelled (err): nothing went wrong, so it is no error line.
-func StopCancelled(err error) {
-	panic(&fatalError{msg: "Stopped", err: err})
+// Failure is the error of an operation that failed: what failed, for the user,
+// and err as its cause ("<message>: <err>"). It is what LogFatal ends a
+// command with, returned instead: engine functions return it and the
+// interface reports it, once.
+func Failure(err error, format string, args ...any) error {
+	return &fatalError{msg: sprintfIfArgs(format, args), err: err}
+}
+
+// Stopped is the error of an operation whose download was cancelled (err):
+// nothing went wrong.
+func Stopped(err error) error {
+	return &fatalError{msg: "Stopped", err: err}
 }
 
 // Fatal is LogFatal for the interfaces: it logs, notifies, and ends the command

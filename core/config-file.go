@@ -97,7 +97,7 @@ func WriteConfig(firstRun bool) (err error) {
 	} else { // the stored values
 		oldConf, err := ReadYAML(Conf.ConfigFileUsed())
 		if err != nil {
-			LogFatal(err, "Unable to read the existing configuration file. To avoid data loss, the configuration was not overwritten.")
+			return ToError("unable to read the existing configuration file; to avoid data loss, it was not overwritten: %w", err)
 		}
 		for _, key := range keysToPreserve {
 			stored[key] = oldConf.GetBool(key)
@@ -261,23 +261,10 @@ func DeleteConfigKey(path ...string) error {
 	return nil
 }
 
-// ReplaceAndWrite sets key to value (nil removes it) and writes chem_orc.yml.
-// When the write fails, key gets its former value back in memory too, so a
-// long-running process (the dashboard) doesn't go on with a setting that
-// was never saved.
+// ReplaceAndWrite is the change of one setting (UpdateConfig): it sets key to
+// value (nil removes it) and writes chem_orc.yml. When the write fails, key
+// gets its former value back in memory too, so a long-running process (the
+// dashboard) doesn't go on with a setting that was never saved.
 func ReplaceAndWrite(key string, value any) error {
-	var before any
-	if Conf.IsSet(key) {
-		before = Conf.Get(key)
-	}
-	if err := Conf.Replace(key, value); err != nil {
-		return err
-	}
-	if err := WriteConfig(false); err != nil {
-		if errBack := Conf.Replace(key, before); errBack != nil {
-			LogWarn(errBack, "Could not put %s back in memory after the failed write", key)
-		}
-		return err
-	}
-	return nil
+	return UpdateConfig(func(c *ConfigChange) error { return c.Set(key, value) })
 }

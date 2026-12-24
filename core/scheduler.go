@@ -93,6 +93,11 @@ func (crontabScheduler) Get(owner, job string) (string, bool, error) {
 }
 
 func (c crontabScheduler) Set(owner, job string, spec *ScheduledJob) error {
+	unlock, err := lockCrontab()
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	content, err := ReadCrontab()
 	if err != nil {
 		return err
@@ -152,6 +157,11 @@ func cronJobLine(spec *ScheduledJob) string {
 }
 
 func (crontabScheduler) RemoveOwner(owner string) error {
+	unlock, err := lockCrontab()
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	content, err := ReadCrontab()
 	if err != nil {
 		return err
@@ -167,6 +177,11 @@ func (crontabScheduler) RemoveOwner(owner string) error {
 }
 
 func (crontabScheduler) RemoveFolder(dir string) (int, error) {
+	unlock, err := lockCrontab()
+	if err != nil {
+		return 0, err
+	}
+	defer unlock()
 	content, err := ReadCrontab()
 	if err != nil {
 		return 0, err

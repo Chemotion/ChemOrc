@@ -33,3 +33,7 @@ func LockFileNonBlock(file *os.File) error {
 func UnlockFile(file *os.File) error {
 	return flock(file, syscall.LOCK_UN)
 }
+
+// isLockHeld reports whether LockFileNonBlock failed because another holder
+// has the lock, not because the file can't be locked at all.
+func isLockHeld(err error) bool { return errors.Is(err, syscall.EWOULDBLOCK) }

@@ -29,7 +29,7 @@ const (
 `
 	stepsNewCompose = `services:
   eln:
-    image: org/chemotion:eln-4.1.0
+    image: org/chemotion:eln-4.0.2
     ports:
       - "4000:4000"
   ketchersvc:
@@ -65,20 +65,20 @@ func upgradeSteps(t *testing.T) (*upgradeTestFixture, *stepTrace) {
 // The Docker commands of an upgrade, in their order.
 const (
 	upgradePull    = "compose -f <work>/<id>.compose.yml pull"
-	upgradeInspect = "image inspect org/chemotion:eln-4.1.0"
+	upgradeInspect = "image inspect org/chemotion:eln-4.0.2"
 	upgradeDown    = "compose down --timeout " + core.StopTimeoutSeconds + " --remove-orphans [instances/upginst-123]"
 	upgradeVolume  = "volume rm -f upginst-123_chemotion_app [instances/upginst-123]"
 	upgradeUp      = "compose up --no-start [instances/upginst-123]"
 )
 
 // stepsUpgraded is the instance in memory after its upgrade.
-const stepsUpgraded = `{"upginst":{"accessaddress":"http://localhost:4000","image":"org/chemotion:eln-4.1.0","name":"upginst-123","services":{"eln":{"enabled":true},"ketchersvc":{"enabled":true,"previous_image":"org/ketcher:mine"}}}}`
+const stepsUpgraded = `{"upginst":{"accessaddress":"http://localhost:4000","image":"org/chemotion:eln-4.0.2","name":"upginst-123","services":{"eln":{"enabled":true},"ketchersvc":{"enabled":true,"previous_image":"org/ketcher:mine"}}}}`
 
 // notRecorded are the texts of the error of an upgrade that worked and could
 // not be written down because of reason.
 func notRecorded(reason string) []string {
 	return []string{
-		"upginst is upgraded to ELN 4.1.0", "still names ELN 4.0.0", "<work>/chem_orc.yml", reason,
+		"upginst is upgraded to ELN 4.0.2", "still names ELN 4.0.0", "<work>/chem_orc.yml", reason,
 		"`" + core.CommandForCLI + " instance upgrade -i upginst --upgrade-only --use '<work>/candidate.compose.yml'`",
 	}
 }
@@ -182,10 +182,10 @@ func (tc upgradeFailure) run(t *testing.T) {
 		t.Fatalf("the second try: %v", r.err)
 	}
 	wantLines(t, "Docker commands of the second try", r.commands, upgradeCommands(upgradeUp))
-	if image := core.Conf.GetString(core.JoinKey(core.InstancesWord, fx.givenName, "image")); image != "org/chemotion:eln-4.1.0" {
+	if image := core.Conf.GetString(core.JoinKey(core.InstancesWord, fx.givenName, "image")); image != "org/chemotion:eln-4.0.2" {
 		t.Errorf("image after the second try: %s", image)
 	}
-	if onDisk, err := core.ReadYAML(core.Conf.ConfigFileUsed()); err != nil || onDisk.GetString(core.JoinKey(core.InstancesWord, fx.givenName, "image")) != "org/chemotion:eln-4.1.0" {
+	if onDisk, err := core.ReadYAML(core.Conf.ConfigFileUsed()); err != nil || onDisk.GetString(core.JoinKey(core.InstancesWord, fx.givenName, "image")) != "org/chemotion:eln-4.0.2" {
 		t.Errorf("chem_orc.yml is not in line after the second try (%v)", err)
 	}
 	if prefix, port, _, err := core.PublishedExposure(fx.oldComposePath); err != nil || prefix+port != "127.0.0.1:4100" {
@@ -246,7 +246,6 @@ func TestInstanceUpgradeFailuresAtEveryStep(t *testing.T) {
 		{
 			name:  "the new file is not YAML",
 			setup: newComposeIs("services: [eln: {ports: - unterminated\n"),
-			fatal: true,
 			err:   []string{"Failed to read the file: <work>/<id>.compose.yml"},
 		},
 		{
@@ -262,7 +261,7 @@ func TestInstanceUpgradeFailuresAtEveryStep(t *testing.T) {
 		{
 			name: "no space for the images",
 			setup: func(t *testing.T, _ *upgradeTestFixture, s *stepTrace) {
-				s.missing = []string{"eln-4.1.0"}
+				s.missing = []string{"eln-4.0.2"}
 				inner, storage, free := core.ExecCommand, t.TempDir(), core.FreeSpace
 				t.Cleanup(func() { core.FreeSpace = free })
 				core.FreeSpace = func(string) (uint64, error) { return 1, nil }
@@ -278,17 +277,15 @@ func TestInstanceUpgradeFailuresAtEveryStep(t *testing.T) {
 		{
 			name: "the pull fails and an image is not here",
 			setup: func(t *testing.T, fx *upgradeTestFixture, s *stepTrace) {
-				newComposeIs("services:\n  eln:\n    image: org/chemotion:eln-4.1.0\n")(t, fx, s)
+				newComposeIs("services:\n  eln:\n    image: org/chemotion:eln-4.0.2\n")(t, fx, s)
 				s.fail["pull"], s.fail["image inspect"] = coretest.ErrStubFailed, coretest.ErrStubFailed
 			},
-			fatal:    true,
-			err:      []string{"Cannot use the compose file <id>.compose.yml: the image org/chemotion:eln-4.1.0 is not on this host"},
+			err:      []string{"Cannot use the compose file <id>.compose.yml: the image org/chemotion:eln-4.0.2 is not on this host"},
 			commands: []string{upgradePull, upgradeInspect},
 		},
 		{
 			name:     "the pull is cancelled",
 			setup:    func(_ *testing.T, _ *upgradeTestFixture, s *stepTrace) { s.fail["pull"] = core.ErrPullCancelled },
-			fatal:    true,
 			err:      []string{core.ErrPullCancelled.Error()},
 			commands: []string{upgradePull},
 		},
@@ -309,7 +306,7 @@ func TestInstanceUpgradeFailuresAtEveryStep(t *testing.T) {
 		},
 		{
 			name:     "the new file publishes no port",
-			setup:    newComposeIs("services:\n  eln:\n    image: org/chemotion:eln-4.1.0\n"),
+			setup:    newComposeIs("services:\n  eln:\n    image: org/chemotion:eln-4.0.2\n"),
 			err:      []string{"nothing was changed", "services.eln.ports[0] not found in <work>/<id>.compose.yml"},
 			commands: upgradeCommands(upgradePull),
 		},
@@ -397,13 +394,13 @@ func TestInstanceUpgradeFailuresAtEveryStep(t *testing.T) {
 				}
 			},
 			err:      []string{"Failed to write compose.orc.yml for the new release. ABORT! Nothing was changed: "},
-			events:   []string{"warn: Could not check the pinned images of upginst against ELN 4.1.0"},
+			events:   []string{"warn: Could not check the pinned images of upginst against ELN 4.0.2"},
 			commands: upgradeCommands(upgradePull),
 		},
 		{
 			name:     "the new image is not here",
 			setup:    failing(upgradeInspect),
-			err:      []string{"New image org/chemotion:eln-4.1.0 is not available locally. Pull the image or check your connection. ABORT!: new image org/chemotion:eln-4.1.0 not found locally: " + coretest.ErrStubFailed.Error()},
+			err:      []string{"New image org/chemotion:eln-4.0.2 is not available locally. Pull the image or check your connection. ABORT!: new image org/chemotion:eln-4.0.2 not found locally: " + coretest.ErrStubFailed.Error()},
 			commands: upgradeCommands(upgradeInspect),
 		},
 		{
@@ -446,7 +443,6 @@ func TestInstanceUpgradeFailuresAtEveryStep(t *testing.T) {
 			},
 			err: []string{"Failed to initialize upgraded upginst. Check log. ABORT!", coretest.ErrStubFailed.Error()},
 			events: []string{
-				"error: Unable to read the existing configuration file. To avoid data loss, the configuration was not overwritten.",
 				"warn: Could not save that upginst has no local patches any more",
 			},
 			changes:  []string{"modified: chem_orc.yml"}, // damaged by the test
@@ -464,7 +460,7 @@ func TestInstanceUpgradeFailuresAtEveryStep(t *testing.T) {
 			setup: func(t *testing.T, _ *upgradeTestFixture, s *stepTrace) {
 				s.during["compose up"] = func() { unreadableConfig(t) }
 			},
-			err:      notRecorded("Unable to read the existing configuration file."),
+			err:      notRecorded("unable to read the existing configuration file; to avoid data loss, it was not overwritten"),
 			changes:  upgradeSuccess,
 			commands: upgradeCommands(upgradeUp),
 			memory:   func(string) string { return stepsUpgraded },
@@ -534,7 +530,7 @@ func TestInstanceUpgradeFailuresAtEveryStep(t *testing.T) {
 			name:     "not pulled before, and the new image is not here",
 			noPull:   true,
 			setup:    failing(upgradeInspect),
-			err:      []string{"New image org/chemotion:eln-4.1.0 is not available locally."},
+			err:      []string{"New image org/chemotion:eln-4.0.2 is not available locally."},
 			commands: []string{upgradeInspect},
 		},
 	} {
@@ -734,7 +730,7 @@ func TestInstanceUpgradesInOneSecondKeepEveryOldFile(t *testing.T) {
 	upgradeNow = func() time.Time { return time.Date(2026, 1, 2, 3, 4, 5, 0, time.Local) }
 	fx, s := upgradeSteps(t)
 	for _, version := range []string{"4.1.0", "4.1.1", "4.1.2"} {
-		newComposeIs(strings.Replace(stepsNewCompose, "4.1.0", version, 1))(t, fx, s)
+		newComposeIs(strings.Replace(stepsNewCompose, "4.0.2", version, 1))(t, fx, s)
 		if err := InstanceUpgrade(fx.givenName, fx.newComposeSource, false); err != nil {
 			t.Fatal(err)
 		}

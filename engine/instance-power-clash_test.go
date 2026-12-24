@@ -49,7 +49,9 @@ func TestInstanceStartRefusesAVolumeOfTwo(t *testing.T) {
 	buf, _ := coretest.CaptureLog(t)
 
 	// a container_name clash: named, and started anyway
-	InstanceStart("inst1")
+	if err := InstanceStart("inst1"); err != nil {
+		t.Fatal(err)
+	}
 	if ups != 1 || !strings.Contains(buf.String(), `"decision":"clash"`) {
 		t.Fatalf("a container_name clash: %d starts, log:\n%s", ups, buf.String())
 	}
@@ -59,7 +61,7 @@ func TestInstanceStartRefusesAVolumeOfTwo(t *testing.T) {
 		"inst1-123": "volumes:\n  chemotion_db:\n    name: lab-db\n",
 		"other-1":   "volumes:\n  chemotion_db:\n    name: lab-db\n",
 	})
-	err := powerTestRecoverFatal(func() { InstanceStart("inst1") })
+	err := InstanceStart("inst1")
 	if err == nil || !strings.Contains(err.Error(), "lab-db") || ups != 1 {
 		t.Errorf("a shared volume: err %v, %d starts; want a refusal before compose up", err, ups)
 	}
@@ -112,7 +114,7 @@ func TestInstanceStartRefusesTheAdminsBackupMount(t *testing.T) {
 		return nil
 	}
 	clashTestInstances(t, map[string]string{"inst1-123": "services:\n  eln:\n    volumes:\n      - ./mine:/backup\n"})
-	err := powerTestRecoverFatal(func() { InstanceStart("inst1") })
+	err := InstanceStart("inst1")
 	if err == nil || !strings.Contains(err.Error(), core.AdminComposeFilename) || ups != 0 {
 		t.Fatalf("err %v, %d starts; want a refusal naming %s before compose up", err, ups, core.AdminComposeFilename)
 	}
@@ -121,7 +123,9 @@ func TestInstanceStartRefusesTheAdminsBackupMount(t *testing.T) {
 	_ = os.Remove(core.WorkPath(core.InstancesWord, "inst1-123", core.InstanceBackupFolder)) // the refused start made it
 	chosen := filepath.Join(t.TempDir(), "snapshots")
 	core.Conf.Set(core.BackupFolderKey("inst1", core.BackupKindSnapshot), chosen)
-	InstanceStart("inst1")
+	if err := InstanceStart("inst1"); err != nil {
+		t.Fatal(err)
+	}
 	if ups != 1 || !core.ExistingDir(chosen) {
 		t.Errorf("%d starts, chosen folder made: %v", ups, core.ExistingDir(chosen))
 	}

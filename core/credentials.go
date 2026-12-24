@@ -15,7 +15,8 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// The credentials file (CredentialsFilename) holds everything that opens the
+// The credentials file (CredentialsFilename) holds the secrets of the alerts
+// (AlertCredentials) and everything that opens the
 // backups of this installation, by the name of the instance folder they
 // belong to (instances/<folder>: an instance's internal name, or the folder
 // a removed instance's backups were kept aside in). It is read from disk on
@@ -55,6 +56,15 @@ func (c InstanceCredentials) Empty() bool {
 type Credentials struct {
 	Version   int                            `yaml:"version"`
 	Instances map[string]InstanceCredentials `yaml:"instances,omitempty"`
+	Alerts    AlertCredentials               `yaml:"alerts,omitempty"`
+}
+
+// AlertCredentials are the secrets of the alerts about failed scheduled jobs
+// (engine/alerts): the password of the mail account, and the webhook's
+// address, which is all it takes to post there.
+type AlertCredentials struct {
+	MailPassword string `yaml:"mail_password,omitempty"`
+	WebhookURL   string `yaml:"webhook_url,omitempty"`
 }
 
 // Of is the entry of the instance folder folder (zero when it has none).
@@ -117,7 +127,8 @@ func ReadCredentials() (Credentials, error) {
 func credentialsHeader() string {
 	var sb strings.Builder
 	sb.WriteString("# " + CredentialsFilename + ": what opens the backups of this " + NameCLI + " installation\n")
-	sb.WriteString("# (archive passwords, logins of the remote places, keys of encrypted snapshots).\n")
+	sb.WriteString("# (archive passwords, logins of the remote places, keys of encrypted snapshots),\n")
+	sb.WriteString("# and the secrets of its alerts.\n")
 	sb.WriteString("# " + NameCLI + " rewrites it whole on every change; do not edit it.\n#\n")
 	line := "#"
 	for word := range strings.FieldsSeq(CredentialsLossWarning) {
@@ -202,7 +213,7 @@ func UpdateCredentials(what string, change func(*Credentials) error) (err error)
 		return err
 	}
 	maps.DeleteFunc(c.Instances, func(_ string, entry InstanceCredentials) bool { return entry.Empty() })
-	if len(before) == 0 && len(c.Instances) == 0 {
+	if len(before) == 0 && len(c.Instances) == 0 && c.Alerts == (AlertCredentials{}) {
 		return nil // nothing to keep, and no file to change
 	}
 	content, err := marshalCredentials(c)

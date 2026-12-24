@@ -110,7 +110,7 @@ func TestDockerIntegration_InstanceLifecycle(t *testing.T) {
 	})
 
 	t.Logf("starting instance %q and waiting for it to become pingable (up to %s)", givenName, core.PingTimeoutDefault)
-	if err := integrationTestRecoverFatal(func() { InstanceStart(givenName) }); err != nil {
+	if err := InstanceStart(givenName); err != nil {
 		t.Fatalf("InstanceStart did not succeed: %v", err)
 	}
 

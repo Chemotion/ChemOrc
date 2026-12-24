@@ -79,15 +79,17 @@ func archiveInstanceFolder(givenName, dest string) error {
 // FolderRestoreScript puts the folder part of a snapshot into a new
 // instance's folder, run as `sh -c <script> sh <instance folder> <archive>`.
 // Nothing is touched until the archive has been listed and extracted in full
-// into a temp folder. shared/ and services/ are then updated in place (as
-// the external folders always were: files the archive lacks go, the contents of
-// shared/backup and shared/log stay the instance's own), and every other
-// file of the archive is copied over — but the three compose files, which
-// chemOrc prepared for the new instance (its port, its ELN, its own admin
-// file, names and keys), and the backups, which no archive holds.
+// into a temp folder, and no file or folder of the instance stands where the
+// archive has the other kind. Every file of the archive is then copied over —
+// but the three compose files, which chemOrc prepared for the new instance
+// (its port, its ELN, its own admin file, names and keys), and the backups,
+// which no archive holds. After that shared/ and services/ lose the files the
+// archive lacks. The contents of shared/backup and shared/log stay the
+// instance's own. The temp folder goes on every exit, and a failure after
+// the copy began is reported as a partial restore.
 func FolderRestoreScript() string {
 	var skip strings.Builder
-	skip.WriteString(strings.Join([]string{core.ComposeFilename, core.OrcComposeFilename, core.AdminComposeFilename}, " "))
+	skip.WriteString(strings.Join([]string{core.ComposeFilename, core.OrcComposeFilename, core.AdminComposeFilename, folderRestoreTemp}, " "))
 	for _, folder := range core.BackupExcludedFolders {
 		skip.WriteString(" " + folder)
 	}
@@ -101,21 +103,45 @@ func FolderRestoreScript() string {
 	return `set -e
 cd "$1"
 tar -tzf "$2" >/dev/null
-rm -rf .folder_restore_tmp
-mkdir .folder_restore_tmp
-tar -xzf "$2" -C .folder_restore_tmp
-for f in ` + skip.String() + `; do rm -rf ".folder_restore_tmp/$f"; done
+tmp=` + folderRestoreTemp + `
+changing=
+trap 'rc=$?; rm -rf "$tmp"; [ "$rc" = 0 ] || [ -z "$changing" ] || echo "the folder was only partly restored" >&2' EXIT
+trap 'exit 1' HUP INT TERM
+rm -rf "$tmp"
+mkdir "$tmp"
+tar -xzf "$2" -C "$tmp"
+for f in ` + skip.String() + `; do rm -rf "$tmp/$f"; done
+if [ ! -L "$tmp/shared" ]; then
+  for k in ` + strings.Join(externalKeptFolders, " ") + `; do
+    if [ -d "$tmp/shared/$k" ] && [ ! -L "$tmp/shared/$k" ]; then
+      find "$tmp/shared/$k" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+    else
+      rm -rf "$tmp/shared/$k"
+    fi
+  done
+fi
+(cd "$tmp" && find . -mindepth 1) | while IFS= read -r f; do
+  if [ -d "$tmp/$f" ] && [ ! -L "$tmp/$f" ]; then
+    [ ! -e "$f" ] || [ -d "$f" ] || { echo "$f is a file here and a folder in the archive; nothing was changed" >&2; exit 1; }
+  elif [ -d "$f" ] && [ ! -L "$f" ]; then
+    echo "$f is a folder here and not one in the archive; nothing was changed" >&2
+    exit 1
+  fi
+done
+changing=1
+cp -a "$tmp/." ./
 for d in shared services; do
-  [ -d ".folder_restore_tmp/$d" ] || continue
-  mkdir -p "$d"
+  [ -d "$tmp/$d" ] || continue
   find "$d" \(` + prune.String() + ` \) -prune -o ! -type d -print | while IFS= read -r f; do
-    [ -e ".folder_restore_tmp/$f" ] || [ -L ".folder_restore_tmp/$f" ] || rm -f "$f"
+    [ -e "$tmp/$f" ] || [ -L "$tmp/$f" ] || rm -f "$f"
   done
 done
-cp -a .folder_restore_tmp/. ./
-rm -rf .folder_restore_tmp
 `
 }
+
+// folderRestoreTemp is the folder, in the instance's folder, that
+// FolderRestoreScript extracts into.
+const folderRestoreTemp = ".folder_restore_tmp"
 
 // RestoreFolderInto restores the folder part of a snapshot (archivePath)
 // into the folder of givenName, a new instance (FolderRestoreScript),
@@ -134,6 +160,9 @@ func RestoreFolderInto(givenName, archivePath string) (err error) {
 	if core.DryRun() {
 		core.LogInfo("[DRY-RUN] would restore the folder of %s from %s", givenName, archivePath)
 		return nil
+	}
+	if err := CheckFolderArchive(givenName, archivePath); err != nil {
+		return err
 	}
 	if IsEncryptedFile(archivePath) {
 		// busybox reads a plain archive: a private copy for the restore only

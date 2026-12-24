@@ -105,7 +105,9 @@ func TestConfigRoundTrip_PersistAirgap(t *testing.T) {
 func TestConfigRoundTrip_InstanceSwitch(t *testing.T) {
 	configRoundTrip(t, func() error {
 		core.Conf.Set(core.JoinKey(core.StateWord, "debug"), true) // as if run with --debug
-		InstanceSwitch("beta")
+		if err := InstanceSwitch("beta"); err != nil {
+			t.Fatal(err)
+		}
 		if core.CurrentInstance != "beta" {
 			t.Errorf("expected CurrentInstance to be beta, got %q", core.CurrentInstance)
 		}
@@ -352,8 +354,7 @@ func TestConfigRoundTrip_UpdateBookkeepingAndSelfUpdate(t *testing.T) {
 			return err
 		}
 		CurrentExecutable = func() (string, error) { return exe, nil }
-		SelfUpdate("3.0.1")
-		return nil
+		return SelfUpdate("3.0.1")
 	}, func(t *testing.T, onDisk *viper.Viper) {
 		if onDisk.GetString("cli_state.version") != "3.0.1" {
 			t.Errorf("cli_state.version = %q after the update", onDisk.GetString("cli_state.version"))

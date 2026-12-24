@@ -139,9 +139,7 @@ func ChooseShibbolethApache(apache string, elsewhere bool) (restart []string, er
 	if s == before {
 		return nil, proxy.WriteOwnApacheFiles()
 	}
-	core.SetShibbolethSettings(s)
-	if err := core.WriteConfig(false); err != nil {
-		core.SetShibbolethSettings(before)
+	if err := proxy.SaveShibbolethSettings(s); err != nil {
 		return nil, err
 	}
 	core.LogDecision("", "shibboleth apache").Str("before", before.Apache).Str("choice", s.Apache).Bool("elsewhere", s.Elsewhere).Str("reason", "asked for").Msg("Chose the Apache of the Shibboleth sign-in.")
@@ -198,8 +196,7 @@ func enableOwnShibboleth(f shibbolethFront, source string, content []byte) (repo
 		core.LogInfo("[DRY-RUN] Would make the Shibboleth files for your Apache in %s.", proxy.OwnApacheFolder())
 		return report, nil
 	}
-	core.SetShibbolethSettings(s)
-	if err := core.WriteConfig(false); err != nil {
+	if err := proxy.SaveShibbolethSettings(s); err != nil {
 		return report, err
 	}
 	return report, proxy.WriteOwnApacheFiles()
@@ -228,8 +225,7 @@ func DisableShibboleth() (stillOn []string, err error) {
 	if f.Apache == core.ShibbolethApacheOwn {
 		s := f.ShibbolethSettings
 		s.IdpMetadata, s.IdpEntityID = "", ""
-		core.SetShibbolethSettings(s)
-		if err := core.WriteConfig(false); err != nil {
+		if err := proxy.SaveShibbolethSettings(s); err != nil {
 			return stillOn, err
 		}
 		return stillOn, proxy.WriteOwnApacheFiles()

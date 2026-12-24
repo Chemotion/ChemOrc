@@ -57,9 +57,9 @@ func IsInstancePingable(ctx context.Context) (err error) {
 }
 
 // InstanceStart starts docker containers for the specified instance.
-func InstanceStart(givenName string) {
+func InstanceStart(givenName string) (err error) {
 	done := core.ActionStart("on", givenName)
-	defer func() { done(nil, recover()) }()
+	defer func() { done(err, recover()) }()
 	status := core.InstanceStatus(givenName)
 	if status == core.StatusUp {
 		// "Up" means at least one container runs: after an interrupted start
@@ -73,7 +73,7 @@ func InstanceStart(givenName string) {
 
 	if core.DryRun() {
 		core.LogInfo("[DRY-RUN] would create the host folders of %s, rewrite %s, run `compose up -d` and wait for the instance to answer", givenName, core.OrcComposeFilename)
-		return
+		return nil
 	}
 
 	// Create host directories before starting containers to prevent Docker daemon from creating them as root-owned
@@ -84,7 +84,7 @@ func InstanceStart(givenName string) {
 			dirPath = core.InstanceBackupDir(name) // the one mounted at /backup
 		}
 		if err := os.MkdirAll(dirPath, 0755); err != nil {
-			core.LogFatal(err, "Could not create directory %s on the host system. Please check folder permissions.", dirPath)
+			return core.Failure(err, "Could not create directory %s on the host system. Please check folder permissions.", dirPath)
 		}
 	}
 
@@ -104,19 +104,19 @@ func InstanceStart(givenName string) {
 			"accessAddress": accessAddr,
 		}
 		if err := compose.WriteOverrideCompose(givenName, details); err != nil {
-			core.LogFatal(err, "Could not update the docker compose override configuration file for %s.", givenName)
+			return core.Failure(err, "Could not update the docker compose override configuration file for %s.", givenName)
 		}
 	}
 
 	// chemOrc mounts the snapshot folder at /backup; the admin's file may not
 	if err := backup.CheckBackupMount(givenName); err != nil {
-		core.LogFatal(err, "Refusing to start the instance '%s'", givenName)
+		return core.Failure(err, "Refusing to start the instance '%s'", givenName)
 	}
 
 	// What the compose files claim on the host that another instance
 	// claims too: each clash is named; a shared named volume refuses.
 	if err := compose.CheckClashes(givenName); err != nil {
-		core.LogFatal(err, "Refusing to start the instance '%s'", givenName)
+		return core.Failure(err, "Refusing to start the instance '%s'", givenName)
 	}
 
 	// A program other than this instance already answering on its published
@@ -128,7 +128,7 @@ func InstanceStart(givenName string) {
 			if server != "" {
 				who = "a server announcing itself as '" + server + "'"
 			}
-			core.LogFatal(&core.OpError{Op: "startup check", OpID: core.CurrentOpID(), Instance: givenName, Output: server,
+			return core.Failure(&core.OpError{Op: "startup check", OpID: core.CurrentOpID(), Instance: givenName, Output: server,
 				Err: core.ToError("%s already answers at %s before the instance was started", who, url)},
 				"Refusing to start the instance '%s': %s already answers at %s, the port the instance is published on, so the startup check could not tell the two apart. Stop that program, or change the instance's port.", givenName, who, url)
 		}
@@ -142,9 +142,9 @@ func InstanceStart(givenName string) {
 	instanceDir := core.WorkPath(core.InstancesWord, name)
 	// an image can be missing, e.g. of a service that was just turned on
 	if err := core.PullMissing(givenName, instanceDir); errors.Is(err, core.ErrPullCancelled) {
-		core.StopCancelled(err)
+		return core.Stopped(err)
 	} else if err != nil {
-		core.LogFatal(err, "Could not download the images of the instance '%s'", givenName)
+		return core.Failure(err, "Could not download the images of the instance '%s'", givenName)
 	}
 	defer compose.EndStartWait(givenName)
 	composeUp := func(flags ...string) error {
@@ -185,10 +185,10 @@ func InstanceStart(givenName string) {
 		if len(unhealthy) > 0 {
 			which = core.ToSprintf("unhealthy: %s", strings.Join(unhealthy, ", "))
 		}
-		core.LogFatal(errUp, "Could not start the instance '%s': %s, so the services that depend on it were not started. Details are in %s; '%s instance check logs' shows the container logs", givenName, which, core.LogFilename, core.CommandForCLI)
+		return core.Failure(errUp, "Could not start the instance '%s': %s, so the services that depend on it were not started. Details are in %s; '%s instance check logs' shows the container logs", givenName, which, core.LogFilename, core.CommandForCLI)
 	}
 	if errUp != nil {
-		core.LogFatal(errUp, "Could not start the instance '%s'. Details are in %s; '%s instance check logs' shows the container logs", givenName, core.LogFilename, core.CommandForCLI)
+		return core.Failure(errUp, "Could not start the instance '%s'. Details are in %s; '%s instance check logs' shows the container logs", givenName, core.LogFilename, core.CommandForCLI)
 	}
 	// networks left behind by a switch of its networks (per-link/shared)
 	compose.PruneStaleNetworks(givenName)
@@ -206,7 +206,7 @@ func InstanceStart(givenName string) {
 		}
 		return IsInstancePingable(ctx)
 	}
-	err := ping()
+	err = ping()
 	for errors.Is(err, context.DeadlineExceeded) && compose.WaitWhilePreparing(givenName) {
 		err = ping()
 	}
@@ -217,18 +217,19 @@ func InstanceStart(givenName string) {
 		if err.Error() == "ping failed because: certificate signed by unknown authority" {
 			core.LogWarn(nil, "Ping failed because of an SSL error. This might be because the instance is using a self-signed certificate. Please check if you can access the instance at %s. If you can, then you can ignore this warning.", accessAddr)
 		} else if errors.Is(err, context.DeadlineExceeded) {
-			core.LogFatal(&core.OpError{Op: "startup check", OpID: core.CurrentOpID(), Instance: givenName, Output: lastResponse, Err: core.ToError("no answer within %d seconds: %w", waitTime, err)},
+			return core.Failure(&core.OpError{Op: "startup check", OpID: core.CurrentOpID(), Instance: givenName, Output: lastResponse, Err: core.ToError("no answer within %d seconds: %w", waitTime, err)},
 				"The instance '%s' did not respond in time. Please try accessing it in your browser or run '%s instance check logs' to inspect the container logs", givenName, core.CommandForCLI)
 		} else {
 			// Not a timeout (e.g. the progress display couldn't start): report
 			// what actually failed instead of claiming the instance didn't answer.
-			core.LogFatal(&core.OpError{Op: "startup check", OpID: core.CurrentOpID(), Instance: givenName, Output: lastResponse, Err: core.ToError("ping failed after %d seconds: %w", waitTime, err)},
+			return core.Failure(&core.OpError{Op: "startup check", OpID: core.CurrentOpID(), Instance: givenName, Output: lastResponse, Err: core.ToError("ping failed after %d seconds: %w", waitTime, err)},
 				"The startup check of the instance '%s' failed", givenName)
 		}
-		return
+		return nil
 	}
 
 	core.LogDone("Successfully started instance called %s in %d seconds at %s.", "start the instance called %s (then wait %d seconds for it at %s)", givenName, waitTime, accessAddr)
+	return nil
 }
 
 // failedOnUnhealthy says whether `compose up` failed because a service that
@@ -248,26 +249,29 @@ func failedOnMissingNetwork(err error) bool {
 var missingNetwork = regexp.MustCompile(`network [0-9a-f]{64} not found`)
 
 // InstanceStop stops the specified instance containers.
-func InstanceStop(givenName string) {
+func InstanceStop(givenName string) (err error) {
 	done := core.ActionStart("off", givenName)
-	defer func() { done(nil, recover()) }()
+	defer func() { done(err, recover()) }()
 	status := core.InstanceStatus(givenName)
 	if core.ElementInSlice(status, &[]string{core.StatusExited, core.StatusCreated}) == -1 {
 		instanceDir := core.WorkPath(core.InstancesWord, core.GetInternalName(givenName))
 		if err := core.CallVirtualizerDir(instanceDir, []string{"compose", "stop", "--timeout", core.StopTimeoutSeconds}); err == nil {
 			core.LogDone("Successfully stopped instance called %s.", "stop the instance called %s", givenName)
 		} else {
-			core.LogFatal(err, "Could not stop the instance '%s'.", givenName)
+			return core.Failure(err, "Could not stop the instance '%s'.", givenName)
 		}
 	} else {
 		core.LogWarn(nil, "Cannot stop instance %s. It seems to be %s.", givenName, status)
 	}
+	return nil
 }
 
 // InstanceRestart stops and restarts the specified instance containers.
-func InstanceRestart(givenName string) {
+func InstanceRestart(givenName string) (err error) {
 	done := core.ActionStart("restart", givenName)
-	defer func() { done(nil, recover()) }()
-	InstanceStop(givenName)
-	InstanceStart(givenName)
+	defer func() { done(err, recover()) }()
+	if err := InstanceStop(givenName); err != nil {
+		return err
+	}
+	return InstanceStart(givenName)
 }
