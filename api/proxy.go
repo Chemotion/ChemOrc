@@ -88,9 +88,15 @@ func handleGetProxyStatus(c *marten.Ctx) error {
 
 func handleStartProxy(c *marten.Ctx) error {
 	if err := proxy.StartProxy(); err != nil {
-		return c.ServerError(err.Error())
+		return proxyStartFailed(c, err)
 	}
 	return c.OK(marten.M{"status": "success"})
+}
+
+// proxyStartFailed answers a failed start; wentBack says that the former
+// proxy runs again, so what the page shows of the settings is out of date.
+func proxyStartFailed(c *marten.Ctx, err error) error {
+	return c.JSON(http.StatusInternalServerError, marten.M{"error": err.Error(), "wentBack": errors.Is(err, proxy.ErrWentBack)})
 }
 
 // forceBody is the optional body of stop and remove: {"force": true} lets
@@ -242,7 +248,7 @@ func handleConfigureProxy(c *marten.Ctx) error {
 			return c.ServerError(err.Error())
 		}
 		if err := proxy.StartProxy(); err != nil {
-			return c.ServerError(err.Error())
+			return proxyStartFailed(c, err)
 		}
 	}
 	// proxiedInstances: the instances whose public address (PUBLIC_URL) now

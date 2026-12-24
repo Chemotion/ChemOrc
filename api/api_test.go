@@ -806,6 +806,10 @@ services:
 		{"ketchersvc/source", `{"source":"elsewhere","address":"somewhere"}`, http.StatusBadRequest, "full web address"},
 		{"msconvert/source", `{"source":"off"}`, http.StatusBadRequest, "change spectra instead"},
 		{"eln/source", `{"source":"off"}`, http.StatusBadRequest, "no service that can be turned off"},
+		{"sources", `{"services":{"ketchersvc":{"source":"here"},"spectra":{"source":"off"}}}`, http.StatusOK, `"spectra":{`},
+		{"sources", `{"services":{"ketchersvc":{"source":"off"},"spectra":{"source":"on"}}}`, http.StatusBadRequest, "source must be here, elsewhere or off"},
+		{"sources", `{"services":{"eln":{"source":"off"}}}`, http.StatusBadRequest, "no service that can be turned off"},
+		{"sources", `{}`, http.StatusBadRequest, "name the services"},
 		{"ketchersvc/check", `{"address":"ftp://k.example.org"}`, http.StatusBadRequest, "full web address"},
 		{"eln/check", `{"address":"https://k.example.org"}`, http.StatusBadRequest, "takes no address"},
 		// the address as the ELN needs it; nothing runs here that could ask it

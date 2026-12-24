@@ -9,11 +9,13 @@ import (
 )
 
 // The dashboard (frontend/src) names the API in string and template
-// literals that start with "/api/" (after an optional ${backendUrl}). The
+// literals that start with "/api/" (after an optional ${backendUrl}), or
+// through the API client's instancePath, which feExpand writes out. The
 // extractor finds those literals in the non-test sources and turns each into
 // a request: the path with every ${...} segment as ":p" and the query
 // dropped, and the HTTP method read from the call the literal is the first
-// argument of (fetch reads it from its options; getJSON, WebSocket and
+// argument of (fetch and apiFetch read it from their options, sendJSON
+// takes it as its second argument; getJSON, WebSocket and
 // window.open are GET; the parcel helpers POST). A literal that is not the
 // first argument of such a call, a path built partly at run time, and a
 // call whose first argument is not a literal are never skipped: they are
@@ -49,17 +51,19 @@ func (p feProblem) String() string { return fmt.Sprintf("%s:%d: %s", p.file, p.l
 // feCallMethods is the method of a call that takes the path as its first
 // argument; "" means fetch (read from its options), "-" is not a request.
 var feCallMethods = map[string]string{
-	"fetch": "", "originalFetch": "", "getJSON": "GET", "open": "GET", "WebSocket": "GET",
+	"fetch": "", "apiFetch": "", "originalFetch": "", "getJSON": "GET", "sendJSON": "", "open": "GET", "WebSocket": "GET",
 	"runParcel": "POST", "use": "POST", "postWithKeyFile": "POST", "includes": "-", "startsWith": "-",
 }
 
 var (
 	feLiteralRe  = regexp.MustCompile("[\"'`](?:\\$\\{(?:backendUrl|BACKEND_URL)\\})?/api/")
 	fePrefixRe   = regexp.MustCompile(`^\$\{(?:backendUrl|BACKEND_URL)\}`)
-	feCallRe     = regexp.MustCompile(`(?:\bfetch|\boriginalFetch|\bgetJSON|\bnew WebSocket|\bwindow\.open)\(`)
+	feCallRe     = regexp.MustCompile(`(?:\bfetch|\bapiFetch|\boriginalFetch|\bgetJSON|\bsendJSON|\bnew WebSocket|\bwindow\.open)\(`)
 	feBeforeRe   = regexp.MustCompile(`([A-Za-z_]+)\(\s*$`)
 	feMethodRe   = regexp.MustCompile(`\bmethod\s*:\s*"([A-Z]+)"`)
 	feQueryInExp = regexp.MustCompile("[\"'`]\\?")
+	// serverUrl(<literal>): the literal is what is requested
+	feServerURLRe = regexp.MustCompile("\\bserverUrl\\((\"[^\"\n]*\"|`[^`\n]*`)\\)")
 )
 
 type fePart struct {
@@ -210,10 +214,47 @@ func feShape(parts []fePart) (shape, why string) {
 
 func feLine(src string, i int) int { return strings.Count(src[:i], "\n") + 1 }
 
+// feExpand writes the API client's path helpers out as the literals they
+// stand for, so the rest of the extractor reads them like any other:
+// instancePath(name, "users", email) is `/api/instances/${name}/users/${email}`
+// (also inside a template that appends a query), and serverUrl(<literal>) is
+// the literal.
+func feExpand(src string) string {
+	for from := 0; ; {
+		i := strings.Index(src[from:], "instancePath(")
+		if i < 0 {
+			break
+		}
+		i += from
+		open := i + len("instancePath")
+		from = open
+		end := feSkipBalanced(src, open)
+		args := feArgs(src, open)
+		if end < 0 || len(args) == 0 || strings.HasSuffix(src[:i], "function ") {
+			continue
+		}
+		path := "/api/instances/${" + args[0] + "}"
+		for _, a := range args[1:] {
+			if parts, n, ok := feSkipLiteral(a, 0); ok && n == len(a) && len(parts) == 1 {
+				path += "/" + parts[0].text
+			} else {
+				path += "/${" + a + "}"
+			}
+		}
+		if strings.HasSuffix(src[:i], "`${") && strings.HasPrefix(src[end:], "}") {
+			src = src[:i-len("${")] + path + src[end+1:]
+		} else {
+			src = src[:i] + "`" + path + "`" + src[end:]
+		}
+		from = i
+	}
+	return feServerURLRe.ReplaceAllString(src, "$1")
+}
+
 // feExtract reads one source (name is relative to frontend/src); used counts
 // the uses of each dynamic table entry.
 func feExtract(name, raw string, dynamic map[string]feDynamic, used map[string]int) (calls []feCall, problems []feProblem) {
-	src := feBlankComments(raw)
+	src := feExpand(feBlankComments(raw))
 	fail := func(i int, format string, a ...any) {
 		problems = append(problems, feProblem{name, feLine(src, i), fmt.Sprintf(format, a...)})
 	}
@@ -276,7 +317,19 @@ func feExtract(name, raw string, dynamic map[string]feDynamic, used map[string]i
 			fail(loc[0], "%q: %s", key, why)
 			continue
 		}
-		if callee == "fetch" || callee == "originalFetch" {
+		if callee == "sendJSON" {
+			args := feArgs(src, strings.LastIndex(before, "("))
+			m := ""
+			if len(args) > 1 {
+				m = strings.Trim(args[1], `"`)
+			}
+			if m == "" || m == args[1] {
+				fail(loc[0], "%q: the HTTP method is not a literal", key)
+				continue
+			}
+			method = m
+		}
+		if callee == "fetch" || callee == "apiFetch" || callee == "originalFetch" {
 			opts := strings.Join(feArgs(src, strings.LastIndex(before, "("))[1:], ",")
 			switch m := feMethodRe.FindStringSubmatch(opts); {
 			case m != nil:

@@ -54,7 +54,9 @@ func handleUpgradeInstance(c *marten.Ctx) error {
 	warning := engine.UpgradeNotice(core.GetELNVersion(name), engine.ComposeTargetVersion(req.Use))
 
 	if pull {
-		compose.ParseAndPullCompose(req.Use)
+		if _, err := compose.ParseAndPullCompose(req.Use); err != nil {
+			return c.ServerError(err.Error())
+		}
 	}
 	if takeSnapshot {
 		if err := backup.InstanceSnapshot(name, core.PortionFull); err != nil {
@@ -62,7 +64,9 @@ func handleUpgradeInstance(c *marten.Ctx) error {
 		}
 	}
 	if stop {
-		engine.InstanceStop(name)
+		if err := engine.InstanceStop(name); err != nil {
+			return c.ServerError(err.Error())
+		}
 	}
 	if upgrade {
 		// "all" pulled above; "upgrade-only" means the images are already
@@ -71,7 +75,9 @@ func handleUpgradeInstance(c *marten.Ctx) error {
 			return c.ServerError(err.Error())
 		}
 		if req.StartAfter {
-			engine.InstanceStart(name)
+			if err := engine.InstanceStart(name); err != nil {
+				return c.ServerError(err.Error())
+			}
 		}
 	}
 

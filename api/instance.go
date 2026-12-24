@@ -110,7 +110,9 @@ func handleSwitchInstance(c *marten.Ctx) error {
 	if err := instanceValidate(name); err != nil {
 		return c.BadRequest(err.Error())
 	}
-	engine.InstanceSwitch(name)
+	if err := engine.InstanceSwitch(name); err != nil {
+		return c.ServerError(err.Error())
+	}
 	return c.OK(marten.M{
 		"message": "Instance switched successfully",
 		"current": core.SelectedInstance(),
@@ -234,7 +236,9 @@ func handleDeleteInstance(c *marten.Ctx) error {
 		}
 		if err == nil && !core.DryRun() && name == core.SelectedInstance() {
 			if next := nextInstanceAfterRemoval(name); next != "" {
-				engine.InstanceSwitch(next)
+				if errSwitch := engine.InstanceSwitch(next); errSwitch != nil {
+					core.LogWarn(errSwitch, "%s is removed, but %s could not be selected in its place", name, next)
+				}
 			} else {
 				engine.ForgetSelectedInstance(name)
 			}

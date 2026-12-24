@@ -665,7 +665,7 @@ func registerCompanionRoutes(api *marten.Group) {
 	api.POST("/system/glances/configure", handleConfigureGlances)
 }
 
-// registerMaintenanceRoutes registers the routes of telemetry and cleanup.
+// registerMaintenanceRoutes registers the routes of telemetry, alerts and cleanup.
 func registerMaintenanceRoutes(api *marten.Group) {
 	// GET /api/system/telemetry -> state and the report that would be sent
 	api.GET("/system/telemetry", handleGetTelemetry)
@@ -678,6 +678,17 @@ func registerMaintenanceRoutes(api *marten.Group) {
 
 	// POST /api/system/telemetry/register -> send an e-mail address, alone, for the mailing list
 	api.POST("/system/telemetry/register", handleRegisterMailingList)
+
+	// GET /api/system/alerts -> {status, sources}: where alerts about failed scheduled jobs go, and the e-mail settings of the ELNs to start from (no secret)
+	api.GET("/system/alerts", handleGetAlerts)
+	// POST /api/system/alerts/mail {to, from, host, port, security, username, password, passwordFrom} -> {status, credentials}; alerts by e-mail; passwordFrom is an instance whose ELN has the password
+	api.POST("/system/alerts/mail", handleSetAlertMail)
+	// POST /api/system/alerts/webhook {url} -> alerts to a webhook
+	api.POST("/system/alerts/webhook", handleSetAlertWebhook)
+	// POST /api/system/alerts/remove {way: mail|webhook} -> stop them
+	api.POST("/system/alerts/remove", handleRemoveAlert)
+	// POST /api/system/alerts/test -> send a test alert: {sent: [way], problem}
+	api.POST("/system/alerts/test", handleTestAlerts)
 
 	// GET /api/system/cleanup/stale -> list stale resources
 	api.GET("/system/cleanup/stale", handleListStaleResources)
@@ -793,6 +804,8 @@ func registerInstanceRoutes(api *marten.Group) {
 	api.POST("/instances/:name/services/:service/toggle", handleToggleService)
 	// POST /api/instances/:name/services/:service/source -> {source: here|elsewhere|off, address}: where the ELN gets a service
 	api.POST("/instances/:name/services/:service/source", handleServiceSource)
+	// POST /api/instances/:name/services/sources -> {services: {<service>: {source, address}}}: the same for several, all or none
+	api.POST("/instances/:name/services/sources", handleServiceSources)
 	// POST /api/instances/:name/services/:service/check -> {address}: asks a server whether it is the service; changes nothing
 	api.POST("/instances/:name/services/:service/check", handleServiceCheck)
 	// POST /api/instances/:name/services/:service/version -> {target, unsupported}: another image for one service
