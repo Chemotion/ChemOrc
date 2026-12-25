@@ -110,6 +110,11 @@ func handleUpgradeFromParcel(c *marten.Ctx) error {
 	if err := parcelFile(req.Path); err != nil {
 		return c.BadRequest(err.Error())
 	}
+	if req.StartAfter {
+		if refused, err := retiredGuard(c, name); refused {
+			return err
+		}
+	}
 	return streamVirtualizerActionResult(c, name, func() (string, error) {
 		_, shutDown := engine.InstanceShutDownStatus(name)
 		if err := engine.UpgradeFromParcel(req.Path, name); err != nil {

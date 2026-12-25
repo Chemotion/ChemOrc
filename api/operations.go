@@ -115,7 +115,7 @@ func recoverToLog(what string) {
 			core.ZBoth.Error().Err(fatal).Msgf("recovered a failure in the %s goroutine", what)
 			return
 		}
-		core.ZBoth.Error().Str("panic", fmt.Sprint(r)).Str("stack", string(debug.Stack())).Msgf("recovered panic in %s goroutine", what)
+		core.ZBoth.Error().Str("panic", core.RedactSecrets(fmt.Sprint(r))).Str("stack", string(debug.Stack())).Msgf("recovered panic in %s goroutine", what)
 	}
 }
 
@@ -313,7 +313,7 @@ var gateExemptPrefixes = []string{
 
 // gateExempt tells whether the single-operation gate lets the path through.
 func gateExempt(path string) bool {
-	if slices.Contains(gateExemptPaths, path) {
+	if slices.Contains(gateExemptPaths, strings.TrimSuffix(path, "/")) { // the router takes both
 		return true
 	}
 	return slices.ContainsFunc(gateExemptPrefixes, func(p string) bool { return strings.HasPrefix(path, p) })

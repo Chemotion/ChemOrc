@@ -68,6 +68,44 @@ var consoleSessions sync.WaitGroup
 // The close reasons a console's websocket ends with. The dashboard starts a
 // fresh console after consoleEndedReason (the user typed `exit`), not after
 // a shutdown.
+// Limits of a console's connection: a message from the browser (a paste) is
+// at most consoleReadLimit bytes; a browser that takes nothing for
+// consoleWriteWait, or answers no ping for consolePongWait (a closed laptop, a
+// lost network), ends the console rather than keep its process for ever.
+const (
+	consoleReadLimit = 1 << 20
+	consoleWriteWait = 30 * time.Second
+	consoleMaxCells  = 2000 // columns or rows
+)
+
+// Variables for tests.
+var (
+	consolePongWait   = 90 * time.Second
+	consolePingPeriod = 30 * time.Second
+)
+
+// keepConsoleAlive pings the browser until stop is closed, and ends the
+// reading once it hasn't answered for consolePongWait.
+func keepConsoleAlive(ws *websocket.Conn, stop <-chan struct{}) {
+	_ = ws.SetReadDeadline(time.Now().Add(consolePongWait))
+	ws.SetPongHandler(func(string) error { return ws.SetReadDeadline(time.Now().Add(consolePongWait)) })
+	go func() {
+		defer recoverToLog("console ping")
+		tick := time.NewTicker(consolePingPeriod)
+		defer tick.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-tick.C:
+				if ws.WriteControl(websocket.PingMessage, nil, time.Now().Add(consoleWriteWait)) != nil {
+					return
+				}
+			}
+		}
+	}()
+}
+
 const (
 	consoleEndedReason    = "console ended"
 	consoleShutdownReason = "chemOrc is shutting down"
@@ -146,6 +184,7 @@ func handleConsoleWebSocket(c *marten.Ctx) error {
 		return err
 	}
 	defer ws.Close()
+	ws.SetReadLimit(consoleReadLimit)
 	what := name + "/" + consoleType
 	defer trackConsole(ws, what)()
 	started := time.Now()
@@ -199,6 +238,7 @@ func handleConsoleWebSocket(c *marten.Ctx) error {
 				break
 			}
 			if n > 0 {
+				_ = ws.SetWriteDeadline(time.Now().Add(consoleWriteWait))
 				err = ws.WriteMessage(websocket.BinaryMessage, buf[:n])
 				if err != nil {
 					break
@@ -207,12 +247,17 @@ func handleConsoleWebSocket(c *marten.Ctx) error {
 		}
 	}()
 
+	stop := make(chan struct{})
+	defer close(stop)
+	keepConsoleAlive(ws, stop)
+
 	// Forward input from WebSocket to PTY
 	for {
 		mt, message, err := ws.ReadMessage()
 		if err != nil {
 			break
 		}
+		_ = ws.SetReadDeadline(time.Now().Add(consolePongWait))
 		// typing in the console is user activity; the websocket is a single
 		// request, so the activity middleware saw it only once, at connect
 		recordActivity()
@@ -225,7 +270,7 @@ func handleConsoleWebSocket(c *marten.Ctx) error {
 					var cols, rows uint16
 					_, err1 := fmt.Sscanf(parts[0], "%d", &cols)
 					_, err2 := fmt.Sscanf(parts[1], "%d", &rows)
-					if err1 == nil && err2 == nil {
+					if err1 == nil && err2 == nil && cols > 0 && rows > 0 && cols <= consoleMaxCells && rows <= consoleMaxCells {
 						_ = pty.Setsize(ptmx, &pty.Winsize{
 							Cols: cols,
 							Rows: rows,

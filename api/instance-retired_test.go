@@ -18,9 +18,11 @@ func TestRetiredInstanceAPI(t *testing.T) {
 	defer teardown()
 	core.SetRetired("testinst", &core.Retired{Since: "2026-12-07", ReplacedBy: "main"})
 	server := NewServer()
-	for _, path := range []string{"/api/instances/testinst/start", "/api/instances/testinst/restart"} {
+	for _, path := range []string{"/api/instances/testinst/start", "/api/instances/testinst/restart", "/api/instances/testinst/setup", "/api/instances/testinst/upgrade"} {
 		rec := httptest.NewRecorder()
-		server.ServeHTTP(rec, httptest.NewRequest("POST", path, nil))
+		req := httptest.NewRequest("POST", path, strings.NewReader(`{"startAfter": true}`))
+		req.Header.Set("Content-Type", "application/json")
+		server.ServeHTTP(rec, req)
 		if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "replaced it on 2026-12-07") {
 			t.Errorf("%s: %d %s", path, rec.Code, rec.Body.String())
 		}

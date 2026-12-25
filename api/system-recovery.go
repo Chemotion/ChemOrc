@@ -119,6 +119,11 @@ func recoverySources(c *marten.Ctx, req recoveryRequest) (sources []engine.Recov
 		if err != nil {
 			return nil, func() error { return locationFailed(c, err) }
 		}
+		if len(sources) == 0 && core.DryRun() {
+			return nil, func() error {
+				return c.BadRequest("a dry run does not read " + req.Location + ", so the instances there are not known")
+			}
+		}
 		if len(sources) == 0 {
 			return nil, func() error { return c.BadRequest("found no " + kind + "s of instances at " + req.Location) }
 		}

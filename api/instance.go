@@ -200,7 +200,7 @@ func createInBackground(c *marten.Ctx, details map[string]string, start bool, ad
 	details[engine.DetailDeferSetup] = "true"
 	defer trackActiveOp()()
 	if err := runRecovered(func() error { return engine.InstanceCreate(details) }); err != nil {
-		return c.JSON(http.StatusInternalServerError, marten.M{"error": err.Error()})
+		return c.JSON(http.StatusInternalServerError, marten.M{"error": core.RedactSecrets(err.Error())})
 	}
 	result := "Instance created successfully"
 	if warning := core.PlainHTTPWarningFor(details["accessAddress"]); warning != "" {

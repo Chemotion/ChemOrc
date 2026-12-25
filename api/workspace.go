@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/Chemotion/chemOrc/core"
 	"github.com/gomarten/marten"
@@ -182,6 +183,10 @@ func handleGetWorkspaceFile(c *marten.Ctx) error {
 		answer["readOnly"] = core.WorkspaceLogReadOnly
 	} else if reason := configFileReadOnlyReason(resolved); reason != "" {
 		answer["readOnly"] = reason
+	} else if !utf8.Valid(content) {
+		// JSON has no other bytes: they would be lost in the view, and in the
+		// file once it is saved
+		answer["readOnly"], answer["binary"] = binaryFileReadOnly, true
 	}
 	return c.OK(answer)
 }
@@ -197,6 +202,9 @@ func configFileReadOnlyReason(cleanPath string) string {
 	}
 	return ""
 }
+
+// binaryFileReadOnly: why a file that is not UTF-8 text can't be edited here.
+const binaryFileReadOnly = "This file is not UTF-8 text, so it is not shown exactly and can't be edited here. Download it with the arrow in the list of files."
 
 // SaveWorkspaceFileRequest body struct for saving workspace file
 type SaveWorkspaceFileRequest struct {
@@ -228,6 +236,10 @@ func handleSaveWorkspaceFile(c *marten.Ctx) error {
 	var req SaveWorkspaceFileRequest
 	if err := c.Bind(&req); err != nil {
 		return c.BadRequest(err.Error())
+	}
+	if core.DryRun() {
+		core.LogInfo("[DRY-RUN] Would write %s (%d bytes)", resolved, len(req.Content))
+		return c.OK(marten.M{"message": "Dry run: the file was not saved", "dryRun": true})
 	}
 	root, err := os.OpenRoot(core.WorkDir)
 	if err != nil {

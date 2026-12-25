@@ -244,10 +244,7 @@ func handleConfigureProxy(c *marten.Ctx) error {
 	// until then.
 	restarted := len(ownPorts) > 0
 	if restarted {
-		if err := proxy.StopProxy(); err != nil {
-			return c.ServerError(err.Error())
-		}
-		if err := proxy.StartProxy(); err != nil {
+		if err := proxy.RestartProxy(); err != nil {
 			return proxyStartFailed(c, err)
 		}
 	}
@@ -264,8 +261,8 @@ func handleConfigureProxy(c *marten.Ctx) error {
 	if settings, ok := proxy.ReadProxySettings(); ok {
 		warnings = append(warnings, proxy.ProxyWarnings(settings)...)
 	}
-	// restartInstances: the running instances that answer 404 until they are
-	// restarted, because the proxy's type changed.
+	// restartInstances: the running instances that the proxy can't reach until
+	// they are restarted, because it is new or of another type.
 	restartInstances := proxy.InstancesToRestart(oldType)
 	if restartInstances == nil {
 		restartInstances = []string{}

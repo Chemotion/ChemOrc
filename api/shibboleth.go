@@ -27,12 +27,15 @@ type idpRequest struct {
 // bindIdp reads an idpRequest; a federation's file is refused by its size
 // before all of it is read into memory.
 func bindIdp(c *marten.Ctx) (req idpRequest, err error) {
-	body, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, core.IdpMetadataMaxBytes))
+	body, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, core.APIIdpBodyMaxBytes))
 	if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 		return req, proxy.ErrIdpTooLarge
 	}
 	if err != nil || json.Unmarshal(body, &req) != nil {
 		return req, errors.New("the request is not valid JSON")
+	}
+	if len(req.Content) > core.IdpMetadataMaxBytes {
+		return req, proxy.ErrIdpTooLarge
 	}
 	if (req.Source == "") == (req.Content == "") {
 		return req, errors.New("give either the address of the IdP's metadata or the content of its file")

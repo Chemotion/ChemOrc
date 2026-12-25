@@ -259,7 +259,7 @@ func runSetup(name string, start bool) {
 	}
 	final := setupInfo{State: setupNone}
 	if err != nil {
-		final = setupInfo{State: setupFailed, Error: err.Error(), Start: start}
+		final = setupInfo{State: setupFailed, Error: core.RedactSecrets(err.Error()), Start: start}
 		core.ZBoth.Error().Err(err).Str("instance", name).Msg("The setup of the new instance failed")
 	}
 	setSetup(name, final)
@@ -317,6 +317,11 @@ func handleSetupRetry(c *marten.Ctx) error {
 	start := req.Start == nil || *req.Start
 	if st := getSetup(name).State; st != setupNone && st != setupFailed {
 		return c.BadRequest("the setup of " + name + " is already running")
+	}
+	if start {
+		if refused, err := retiredGuard(c, name); refused {
+			return err
+		}
 	}
 	if core.DryRun() {
 		return c.OK(marten.M{"message": "[DRY-RUN] would download the images of " + name + " and make its containers"})

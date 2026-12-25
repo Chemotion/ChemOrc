@@ -244,3 +244,34 @@ func TestWorkspaceLogsAreReadOnly(t *testing.T) {
 		}
 	}
 }
+
+// A file that is not UTF-8 text can't be edited: JSON would change its bytes.
+// A dry run writes nothing.
+func TestWorkspaceBinaryFilesAndDryRun(t *testing.T) {
+	defer apiTestSetup(t)()
+	dir := filepath.Join(core.WorkDir, core.InstancesWord, "enc-1")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, content := range map[string]string{"latin.txt": "Gr\xfc\xdfe", "text.txt": "Grüße"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	latin := decode(t, apiJSON(t, "GET", "/api/workspace/file?path=instances/enc-1/latin.txt", nil).Body.String())
+	if latin["binary"] != true || latin["readOnly"] == nil {
+		t.Errorf("latin.txt: %v", latin)
+	}
+	if text := decode(t, apiJSON(t, "GET", "/api/workspace/file?path=instances/enc-1/text.txt", nil).Body.String()); text["binary"] != nil || text["readOnly"] != nil || text["content"] != "Grüße" {
+		t.Errorf("text.txt: %v", text)
+	}
+	key := core.JoinKey(core.StateWord, "dry-run")
+	core.Conf.Set(key, true)
+	defer core.Conf.Set(key, false)
+	if rec := apiJSON(t, "POST", "/api/workspace/file?path=instances/enc-1/text.txt", map[string]string{"content": "other"}); rec.Code != 200 {
+		t.Errorf("dry run: %d %s", rec.Code, rec.Body.String())
+	}
+	if content, _ := os.ReadFile(filepath.Join(dir, "text.txt")); string(content) != "Grüße" {
+		t.Errorf("a dry run wrote %q", content)
+	}
+}

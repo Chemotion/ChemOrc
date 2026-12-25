@@ -119,7 +119,7 @@ func runRecovered(action func() error) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			if err = core.FatalToError(r); err == nil {
-				err = fmt.Errorf("%v", r)
+				err = errors.New(core.RedactSecrets(fmt.Sprint(r)))
 				core.ZLog.Error().Err(err).Str("stack", string(debug.Stack())).Msg("recovered panic in an operation")
 			}
 		}
@@ -131,9 +131,9 @@ func runRecovered(action func() error) (err error) {
 func writeStreamResult(fw *flushingWriter, err error, successMsg string, data ...map[string]any) {
 	result := map[string]any{"status": "success", "message": successMsg}
 	if errors.Is(err, core.ErrPullCancelled) {
-		result = map[string]any{"status": "error", "cancelled": true, "message": err.Error()}
+		result = map[string]any{"status": "error", "cancelled": true, "message": core.RedactSecrets(err.Error())}
 	} else if err != nil {
-		result = map[string]any{"status": "error", "message": err.Error()}
+		result = map[string]any{"status": "error", "message": core.RedactSecrets(err.Error())}
 	}
 	for _, members := range data {
 		maps.Copy(result, members)

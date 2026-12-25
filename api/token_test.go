@@ -1,6 +1,7 @@
 package api
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -208,6 +209,31 @@ func TestAuthLockoutEscalatesAndForgets(t *testing.T) {
 	*now = now.Add(authLockoutMemory + time.Minute)
 	if got := lockFor(); got != authLockoutBase {
 		t.Fatalf("lockout after a quiet hour = %v, want back to %v", got, authLockoutBase)
+	}
+}
+
+// The memory of failed sign-ins has a size, and a locked-out address stays
+// in it.
+func TestAuthFailuresAreForgottenWhenManyFail(t *testing.T) {
+	now := lockoutTestClock(t)
+	locked := "203.0.113.12"
+	for !authLocked(locked) {
+		recordAuthFailure(locked)
+	}
+	authFailuresLock.Lock()
+	for i := range authFailuresMax + 50 {
+		authFailures[fmt.Sprintf("host-%d", i)] = &authFailState{count: 1, windowStart: *now}
+	}
+	authFailuresLock.Unlock()
+	recordAuthFailure("203.0.113.13")
+	authFailuresLock.Lock()
+	n := len(authFailures)
+	authFailuresLock.Unlock()
+	if n > authFailuresMax {
+		t.Errorf("%d addresses are remembered", n)
+	}
+	if !authLocked(locked) {
+		t.Error("the locked-out address was let go")
 	}
 }
 

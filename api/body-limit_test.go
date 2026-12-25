@@ -79,6 +79,10 @@ func TestBodyLimitFor(t *testing.T) {
 		{"/api/patches", "multipart/form-data; boundary=x", core.APIBodyMaxBytes},
 		{"/api/auth/exchange", "multipart/form-data; boundary=x", core.APIAuthBodyMaxBytes},
 		{"/api/instances/x/copy/in", "multipart/x", core.APIBodyMaxBytes},
+		{"/api/auth/exchange/", "application/json", core.APIAuthBodyMaxBytes},
+		{"/api/workspace/file/", "application/json", core.APIFileSaveMaxBytes},
+		{"/api/system/sign-in/shibboleth/idp", "application/json", core.APIIdpBodyMaxBytes},
+		{"/api/system/sign-in/shibboleth/idp/check", "application/json", core.APIIdpBodyMaxBytes},
 		{"/index.html", "", 0},
 	} {
 		r := httptest.NewRequest("POST", tc.path, strings.NewReader(""))

@@ -33,6 +33,12 @@ func handleUpgradeInstance(c *marten.Ctx) error {
 		req.Use = core.ComposeEmbedded
 	}
 
+	if req.StartAfter {
+		if refused, err := retiredGuard(c, name); refused {
+			return err
+		}
+	}
+
 	pull, takeSnapshot, stop, upgrade, err := upgradeStages(req.Action, req.NoBackup)
 	if err != nil {
 		return c.BadRequest(err.Error())
@@ -48,6 +54,11 @@ func handleUpgradeInstance(c *marten.Ctx) error {
 		if _, shutDown := engine.InstanceShutDownStatus(name); !shutDown {
 			return c.BadRequest("Cannot upgrade an instance that is not properly shut down. Please turn it off before continuing.")
 		}
+	}
+
+	// before a download, a snapshot or a stop
+	if err := engine.CheckUpgradeTarget(name, req.Use); err != nil {
+		return c.BadRequest(err.Error())
 	}
 
 	// Before anything runs: afterwards the instance already reports the new version.
