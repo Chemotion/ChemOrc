@@ -2,6 +2,8 @@ package core
 
 import (
 	"errors"
+
+	vercompare "github.com/hashicorp/go-version"
 )
 
 // ErrELNNewerThanShipped marks a refusal because a backup is of an ELN newer
@@ -31,4 +33,17 @@ func WarnNewerELN(givenName, image string) {
 	if version := ElnVersionFromImage(image); ELNNewerThanShipped(version) {
 		LogWarn(nil, "%s gets ELN %s, newer than ELN %s of this %s, which may not know the keys and settings it needs. Better: update %s first (`%s system maintain update`).", givenName, version, LatestForThisCLIRelease, NameCLI, NameCLI, CommandForCLI)
 	}
+}
+
+// RefuseOlderELN refuses to give the instance ELN version when that is older
+// than the one it runs: its database is made for the newer one. Versions that
+// can't be read are not compared.
+func RefuseOlderELN(givenName, version string) error {
+	runs := GetELNVersion(givenName)
+	now, errNow := vercompare.NewVersion(runs)
+	target, errTarget := vercompare.NewVersion(version)
+	if errNow != nil || errTarget != nil || !target.Core().LessThan(now.Core()) {
+		return nil
+	}
+	return ToError("%s runs ELN %s; an upgrade never goes back to an older one (ELN %s), which can't use its database. Update %s first if ELN %s came from a newer one; to go back, restore a snapshot of the older ELN (`%s instance backup restore`)", givenName, runs, version, NameCLI, runs, CommandForCLI)
 }

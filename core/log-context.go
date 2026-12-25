@@ -38,6 +38,18 @@ func invokedIface() string {
 	return IfaceCLI
 }
 
+// TakeScheduledRunArg turns ScheduledRunArg, when it is the first argument,
+// into InvokedByEnv=IfaceCron and takes it out of os.Args, so that the rest
+// of the program meets a scheduled run in one form only. It runs before the
+// arguments are read and before InitLog.
+func TakeScheduledRunArg() {
+	if len(os.Args) < 2 || os.Args[1] != ScheduledRunArg {
+		return
+	}
+	os.Args = slices.Delete(slices.Clone(os.Args), 1, 2)
+	_ = os.Setenv(InvokedByEnv, IfaceCron) // fails only for a malformed name
+}
+
 // withContext adds the per-process fields every line carries, and the
 // current operation (`op`, `parent_op`; see op-ref.go) to every line written
 // inside one.
@@ -214,10 +226,15 @@ func TimeStep(givenName, step string) func(err error) {
 }
 
 // redactedCommandLine is args as one line for the log, with the values of
-// SecretFlags and PersonalFlags, of the SecretCommandFlags of a command word
-// in args, and of any secret-looking name=value replaced by <redacted>.
+// SecretFlags and PersonalFlags, of the SecretCommandFlags and
+// PersonalCommandFlags of a command word in args, and of any secret-looking
+// name=value replaced by <redacted>.
 func redactedCommandLine(args []string) string {
-	secret := flagNamed(append(secretFlags(args), PersonalFlags...))
+	hidden := append(secretFlags(args), PersonalFlags...)
+	for _, arg := range args {
+		hidden = append(hidden, PersonalCommandFlags[arg]...)
+	}
+	secret := flagNamed(hidden)
 	out := make([]string, 0, len(args))
 	for i := 0; i < len(args); i++ {
 		arg := args[i]

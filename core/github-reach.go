@@ -57,7 +57,7 @@ func noteNetResult(rawURL string, err error, started time.Time) {
 	var status *netStatusError
 	reached := err == nil || (errors.As(err, &status) && status.code < http.StatusInternalServerError)
 	if err != nil {
-		LogDecision("", "network request failed").Str("url", rawURL).Dur("after", time.Since(started).Round(time.Millisecond)).Err(err).
+		LogDecision("", "network request failed").Str("url", RedactSecrets(rawURL)).Dur("after", time.Since(started).Round(time.Millisecond)).Err(withoutSecretText(err)).
 			Msg("A request failed; the caller continues as it decided")
 	}
 	if !isGitHubURL(rawURL) {

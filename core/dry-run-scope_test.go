@@ -1,6 +1,7 @@
 package core
 
 import (
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -108,11 +109,16 @@ func TestRunDryWithUnreadableGoroutineIDs(t *testing.T) {
 	firstUp, firstDone := make(chan struct{}), make(chan struct{})
 	secondUp, release := make(chan struct{}), make(chan struct{})
 	dryAfter := make(chan bool)
-	go RunDry(func() {
-		close(firstUp)
-		<-secondUp
+	// before the cleanup puts back what they read
+	var running sync.WaitGroup
+	defer running.Wait()
+	running.Go(func() {
+		RunDry(func() {
+			close(firstUp)
+			<-secondUp
+		})
 	})
-	go func() {
+	running.Go(func() {
 		<-firstUp
 		RunDry(func() {
 			close(secondUp)
@@ -120,7 +126,7 @@ func TestRunDryWithUnreadableGoroutineIDs(t *testing.T) {
 			<-release
 			dryAfter <- DryRun()
 		})
-	}()
+	})
 	<-secondUp
 	// the first RunDry ends; the second is still running
 	synctestWait := time.After(50 * time.Millisecond)

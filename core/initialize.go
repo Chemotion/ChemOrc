@@ -338,7 +338,11 @@ func ValidateConfig(filePath string) error {
 	if err != nil {
 		return err
 	}
+	return ValidateConfigText(data)
+}
 
+// ValidateConfigText is ValidateConfig for a configuration not saved yet.
+func ValidateConfigText(data []byte) error {
 	var parsed map[string]any
 	if err := yaml.Unmarshal(data, &parsed); err != nil {
 		return ToError("invalid YAML format: %w", err)

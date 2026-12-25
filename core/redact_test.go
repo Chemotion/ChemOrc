@@ -146,3 +146,17 @@ func TestRedactSecretsSharedAccessSignatures(t *testing.T) {
 		}
 	}
 }
+
+// A recorded setting is one "NAME=value": all of a secret's value goes, also
+// after a space.
+func TestRedactYAMLRecordedSettings(t *testing.T) {
+	out := string(RedactYAML([]byte("env:\n  - SMTP_PASSWORD=correct horse battery\n  - shared:api_key=two words\n  - APPLICATION_TITLE=Our Lab\n")))
+	for _, leak := range []string{"horse", "battery", "words"} {
+		if strings.Contains(out, leak) {
+			t.Errorf("%q is left:\n%s", leak, out)
+		}
+	}
+	if !strings.Contains(out, "SMTP_PASSWORD="+Redacted) || !strings.Contains(out, "Our Lab") {
+		t.Errorf("too much or too little:\n%s", out)
+	}
+}

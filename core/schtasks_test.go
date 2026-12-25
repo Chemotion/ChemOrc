@@ -96,7 +96,7 @@ func TestParseTaskScheduleAndTheXMLRoundTrip(t *testing.T) {
 		"0 * * * *", "30 * * * *", "45 */6 * * *", "0 2 * * *", "7 1 * * *",
 		"0 3 * * 0", "0 2 * * 6", "0 2 1 * *", "0 4 28 * *", "59 23 31 * *",
 	} {
-		doc, err := TaskXML(`C:\x\chemOrc.exe`, `C:\w`, [][]string{{"a"}}, cron)
+		doc, err := TaskXML(`C:\x\chemOrc.exe`, `C:\w`, []string{"a"}, cron)
 		if err != nil {
 			t.Errorf("%q: %v", cron, err)
 			continue
@@ -106,12 +106,12 @@ func TestParseTaskScheduleAndTheXMLRoundTrip(t *testing.T) {
 		}
 	}
 	// 7 is Sunday too: it reads back as 0
-	doc, _ := TaskXML(`C:\x.exe`, `C:\w`, [][]string{{"a"}}, "0 4 * * 7")
+	doc, _ := TaskXML(`C:\x.exe`, `C:\w`, []string{"a"}, "0 4 * * 7")
 	if got, _ := CronFromTaskXML([]byte(doc)); got != "0 4 * * 0" {
 		t.Errorf("weekday 7 came back as %q", got)
 	}
 	for _, bad := range []string{"", "* * * *", "*/5 * * * *", "0,30 2 * * *", "0 2,14 * * *", "0 2 * 6 *", "0 2 1 * 1", "0 24 * * *", "0 2 32 * *", "0 2 * * 8", "0 */0 * * *", "0 1-5 * * *"} {
-		if doc, err := TaskXML(`C:\x.exe`, `C:\w`, [][]string{{"a"}}, bad); err == nil {
+		if doc, err := TaskXML(`C:\x.exe`, `C:\w`, []string{"a"}, bad); err == nil {
 			t.Errorf("%q was accepted: %s", bad, doc)
 		}
 	}
@@ -148,45 +148,50 @@ func TestCronFromTaskXMLReadsWhatTheTaskSchedulerReturns(t *testing.T) {
 	}
 }
 
-func TestTaskXMLRunsLoggedOnOnlyAndQuotesForCmd(t *testing.T) {
-	doc, err := TaskXML(`C:\Program Files\chemOrc\chemOrc.exe`, `C:\Users\Ana Sol\chem orc & more`,
-		[][]string{{"instance", "backup", "prune", "-q", "--name", "my inst"}, {"instance", "backup", "archive", "-q"}}, "0 4 * * 0")
+func TestTaskXMLRunsChemOrcItselfAndLoggedOnOnly(t *testing.T) {
+	doc, err := TaskXML(`C:\Program Files\chem & orc\chemOrc.exe`, `C:\Users\Ana Sol\50% & more`,
+		[]string{"instance", "backup", "prune", "-q", "--name", "my inst"}, "0 4 * * 0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
 		"<LogonType>InteractiveToken</LogonType>",
 		"<RunLevel>LeastPrivilege</RunLevel>",
-		"<Command>cmd.exe</Command>",
-		"<WorkingDirectory>C:\\Users\\Ana Sol\\chem orc &amp; more</WorkingDirectory>",
+		`<Command>C:\Program Files\chem &amp; orc\chemOrc.exe</Command>`,
+		`<Arguments>--scheduled &#34;instance&#34; &#34;backup&#34; &#34;prune&#34; &#34;-q&#34; &#34;--name&#34; &#34;my inst&#34;</Arguments>`,
+		`<WorkingDirectory>C:\Users\Ana Sol\50% &amp; more</WorkingDirectory>`,
 	} {
 		if !strings.Contains(doc, want) {
 			t.Errorf("the task XML lacks %s:\n%s", want, doc)
 		}
 	}
-	for _, bad := range []string{"<Password", "<UserId", "HighestAvailable"} {
+	for _, bad := range []string{"<Password", "<UserId", "HighestAvailable", "cmd.exe"} {
 		if strings.Contains(doc, bad) {
-			t.Errorf("the task XML has %s: it must run as the logged-on user, no password, no elevation", bad)
+			t.Errorf("the task XML has %s: it must run chemOrc as the logged-on user, no shell, no password, no elevation", bad)
 		}
 	}
-	args, err := SchtasksArguments(`C:\Program Files\chemOrc\chemOrc.exe`,
-		[][]string{{"instance", "backup", "prune", "-q", "--name", "my inst"}, {"instance", "backup", "archive", "-q"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := `/S /C "set "CHEMORC_INVOKED_BY=cron" && ` +
-		`"C:\Program Files\chemOrc\chemOrc.exe" "instance" "backup" "prune" "-q" "--name" "my inst" && ` +
-		`"C:\Program Files\chemOrc\chemOrc.exe" "instance" "backup" "archive" "-q""`
-	if args != want {
-		t.Errorf("arguments:\n got %s\nwant %s", args, want)
-	}
-	for _, bad := range []string{`a"b`, "100%", "a\nb", ""} {
-		if _, err := SchtasksArguments(`C:\x.exe`, [][]string{{bad}}); err == nil {
-			t.Errorf("%q was accepted as an argument", bad)
+}
+
+func TestTaskXMLRefusesWhatTheTaskSchedulerWouldMisread(t *testing.T) {
+	const exe, dir = `C:\x.exe`, `C:\w`
+	for name, tc := range map[string]struct {
+		exe, dir string
+		args     []string
+	}{
+		"no command":               {exe, dir, nil},
+		"empty argument":           {exe, dir, []string{""}},
+		"quote in an argument":     {exe, dir, []string{`a"b`}},
+		"line break in argument":   {exe, dir, []string{"a\nb"}},
+		"backslash before a quote": {exe, dir, []string{`C:\a\`}},
+		"variable in an argument":  {exe, dir, []string{"%TEMP%"}},
+		"variable over arguments":  {exe, dir, []string{"50%", "60%"}},
+		"variable in the program":  {`C:\%TEMP%\x.exe`, dir, []string{"a"}},
+		"variable in the folder":   {exe, `C:\%TEMP%`, []string{"a"}},
+		"line break in the folder": {exe, "C:\\a\nb", []string{"a"}},
+	} {
+		if doc, err := TaskXML(tc.exe, tc.dir, tc.args, "0 4 * * 0"); err == nil {
+			t.Errorf("%s: accepted:\n%s", name, doc)
 		}
-	}
-	if _, err := SchtasksArguments(`C:\50%\x.exe`, [][]string{{"a"}}); err == nil {
-		t.Error("a % in the executable's path was accepted")
 	}
 }
 
@@ -198,21 +203,17 @@ func TestEncodeUTF16LE(t *testing.T) {
 	}
 }
 
-// /TR is limited to 261 characters; a real path and a chain of two commands
-// exceed it, so a task is made from an XML file whatever its length.
+// /TR is limited to 261 characters; a real path and
+// a command exceed it, so a task is made from an XML file whatever its length.
 func TestSchtasksSchedulerHandlesACommandLongerThanTRAllows(t *testing.T) {
 	coreTestFixture(t)
 	f := useFakeSchtasks(t)
-	long := `C:\Users\Dr. Annabelle Hargreaves-Whittington\Documents\Chemotion Research Group\Electronic Lab Notebook\Installation of the Institute for Organic Chemistry\Production`
-	jobs := [][]string{
-		{"instance", "backup", "prune", "-q", "--name", "organic-chemistry-institute-main", "--type", "snapshot", "--force"},
-		{"instance", "backup", "prune", "-q", "--name", "organic-chemistry-institute-main", "--type", "archive", "--force"},
+	long := `C:\Users\Dr. Annabelle Hargreaves-Whittington\Documents\Chemotion Research Group\Electronic Lab Notebook\Installation of the Institute for Organic Chemistry\Production Installation of the Year 2026, Second Floor`
+	job := []string{"instance", "backup", "prune", "-q", "--name", "organic-chemistry-institute-main", "--type", "archive", "--force"}
+	if len(long)+len(scheduledExecutable())+len(strings.Join(job, " ")) <= 261 {
+		t.Fatal("the test command is not long enough to matter")
 	}
-	args, err := SchtasksArguments(scheduledExecutable(), jobs)
-	if err != nil || len(args)+len(long) <= 261 {
-		t.Fatalf("the test command is not long enough to matter: %d, %v", len(args)+len(long), err)
-	}
-	if err := Sched.Set("organic-chemistry-institute-main", "PRUNE", &ScheduledJob{Cron: "0 4 * * 0", Dir: long, Commands: jobs}); err != nil {
+	if err := Sched.Set("organic-chemistry-institute-main", "PRUNE", &ScheduledJob{Cron: "0 4 * * 0", Dir: long, Args: job}); err != nil {
 		t.Fatal(err)
 	}
 	for name, create := range f.tasks {
@@ -244,13 +245,13 @@ func TestSchtasksSchedulerSetGetRemove(t *testing.T) {
 	folder := `\chemOrc\` + id
 	dir := t.TempDir()
 
-	if err := Sched.Set("main-1", "SNAPSHOT", &ScheduledJob{Cron: "0 2 * * *", Dir: dir, Commands: [][]string{{"instance", "backup", "snapshot", "-q", "-i", "main"}}}); err != nil {
+	if err := Sched.Set("main-1", "SNAPSHOT", &ScheduledJob{Cron: "0 2 * * *", Dir: dir, Args: []string{"instance", "backup", "snapshot", "-q", "-i", "main"}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := Sched.Set("main-1", "PRUNE", &ScheduledJob{Cron: "0 4 * * 0", Dir: dir, Commands: [][]string{{"x"}, {"y"}}}); err != nil {
+	if err := Sched.Set("main-1", "PRUNE", &ScheduledJob{Cron: "0 4 * * 0", Dir: dir, Args: []string{"x", "y"}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := Sched.Set("other-1", "SNAPSHOT", &ScheduledJob{Cron: "0 2 * * *", Dir: dir, Commands: [][]string{{"z"}}}); err != nil {
+	if err := Sched.Set("other-1", "SNAPSHOT", &ScheduledJob{Cron: "0 2 * * *", Dir: dir, Args: []string{"z"}}); err != nil {
 		t.Fatal(err)
 	}
 	if want := []string{folder + `\PRUNE.main-1`, folder + `\SNAPSHOT.main-1`, folder + `\SNAPSHOT.other-1`}; !slices.Equal(f.names(), want) {
@@ -322,7 +323,7 @@ func TestSchtasksSchedulerSetGetRemove(t *testing.T) {
 func TestSchtasksSchedulerRefusesATimeItCannotRun(t *testing.T) {
 	coreTestFixture(t)
 	f := useFakeSchtasks(t)
-	err := Sched.Set("main-1", "SNAPSHOT", &ScheduledJob{Cron: "*/5 * * * *", Dir: t.TempDir(), Commands: [][]string{{"x"}}})
+	err := Sched.Set("main-1", "SNAPSHOT", &ScheduledJob{Cron: "*/5 * * * *", Dir: t.TempDir(), Args: []string{"x"}})
 	if err == nil || len(f.tasks) != 0 {
 		t.Errorf("a schedule the Task Scheduler can't run was made: %v %v", err, f.tasks)
 	}
@@ -351,5 +352,57 @@ func TestRemoveCronJobsInFolderUsesTheScheduler(t *testing.T) {
 	f := useFakeSchtasks(t)
 	if n, err := RemoveCronJobsInFolder(t.TempDir()); err != nil || n != 0 || len(f.calls) == 0 {
 		t.Errorf("RemoveCronJobsInFolder = %d, %v, calls %v", n, err, f.calls)
+	}
+}
+
+// Tasks made while the installation had another id are still its own: found,
+// replaced instead of doubled, turned off and removed. Another installation's
+// and those of the shared folder without an id are not touched.
+func TestSchtasksOfAPreviousID(t *testing.T) {
+	coreTestFixture(t)
+	oldSeed, oldID, _ := NewInstallationKey()
+	if err := SetInstallation(oldSeed, nil); err != nil {
+		t.Fatal(err)
+	}
+	f := useFakeSchtasks(t)
+	dir := t.TempDir()
+	job := func(cron string) *ScheduledJob {
+		return &ScheduledJob{Cron: cron, Dir: dir, Args: []string{"x"}}
+	}
+	for _, kind := range []string{"SNAPSHOT", "PRUNE", "ARCHIVE"} {
+		if err := Sched.Set("main-1", kind, job("0 2 * * *")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	others := []string{`\chemOrc\` + SchtasksUnkeyedFolder + `\SNAPSHOT.main-1`, `\chemOrc\ffffffff\SNAPSHOT.main-1`}
+	for _, other := range others {
+		f.tasks[other] = nil
+	}
+	seed, id, _ := NewInstallationKey()
+	if err := SetInstallation(seed, []string{oldID}); err != nil {
+		t.Fatal(err)
+	}
+	was, is := `\chemOrc\`+oldID, `\chemOrc\`+id
+
+	if cron, found, err := Sched.Get("main-1", "SNAPSHOT"); err != nil || !found || cron != "0 2 * * *" {
+		t.Errorf("Get = %q, %v, %v", cron, found, err)
+	}
+	if err := Sched.Set("main-1", "SNAPSHOT", job("0 3 * * *")); err != nil {
+		t.Fatal(err)
+	}
+	if err := Sched.Set("main-1", "PRUNE", nil); err != nil {
+		t.Fatal(err)
+	}
+	want := append([]string{is + `\SNAPSHOT.main-1`, was + `\ARCHIVE.main-1`}, others...)
+	slices.Sort(want)
+	if got := f.names(); !slices.Equal(got, want) {
+		t.Errorf("after changing one and turning one off:\n%v\nwant\n%v", got, want)
+	}
+	if err := Sched.RemoveOwner("main-1"); err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(others)
+	if got := f.names(); !slices.Equal(got, others) {
+		t.Errorf("after RemoveOwner %v, want %v", got, others)
 	}
 }

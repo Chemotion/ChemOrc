@@ -151,12 +151,16 @@ func TestLogSecurityIsAWarning(t *testing.T) {
 }
 
 // The address given to `system telemetry register` stays out of the logged
-// command line; a user's --email elsewhere is logged as before.
+// command line, and so does what names a user of the ELN. The same flag of
+// another command is logged.
 func TestRedactedCommandLineCommandFlags(t *testing.T) {
 	for args, want := range map[string]string{
 		"chemOrc system telemetry register --email a@example.org":                                                                              "chemOrc system telemetry register --email <redacted>",
 		"chemOrc system telemetry register --email=a@example.org":                                                                              "chemOrc system telemetry register --email=<redacted>",
-		"chemOrc instance users describe --email a@example.org":                                                                                "chemOrc instance users describe --email a@example.org",
+		"chemOrc instance users describe --email a@example.org":                                                                                "chemOrc instance users describe --email <redacted>",
+		"chemOrc instance users update --user=a@example.org --new-email b@example.org --firstname Ada --lastname=Test --abbreviation AT":       "chemOrc instance users update --user=<redacted> --new-email <redacted> --firstname <redacted> --lastname=<redacted> --abbreviation AT",
+		"chemOrc system plugins proxy configure --ssl-email a@example.org --type nginx":                                                        "chemOrc system plugins proxy configure --ssl-email <redacted> --type nginx",
+		"chemOrc system plugins sign-in shibboleth --email mail":                                                                               "chemOrc system plugins sign-in shibboleth --email mail",
 		"chemOrc instance new fresh -n lab --admin-email a@example.org --admin-first-name=Ada --admin-last-name Test --admin-password-file pw": "chemOrc instance new fresh -n lab --admin-email <redacted> --admin-first-name=<redacted> --admin-last-name <redacted> --admin-password-file pw",
 	} {
 		if got := redactedCommandLine(strings.Fields(args)); got != want {

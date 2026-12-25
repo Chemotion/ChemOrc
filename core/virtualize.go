@@ -145,7 +145,7 @@ func ModifyContainer(givenName, command, source, target string) error {
 	if err != nil {
 		folderPath = WorkPath(InstancesWord, GetInternalName(givenName))
 	}
-	argv := []string{"run", "--rm", "-v", folderPath + ":/mountedFolder", ImageBusybox}
+	argv := HelperRun("-v", folderPath+":/mountedFolder", ImageBusybox)
 	argv = append(argv, strings.Fields(command)...)
 	if target != "" {
 		argv = append(argv, "/mountedFolder/"+source, "/mountedFolder/"+target)

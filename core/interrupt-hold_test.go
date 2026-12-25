@@ -3,6 +3,7 @@ package core
 import (
 	"errors"
 	"os"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -137,4 +138,65 @@ func TestWaitForHeld(t *testing.T) {
 		t.Errorf("%d watchers left", watching)
 	}
 	WaitForHeld() // none: returns at once
+}
+
+// The end of the terminal (SIGHUP) ends a run like Ctrl-C, unless the run was
+// started to survive it (nohup).
+func TestEndingSignals(t *testing.T) {
+	orig := hangupIgnored
+	t.Cleanup(func() { hangupIgnored = orig })
+	for _, ignored := range []bool{false, true} {
+		hangupIgnored = ignored
+		got := EndingSignals()
+		if slices.Contains(got, os.Signal(syscall.SIGHUP)) == ignored || !slices.Contains(got, os.Interrupt) || !slices.Contains(got, os.Signal(syscall.SIGTERM)) {
+			t.Errorf("SIGHUP ignored %v: %v", ignored, got)
+		}
+	}
+}
+
+// Every watch asks for the same signals.
+func TestEveryWatchAsksForTheEndingSignals(t *testing.T) {
+	holdTestSignals(t)
+	orig := hangupIgnored
+	t.Cleanup(func() { hangupIgnored = orig })
+	hangupIgnored = false
+	var asked [][]os.Signal
+	interruptNotify = func(_ chan<- os.Signal, sigs ...os.Signal) { asked = append(asked, sigs) }
+	OnInterrupt("archive of m", func() {})()
+	var err error
+	HoldInterrupt("restore of m")(&err)
+	if len(asked) != 2 {
+		t.Fatalf("%d watches, want 2", len(asked))
+	}
+	for _, sigs := range asked {
+		if !slices.Equal(sigs, EndingSignals()) {
+			t.Errorf("watches %v, want %v", sigs, EndingSignals())
+		}
+	}
+}
+
+// A signal ends the waits of the operation, but not those of its undo.
+func TestStopWaitingNotWhileUndoing(t *testing.T) {
+	send := holdTestSignals(t)
+	var err error
+	release := HoldInterrupt("restore of m")
+	if StopWaiting() {
+		t.Error("a wait ends without a signal")
+	}
+	send(syscall.SIGTERM)
+	if !StopWaiting() {
+		t.Error("the signal does not end a wait of the operation")
+	}
+	if errUndo := Undoing(func() error {
+		if StopWaiting() {
+			return errors.New("the undo does not wait")
+		}
+		return nil
+	}); errUndo != nil {
+		t.Error(errUndo)
+	}
+	if !StopWaiting() {
+		t.Error("after the undo, waits go on")
+	}
+	release(&err)
 }

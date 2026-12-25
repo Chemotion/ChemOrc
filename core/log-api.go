@@ -3,6 +3,8 @@ package core
 import (
 	"errors"
 	"fmt"
+	"os"
+	"regexp"
 	"strings"
 
 	"github.com/rs/zerolog"
@@ -97,35 +99,41 @@ func LogDecision(givenName, decision string) *zerolog.Event {
 
 // LogInfo logs an info line to the log file and the interface.
 func LogInfo(format string, args ...any) {
-	coreLog(nil).Info().Msg(sprintfIfArgs(format, args))
+	coreLog(nil).Info().Msg(RedactSecrets(sprintfIfArgs(format, args)))
 }
 
 // LogWarn logs a warning with the error that explains it, carried as data.
 func LogWarn(err error, format string, args ...any) {
-	coreLog(err).Warn().Err(err).Msg(sprintfIfArgs(format, args))
+	coreLog(err).Warn().Err(withoutSecretText(err)).Msg(RedactSecrets(sprintfIfArgs(format, args)))
 }
 
 // LogDebug logs a debug line to the log file and the interface.
 func LogDebug(format string, args ...any) {
-	coreLog(nil).Debug().Msg(sprintfIfArgs(format, args))
+	coreLog(nil).Debug().Msg(RedactSecrets(sprintfIfArgs(format, args)))
 }
 
 // LogDebugErr is LogDebug with the error that explains it, carried as data.
 func LogDebugErr(err error, format string, args ...any) {
-	coreLog(err).Debug().Err(err).Msg(sprintfIfArgs(format, args))
+	coreLog(err).Debug().Err(withoutSecretText(err)).Msg(RedactSecrets(sprintfIfArgs(format, args)))
+}
+
+// withoutSecretText is err for the log: itself, or its redacted text when
+// that holds a secret.
+func withoutSecretText(err error) error {
+	if err == nil {
+		return nil
+	}
+	if text := err.Error(); RedactSecrets(text) != text {
+		return errors.New(RedactSecrets(text))
+	}
+	return err
 }
 
 // LogFatal logs at error level and ends the command by panicking a
 // *fatalError, which keeps err as its cause, up to the command boundary.
 func LogFatal(err error, format string, args ...any) {
 	msg := sprintfIfArgs(format, args)
-	logged := err
-	if err != nil {
-		if text := err.Error(); RedactSecrets(text) != text {
-			logged = errors.New(RedactSecrets(text))
-		}
-	}
-	coreLog(err).Error().Err(logged).Msg(RedactSecrets(msg))
+	coreLog(err).Error().Err(withoutSecretText(err)).Msg(RedactSecrets(msg))
 	panic(&fatalError{msg: msg, err: err})
 }
 
@@ -150,6 +158,15 @@ func Fatal(err error, format string, args ...any) {
 	LogFatal(err, format, args...)
 }
 
+// ConsoleError shows an error on the console only (nothing in quiet mode): for
+// one that names a person, whose line in the log leaves the name out.
+func ConsoleError(err error, format string, args ...any) {
+	if !Conf.GetBool(JoinKey(StateWord, "quiet")) {
+		console := zerolog.New(NewConsoleWriter(os.Stdout)).With().Timestamp().Logger()
+		console.Error().Err(err).Msgf(format, args...)
+	}
+}
+
 // InfoWithSecret shows message on the console (unless --quiet) but writes it
 // to the log file with secret replaced by "<redacted>". For messages the user
 // must see that carry a GUI session token (the dashboard URL, the headless
@@ -165,4 +182,11 @@ func InfoWithSecret(message, secret string) {
 	if !Conf.GetBool(JoinKey(StateWord, "quiet")) {
 		fmt.Println(message)
 	}
+}
+
+var emailInText = regexp.MustCompile(`[^\s"'<>,;()]+@[^\s"'<>,;()]+`)
+
+// WithoutEmails is text for the log: every e-mail address in it is replaced.
+func WithoutEmails(text string) string {
+	return emailInText.ReplaceAllString(text, "<email>")
 }

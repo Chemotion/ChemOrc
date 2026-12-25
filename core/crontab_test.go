@@ -1,6 +1,7 @@
 package core
 
 import (
+	"errors"
 	"runtime"
 	"strings"
 	"testing"
@@ -106,12 +107,50 @@ func TestCronSetRefusesLineBreaks(t *testing.T) {
 	})
 	defer restore()
 	for _, spec := range []*ScheduledJob{
-		{Cron: "0 2 * * *", Dir: "/a\nb", Commands: [][]string{{"x"}}},
-		{Cron: "0 2 * * *", Dir: "/a", Commands: [][]string{{"x\n* * * * * evil"}}},
-		{Cron: "0 2 * * *", Dir: "/a"},
+		{Cron: "0 2 * * *", Dir: "/a\nb", Args: []string{"x"}},
+		{Cron: "0 2 * * *", Dir: "/a", Args: []string{"x\n* * * * * evil"}},
+		{Cron: "0 2 * * *", Dir: "/a"}, // no arguments
 	} {
 		if err := (crontabScheduler{}).Set("main", "SNAPSHOT", spec); err == nil {
 			t.Errorf("job %+v accepted", spec)
+		}
+	}
+}
+
+// cron's own PATH lacks the folder of docker on some machines (Docker Desktop
+// puts it into /usr/local/bin): the job adds it, after cron's.
+func TestCronJobAddsTheFolderOfDocker(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no cron on Windows")
+	}
+	orig := cronLookPath
+	t.Cleanup(func() { cronLookPath = orig })
+	for _, tc := range []struct{ found, want string }{
+		{"/usr/bin/docker", ""},
+		{"/bin/docker", ""},
+		{"", ""},
+		{"docker", ""},
+		{"/usr/local/bin/docker", `export PATH="$PATH":'/usr/local/bin' && `},
+		{"/Users/a b/50%/docker", `export PATH="$PATH":'/Users/a b/50\%' && `},
+	} {
+		cronLookPath = func(string) (string, error) {
+			if tc.found == "" {
+				return "", errors.New("not found")
+			}
+			return tc.found, nil
+		}
+		written := ""
+		restore := SetCrontabMocksForTest(func() (string, error) { return "", nil }, func(c string) error { written = c; return nil })
+		err := (crontabScheduler{}).Set("main", "SNAPSHOT", &ScheduledJob{Cron: "0 2 * * *", Dir: "/srv/site", Args: []string{"x", "y"}})
+		restore()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := "0 2 * * * cd '/srv/site' && " + tc.want + "CHEMORC_INVOKED_BY=cron "; !strings.Contains(written, want) {
+			t.Errorf("docker at %q:\n%s\nlacks %s", tc.found, written, want)
+		}
+		if left, n := dropCronBlocksRunningIn(written, "/srv/site"); n != 1 || strings.Contains(left, "CHEMORC") {
+			t.Errorf("docker at %q: the job is not recognised as the folder's own (%d):\n%s", tc.found, n, left)
 		}
 	}
 }

@@ -26,6 +26,9 @@ func guardConfigWrite() (release func(), err error) {
 	var unlockGUI func()
 	if !HoldsConfigLock() {
 		held, errHeld := AcquireGUILock()
+		if errors.Is(errHeld, ErrNoLock) {
+			return nil, ToError("not writing %s: %w", Conf.ConfigFileUsed(), errHeld)
+		}
 		if errHeld != nil {
 			return nil, ToError("%w: not writing %s", ErrConfigLocked, Conf.ConfigFileUsed())
 		}
@@ -121,7 +124,7 @@ var (
 )
 
 // ErrConfigLocked is returned by AcquireConfigLock when another process holds
-// chem_orc.lock.
+// chem_orc.lock. When the lock can't be taken at all, it is ErrNoLock.
 var ErrConfigLocked = errors.New("another chemOrc process that can change the configuration is running in this folder")
 
 // AcquireConfigLock takes chem_orc.lock for the rest of this process, unless
@@ -141,6 +144,9 @@ func AcquireConfigLock() error {
 		return nil
 	}
 	lock, err := AcquireGUILock()
+	if errors.Is(err, ErrNoLock) {
+		return err
+	}
 	if err != nil {
 		return ToError("%w (%w)", ErrConfigLocked, err)
 	}

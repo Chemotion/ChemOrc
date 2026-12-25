@@ -291,11 +291,14 @@ func dropCronBlocksRunningIn(content, dir string) (string, int) {
 			continue
 		}
 		end := i
-		for end < len(lines) && !strings.HasPrefix(lines[end], "# END CHEMORC ") {
+		for end++; end < len(lines) && !strings.HasPrefix(lines[end], "# END CHEMORC ") && !strings.HasPrefix(lines[end], "# BEGIN CHEMORC "); {
 			end++
 		}
-		if end == len(lines) {
-			break // an unterminated block is left alone
+		if end == len(lines) || strings.HasPrefix(lines[end], "# BEGIN CHEMORC ") {
+			// an unterminated block is left alone, with what follows it: the
+			// next block's end is not its own
+			i = end - 1
+			continue
 		}
 		inFolder := false
 		for j := i + 1; j < end; j++ {

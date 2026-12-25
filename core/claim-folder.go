@@ -106,7 +106,7 @@ func claimFolder(dir string, writable bool) (abs string, err error) {
 	if writable {
 		script += " && find /claim -type d -exec chmod u+rwx {} +"
 	}
-	if out, err := ExecCommand(nil, Virtualizer, "run", "--rm", "-v", abs+":/claim", ImageBusybox, "sh", "-c", script); err != nil {
+	if out, err := ExecCommand(nil, Virtualizer, HelperRun("-v", abs+":/claim", ImageBusybox, "sh", "-c", script)...); err != nil {
 		LogWarn(err, "Could not make %s the current user's (it belongs to another user, e.g. root after a chemCLI 0.2 install): %s", abs, LastLines(out, 3))
 		return abs, ToError("could not make %s yours: %w", abs, err)
 	}
