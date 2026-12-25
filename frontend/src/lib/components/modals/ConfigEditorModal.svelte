@@ -104,9 +104,8 @@
   let originalValueById = $derived(Object.fromEntries(allRows.map((r) => [r.id, r.value])));
 
   // Converts a text-input value back to the type `original` had (number,
-  // boolean, or string). For a brand-new key (original === undefined, i.e.
-  // the "Add key" row, which has no prior type to preserve) this instead
-  // auto-detects "true"/"false"/numeric-looking text for convenience.
+  // boolean, or string). A new key's value goes as typed: a .env keeps it so
+  // ("0049"), and for a YAML file the server works out the type.
   function coerceValue(rawText, original) {
     if (isPlainList(original)) {
       const entries = rawText.split("\n").map((l) => l.trim()).filter((l) => l !== "");
@@ -125,11 +124,6 @@
     if (typeof original === "number") {
       const n = Number(rawText);
       return rawText.trim() !== "" && Number.isFinite(n) ? n : rawText; // "Infinity" stays text: JSON has no such number
-    }
-    if (original === undefined) {
-      if (rawText === "true") return true;
-      if (rawText === "false") return false;
-      if (rawText.trim() !== "" && Number.isFinite(Number(rawText))) return Number(rawText);
     }
     return rawText;
   }

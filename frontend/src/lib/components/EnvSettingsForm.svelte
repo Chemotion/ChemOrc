@@ -156,7 +156,8 @@
                   <label for="env-test-mail-to" style="font-size: 13px;">Send it to</label>
                   <input
                     id="env-test-mail-to"
-                    type="email"
+                    type="text"
+                    inputmode="email"
                     placeholder="you@example.org"
                     style="flex: 1;"
                     bind:value={env.testTo}

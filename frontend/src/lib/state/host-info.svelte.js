@@ -46,8 +46,8 @@ export function createHostInfo({ onRead = () => {} }) {
   // user has seen them
   async function clearOnServer(request, part) {
     try {
-      await request();
-      patch(part);
+      const res = await request();
+      if (res.ok) patch(part); // else the server still has them
     } catch (e) {
       console.error(e);
     }
@@ -79,6 +79,7 @@ export function createHostInfo({ onRead = () => {} }) {
     reset() {
       info = null;
       error = "";
+      Object.assign(dismissed, { patches: false, certificates: false, github: "" });
     }
   };
 }

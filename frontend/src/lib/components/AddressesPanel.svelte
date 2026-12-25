@@ -16,7 +16,15 @@
   let testing = $state(false);
   let testError = $state("");
 
-  const refresh = () => read.load(() => getJSON("/api/system/addresses"), (data) => (table = data));
+  const refresh = () =>
+    read.load(
+      () => getJSON("/api/system/addresses"),
+      (data) => {
+        table = data;
+        tested = null; // a test's answer is about the addresses of before
+        testError = "";
+      }
+    );
   onMount(refresh);
 
   const rows = $derived(tested ? tested.addresses : table?.addresses || []);

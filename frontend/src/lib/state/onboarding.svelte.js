@@ -70,7 +70,7 @@ export function createOnboardingState({ notify, onAnswered = () => {} }) {
   // answer sends one step's choice ("do" or "skip", with what more it
   // takes). It returns true when it worked.
   async function answer(step, choice, failure, more = {}) {
-    pollRun += 1;
+    const mine = ++pollRun;
     // a page read on its way would land after this answer with the state before it
     readLoad.reset();
     busyStep = step;
@@ -92,6 +92,11 @@ export function createOnboardingState({ notify, onAnswered = () => {} }) {
       notify.setError(`${failure}: ${e.message}`);
       return false;
     } finally {
+      // it failed: the poll it made stale has to go on
+      if (mine === pollRun && jobsActive()) {
+        clearTimeout(pollTimer);
+        pollTimer = setTimeout(poll, ASK_EVERY);
+      }
       busyStep = "";
       notify.setLoading(false);
     }

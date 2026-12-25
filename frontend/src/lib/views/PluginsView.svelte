@@ -190,7 +190,7 @@
       {/if}
       {#if settings.restartInstances.length > 0 && settings.shibbolethGuide.restartWhy === "type" && !settings.proxyRemovedRestart}
         <div class="alert alert-warning" role="alert" style="font-size: 13px; margin: 0;">
-          The proxy's type changed: {settings.restartInstances.join(", ")} answer(s) 404 until restarted.
+          The proxy can't reach {settings.restartInstances.join(", ")} until restarted.
           <button class="btn btn-apply" style="margin-top: 8px; display: block;" disabled={$loading} onclick={() => settings.restartRoutedInstances()}>
             Restart {settings.restartInstances.join(", ")}
           </button>

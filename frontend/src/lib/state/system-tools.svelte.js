@@ -3,7 +3,7 @@
 // and the air-gap parcels (`system maintain parcel`). Runes state like system-settings.svelte.js; toast/loading
 // feedback goes back through the caller's `notify` callbacks.
 import { ask } from "./ask.svelte.js";
-import { reportError, streamResult, readJSON } from "../util/http-error.js";
+import { errorText, reportError, streamResult, readJSON } from "../util/http-error.js";
 import { createLoad } from "./load-state.svelte.js";
 import { apiFetch, getJSON, sendJSON, serverUrl } from "./api.js";
 
@@ -173,7 +173,7 @@ export function createSystemToolsState({ notify, onInstancesChanged }) {
         notify.setSuccess(result.message);
         return result;
       }
-      notify.setError((result && result.message) || failure);
+      notify.setError(errorText(result && { cancelled: result.cancelled, error: result.message }, failure));
       return null;
     } catch (e) {
       notify.setError(`${failure}: ${e.message}`);
@@ -238,6 +238,7 @@ export function createSystemToolsState({ notify, onInstancesChanged }) {
   function reset() {
     history = null;
     historyLoad.reset();
+    detailRun++; // a record on its way is dropped
     historyDetail = null;
     diffFrom = "";
     diffTo = "";

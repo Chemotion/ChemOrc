@@ -192,6 +192,7 @@ describe("the status of each kind", () => {
     await start();
     expect(card("snapshot")).toHaveTextContent("none: the instance is retired");
     expect(warnings("snapshot")).toEqual(["one-place"]);
+    await waitFor(() => expect(document.getElementById("prune-snapshot-local-select")).toBeDisabled());
   });
 
   it("says that scheduling is not available, without asking for a schedule", async () => {

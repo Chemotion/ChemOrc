@@ -190,6 +190,9 @@ test("a refused creation shows the error", async ({ app }) => {
   await modal.getByLabel("Password").fill("pw-123456");
   await modal.getByRole("button", { name: "Create Account" }).click();
   await expect(toasts(page).getByText("already exists in instance testinst")).toBeVisible();
+  // what was typed stays for another try
+  await expect(modal.getByLabel("Email Address")).toHaveValue("new@example.com");
+  await expect(modal.getByLabel("Password")).toHaveValue("pw-123456");
 });
 
 test("a list that cannot be read says so and Try again reads it", async ({ app }) => {

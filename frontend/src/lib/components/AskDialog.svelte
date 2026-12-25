@@ -6,6 +6,11 @@
 
   const question = $derived(asking.current);
   let typed = $state("");
+  // every question starts with an empty field, however the last one ended
+  $effect(() => {
+    question;
+    typed = "";
+  });
   const blocked = $derived(!!question?.label && typed.trim() === "");
 
   function agree() {

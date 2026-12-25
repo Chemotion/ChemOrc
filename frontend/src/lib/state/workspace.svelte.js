@@ -41,6 +41,8 @@ export function createWorkspaceState({ notify }) {
   let secretInstruction = $state("");
   // a file the dashboard can't save: why
   let readOnlyReason = $state("");
+  // not UTF-8 text: what is shown is not what the file holds
+  let fileIsBinary = $state(false);
   async function openWorkspaceFile(path) {
     selectedWorkspaceFilePath = path;
     selectedWorkspaceFileContent = "";
@@ -49,6 +51,7 @@ export function createWorkspaceState({ notify }) {
     fileLoaded = false;
     secretInstruction = "";
     readOnlyReason = "";
+    fileIsBinary = false;
     showWorkspaceFileModal = true;
     notify.setLoading(true);
     notify.setError("");
@@ -61,6 +64,7 @@ export function createWorkspaceState({ notify }) {
           initialWorkspaceFileContent = data.content;
           secretInstruction = data.secret ? data.instruction || "" : "";
           readOnlyReason = data.readOnly || "";
+          fileIsBinary = data.binary === true;
           fileLoaded = true;
         }
       );
@@ -92,6 +96,7 @@ export function createWorkspaceState({ notify }) {
     fileLoaded = false;
     secretInstruction = "";
     readOnlyReason = "";
+    fileIsBinary = false;
     workspaceFiles.set([]);
     workspaceFilesLoading.set(false);
     workspaceFilesError.set("");
@@ -106,9 +111,10 @@ export function createWorkspaceState({ notify }) {
       const res = await sendJSON(`/api/workspace/file?path=${encodeURIComponent(selectedWorkspaceFilePath)}`, "POST", { content: selectedWorkspaceFileContent });
       const data = await readJSON(res);
       if (res.ok) {
-        notify.setSuccess(`File "${selectedWorkspaceFilePath}" saved successfully!`);
+        const path = selectedWorkspaceFilePath;
         showWorkspaceFileModal = false;
         await fetchWorkspaceFiles();
+        notify.setSuccess(data.dryRun ? data.message : `File "${path}" saved successfully!`);
       } else {
         reportError(res, data, notify.setError, "Failed to save file");
       }
@@ -149,6 +155,9 @@ export function createWorkspaceState({ notify }) {
     },
     get readOnlyReason() {
       return readOnlyReason;
+    },
+    get fileIsBinary() {
+      return fileIsBinary;
     },
     get fileLoaded() {
       return fileLoaded;

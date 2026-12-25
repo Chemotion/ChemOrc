@@ -71,9 +71,9 @@
   show={dialogs.open.newUser}
   loading={feedback.loading}
   onclose={() => (dialogs.open.newUser = false)}
-  oncreate={(user) => {
-    dialogs.open.newUser = false;
-    users.createUser(selected.name, user);
+  oncreate={async (user) => {
+    // refused, the dialog stays with what was typed
+    if (await users.createUser(selected.name, user)) dialogs.open.newUser = false;
   }}
 />
 

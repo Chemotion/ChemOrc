@@ -14,22 +14,27 @@ export function createAlertsState({ notify }) {
   let sources = $state([]); // the ELNs' own: {instance, mail, hasPassword}
   const load = createLoad();
   let mail = $state(emptyMail());
+  let savedMail = emptyMail(); // the form as the last answer filled it
   let webhookUrl = $state("");
 
   function emptyMail() {
     return { to: "", from: "", host: "", port: USUAL_PORT.starttls, security: "starttls", username: "", password: "", passwordFrom: "" };
   }
 
-  function take(data) {
+  // take shows an answer. What is typed and not saved yet stays, except in the
+  // form that was just saved or stopped (way: "mail" or "webhook").
+  function take(data, way = "") {
     if (data.credentials) notify.setCredentials?.(data.credentials);
     status = data.status;
     if (data.sources) sources = data.sources;
     const m = status.mail;
-    mail = m ? { ...emptyMail(), ...m, to: m.to.join(", ") } : emptyMail();
-    webhookUrl = "";
+    const typed = way !== "mail" && JSON.stringify(mail) !== JSON.stringify(savedMail);
+    savedMail = m ? { ...emptyMail(), ...m, to: m.to.join(", ") } : emptyMail();
+    if (!typed) mail = { ...savedMail };
+    if (way === "webhook") webhookUrl = "";
   }
 
-  const fetchStatus = () => load.load(() => getJSON("/api/system/alerts"), take);
+  const fetchStatus = () => load.load(() => getJSON("/api/system/alerts"), (data) => take(data));
 
   // post sends body and gives the answer to done, unless it is an error.
   async function post(path, body, failure, done) {
@@ -48,8 +53,8 @@ export function createAlertsState({ notify }) {
     }
   }
 
-  const changed = (text) => (data) => {
-    take(data);
+  const changed = (way, text) => (data) => {
+    take(data, way);
     notify.setSuccess(text);
   };
 
@@ -92,12 +97,12 @@ export function createAlertsState({ notify }) {
       mail.security = security;
     },
     // without encryption there is no sign-in, and its fields are not shown
-    saveMail: () => post("mail", { ...mail, ...(mail.security === "none" ? { username: "", password: "", passwordFrom: "" } : {}), port: Number(mail.port) || 0 }, "The settings could not be saved", changed("Alerts go out by e-mail. Send a test alert to see that they arrive")),
-    saveWebhook: () => post("webhook", { url: webhookUrl.trim() }, "The webhook could not be saved", changed("Alerts go to the webhook. Send a test alert to see that they arrive")),
+    saveMail: () => post("mail", { ...mail, ...(mail.security === "none" ? { username: "", password: "", passwordFrom: "" } : {}), port: Number(mail.port) || 0 }, "The settings could not be saved", changed("mail", "Alerts go out by e-mail. Send a test alert to see that they arrive")),
+    saveWebhook: () => post("webhook", { url: webhookUrl.trim() }, "The webhook could not be saved", changed("webhook", "Alerts go to the webhook. Send a test alert to see that they arrive")),
     async remove(way) {
       const what = way === "mail" ? "by e-mail" : "through the webhook";
       if (!(await ask(`Stop the alerts ${what}? The stored ${way === "mail" ? "password" : "address"} is forgotten.`, { action: "Stop", role: "delete", title: "Stop Alerts" }))) return;
-      await post("remove", { way }, "The alerts could not be stopped", changed(`No more alerts ${what}`));
+      await post("remove", { way }, "The alerts could not be stopped", changed(way, `No more alerts ${what}`));
     },
     test: () =>
       post("test", {}, "The test alert could not be sent", (data) => {
@@ -109,6 +114,7 @@ export function createAlertsState({ notify }) {
       load.reset();
       status = null;
       sources = [];
+      savedMail = emptyMail();
       mail = emptyMail();
       webhookUrl = "";
     }

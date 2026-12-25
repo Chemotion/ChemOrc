@@ -80,9 +80,9 @@ describe("config editor with keys in both sections", () => {
     expect(select.value).toBe("production");
     expect([...select.options].map((o) => o.textContent)).toEqual(["Production", "Shared"]);
     await fireEvent.input(screen.getByLabelText("New configuration key name"), { target: { value: "extra" } });
-    await fireEvent.input(screen.getByLabelText("New configuration key value"), { target: { value: "7" } });
+    await fireEvent.input(screen.getByLabelText("New configuration key value"), { target: { value: "0049" } });
     await fireEvent.click(screen.getByRole("button", { name: "Add key" }));
-    expect(saved.at(-1)).toMatchObject({ key: "extra", section: "production", value: 7 });
+    expect(saved.at(-1)).toMatchObject({ key: "extra", section: "production", value: "0049" });
     await fireEvent.change(select, { target: { value: "shared" } });
     await fireEvent.input(screen.getByLabelText("New configuration key name"), { target: { value: "more" } });
     await fireEvent.click(screen.getByRole("button", { name: "Add key" }));

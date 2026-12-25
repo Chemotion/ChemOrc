@@ -3,6 +3,7 @@
 // one. Only a link (hash-links.js) names another instance, which is looked at
 // without switching to it: a switch is refused while an operation runs, which
 // is when such a link is offered.
+// openPage(then) opens the page, now or later, and calls then after that.
 export function createLogsPage({ openPage }) {
   let service = $state("all"); // "all" for every service
   let instance = $state(""); // "" follows the selected instance
@@ -45,9 +46,13 @@ export function createLogsPage({ openPage }) {
     },
     // openLinked: target is {instance, service}, see logsTarget
     openLinked(target, selectedInstance) {
-      openService(target.service);
-      instance = target.instance !== selectedInstance ? target.instance : "";
-      linkedService = target.service === "all" ? "" : target.service;
+      // once the page is open, which may wait for the user's answer about
+      // what isn't saved on the page left (or never come)
+      openPage(() => {
+        service = target.service || "all";
+        instance = target.instance !== selectedInstance ? target.instance : "";
+        linkedService = service === "all" ? "" : service;
+      });
     },
     // pageOpened: only a link shows another instance's logs
     pageOpened() {

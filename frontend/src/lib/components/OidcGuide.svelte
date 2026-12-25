@@ -68,7 +68,7 @@
   {@const mine = guide.instance(inst.name)}
   {@const draft = mine.draft}
   {#if draft}
-    {@const changes = describeChange(inst.signIn, draft)}
+    {@const changes = describeChange(inst.signIn, draft, inst.redirectUri)}
     <div class="form-group">
       <label for={"issuer-" + inst.name}>Issuer</label>
       <input id={"issuer-" + inst.name} type="text" value={draft.issuer} oninput={(e) => guide.edit(inst.name, "issuer", e.currentTarget.value)} placeholder="https://login.example.org/realms/main" aria-describedby={"issuer-help-" + inst.name} />

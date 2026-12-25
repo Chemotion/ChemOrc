@@ -1,4 +1,5 @@
-import { render } from "@testing-library/svelte";
+import { tick } from "svelte";
+import { render, fireEvent } from "@testing-library/svelte";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 
 // xterm needs a canvas jsdom doesn't have; the test is about the websocket
@@ -118,5 +119,16 @@ describe("TerminalConsole", () => {
     await rerender({ selectedInstance: "testinst", activeConsoleType: "shell", visible: true });
     expect(FakeSocket.all).toHaveLength(1);
     expect(FakeSocket.all[0].closed).toBe(false);
+  });
+
+  it("offers to connect again once the connection is closed for good", async () => {
+    const { getByRole, queryByRole } = render(TerminalConsole, { selectedInstance: "testinst", activeConsoleType: "shell" });
+    FakeSocket.all[0].onopen();
+    expect(queryByRole("button", { name: "Reconnect" })).toBeNull();
+    serverCloses(FakeSocket.all[0], 1006, "");
+    await tick();
+    await fireEvent.click(getByRole("button", { name: "Reconnect" }));
+    expect(FakeSocket.all).toHaveLength(2);
+    expect(queryByRole("button", { name: "Reconnect" })).toBeNull();
   });
 });

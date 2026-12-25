@@ -125,6 +125,7 @@ export function shibbolethChecklist(point, apache = "chemorc", opts = {}) {
         mailBody: "Hello,\n\nwe run a Chemotion ELN at https://eln.example.org. Please register it as a SAML 2 service provider.\n\nThank you and best regards\n",
         registration: opts.reg !== undefined ? (opts.reg ? { state: opts.reg, since: "2026-12-01", as: "x" } : null) : known ? { state: done ? "confirmed" : "sent", since: "2026-12-01", as: "x" } : null,
         signIn,
+        signInRead: true,
         otherSignIns: ["openid_connect"],
         accounts: done ? 4 : 0,
         steps: [

@@ -231,7 +231,7 @@
           <dd>{r.entityId}</dd>
           <dt>Sign-in address</dt>
           <dd>{r.signInAddresses.join(", ")}</dd>
-          {#each r.certificates as c (c.name + c.until)}
+          {#each r.certificates as c, i (i)}
             <dt>Certificate</dt>
             <dd>{c.name}, valid until {dateOnly(c.until)} ({c.daysLeft} days)</dd>
           {/each}
@@ -282,7 +282,7 @@
     {#if guide.restartWhy === "port"}
       {#each settings.restartInstances as name (name)}<span class="reason">The port of {name} opens differently after a restart.</span>{/each}
     {:else}
-      The proxy's type changed: {settings.restartInstances.join(", ")} answer(s) 404 until restarted.
+      The proxy can't reach {settings.restartInstances.join(", ")} until restarted.
     {/if}
     <button type="button" class="btn btn-apply restart-button" onclick={() => settings.restartRoutedInstances()}>Restart {settings.restartInstances.join(", ")}</button>
   </div>
@@ -385,6 +385,9 @@
     {#if inst.otherSignIns.length > 0}
       <p class="hint">Other sign-in services, {inst.otherSignIns.join(", ")}, stay as they are.</p>
     {/if}
+    {#if !inst.signInRead}
+      <p class="hint">The sign-in of {inst.name} could not be read, so these are only the defaults. Turn the instance on, or wait until it answers, and check again.</p>
+    {/if}
     <div class="change" role="status">
       {#if changes.length === 0}
         <strong>Nothing to change.</strong>
@@ -397,7 +400,7 @@
       {/if}
     </div>
     <div class="actions">
-      <button type="button" class="btn btn-save" disabled={mine.busy !== "" || changes.length === 0} onclick={() => guide.saveSignIn(inst.name)}>{mine.busy === "sign-in" ? "Saving…" : "Save"}</button>
+      <button type="button" class="btn btn-save" disabled={!inst.signInRead || mine.busy !== "" || changes.length === 0} onclick={() => guide.saveSignIn(inst.name)}>{mine.busy === "sign-in" ? "Saving…" : "Save"}</button>
       {#if changes.length > 0}
         <button type="button" class="btn btn-neutral" disabled={mine.busy !== ""} onclick={() => guide.resetSignIn(inst.name)}>Undo my changes</button>
       {/if}
