@@ -87,3 +87,22 @@ func TestUpgradeWarnsOfANewerELN(t *testing.T) {
 		t.Error("no warning of the newer ELN")
 	}
 }
+
+// An upgrade never goes back to an older ELN; the same version, a release
+// candidate of it and one that can't be read are not refused.
+func TestUpgradeRefusesAnOlderELN(t *testing.T) {
+	for target, refused := range map[string]bool{"4.1.0": true, "4.2.0": false, "4.2.0-rc1": false, "4.3.0": false, "custom": false} {
+		t.Run(target, func(t *testing.T) {
+			fx := upgradeTestSetup(t)
+			upgradeTestStubVirtualizer(t, "")
+			core.Conf.Set(core.JoinKey(core.InstancesWord, fx.givenName, "image"), "eln-test:4.2.0")
+			if err := core.WriteFileDefault(fx.newComposeSource, []byte(strings.ReplaceAll(newerELNCompose, "99.0.0", target))); err != nil {
+				t.Fatal(err)
+			}
+			_, _, err := readUpgradeTarget(fx.givenName, fx.newComposeSource, fx.newComposeSource)
+			if got := err != nil && strings.Contains(err.Error(), "never goes back"); got != refused {
+				t.Errorf("refused %v, want %v (%v)", got, refused, err)
+			}
+		})
+	}
+}

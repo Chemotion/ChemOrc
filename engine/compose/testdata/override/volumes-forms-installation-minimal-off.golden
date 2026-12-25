@@ -6,10 +6,10 @@ compose.override.yml: -rw-------
 shared/log: dtrwxrwxrwx
 === commands
 docker volume inspect g-1_chemotion_named --format {{index .Labels "net.chemotion.cli.project"}}|{{index .Labels "net.chemotion.orc.installation"}}|{{index .Labels "net.chemotion.orc.managed"}}
-docker volume inspect g-1_ --format {{index .Labels "net.chemotion.cli.project"}}|{{index .Labels "net.chemotion.orc.installation"}}|{{index .Labels "net.chemotion.orc.managed"}}
-docker volume inspect g-1_ --format {{index .Labels "net.chemotion.cli.project"}}|{{index .Labels "net.chemotion.orc.installation"}}|{{index .Labels "net.chemotion.orc.managed"}}
+docker volume inspect g-1_unnamed --format {{index .Labels "net.chemotion.cli.project"}}|{{index .Labels "net.chemotion.orc.installation"}}|{{index .Labels "net.chemotion.orc.managed"}}
+docker volume inspect g-1_empty --format {{index .Labels "net.chemotion.cli.project"}}|{{index .Labels "net.chemotion.orc.installation"}}|{{index .Labels "net.chemotion.orc.managed"}}
 docker volume inspect g-1_chemotion_spectra --format {{index .Labels "net.chemotion.cli.project"}}|{{index .Labels "net.chemotion.orc.installation"}}|{{index .Labels "net.chemotion.orc.managed"}}
-docker volume inspect g-1_ --format {{index .Labels "net.chemotion.cli.project"}}|{{index .Labels "net.chemotion.orc.installation"}}|{{index .Labels "net.chemotion.orc.managed"}}
+docker volume inspect g-1_scalar --format {{index .Labels "net.chemotion.cli.project"}}|{{index .Labels "net.chemotion.orc.installation"}}|{{index .Labels "net.chemotion.orc.managed"}}
 docker volume inspect g-1_prefixed --format {{index .Labels "net.chemotion.cli.project"}}|{{index .Labels "net.chemotion.orc.installation"}}|{{index .Labels "net.chemotion.orc.managed"}}
 === log
 {"choice":"off","decision":"service on/off","instance":"g","level":"info","message":"other of g is off: removed in compose.orc.yml","service":"other","source":"model"}
@@ -44,13 +44,13 @@ volumes:
       - net.chemotion.orc.managed=true
       - net.chemotion.orc.installation=2637955ca918c1077ff75d004e5fb433
   unnamed:
-    name: g-1_
+    name: g-1_unnamed
     labels:
       - net.chemotion.orc.project=g-1
       - net.chemotion.orc.managed=true
       - net.chemotion.orc.installation=2637955ca918c1077ff75d004e5fb433
   empty:
-    name: g-1_
+    name: g-1_empty
     labels:
       - net.chemotion.orc.project=g-1
       - net.chemotion.orc.managed=true
@@ -62,7 +62,7 @@ volumes:
       - net.chemotion.orc.managed=true
       - net.chemotion.orc.installation=2637955ca918c1077ff75d004e5fb433
   scalar:
-    name: g-1_
+    name: g-1_scalar
     labels:
       - net.chemotion.orc.project=g-1
       - net.chemotion.orc.managed=true

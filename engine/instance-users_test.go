@@ -400,7 +400,7 @@ func TestDeleteUser(t *testing.T) {
 }
 
 func TestUserKeyValidate(t *testing.T) {
-	for key, ok := range map[string]bool{"jd": true, "JD": true, "a@example.org": true, "": false, "a@b": false, " ": false} {
+	for key, ok := range map[string]bool{"jd": true, "JD": true, "a@example.org": true, "": false, "a@b": false, "o'brien@example.org": true, "jürgen@example.org": true, "a b@example.org": false, "@example.org": false, " ": false} {
 		if err := UserKeyValidate(key); (err == nil) != ok {
 			t.Errorf("UserKeyValidate(%q) = %v, want ok=%t", key, err, ok)
 		}
@@ -508,5 +508,27 @@ func TestUpdateUserKeepsEmailAddressesOutOfTheLog(t *testing.T) {
 
 	if log := buf.String(); strings.Contains(log, "@example.org") {
 		t.Errorf("an e-mail address is in the log:\n%s", log)
+	}
+}
+
+// Nor do unlocking, a reset of the two-factor sign-in and deleting write a
+// name or an e-mail address to the log.
+func TestUserActionsKeepNamesOutOfTheLog(t *testing.T) {
+	userRemainingTestSetup(t)
+	buf, _ := coretest.CaptureLog(t)
+	var stub userStub
+	for _, result := range []string{"unlocked", "already", "reset", "off", "@deleted", "ERROR: jane@example.org is locked"} {
+		stub.install(`{"found":[` + janeJSON + `],"result":"` + result + `"}`)
+		_, _, _ = UnlockUser("inst1", "jane@example.org")
+		_, _, _ = ResetTwoFactor("inst1", "jane@example.org")
+		_, _ = DeleteUser("inst1", "jane@example.org")
+	}
+	stub.install(`{"found":[]}`)
+	_, _, _ = UnlockUser("inst1", "jane@example.org")
+	_, _, _ = ResetTwoFactor("inst1", "jane@example.org")
+	_, _ = DeleteUser("inst1", "jane@example.org")
+	log := buf.String()
+	if strings.Contains(log, "jane@") || strings.Contains(log, "Jane") || !strings.Contains(log, "JD") {
+		t.Errorf("the log:\n%s", log)
 	}
 }

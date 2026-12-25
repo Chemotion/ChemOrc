@@ -77,13 +77,14 @@ func (idx *Index) findCycle(start string, next edges) []string {
 // Closure is id and every patch it requires, directly or through others,
 // in apply order: each patch after the patches it requires; where the
 // order is otherwise open, by id. A requirement is followed to the patch
-// that supersedes it now (Replacement). An unknown id or a loop is an
+// that takes its place now on an ELN of version eln, "" for any
+// (Replacement). An unknown id or a loop is an
 // error.
-func (idx *Index) Closure(id string) ([]*Entry, error) {
+func (idx *Index) Closure(id, eln string) ([]*Entry, error) {
 	if idx.Lookup(id) == nil {
 		return nil, fmt.Errorf("%s is not in the patch index", id)
 	}
-	if c := idx.findCycle(id, idx.resolvedRequires); c != nil {
+	if c := idx.findCycle(id, func(e *Entry) []string { return idx.resolvedRequires(e, eln) }); c != nil {
 		return nil, &CycleError{Kind: "requires", IDs: c}
 	}
 	members := map[string]bool{}
@@ -97,7 +98,7 @@ func (idx *Index) Closure(id string) ([]*Entry, error) {
 			return fmt.Errorf("%s is required but not in the patch index", id)
 		}
 		members[id] = true
-		for _, r := range idx.resolvedRequires(e) {
+		for _, r := range idx.resolvedRequires(e, eln) {
 			if err := collect(r); err != nil {
 				return err
 			}
@@ -111,7 +112,7 @@ func (idx *Index) Closure(id string) ([]*Entry, error) {
 	pending := map[string]int{}
 	dependants := map[string][]string{}
 	for m := range members {
-		reqs := idx.resolvedRequires(idx.Lookup(m))
+		reqs := idx.resolvedRequires(idx.Lookup(m), eln)
 		pending[m] = len(reqs)
 		for _, r := range reqs {
 			dependants[r] = append(dependants[r], m)
@@ -142,12 +143,12 @@ func (idx *Index) Closure(id string) ([]*Entry, error) {
 }
 
 // resolvedRequires are the ids e requires, each followed to its current
-// replacement, without duplicates.
-func (idx *Index) resolvedRequires(e *Entry) []string {
+// replacement on an ELN of version eln, without duplicates.
+func (idx *Index) resolvedRequires(e *Entry, eln string) []string {
 	seen := map[string]bool{}
 	var out []string
 	for _, r := range e.Requires {
-		id := idx.Replacement(r.ID)
+		id := idx.Replacement(r.ID, eln)
 		if id == e.ID || seen[id] {
 			continue
 		}

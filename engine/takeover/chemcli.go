@@ -353,7 +353,8 @@ func chemCLIArchiveMembers(p ChemCLIPreview) []string {
 		if err != nil || !info.Mode().IsRegular() {
 			return
 		}
-		if rel, err := filepath.Rel(core.WorkDir, path); err == nil {
+		// what lies outside the work folder is not changed, and could not be put back
+		if rel, err := filepath.Rel(core.WorkDir, path); err == nil && filepath.IsLocal(rel) {
 			members = append(members, filepath.ToSlash(rel))
 		}
 	}
@@ -1104,12 +1105,16 @@ func writeTakenOverConfig(oldConf *viper.Viper, instances []ChemCLIInstance, pat
 			core.LogDebugErr(errRead, "No services of %s read for its service model; they follow compose.orc.yml", in.GivenName)
 		}
 	}
-	if err := newConfig.WriteConfigAs(path); err != nil {
+	// It will hold the dashboard's session token and backup passwords, so it
+	// is private before anything is in it.
+	if err := os.WriteFile(path, nil, core.PrivateFileMode); err != nil {
 		return core.ToError("cannot write %s: %w", core.DefaultConfigFilepath, err)
 	}
-	// It will hold the dashboard's session token and backup passwords.
 	if err := core.RestrictToOwner(path); err != nil {
 		return err
+	}
+	if err := newConfig.WriteConfigAs(path); err != nil {
+		return core.ToError("cannot write %s: %w", core.DefaultConfigFilepath, err)
 	}
 	return core.ValidateConfig(path)
 }

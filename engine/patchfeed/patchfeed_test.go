@@ -137,7 +137,7 @@ func TestClosureOrderAndCycles(t *testing.T) {
 		entry("CP-2026-0002", 1, ">=4.0.0", "low", "global"),
 		entry("CP-2026-0001", 1, ">=4.0.0", "bugfix", "global"),
 	}}
-	got, err := idx.Closure("CP-2026-0005")
+	got, err := idx.Closure("CP-2026-0005", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,11 +149,11 @@ func TestClosureOrderAndCycles(t *testing.T) {
 		t.Errorf("order %v, want %s", ids, want)
 	}
 	idx.Patches[3].Requires = []Requirement{{"CP-2026-0005", 1}}
-	_, err = idx.Closure("CP-2026-0005")
+	_, err = idx.Closure("CP-2026-0005", "")
 	if _, ok := errors.AsType[*CycleError](err); !ok {
 		t.Fatalf("a loop was not found: %v", err)
 	}
-	if _, err := idx.Closure("CP-2026-0099"); err == nil {
+	if _, err := idx.Closure("CP-2026-0099", ""); err == nil {
 		t.Error("an unknown id has a closure")
 	}
 }
@@ -222,13 +222,31 @@ func TestAssessScopeSupersedeWithdrawAndChain(t *testing.T) {
 	}
 }
 
+// A patch takes the place of those its predecessors superseded too.
+func TestSupersededReachesThroughAMissedPatch(t *testing.T) {
+	idx := &Index{Schema: 1, Patches: []Entry{
+		entry("CP-2026-0001", 1, ">=4.0.0", "low", "global"),
+		entry("CP-2026-0002", 1, ">=4.0.0", "low", "global"),
+		entry("CP-2026-0003", 1, ">=4.0.0", "low", "global"),
+	}}
+	idx.Patches[1].Supersedes = []string{"CP-2026-0001"}
+	idx.Patches[2].Supersedes = []string{"CP-2026-0002"}
+	if a := idx.Assess("4.0.2", map[string]int{"CP-2026-0001": 1})[2]; strings.Join(a.Replaces, " ") != "CP-2026-0001" {
+		t.Errorf("replaces %v", a.Replaces)
+	}
+	idx.Patches[0].Supersedes = []string{"CP-2026-0003"} // a loop ends
+	if got := strings.Join(idx.Superseded(&idx.Patches[2]), " "); got != "CP-2026-0002 CP-2026-0001" {
+		t.Errorf("superseded: %s", got)
+	}
+}
+
 func TestTreeIndentsDependants(t *testing.T) {
 	idx := &Index{Schema: 1, Patches: []Entry{
 		entry("CP-2026-0003", 1, ">=4.0.0", "medium", "global"),
 		entry("CP-2026-0007", 2, ">=4.0.0", "high", "global", Requirement{"CP-2026-0003", 1}),
 		entry("CP-2026-0009", 1, ">=4.0.0", "bugfix", "global"),
 	}}
-	lines := idx.Tree(idx.Assess("4.0.2", nil), func(Assessment) bool { return true })
+	lines := idx.Tree(idx.Assess("4.0.2", nil), "4.0.2", func(Assessment) bool { return true })
 	var got []string
 	for _, l := range lines {
 		got = append(got, fmt.Sprintf("%d %s", l.Depth, l.Entry.ID))
@@ -264,5 +282,42 @@ func TestIndexRoundTrip(t *testing.T) {
 		if _, err := ParseIndex([]byte(bad)); err == nil {
 			t.Errorf("accepted:\n%s", bad)
 		}
+	}
+}
+
+// A patch gives way only to one that serves the same instances: where its
+// replacement doesn't apply, or is private, it is still offered.
+func TestSupersededOnlyWhereTheReplacementServes(t *testing.T) {
+	const old, narrow, wide = "CP-2026-0001", "CP-2026-0002", "CP-2026-0003"
+	build := func(scope string) *Index {
+		idx := &Index{Schema: 1, Patches: []Entry{
+			entry(old, 1, ">=4.0.0, <4.0.5", "critical", "global"),
+			entry(narrow, 1, ">=4.0.3", "critical", scope),
+		}}
+		idx.Patches[1].Supersedes = []string{old}
+		return idx
+	}
+	first := func(idx *Index, eln string, applied map[string]int) Assessment { return idx.Assess(eln, applied)[0] }
+	if a := first(build("global"), "4.0.2", nil); !a.Offered {
+		t.Errorf("not offered where the replacement doesn't apply: %+v", a)
+	}
+	if a := first(build("global"), "4.0.4", nil); a.Offered || a.Detail != narrow {
+		t.Errorf("offered beside its replacement: %+v", a)
+	}
+	if a := first(build("private"), "4.0.4", nil); !a.Offered {
+		t.Errorf("a private patch hides a global one: %+v", a)
+	}
+	if a := first(build("private"), "4.0.4", map[string]int{narrow: 1}); a.Offered || a.Detail != narrow {
+		t.Errorf("offered although its replacement is applied: %+v", a)
+	}
+	// through the narrow one to a third that applies
+	idx := build("global")
+	idx.Patches = append(idx.Patches, entry(wide, 1, ">=4.0.0", "critical", "global"))
+	idx.Patches[2].Supersedes = []string{narrow}
+	if a := first(idx, "4.0.2", nil); a.Offered || a.Detail != wide {
+		t.Errorf("the replacement of the replacement: %+v", a)
+	}
+	if got := idx.Replacement(old, "4.0.2"); got != wide {
+		t.Errorf("Replacement = %s", got)
 	}
 }

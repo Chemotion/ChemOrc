@@ -208,8 +208,8 @@ type serviceUseChange struct {
 // chem_orc.yml, generates compose.orc.yml from them (spectra together with
 // msconvert) and tells the ELN the addresses in its own files (syncElnFile).
 // Only a service used from here has a container: one that was there is
-// stopped and removed first, so it does not keep running (after an error it
-// comes back with the next start). The ELN reads its files at boot: a changed
+// stopped and removed once the change is written, so it does not keep
+// running, and nothing is stopped for a change that fails. The ELN reads its files at boot: a changed
 // file means a restart is due. When a service goes off its result says what
 // stops working.
 func SetServiceUses(givenName string, uses map[string]ServiceUse) (results map[string]ServiceToggleResult, err error) {
@@ -242,12 +242,12 @@ func SetServiceUses(givenName string, uses map[string]ServiceUse) (results map[s
 	for _, c := range changes {
 		turnedOff = append(turnedOff, c.turnedOff...)
 	}
-	if errRm := removeServiceContainers(givenName, instanceDir, turnedOff); errRm != nil {
-		core.LogWarn(errRm, "The containers of %v of %s could not be stopped and removed; they are off from the next restart on", turnedOff, givenName)
-	}
 	if err = writeServiceUses(givenName, name, changes, models); err != nil {
 		undoFiles()
 		return nil, err
+	}
+	if errRm := removeServiceContainers(givenName, instanceDir, turnedOff); errRm != nil {
+		core.LogWarn(errRm, "The containers of %v of %s could not be stopped and removed and may still run; turn the services on and off again to remove them", turnedOff, givenName)
 	}
 	results = map[string]ServiceToggleResult{}
 	for _, c := range changes {

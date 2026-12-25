@@ -82,7 +82,7 @@ var testMailReasons = []struct{ class, text string }{
 // is ErrTestMail with the reason; neither it nor the log holds a password.
 func SendTestMail(givenName, to string, values map[string]string) (err error) {
 	done := core.ActionStart("test e-mail", givenName)
-	defer func() { done(err, recover()) }()
+	defer func() { done(WithoutEmails(err), recover()) }()
 	address, errTo := mail.ParseAddress(strings.TrimSpace(to))
 	if errTo != nil {
 		return fmt.Errorf("%w: %q is not a complete e-mail address", ErrTestMail, to)
@@ -100,7 +100,7 @@ func SendTestMail(givenName, to string, values map[string]string) (err error) {
 		return fmt.Errorf("%w: no mail server is set", ErrTestMail)
 	}
 	if core.DryRun() {
-		core.ZBoth.Info().Msgf("[DRY-RUN] Would send a test e-mail to %s through %s.", address.Address, env[config.EnvMailAddress])
+		core.InfoWithSecret(core.ToSprintf("[DRY-RUN] Would send a test e-mail to %s through %s.", address.Address, env[config.EnvMailAddress]), address.Address)
 		return nil
 	}
 	if core.InstanceStatus(givenName) != core.StatusUp {
@@ -154,7 +154,7 @@ func SendTestMail(givenName, to string, values map[string]string) (err error) {
 	if password := env[config.EnvMailPassword]; password != "" {
 		said = strings.ReplaceAll(said, password, "***") // a server may repeat what it got
 	}
-	decided.Str("choice", "refused").Strs("kind", answer.Kind).Str("answer", said).Msg("The test e-mail was not sent.")
+	decided.Str("choice", "refused").Strs("kind", answer.Kind).Str("answer", core.WithoutEmails(said)).Msg("The test e-mail was not sent.")
 	return fmt.Errorf("%w: %s", ErrTestMail, testMailReason(answer.Kind, said))
 }
 

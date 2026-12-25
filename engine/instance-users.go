@@ -5,9 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/Chemotion/chemOrc/core"
 	"github.com/Chemotion/chemOrc/engine/compose"
@@ -112,15 +112,13 @@ func (u UserRef) String() string {
 	return s
 }
 
-var emailInText = regexp.MustCompile(`[^\s"'<>,;()]+@[^\s"'<>,;()]+`)
-
 // WithoutEmails is err for the log: the same text with every e-mail address
 // replaced, for the error itself goes on to the user, who gave the address.
 func WithoutEmails(err error) error {
 	if err == nil {
 		return nil
 	}
-	return errors.New(emailInText.ReplaceAllString(err.Error(), "<email>"))
+	return errors.New(core.WithoutEmails(err.Error()))
 }
 
 // logName names the user for the log: never the name or the e-mail address.
@@ -164,7 +162,13 @@ func (e *AmbiguousUserError) Error() string {
 func UserKeyValidate(input string) error {
 	input = strings.TrimSpace(input)
 	if strings.Contains(input, "@") {
-		return core.EmailValidate(input)
+		// what the ELN has: looser than for a new user (an apostrophe, a
+		// name that is not ASCII); it goes to the ELN on standard input
+		local, domain, _ := strings.Cut(input, "@")
+		if local == "" || !strings.Contains(domain, ".") || strings.ContainsFunc(input, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
+			return core.ToError("please input a valid email address")
+		}
+		return nil
 	}
 	return core.NameValidate(input)
 }
@@ -299,24 +303,24 @@ func SortedKeys(m map[string]string) []string {
 // says whom it looked at and whether it was locked.
 func UnlockUser(givenName, key string) (ref UserRef, wasLocked bool, err error) {
 	done := core.ActionStart("user unlock", givenName)
-	defer func() { done(err, recover()) }()
+	defer func() { done(WithoutEmails(err), recover()) }()
 	reply, err := runUserScript(givenName, key, nil,
 		"result = 'already'; if user.locked_at; result = user.update(locked_at: nil) ? 'unlocked' : 'ERROR: ' + user.errors.full_messages.join(', '); end; "+
 			"puts({ found: shown.([user]), result: result }.to_json)")
 	if err != nil {
-		core.LogWarn(err, "Failed to unlock the user")
+		core.LogWarn(WithoutEmails(err), "Failed to unlock the user")
 		return UserRef{}, false, err
 	}
 	ref = reply.Found[0]
 	if err = scriptFailure(reply.Result); err != nil {
-		core.LogWarn(err, "Failed to unlock %s", ref)
+		core.LogWarn(WithoutEmails(err), "Failed to unlock the user %s", ref.logName())
 		return ref, false, err
 	}
 	if reply.Result == "unlocked" {
-		core.LogInfo("User %s unlocked successfully.", ref)
+		core.LogInfo("User %s unlocked successfully.", ref.logName())
 		return ref, true, nil
 	}
-	core.LogInfo("User %s is already in an unlocked state.", ref)
+	core.LogInfo("User %s is already in an unlocked state.", ref.logName())
 	return ref, false, nil
 }
 
@@ -337,19 +341,19 @@ const resetTwoFactorBody = "result = 'off'; if user.otp_required_for_login; " +
 // open sessions are not touched.
 func ResetTwoFactor(givenName, key string) (ref UserRef, wasOn bool, err error) {
 	done := core.ActionStart("user reset-2fa", givenName)
-	defer func() { done(err, recover()) }()
+	defer func() { done(WithoutEmails(err), recover()) }()
 	reply, err := runUserScript(givenName, key, nil, resetTwoFactorBody)
 	if err != nil {
-		core.LogWarn(err, "Failed to reset two-factor sign-in of the user")
+		core.LogWarn(WithoutEmails(err), "Failed to reset two-factor sign-in of the user")
 		return UserRef{}, false, err
 	}
 	ref = reply.Found[0]
 	if err = scriptFailure(reply.Result); err != nil {
-		core.LogWarn(err, "Failed to reset two-factor sign-in of %s", ref)
+		core.LogWarn(WithoutEmails(err), "Failed to reset two-factor sign-in of the user %s", ref.logName())
 		return ref, false, err
 	}
 	wasOn = reply.Result == "reset"
-	core.LogInfo("%s", TwoFactorResetMessage(ref, wasOn))
+	core.LogInfo("Two-factor sign-in of the user %s: it was on: %t, it is off now.", ref.logName(), wasOn)
 	return ref, wasOn, nil
 }
 
@@ -364,20 +368,20 @@ func TwoFactorResetMessage(ref UserRef, wasOn bool) string {
 // DeleteUser destroys the user the key names and says whom it deleted.
 func DeleteUser(givenName, key string) (ref UserRef, err error) {
 	done := core.ActionStart("user delete", givenName)
-	defer func() { done(err, recover()) }()
+	defer func() { done(WithoutEmails(err), recover()) }()
 	reply, err := runUserScript(givenName, key, nil,
 		"result = user.destroy ? '@deleted' : 'ERROR: ' + user.errors.full_messages.join(', '); "+
 			"puts({ found: shown.([user]), result: result }.to_json)")
 	if err != nil {
-		core.LogWarn(err, "Failed to delete the user")
+		core.LogWarn(WithoutEmails(err), "Failed to delete the user")
 		return UserRef{}, err
 	}
 	ref = reply.Found[0]
 	if reply.Result != "@deleted" {
 		err = &core.OpError{Op: "rails user delete", OpID: core.CurrentOpID(), Instance: givenName, Output: core.RedactSecrets(core.OutputExcerpt([]byte(reply.Result))), Err: core.ToError("the ELN did not delete the user")}
-		core.LogWarn(err, "Failed to delete %s", ref)
+		core.LogWarn(WithoutEmails(err), "Failed to delete the user %s", ref.logName())
 		return ref, err
 	}
-	core.LogInfo("User %s deleted successfully.", ref)
+	core.LogInfo("User %s deleted successfully.", ref.logName())
 	return ref, nil
 }

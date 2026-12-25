@@ -204,6 +204,11 @@ func pullCompose(use, platform string) ([]string, ParcelManifest, error) {
 		return nil, ParcelManifest{}, err
 	}
 	images = withHelperImages(images)
+	for _, image := range images {
+		if err := imageRefValidate(image); err != nil {
+			return nil, ParcelManifest{}, err
+		}
+	}
 	if err := pullImages(images, platform); err != nil {
 		return nil, ParcelManifest{}, err
 	}

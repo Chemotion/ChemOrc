@@ -32,8 +32,12 @@ func projectVolumeName(project, volName string, volVal *yaml.Node) string {
 			n = nNode.Value
 		}
 	}
-	if n == "" && volName == "spectra" {
+	switch {
+	case n != "":
+	case volName == "spectra":
 		n = "chemotion_spectra"
+	default:
+		n = volName // as Compose names it
 	}
 	if strings.HasPrefix(n, project) {
 		return n

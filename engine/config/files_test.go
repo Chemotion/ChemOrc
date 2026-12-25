@@ -313,7 +313,7 @@ func TestRebuildStillCoversDroppedFiles(t *testing.T) {
 	stubImage(t, map[string]string{"config/radar.yml": "production:\n  :url: null\n  :client_id: null\n"})
 	writePulled(t, "alpha-123", "config/radar.yml", "production:\n  :url: null\n  :client_id: old\n")
 	core.Conf.Set(recordKey("alpha", "radar"), []string{"client_id=abc"})
-	rebuilt, err := RebuildPulledInConfigs("alpha")
+	rebuilt, err := RebuildPulledInConfigs("alpha", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

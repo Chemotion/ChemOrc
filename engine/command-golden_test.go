@@ -185,7 +185,6 @@ func TestRestoreDB_Golden(t *testing.T) {
 	expected := []string{
 		"exec: docker compose ps --status running --services",
 		"compose: compose stop --timeout 120 eln worker",
-		"compose: compose up -d db",
 		"exec: docker compose exec -T db pg_isready -U postgres",
 		"exec: docker compose exec -T db psql -X -U postgres -d postgres -tA -c SELECT 1 FROM pg_database WHERE datname = 'chemotion'",
 		"exec: docker compose exec -T db psql --version",

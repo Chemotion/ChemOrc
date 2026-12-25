@@ -10,6 +10,7 @@ import (
 	"github.com/Chemotion/chemOrc/core"
 	"github.com/Chemotion/chemOrc/core/coretest"
 	"github.com/Chemotion/chemOrc/engine/backup"
+	"github.com/Chemotion/chemOrc/engine/config"
 )
 
 // copySetsAs copies the snapshot sets of oldInternal in from into to, as
@@ -49,6 +50,9 @@ func copySetsAs(t *testing.T, from, oldInternal, to, newInternal string) {
 func recoveryFixture(t *testing.T) (scan string, crontab *string, started *[]string) {
 	t.Helper()
 	coretest.AllPortsFree(t) // the ports the instances name may be in use here
+	origFS := config.DefaultConfigsFS
+	t.Cleanup(func() { config.DefaultConfigsFS = origFS })
+	config.DefaultConfigsFS = os.DirFS("..") // the compose template of a rebuilt instance
 	coretest.DuplicateTestSetup(t, "main")
 	text := ""
 	crontab = &text

@@ -454,7 +454,7 @@ func TestInstanceUpgradeRebuildsPulledInConfigs(t *testing.T) {
 	if err := core.MkdirAllDefault(filepath.Dir(pulled)); err != nil {
 		t.Fatal(err)
 	}
-	if err := core.WriteFileDefault(pulled, []byte("production:\n  :nmriumwrapper:\n    :url: /old/\n")); err != nil {
+	if err := core.WriteFileDefault(pulled, []byte("production:\n  :nmriumwrapper:\n    :url: /old/\n  :chemspectra:\n    :url: http://mine/\n")); err != nil {
 		t.Fatal(err)
 	}
 	core.Conf.Set(core.JoinKey(core.InstancesWord, fx.givenName, "config", "spectra"), []string{"chemspectra.url=http://mine/"})
@@ -464,6 +464,9 @@ func TestInstanceUpgradeRebuildsPulledInConfigs(t *testing.T) {
 	config.ImageFileReader = func(givenName, name string) (string, bool, error) {
 		image, _ := instanceElnImage(givenName)
 		readFrom = append(readFrom, image)
+		if image == "org/chemotion:eln-4.0.0" {
+			return "production:\n  :nmriumwrapper:\n    :url: /old/\n", true, nil
+		}
 		return "production:\n  :nmriumwrapper:\n    :url: /new/\n", true, nil
 	}
 	if err := InstanceUpgrade(fx.givenName, fx.newComposeSource, true); err != nil {
@@ -473,7 +476,8 @@ func TestInstanceUpgradeRebuildsPulledInConfigs(t *testing.T) {
 	if !strings.Contains(string(body), "/new/") || !strings.Contains(string(body), "http://mine/") || strings.Contains(string(body), "/old/") {
 		t.Errorf("pulled-in copy:\n%s", body)
 	}
-	if len(readFrom) != 1 || readFrom[0] != "org/chemotion:eln-4.1.0" {
+	// the old image's for the comparison, then the new one's
+	if strings.Join(readFrom, " ") != "org/chemotion:eln-4.0.0 org/chemotion:eln-4.1.0" {
 		t.Errorf("read the image's file from %q", readFrom)
 	}
 }
@@ -1027,5 +1031,26 @@ func TestInstanceUpgrade(t *testing.T) {
 	}
 	if !foundUp {
 		t.Errorf("Expected CallVirtualizer for up --no-start")
+	}
+}
+
+// The image that must be here is the one eln will run: a replacement in
+// compose.orc.yml comes before the release's own.
+func TestReplaceContainersLooksForTheImageInUse(t *testing.T) {
+	fx := upgradeTestSetup(t)
+	upgradeTestStubVirtualizer(t, "")
+	if err := core.WriteFileDefault(core.JoinPath(fx.instanceDir, core.OrcComposeFilename), []byte("services:\n  eln:\n    image: org/chemotion:replaced\n")); err != nil {
+		t.Fatal(err)
+	}
+	var inspected string
+	core.CallVirtualizer = func(args []string) error {
+		if len(args) == 3 && args[1] == "inspect" {
+			inspected = args[2]
+			return errors.New("no such image")
+		}
+		return nil
+	}
+	if stop := replaceContainers(fx.givenName, fx.internalName, "org/chemotion:eln-4.1.0"); stop == nil || inspected != "org/chemotion:replaced" {
+		t.Errorf("looked for %q, stopped: %v", inspected, stop != nil)
 	}
 }

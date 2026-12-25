@@ -182,10 +182,13 @@ func PlanFeedPatch(givenName, id, from string) (_ *FeedPlan, err error) {
 	}
 	SyncLocalTrace(givenName, list)
 	applied := FeedPatches(list)
+	if by := fi.AppliedReplacement(id, applied); by != "" {
+		return nil, core.ToError("%s is applied to %s, which supersedes %s", by, givenName, id)
+	}
 	if applied[id] >= e.Version && !core.DryRun() {
 		return nil, core.ToError("%s v%d is already applied to %s", id, applied[id], givenName)
 	}
-	closure, err := fi.Closure(id)
+	closure, err := fi.Closure(id, eln)
 	if err != nil {
 		return nil, core.ToError("cannot work out what %s requires: %w", id, err)
 	}
@@ -201,7 +204,7 @@ func PlanFeedPatch(givenName, id, from string) (_ *FeedPlan, err error) {
 			if fi.RequirementMet(r, eln, applied) {
 				continue
 			}
-			repl := fi.Replacement(r.ID)
+			repl := fi.Replacement(r.ID, eln)
 			req := fi.Lookup(repl)
 			if req == nil {
 				return nil, core.ToError("%s requires %s, which is not in the patch index", c.ID, r.ID)
@@ -230,7 +233,7 @@ func PlanFeedPatch(givenName, id, from string) (_ *FeedPlan, err error) {
 		if old, v, ok := feedEntryOf(list, c.ID); ok {
 			step.Reverts = append(step.Reverts, FeedRevert{SHA: old.SHA, What: core.ToSprintf("%s v%d", c.ID, v)})
 		}
-		for _, s := range c.Supersedes {
+		for _, s := range fi.Superseded(c) {
 			if old, v, ok := feedEntryOf(list, s); ok {
 				step.Reverts = append(step.Reverts, FeedRevert{SHA: old.SHA, What: core.ToSprintf("%s v%d, which %s supersedes", s, v, c.ID)})
 			}
@@ -304,6 +307,7 @@ var FeedSnapshot = func(givenName string) (string, error) {
 func ApplyFeedPlan(p *FeedPlan, opts FeedOptions) (_ string, err error) {
 	done := core.ActionStart("patch add feed", p.Instance)
 	defer func() { done(err, recover()) }()
+	defer core.HoldInterrupt("patching of " + p.Instance)(&err)
 	for _, c := range p.Confirmations() {
 		agreed := map[string]bool{ConfirmRequires: opts.WithRequires, ConfirmPrivate: opts.PrivateConfirmed, ConfirmLocalPatches: opts.LocalPatchesChecked}[c.Kind]
 		if !agreed {
@@ -330,6 +334,9 @@ func ApplyFeedPlan(p *FeedPlan, opts FeedOptions) (_ string, err error) {
 	var outputs []string
 	defer func() { saveTraceAfterChange(p.Instance, p.before, false) }()
 	for i, s := range p.Steps {
+		if err := core.Interrupted(); err != nil {
+			return strings.Join(outputs, "\n"), core.ToError("stopped before step %d: %w; %s", i+1, err, wayBack)
+		}
 		for _, r := range s.Reverts {
 			started := time.Now()
 			out, err := runChemotionPatch(p.Instance, "revert", r.SHA)
@@ -370,7 +377,7 @@ func dependantsOf(id string, applied map[string]int) (deps []string, ok bool) {
 			continue
 		}
 		for _, r := range e.Requires {
-			if r.ID == id || fi.Replacement(r.ID) == id {
+			if r.ID == id || fi.Replacement(r.ID, "") == id {
 				deps = append(deps, core.ToSprintf("%s v%d", other, v))
 				break
 			}

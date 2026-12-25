@@ -88,8 +88,13 @@ func TestServiceUsesAreChangedTogetherOrNotAtAll(t *testing.T) {
 	config := core.Conf.ConfigFileUsed()
 	good := mustRead(t, config)
 	core.Conf.SetConfigFile(core.WorkPath("missing-folder", core.DefaultConfigFilepath))
+	var removed []string
+	stubComposeRm(t, &removed)
 	if _, err := SetServiceUses(instName, map[string]ServiceUse{"ketchersvc": far, "spectra": far}); err == nil {
 		t.Error("no error although the settings can't be written")
+	}
+	if len(removed) > 0 {
+		t.Errorf("containers were removed although the settings can't be written: %v", removed)
 	}
 	if state() != before {
 		t.Error("something was changed although the settings can't be written")

@@ -45,6 +45,17 @@ func serviceImage(compServices, orcServices *yaml.Node, service string) string {
 	return ""
 }
 
+// ELNImage is the image the instance's eln container is made from: a pin in
+// compose.orc.yml comes before compose.yml. "" when that can't be told.
+func ELNImage(givenName string) string {
+	compServices, orcServices, err := instanceServiceFiles(givenName)
+	if err != nil {
+		core.LogDebugErr(err, "Could not read the image of %s in the compose files of %s", core.PrimaryService, givenName)
+		return ""
+	}
+	return serviceImage(compServices, orcServices, core.PrimaryService)
+}
+
 // runsELNImage says whether service, not eln itself, runs eln's image (the
 // worker, or any other service made from it): such a service joins every
 // link network eln joins, needed by today's calls or not, since code in

@@ -60,10 +60,11 @@ func RunRailsCommand(givenName, service, rubyScript string, jsonInput []byte) (o
 	bOutput, err := core.ExecCommandDir(instanceDir, stdin, core.Virtualizer, argv...)
 	if err != nil {
 		if ServiceStarting(givenName, service) {
-			core.LogDecision(givenName, "rails command").Str("choice", "report starting").Str("reason", "the "+service+" container's health check has not passed yet").Err(err).Msg("A Rails command failed while the container was starting")
+			core.LogDecision(givenName, "rails command").Str("choice", "report starting").Str("reason", "the "+service+" container's health check has not passed yet").Err(withoutSecrets(err, jsonInput)).Msg("A Rails command failed while the container was starting")
 			return "", ErrELNStarting
 		}
-		core.LogWarn(withoutSecrets(err, jsonInput), "Failed to execute Rails command inside service: %s.", service)
+		err = withoutSecrets(err, jsonInput)
+		core.LogWarn(err, "Failed to execute Rails command inside service: %s.", service)
 		return "", err
 	}
 	// `rails runner` boots the full Rails environment before executing the

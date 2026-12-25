@@ -61,7 +61,7 @@ func AvailablePatches(givenName string, all bool, from string) (*AvailableReport
 	if all {
 		show = func(patchfeed.Assessment) bool { return true }
 	}
-	report.Lines = fi.Tree(fi.Assess(report.ELN, FeedPatches(list)), show)
+	report.Lines = fi.Tree(fi.Assess(report.ELN, FeedPatches(list)), report.ELN, show)
 	return report, nil
 }
 

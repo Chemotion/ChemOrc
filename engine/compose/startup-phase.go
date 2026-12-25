@@ -130,7 +130,7 @@ func WaitWhilePreparing(givenName string) (waited bool) {
 			told, stepDone = phase, core.StartStep(givenName, "The ELN is "+phase)
 		}
 		waited = true
-		if core.Interrupted() != nil {
+		if core.StopWaiting() {
 			core.LogInfo("Not waiting any longer for the ELN of %s: the operation was interrupted.", givenName)
 			return false
 		}
@@ -198,7 +198,7 @@ func WaitWhileUnhealthyRunning(givenName string) bool {
 		} else if ok && !restartsKnown {
 			restartsAtStart, restartsKnown = restarts, true
 		}
-		if core.Interrupted() != nil {
+		if core.StopWaiting() {
 			core.LogInfo("Not waiting any longer for the ELN of %s: the operation was interrupted.", givenName)
 			return false
 		}

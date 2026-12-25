@@ -354,7 +354,7 @@ func TestAdvancedUninstall_RemovesRootOwnedFiles(t *testing.T) {
 	}
 	claimed := false
 	for _, call := range *calls {
-		if strings.HasPrefix(call, "run --rm -v "+filepath.Join(core.WorkDir, "proxy")+":/claim "+core.ImageBusybox+" sh -c chown -Rh") {
+		if strings.HasPrefix(call, "run --rm ") && strings.Contains(call, " -v "+filepath.Join(core.WorkDir, "proxy")+":/claim "+core.ImageBusybox+" sh -c chown -Rh") {
 			claimed = true
 		}
 	}
@@ -467,5 +467,34 @@ func TestAdvancedUninstall_DeletesAnEmptyCredentialsFile(t *testing.T) {
 	AdvancedUninstall(false)
 	if core.ExistingFile(core.CredentialsPath()) {
 		t.Error("an empty credentials file was kept")
+	}
+}
+
+// The alerts' secrets go with the installation: nothing is left to tell about.
+// The file stays when it opens backups, else it goes.
+func TestAdvancedUninstall_DropsTheSecretsOfTheAlerts(t *testing.T) {
+	for _, backups := range []bool{true, false} {
+		coretest.CoreTestFixture(t)
+		configPath := core.JoinPath(core.WorkDir, core.DefaultConfigFilepath)
+		if err := core.WriteFileDefault(configPath, []byte("cli_state:\n  version: 3.0.0\n")); err != nil {
+			t.Fatal(err)
+		}
+		core.Conf.SetConfigFile(configPath)
+		if backups {
+			coretest.SetArchivePassword(t, "main", "p")
+		}
+		if err := core.UpdateCredentials("alerts", func(c *core.Credentials) error {
+			c.Alerts = core.AlertCredentials{MailPassword: "mail-secret"}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		restore := core.SetCrontabMocksForTest(func() (string, error) { return "", nil }, func(string) error { return nil })
+		AdvancedUninstall(false)
+		restore()
+		content, _ := os.ReadFile(core.CredentialsPath())
+		if strings.Contains(string(content), "mail-secret") || (len(content) > 0) != backups {
+			t.Errorf("with backups %v the file holds:\n%s", backups, content)
+		}
 	}
 }

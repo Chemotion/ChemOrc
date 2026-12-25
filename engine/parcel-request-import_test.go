@@ -163,3 +163,17 @@ func TestImportParcelFullParcelPassesImageCheck(t *testing.T) {
 		t.Error("the images were not loaded")
 	}
 }
+
+// A parcel with an older ELN than the instance runs is refused before
+// anything is loaded.
+func TestUpgradeFromParcelRefusesAnOlderELN(t *testing.T) {
+	d := parcelCheckFixture(t)
+	p := requestParcel(t, map[string]string{"eln": "test/chemotion:eln-4.0.0", "worker": "test/chemotion:eln-4.0.0", "db": "postgres:15"}, core.LatestForThisCLIRelease)
+	core.Conf.Set(core.JoinKey(core.InstancesWord, "air", "image"), "test/chemotion:eln-99.0.0")
+	if err := UpgradeFromParcel(p, "air"); err == nil || !strings.Contains(err.Error(), "never goes back") {
+		t.Errorf("UpgradeFromParcel = %v, want a refusal", err)
+	}
+	if d.loaded {
+		t.Error("docker load ran")
+	}
+}

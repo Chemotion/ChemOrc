@@ -274,8 +274,10 @@ const updateCheckInterval = 24 * time.Hour
 // --disable-autocheck).
 func AutoCheckUpdate() (required bool) {
 	verKey, timeKey := core.JoinKey(core.StateWord, "version"), core.JoinKey(core.StateWord, "version_checked_on")
-	if core.Conf.IsSet(verKey) && core.VersionCLI != core.Conf.GetString(verKey) {
-		core.LogWarn(nil, "%s version wrong in %s, be sure of what you are doing!", core.NameCLI, core.Conf.ConfigFileUsed())
+	if recorded := core.Conf.GetString(verKey); recorded != "" && NewerThanThis(recorded) {
+		core.LogWarn(nil, "This is %s %s, but %s was last written by the newer %s. Use the newer one: this one may not know all its settings.", core.NameCLI, core.VersionCLI, core.Conf.ConfigFileUsed(), recorded)
+	} else if recorded != "" && recorded != core.VersionCLI {
+		core.ZLog.Info().Str("before", recorded).Str("now", core.VersionCLI).Msgf("Another version of %s last wrote %s.", core.NameCLI, core.Conf.ConfigFileUsed())
 	}
 	if lastCheckedOn := core.Conf.GetTime(timeKey); !lastCheckedOn.IsZero() && time.Since(lastCheckedOn) < updateCheckInterval {
 		return false // checked recently, or disabled (a time in the future)

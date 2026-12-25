@@ -6,10 +6,10 @@ compose.override.yml: -rw-------
 shared/log: dtrwxrwxrwx
 === commands
 docker volume inspect g-1_chemotion_named --format {{index .Labels "net.chemotion.cli.project"}}|{{index .Labels "net.chemotion.orc.installation"}}|{{index .Labels "net.chemotion.orc.managed"}}
-docker volume inspect g-1_ --format {{index .Labels "net.chemotion.cli.project"}}|{{index .Labels "net.chemotion.orc.installation"}}|{{index .Labels "net.chemotion.orc.managed"}}
-docker volume inspect g-1_ --format {{index .Labels "net.chemotion.cli.project"}}|{{index .Labels "net.chemotion.orc.installation"}}|{{index .Labels "net.chemotion.orc.managed"}}
+docker volume inspect g-1_unnamed --format {{index .Labels "net.chemotion.cli.project"}}|{{index .Labels "net.chemotion.orc.installation"}}|{{index .Labels "net.chemotion.orc.managed"}}
+docker volume inspect g-1_empty --format {{index .Labels "net.chemotion.cli.project"}}|{{index .Labels "net.chemotion.orc.installation"}}|{{index .Labels "net.chemotion.orc.managed"}}
 docker volume inspect g-1_chemotion_spectra --format {{index .Labels "net.chemotion.cli.project"}}|{{index .Labels "net.chemotion.orc.installation"}}|{{index .Labels "net.chemotion.orc.managed"}}
-docker volume inspect g-1_ --format {{index .Labels "net.chemotion.cli.project"}}|{{index .Labels "net.chemotion.orc.installation"}}|{{index .Labels "net.chemotion.orc.managed"}}
+docker volume inspect g-1_scalar --format {{index .Labels "net.chemotion.cli.project"}}|{{index .Labels "net.chemotion.orc.installation"}}|{{index .Labels "net.chemotion.orc.managed"}}
 docker volume inspect g-1_prefixed --format {{index .Labels "net.chemotion.cli.project"}}|{{index .Labels "net.chemotion.orc.installation"}}|{{index .Labels "net.chemotion.orc.managed"}}
 === log
 {"choice":"default","decision":"service image","eln_version":"","instance":"g","level":"info","matrix":"none","message":"The services of g run the images of compose.yml","services":["db","other"]}
@@ -40,12 +40,12 @@ volumes:
       - net.chemotion.orc.project=g-1
       - net.chemotion.orc.managed=true
   unnamed:
-    name: g-1_
+    name: g-1_unnamed
     labels:
       - net.chemotion.orc.project=g-1
       - net.chemotion.orc.managed=true
   empty:
-    name: g-1_
+    name: g-1_empty
     labels:
       - net.chemotion.orc.project=g-1
       - net.chemotion.orc.managed=true
@@ -55,7 +55,7 @@ volumes:
       - net.chemotion.orc.project=g-1
       - net.chemotion.orc.managed=true
   scalar:
-    name: g-1_
+    name: g-1_scalar
     labels:
       - net.chemotion.orc.project=g-1
       - net.chemotion.orc.managed=true

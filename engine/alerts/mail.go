@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/Chemotion/chemOrc/core"
 )
@@ -52,7 +53,7 @@ func sendMail(s MailSettings, password string, m message) (err error) {
 		return core.ToError("%s does not answer as a mail server (are the port and the encryption right?): %w", s.Host, err)
 	}
 	defer client.Close()
-	if name := computer(); name != "this computer" && !strings.ContainsAny(name, " \r\n") {
+	if name := computer(); greets(name) {
 		if err := client.Hello(name); err != nil {
 			return core.ToError("%s refused the greeting: %w", s.Host, err)
 		}
@@ -71,7 +72,7 @@ func sendMail(s MailSettings, password string, m message) (err error) {
 			return core.ToError("%s takes no sign-in on port %d", s.Host, s.Port)
 		}
 		if err := client.Auth(mailAuth(s, password, methods)); err != nil {
-			return core.ToError("%s refused the user name or the password: %w", s.Host, withoutSecret(err, password))
+			return core.ToError("%s refused the user name or the password: %w", s.Host, withoutSecret(err, password, "\x00"+s.Username+"\x00"+password))
 		}
 	}
 	if err := client.Mail(s.From); err != nil {
@@ -123,10 +124,13 @@ func arrived(err error) bool {
 	return err == nil || errors.As(err, &refused)
 }
 
-// withoutSecret is err, unless it repeats the secret.
-func withoutSecret(err error, secret string) error {
-	if secret != "" && (strings.Contains(err.Error(), secret) || strings.Contains(err.Error(), base64.StdEncoding.EncodeToString([]byte(secret)))) {
-		return errors.New("the server's answer is left out, because it repeats the password")
+// withoutSecret is err, unless it repeats one of the secrets, plain or in
+// base64: the password as it is sent alone, and with the user name (PLAIN).
+func withoutSecret(err error, secrets ...string) error {
+	for _, secret := range secrets {
+		if secret != "" && (strings.Contains(err.Error(), secret) || strings.Contains(err.Error(), base64.StdEncoding.EncodeToString([]byte(secret)))) {
+			return errors.New("the server's answer is left out, because it repeats the password")
+		}
 	}
 	return err
 }
@@ -187,4 +191,10 @@ func (a *loginAuth) Next(question []byte, more bool) ([]byte, error) {
 		return []byte(a.password), nil
 	}
 	return nil, errors.New("the server asked something unexpected at the sign-in")
+}
+
+// greets reports whether name can stand in the greeting of a mail server; the
+// standard library's own ("localhost") does otherwise.
+func greets(name string) bool {
+	return name != "this computer" && !strings.ContainsFunc(name, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) })
 }
