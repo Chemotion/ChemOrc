@@ -44,7 +44,7 @@ const schema = 1
 var payloadPaths = []string{"payload/compose.yml", "payload/matrix.yml", "payload/chemcli"}
 
 var (
-	imageLine = regexp.MustCompile(`^\s*-?\s*image:\s*["']?([^"'\s#]+)`)
+	imageLine = regexp.MustCompile(`(?:^|[\s{,-])image:\s*["']?([^"'\s#,}]+)`)
 	imageRef  = regexp.MustCompile(`^[a-z0-9]+([._/-][a-z0-9]+)*(:[A-Za-z0-9._-]+)?(@sha256:[0-9a-f]{64})?$`)
 )
 
@@ -129,10 +129,14 @@ func fileHistoryImages(dir string, paths []string) ([]string, error) {
 	return refs, nil
 }
 
-// ImageLines are the image: values of a YAML file (compose or matrix).
+// ImageLines are the image: values of a YAML file (compose or matrix), also
+// those of a mapping on one line ({image: …}).
 func ImageLines(content []byte) (refs []string) {
 	for line := range strings.SplitSeq(string(content), "\n") {
-		if m := imageLine.FindStringSubmatch(line); m != nil {
+		if strings.HasPrefix(strings.TrimSpace(line), "#") {
+			continue
+		}
+		for _, m := range imageLine.FindAllStringSubmatch(line, -1) {
 			refs = append(refs, m[1])
 		}
 	}

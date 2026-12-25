@@ -7,9 +7,9 @@ on:
       - "[0-9]+.[0-9]+.[0-9]+"
       - "[0-9]+.[0-9]+.[0-9]+-*"
 
-# the docs commit and the release need to write; nothing needs packages
+# only the docs commit and the release write (see those jobs)
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   test:
@@ -29,6 +29,8 @@ jobs:
     # Full releases only: the reference of a pre-release is committed with it.
     if: ${{ !contains(github.ref_name, '-') }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: write # pushes the regenerated reference
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -60,6 +62,8 @@ jobs:
   build-release-binary:
     needs: [test, check-citation]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write # creates the release
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
@@ -94,6 +98,8 @@ jobs:
           # ignores -X for a package that doesn't exist (0.2.x shipped
           # binaries with the hardcoded version after a repository rename).
           LDFLAGS="-s -w -X $(go list -m)/core.VersionCLI=${VERSION}"
+          # publisher, product and version of chemOrc.exe; only the Windows build reads it
+          .github/scripts/windows-details.sh make "${VERSION}"
           CGO_ENABLED=0   GOOS=linux    GOARCH=amd64  go  build -trimpath -ldflags="${LDFLAGS}" -o chemOrc
           CGO_ENABLED=0   GOOS=darwin   GOARCH=arm64  go  build -trimpath -ldflags="${LDFLAGS}" -o chemOrc.arm.osx
           CGO_ENABLED=0   GOOS=darwin   GOARCH=amd64  go  build -trimpath -ldflags="${LDFLAGS}" -o chemOrc.amd.osx
@@ -111,6 +117,7 @@ jobs:
             exit 1
           fi
           rm -rf logs
+          .github/scripts/windows-details.sh check "${VERSION}" "$PWD/chemOrc.exe"
       - name: Release Binaries
         uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3
         if: startsWith(github.ref, 'refs/tags/')

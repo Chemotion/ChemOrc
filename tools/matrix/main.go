@@ -109,6 +109,9 @@ func main() {
 	}
 	fmt.Fprintln(os.Stderr, checklist)
 
+	if *composeSource == *payload {
+		fmt.Fprintf(os.Stderr, "note: without -compose the release's file is taken to be %s itself: only what chemOrc writes besides it is compared. Give the release's own compose.yml to compare the two files.\n", *payload)
+	}
 	release, err := readCompose(*composeSource)
 	check(err, "the release's compose.yml")
 	ours, err := readCompose(*payload)

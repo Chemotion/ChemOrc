@@ -426,7 +426,7 @@ func checkApply(elnDir string, feed *patchfeed.Feed) ([]patchfeed.Problem, error
 		if !e.KnownSchema() || e.Withdrawn() {
 			continue
 		}
-		chain, err := idx.Closure(e.ID)
+		chain, err := idx.Closure(e.ID, "")
 		if err != nil {
 			continue // rule 8 has said so
 		}
