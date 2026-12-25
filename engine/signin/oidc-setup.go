@@ -30,6 +30,8 @@ type ELNOIDC struct {
 	Issuer    string `json:"issuer"`
 	ClientID  string `json:"clientId"`
 	HasSecret bool   `json:"hasSecret"`
+	// RedirectURI is where the ELN lets the provider send users back to.
+	RedirectURI string `json:"redirectUri"`
 }
 
 // OIDCProvider is what a provider says about itself at
@@ -255,7 +257,7 @@ type elnOIDCState struct {
 // never reads the settings of other services: they hold secrets too.
 const elnOIDCQuery = `WITH p AS (SELECT CASE WHEN jsonb_typeof(configs) = 'object' THEN configs ELSE '{}'::jsonb END AS c FROM matrices WHERE name = 'userProvider' AND deleted_at IS NULL)
 SELECT json_build_object(
-'settings', (SELECT json_build_object('enable', coalesce(c->'openid_connect'->'enable' = 'true'::jsonb, false), 'label', coalesce(c->'openid_connect'->>'label', ''), 'issuer', coalesce(c->'openid_connect'->>'issuer', ''), 'clientId', coalesce(c->'openid_connect'->>'client_id', ''), 'hasSecret', coalesce(c->'openid_connect'->>'client_secret', '') <> '') FROM p WHERE jsonb_typeof(c->'openid_connect') = 'object'),
+'settings', (SELECT json_build_object('enable', coalesce(c->'openid_connect'->'enable' = 'true'::jsonb, false), 'label', coalesce(c->'openid_connect'->>'label', ''), 'issuer', coalesce(c->'openid_connect'->>'issuer', ''), 'clientId', coalesce(c->'openid_connect'->>'client_id', ''), 'hasSecret', coalesce(c->'openid_connect'->>'client_secret', '') <> '', 'redirectUri', coalesce(c->'openid_connect'->>'redirect_uri', '')) FROM p WHERE jsonb_typeof(c->'openid_connect') = 'object'),
 'others', (SELECT coalesce(json_agg(e.key ORDER BY e.key), '[]'::json) FROM p, jsonb_each(p.c) e WHERE jsonb_typeof(e.value) = 'object' AND e.value->'enable' = 'true'::jsonb AND e.key NOT IN ('openid_connect', 'extra_rules')),
 'accounts', (SELECT count(*) FROM users WHERE deleted_at IS NULL AND providers ? 'openid_connect'))`
 
@@ -398,6 +400,12 @@ func oidcRegisterStep(inst OIDCInstance) SetupStep {
 // look at the provider's email_verified.
 const oidcMailWarning = "The ELN recognises people by the e-mail address the provider sends, and does not check that the provider has verified it: use only a provider whose users can't enter somebody else's address."
 
+// oldReturnAddress: the ELN names another return address than the one the
+// instance's address makes now.
+func (inst OIDCInstance) oldReturnAddress() bool {
+	return inst.SignIn.RedirectURI != "" && inst.SignIn.RedirectURI != inst.RedirectURI
+}
+
 func oidcSignInStep(inst OIDCInstance, button string, err error) SetupStep {
 	step := SetupStep{Key: "sign-in", Title: "Switch the sign-in on in the ELN", State: StepTodo}
 	switch {
@@ -405,6 +413,8 @@ func oidcSignInStep(inst OIDCInstance, button string, err error) SetupStep {
 		step.Text = "The instance is off. Turn it on to see and change its sign-in."
 	case err != nil:
 		step.State, step.Text = StepWaiting, "The ELN doesn't answer yet. It may still be starting."
+	case inst.SignIn.Enable && inst.oldReturnAddress():
+		step.State, step.Text = StepProblem, "The instance's address has changed: the provider is still told to send users back to "+inst.SignIn.RedirectURI+". Have the new redirect URI registered with the provider, save the sign-in again and restart the instance."
 	case inst.SignIn.Enable && button == inst.SignIn.Label:
 		step.State, step.Text = StepDone, "The start page has the button \"Login with "+button+"\". "+oidcMailWarning
 	case inst.SignIn.Enable || button != "":

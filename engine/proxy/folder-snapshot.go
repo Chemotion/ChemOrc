@@ -90,6 +90,10 @@ func (s *folderSnapshot) restore() {
 		if !f.kept {
 			continue
 		}
+		if errMake := os.MkdirAll(filepath.Dir(p), 0o755); errMake != nil {
+			core.LogWarn(errMake, "Could not make the folder of %s again", p)
+			continue
+		}
 		if errWrite := core.WriteFileAtomic(p, f.content, f.mode); errWrite != nil {
 			core.LogWarn(errWrite, "Could not put %s back", p)
 		}

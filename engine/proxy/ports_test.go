@@ -128,10 +128,18 @@ func TestInstancesToRestartAfterATypeChange(t *testing.T) {
 	if got := InstancesToRestart("nginx"); len(got) != 1 || got[0] != "web" {
 		t.Errorf("after nginx to traefik: %v, want [web]", got)
 	}
-	for _, old := range []string{"traefik", ""} {
-		if got := InstancesToRestart(old); got != nil {
-			t.Errorf("from %q: %v, want none", old, got)
-		}
+	if got := InstancesToRestart(""); len(got) != 1 || got[0] != "web" {
+		t.Errorf("Traefik where no proxy was: %v, want [web]", got)
+	}
+	if got := InstancesToRestart("traefik"); got != nil {
+		t.Errorf("Traefik as before: %v, want none", got)
+	}
+	// nginx reaches a running instance over a network it joins
+	if err := writeProxyCompose(core.ProxyCompanion.Dir(), "services: {}\n", ProxySettings{Type: "nginx", HTTPPort: 80, SSL: core.SSLNone}); err != nil {
+		t.Fatal(err)
+	}
+	if got := InstancesToRestart(""); got != nil {
+		t.Errorf("nginx where no proxy was: %v, want none", got)
 	}
 }
 

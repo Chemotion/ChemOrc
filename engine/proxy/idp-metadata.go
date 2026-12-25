@@ -2,8 +2,10 @@ package proxy
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/xml"
 	"errors"
 	"fmt"
@@ -206,11 +208,16 @@ func (e *idpEntity) describe(now time.Time) (IdpReport, error) {
 	if !e.validUntil.IsZero() && e.validUntil.Sub(now) < core.IdpMetadataExpiryWarn {
 		warn("It is valid until %s only, and no one can sign in after that unless the proxy has a newer one. Better give its address: the proxy then fetches it again by itself.", e.validUntil.Format("2006-01-02"))
 	}
+	var seen [][]byte
 	for _, raw := range e.rawCertificates {
 		der, err := base64.StdEncoding.DecodeString(strings.Join(strings.Fields(raw), ""))
 		if err != nil {
 			continue
 		}
+		if slices.ContainsFunc(seen, func(other []byte) bool { return bytes.Equal(other, der) }) {
+			continue // named twice
+		}
+		seen = append(seen, der)
 		cert, err := x509.ParseCertificate(der)
 		if err != nil {
 			continue
@@ -280,13 +287,58 @@ func CheckIdpMetadataContent(content []byte) (IdpReport, error) {
 	return readIdpReport(bytes.NewReader(content))
 }
 
-// StoreIdpMetadata checks the content of a metadata file and keeps it in
-// folder: the proxy's, or the one with the files for an own Apache.
-func StoreIdpMetadata(folder string, content []byte) (path string, report IdpReport, err error) {
+// idpMetadataPath is where the proxy's folder keeps the content of a metadata
+// file: each content has a name of its own, so that the settings of before
+// still find theirs when a change fails or is gone back on.
+func idpMetadataPath(content []byte) string {
+	sum := sha256.Sum256(content)
+	ext := filepath.Ext(core.IdpMetadataFilename)
+	return filepath.Join(core.ProxyCompanion.Dir(), strings.TrimSuffix(core.IdpMetadataFilename, ext)+"-"+hex.EncodeToString(sum[:6])+ext)
+}
+
+// StoreProxyIdpMetadata checks the content of a metadata file and keeps it in
+// the proxy's folder; RemoveUnusedIdpMetadata removes what is replaced.
+func StoreProxyIdpMetadata(content []byte) (path string, report IdpReport, err error) {
+	return storeIdpMetadata(idpMetadataPath(content), content)
+}
+
+// StoreOwnApacheIdpMetadata is StoreProxyIdpMetadata for the folder with the
+// files for an own Apache, which names the file itself.
+func StoreOwnApacheIdpMetadata(content []byte) (path string, report IdpReport, err error) {
+	return storeIdpMetadata(filepath.Join(OwnApacheFolder(), core.IdpMetadataFilename), content)
+}
+
+// RemoveUnusedIdpMetadata removes the metadata files in the proxy's folder
+// that neither its settings nor those it last worked with name.
+func RemoveUnusedIdpMetadata() {
+	if core.DryRun() {
+		return
+	}
+	used := map[string]bool{}
+	if settings, known := ReadProxySettings(); known {
+		used[filepath.Base(settings.IdpMetadata)] = true
+	}
+	if worked, known := workedSettings(); known {
+		used[filepath.Base(worked.IdpMetadata)] = true
+	}
+	ext := filepath.Ext(core.IdpMetadataFilename)
+	files, _ := filepath.Glob(filepath.Join(core.ProxyCompanion.Dir(), strings.TrimSuffix(core.IdpMetadataFilename, ext)+"*"+ext))
+	for _, file := range files {
+		if used[filepath.Base(file)] {
+			continue
+		}
+		if err := os.Remove(file); err != nil {
+			core.LogWarn(err, "Could not remove the unused IdP metadata %s", file)
+			continue
+		}
+		core.LogDecision("", "idp metadata").Str("file", file).Str("choice", "removed").Str("reason", "no longer used").Msg("Removed IdP metadata the proxy no longer uses.")
+	}
+}
+
+func storeIdpMetadata(path string, content []byte) (_ string, report IdpReport, err error) {
 	if report, err = CheckIdpMetadataContent(content); err != nil {
 		return "", report, err
 	}
-	path = filepath.Join(folder, core.IdpMetadataFilename)
 	if core.DryRun() {
 		core.LogInfo("[DRY-RUN] Would keep the IdP metadata of %s in %s.", report.EntityID, path)
 		return path, report, nil

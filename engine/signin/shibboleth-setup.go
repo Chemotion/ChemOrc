@@ -59,6 +59,9 @@ type ShibbolethInstance struct {
 	// Registration is nil while there is none for this address and IdP.
 	Registration *core.ShibbolethRegistration `json:"registration"`
 	SignIn       ELNShibboleth                `json:"signIn"`
+	// SignInRead: SignIn is what the ELN has, not the defaults because it
+	// is off or didn't answer.
+	SignInRead bool `json:"signInRead"`
 	// OtherSignIns are other sign-in services switched on in the ELN.
 	OtherSignIns []string    `json:"otherSignIns"`
 	Accounts     int         `json:"accounts"` // that have signed in with Shibboleth
@@ -303,6 +306,7 @@ func ShibbolethSetup() (ShibbolethGuide, error) {
 		if up {
 			var found elnSignIns
 			if found, errELN = readELNSignIns(name); errELN == nil {
+				inst.SignInRead = true
 				if found.Settings != nil {
 					inst.SignIn = found.Settings.withDefaults(defaultELNShibboleth())
 				}
@@ -514,7 +518,8 @@ func EnableShibboleth(source string, content []byte, contact *string, keyBits in
 		keyBits = settings.ShibbolethKeyBits
 	}
 	if len(content) > 0 {
-		source, report, err = proxy.StoreIdpMetadata(core.ProxyCompanion.Dir(), content)
+		source, report, err = proxy.StoreProxyIdpMetadata(content)
+		defer proxy.RemoveUnusedIdpMetadata()
 	} else {
 		report, err = proxy.CheckIdpMetadata(source)
 	}
@@ -532,9 +537,7 @@ func EnableShibboleth(source string, content []byte, contact *string, keyBits in
 	}
 	// the running container keeps the old settings until it is made again
 	if wasRunning {
-		if err = proxy.StopProxy(); err != nil {
-			return settings.Type, report, err
-		}
+		return settings.Type, report, proxy.RestartProxy()
 	}
 	return settings.Type, report, proxy.StartProxy()
 }
@@ -711,8 +714,8 @@ func recordShibbolethEnabled(givenName string, enabled bool) {
 	if core.Conf.GetBool(key) == enabled {
 		return
 	}
-	core.Conf.Set(key, enabled)
-	if err := core.WriteConfig(false); err != nil {
+	err := core.UpdateConfig(func(c *core.ConfigChange) error { return c.Set(key, enabled) })
+	if err != nil {
 		core.LogWarn(err, "Could not record in %s that the Shibboleth sign-in of %s is %s", core.DefaultConfigFilepath, givenName, map[bool]string{true: "on", false: "off"}[enabled])
 	}
 }

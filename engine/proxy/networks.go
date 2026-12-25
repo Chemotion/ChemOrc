@@ -189,6 +189,19 @@ func pruneProxyNetworks() {
 	}
 }
 
+// LeftProxyNetwork removes the network with the proxy that the instance
+// givenName was on until this start, when no proxy routes it any more: while
+// it still ran with it, the network could not go. One that is routed keeps it.
+func LeftProxyNetwork(givenName string) {
+	if core.DryRun() {
+		return
+	}
+	if instances, err := core.GetInstances(); err != nil || (ProxyConfigured() && slices.ContainsFunc(proxiedInstances(instances), func(inst namedInstance) bool { return inst.Name == givenName })) {
+		return
+	}
+	pruneProxyNetworks()
+}
+
 // networkKey is the key of an instance's network in the proxy's compose
 // file: its folder, unless that is a key the file has already (the default
 // network's, the shared one's), which would make a duplicate key.

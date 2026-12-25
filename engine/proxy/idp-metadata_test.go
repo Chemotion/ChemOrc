@@ -116,11 +116,11 @@ func TestCheckIdpMetadataFromAddress(t *testing.T) {
 func TestStoreIdpMetadata(t *testing.T) {
 	coretest.CoreTestFixture(t)
 	good := []byte(realIdpMetadata(t, "", true, true))
-	path, _, err := StoreIdpMetadata(core.ProxyCompanion.Dir(), good)
+	path, _, err := StoreProxyIdpMetadata(good)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := StoreIdpMetadata(core.ProxyCompanion.Dir(), []byte("<x/>")); err == nil {
+	if _, _, err := StoreProxyIdpMetadata([]byte("<x/>")); err == nil {
 		t.Error("useless metadata was stored")
 	}
 	if kept, err := os.ReadFile(path); err != nil || string(kept) != string(good) {
@@ -154,5 +154,41 @@ func TestAskProxy(t *testing.T) {
 	answer, err := AskProxy(ProxyQuestion{PublicURL: "https://eln.example.org:" + port, Path: "/users/auth"})
 	if err != nil || answer.Status != http.StatusFound || answer.Location != "https://idp.example.org/sso?x=1" {
 		t.Errorf("answer = %+v, %v", answer, err)
+	}
+}
+
+// New metadata doesn't overwrite what the settings of before name: a change
+// that fails, or is gone back on, still finds it. What nothing names goes.
+func TestIdpMetadataOfTheFormerSettingsStays(t *testing.T) {
+	coretest.CoreTestFixture(t)
+	first := []byte(realIdpMetadata(t, "", true, true))
+	former, _, err := StoreProxyIdpMetadata(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	compose := "x-chemorc-settings: {type: apache, http_port: 80, https_port: 443, ssl: custom, shibboleth: true, idp_metadata: " + former + "}\nservices: {}\n"
+	if err := os.WriteFile(core.ProxyCompanion.ComposePath(), []byte(compose), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	next, _, err := StoreProxyIdpMetadata([]byte(realIdpMetadata(t, "", true, true)))
+	if err != nil || next == former {
+		t.Fatalf("stored at %s, the former at %s (%v)", next, former, err)
+	}
+	RemoveUnusedIdpMetadata() // the change failed: the settings still name the former
+	if kept, err := os.ReadFile(former); err != nil || string(kept) != string(first) {
+		t.Errorf("the metadata in use is gone: %v", err)
+	}
+	if core.ExistingFile(next) {
+		t.Error("the unused metadata stayed")
+	}
+}
+
+// A certificate that the metadata names twice is reported once.
+func TestIdpMetadataCertificateNamedTwice(t *testing.T) {
+	content := realIdpMetadata(t, "", true, true)
+	from, to := strings.Index(content, "<md:KeyDescriptor"), strings.Index(content, "</md:KeyDescriptor>")+len("</md:KeyDescriptor>")
+	report, err := CheckIdpMetadataContent([]byte(content[:to] + content[from:to] + content[to:]))
+	if err != nil || len(report.Certificates) != 1 {
+		t.Errorf("certificates = %+v (%v)", report.Certificates, err)
 	}
 }

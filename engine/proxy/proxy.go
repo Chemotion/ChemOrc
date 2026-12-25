@@ -124,10 +124,14 @@ func ConfigureProxyAt(dashboardPort int, proxyType string, httpPort, httpsPort i
 	}
 	// a failure from here on leaves the proxy's folder as it was
 	folder := snapshotProxyFolder(core.ProxyCompanion.Dir())
+	signIn := core.ReadShibbolethSettings()
 	written := false
 	defer func() {
 		if err != nil && !written {
 			folder.restore()
+			putSignInBack(signIn)
+			// the instances' files follow the proxy as it was
+			syncProxyRouting()
 		}
 	}()
 	if certificate != nil {
@@ -164,6 +168,20 @@ func ConfigureProxyAt(dashboardPort int, proxyType string, httpPort, httpsPort i
 	warnEnvPublicURLConflicts()
 	pruneProxyNetworks()
 	return errRefresh
+}
+
+// putSignInBack undoes leaveOwnApache, if it changed anything.
+func putSignInBack(before core.ShibbolethSettings) {
+	if !before.Own() || core.ReadShibbolethSettings().Own() {
+		return
+	}
+	if err := SaveShibbolethSettings(before); err != nil {
+		core.LogWarn(err, "The browsers reach your own Apache, but %s could not be told so again", core.DefaultConfigFilepath)
+		return
+	}
+	if err := WriteOwnApacheFiles(); err != nil {
+		core.LogWarn(err, "Could not write the files for your Apache again")
+	}
 }
 
 // writeProxyFiles writes the proxy's files for settings and the current
@@ -879,7 +897,9 @@ func SetInstanceShibbolethAppID(name, appID string) error {
 // settings other than those it last worked with, it goes back to those
 // (goBack) and still returns an error. A download that was cancelled changes
 // nothing: the proxy that runs goes on, and the new settings wait for the next
-// start.
+// start. Once the images are there, a change of settings is finished or taken
+// back whatever signal comes: ending in between would leave a web server that
+// fails, or the files of one proxy with the container of the other.
 func StartProxy() (err error) {
 	done := core.ActionStart("proxy start", "")
 	defer func() { done(err, recover()) }()
@@ -889,7 +909,13 @@ func StartProxy() (err error) {
 	settings, known := ReadProxySettings()
 	worked, hasWayBack := workedSettings()
 	hasWayBack = hasWayBack && known && worked != settings
-	err = bringUp(settings)
+	err = pullProxyImages()
+	if err == nil {
+		if hasWayBack {
+			defer core.HoldInterrupt("start of the reverse proxy")(&err)
+		}
+		err = bringUp(settings)
+	}
 	if err == nil && hasWayBack {
 		if err = watchStart(settings); err != nil {
 			err = fmt.Errorf("failed to start proxy service: %w", err)
@@ -904,8 +930,36 @@ func StartProxy() (err error) {
 	return err
 }
 
+// RestartProxy stops the proxy that runs and starts it with the files in its
+// folder, after a change of its settings. The images are downloaded while
+// the former proxy still serves. From its stop on, a signal is held until a
+// proxy runs again: ending in between would leave none.
+func RestartProxy() (err error) {
+	done := core.ActionStart("proxy restart", "")
+	defer func() { done(err, recover()) }()
+	if err := pullProxyImages(); err != nil {
+		return err
+	}
+	defer core.HoldInterrupt("restart of the reverse proxy")(&err)
+	// a Ctrl-C of the terminal ends the stop as well; the start then puts
+	// right what is left
+	if err := StopProxy(); err != nil && core.Interrupted() == nil {
+		return err
+	}
+	return StartProxy()
+}
+
+// pullProxyImages downloads the images of the proxy that are not here yet.
+func pullProxyImages() error {
+	if err := core.PullMissing("", core.ProxyCompanion.Dir()); err != nil {
+		return fmt.Errorf("failed to download the images of the proxy: %w", err)
+	}
+	return nil
+}
+
 // bringUp starts the proxy with the files in its folder, which were written
-// for settings (the zero value for a compose file without them).
+// for settings (the zero value for a compose file without them). Its images
+// were downloaded before (pullProxyImages).
 func bringUp(settings ProxySettings) error {
 	proxyDir := core.ProxyCompanion.Dir()
 	// a self-signed certificate near its end is replaced before the web
@@ -914,9 +968,6 @@ func bringUp(settings ProxySettings) error {
 		if err := ensureProxyCertificate(proxyDir, settings.SSL, settings.Type); err != nil {
 			core.LogWarn(err, "Could not renew the proxy's self-signed certificate")
 		}
-	}
-	if err := core.PullMissing("", proxyDir); err != nil {
-		return fmt.Errorf("failed to download the images of the proxy: %w", err)
 	}
 	status, _ := ProxyStatus()
 	// the external networks its compose file names (also Traefik's shared one)
@@ -1161,10 +1212,11 @@ func GenerateShibbolethSPCert(certPath, keyPath string, bits int) error {
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(certPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0644); err != nil {
+	// the key first: a certificate that is there counts as a whole pair
+	if err := core.WriteFileAtomic(keyPath, pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(priv)}), core.PrivateFileMode); err != nil {
 		return err
 	}
-	return os.WriteFile(keyPath, pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(priv)}), 0600)
+	return core.WriteFileAtomic(certPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0644)
 }
 
 // rsaCertificate reports whether the PEM certificate at path has an RSA key.

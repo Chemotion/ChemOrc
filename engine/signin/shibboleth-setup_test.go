@@ -249,7 +249,7 @@ func TestEnableShibbolethRefusesTypeSwitchBeforeWriting(t *testing.T) {
 	if !errors.Is(err, ErrShibbolethSetup) || !strings.Contains(err.Error(), "traefik") {
 		t.Errorf("traefik to apache: %v", err)
 	}
-	if _, statErr := os.Stat(filepath.Join(core.ProxyCompanion.Dir(), core.IdpMetadataFilename)); !os.IsNotExist(statErr) {
-		t.Errorf("an IdP file was written: %v", statErr)
+	if files, _ := filepath.Glob(filepath.Join(core.ProxyCompanion.Dir(), "idp-metadata*")); len(files) != 0 {
+		t.Errorf("an IdP file was written: %v", files)
 	}
 }
