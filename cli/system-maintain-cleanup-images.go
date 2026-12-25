@@ -196,7 +196,8 @@ func settleImageOneOff(answer string) {
 }
 
 // imageOneOffSkips are the commands the one-off never interrupts: cleanup
-// does it itself, uninstall has its own offer.
+// does it itself, uninstall has its own offer. The commands that start the
+// dashboard are not interrupted either.
 var imageOneOffSkips = []string{"cleanup", "uninstall"}
 
 // offerImageOneOff is the one-off image cleanup at the move to 3.0: on the
@@ -209,7 +210,7 @@ func offerImageOneOff(cmd *cobra.Command) error {
 	if quietMode() || !stdioIsTerminal() || core.DryRun() || os.Getenv(core.InvokedByEnv) == core.IfaceCron || core.PendingMigration != "" {
 		return nil
 	}
-	if cmd != nil && core.ElementInSlice(cmd.Name(), &imageOneOffSkips) != -1 {
+	if cmd != nil && (isSelfLocking(cmd) || core.ElementInSlice(cmd.Name(), &imageOneOffSkips) != -1) {
 		return nil
 	}
 	if !core.ExistingFile(core.Conf.ConfigFileUsed()) {
@@ -219,6 +220,11 @@ func offerImageOneOff(cmd *cobra.Command) error {
 	if err != nil || record.OneOff != "" {
 		return nil
 	}
+	release, ok := lockForOffer(cmd, "image one-off")
+	if !ok {
+		return nil
+	}
+	defer release()
 	if !anyInstanceUp() {
 		core.LogDecision("", "image one-off").Str("choice", "not offered").Str("reason", "no instance is up").Msg("The one-off image cleanup waits until an instance is up")
 		return nil

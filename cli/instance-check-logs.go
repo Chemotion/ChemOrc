@@ -92,7 +92,7 @@ var logDumpCmd = &cobra.Command{
 }
 
 func init() {
-	logInstanceRootCmd.Flags().String("service", core.PrimaryService, "show the log of a given service")
+	logInstanceRootCmd.Flags().String("service", "", "show the log of this service (default: ask)")
 	logInstanceRootCmd.Flags().Bool("all", false, "show the logs of all services")
 	logInstanceRootCmd.Flags().Bool("details", false, toSprintf("--details flag as received by %s logs command", core.Virtualizer))
 	logInstanceRootCmd.Flags().Bool("follow", false, toSprintf("--follow flag as received by %s logs command", core.Virtualizer))

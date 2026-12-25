@@ -267,6 +267,32 @@ func runConfig(t *testing.T, args ...string) (string, error) {
 	return out, err
 }
 
+// A key set for every environment does nothing while production has its own
+// value: the command says so, and only then.
+func TestASharedKeyThatProductionOverrides(t *testing.T) {
+	teardown := testSetup(t)
+	defer teardown()
+	config.ImageFileReader = func(_, name string) (string, bool, error) {
+		return converterImageFile, name == "config/converter.yml", nil
+	}
+	for _, c := range []struct {
+		key, value, section string
+		warned              bool
+	}{
+		{"ext", "[.aif]", "shared", true},
+		{"url", "http://other:4000/", "shared", false},
+		{"ext", "[.cif]", "production", false},
+	} {
+		out, err := runConfig(t, "set", "config/converter.yml", "--key", c.key, "--value", c.value, "--section", c.section)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(out, "has its own value for ext"); got != c.warned {
+			t.Errorf("%s in %s: warned = %v, want %v\n%s", c.key, c.section, got, c.warned, out)
+		}
+	}
+}
+
 // set and delete --key take a section; view --sections shows both apart and
 // marks a shared key production has its own value for.
 func TestConfigSectionsFromTheCLI(t *testing.T) {

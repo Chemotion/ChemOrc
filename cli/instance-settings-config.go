@@ -241,6 +241,9 @@ var configSetCmd = &cobra.Command{
 		if !ok {
 			return toError("%s is not a file the config commands edit", filename)
 		}
+		if flagChanged(cmd, "value") && !flagChanged(cmd, "key") {
+			return toError("--value needs --key: which key gets it")
+		}
 		if filename == core.InstanceEnvFilename && !quietMode() && !flagChanged(cmd, "key") {
 			q, err := newEnvQuestions(instanceName)
 			if err != nil {
@@ -271,9 +274,33 @@ var configSetCmd = &cobra.Command{
 			return toError("failed to set config key %s in %s: %w", key, filename, err)
 		}
 		core.ShowDone("Configuration key %s successfully set in %s for instance %s.", "set configuration key %s in %s for instance %s", key, filename, instanceName)
+		if flagVal(cmd, "section") == "shared" {
+			warnProductionWins(instanceName, kind, key, filename)
+		}
 
 		return offerConfigRestart(instanceName, wasRunning, changed)
 	},
+}
+
+// warnProductionWins says when a key set in the shared section has no effect,
+// because the production section, which the ELN runs as, has its own value.
+func warnProductionWins(instanceName, kind, key, filename string) {
+	secs, err := config.GetConfigSections(instanceName, kind)
+	if err != nil {
+		core.ZLog.Warn().Err(err).Str("instance", instanceName).Str("file", filename).Msg("Could not check whether production has its own value")
+		return
+	}
+	var own []string
+	for name := range flattenStructuredPairs(secs.Production) {
+		if name == key || strings.HasPrefix(name, key+".") || strings.HasPrefix(key, name+".") {
+			own = append(own, name)
+		}
+	}
+	if len(own) == 0 {
+		return
+	}
+	slices.Sort(own)
+	core.ZBoth.Warn().Str("instance", instanceName).Msgf("The production section of %s has its own value for %s, and the ELN uses that one: set the key with --section production to change what the ELN reads.", filename, strings.Join(own, ", "))
 }
 
 var configDeleteCmd = &cobra.Command{

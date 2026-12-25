@@ -1,11 +1,14 @@
 package cli
 
 import (
+	"bytes"
+	"errors"
 	"io"
 	"strings"
 	"testing"
 
 	"github.com/Chemotion/chemOrc/core"
+	"github.com/rs/zerolog"
 )
 
 // Quiet mode prints nothing, so it cannot show a generated password: a bare
@@ -159,5 +162,25 @@ func TestUserUpdateIsOneCall(t *testing.T) {
 		if !strings.Contains(updates[0], want) {
 			t.Errorf("the update lacks %s: %s", want, updates[0])
 		}
+	}
+}
+
+// The console may repeat the address that was typed, the log may not.
+func TestUserFailureKeepsTheAddressOutOfTheLog(t *testing.T) {
+	teardown := testSetup(t)
+	defer teardown()
+	origLog := core.ZLog
+	defer func() { core.ZLog = origLog }()
+	core.Conf.Set(core.JoinKey(core.StateWord, "quiet"), false)
+	var logged bytes.Buffer
+	console := captureOutput(func() {
+		core.ZLog = zerolog.New(&logged)
+		logCommandFailure(userActionCmds[2], errors.New("a user with email jane@example.org already exists in instance lab"))
+	})
+	if !strings.Contains(console, "jane@example.org") {
+		t.Errorf("the console does not name the address: %s", console)
+	}
+	if text := logged.String(); strings.Contains(text, "jane") || !strings.Contains(text, "already exists in instance lab") || !strings.Contains(text, `"ref"`) {
+		t.Errorf("log line: %s", text)
 	}
 }

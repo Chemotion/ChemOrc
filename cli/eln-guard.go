@@ -31,7 +31,10 @@ func elnGuarded(path string) bool {
 // isn't one of the few still allowed; nil otherwise (see
 // core.RefuseBelowMinimumELN).
 func refuseBelowMinimumELN(root *cobra.Command, path, givenName string) error {
-	if givenName == "" || !elnGuarded(path) || runsBelowMinimum(commandAt(root, path)) {
+	cmd := commandAt(root, path)
+	// setting up a sign-in changes the instance's ELN too
+	guarded := elnGuarded(path) || strings.HasPrefix(path, "system plugins sign-in ") && cmd != nil && readsInstance(cmd)
+	if givenName == "" || !guarded || runsBelowMinimum(cmd) {
 		return nil
 	}
 	return core.RefuseBelowMinimumELN(givenName)

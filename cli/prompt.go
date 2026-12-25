@@ -151,7 +151,7 @@ func realMultiSelect(msg string, choices []string, selected []bool) (result []in
 
 // A simple yes or no question prompt. Yes = True, No = False.
 func realSelectYesNo(question string, defValue bool) (result bool) {
-	core.ZLog.Debug().Msgf("Binary question: %s; default is: %t", question, defValue)
+	logQuestion("Binary question: %s; default is: "+strconv.FormatBool(defValue), question)
 	result = defValue
 	err := runField(prompt.NewConfirm().Title(question).Inline(true).Value(&result))
 	checkPromptErr(err, "yes/no")
@@ -167,7 +167,7 @@ func realConfirmDescribed(question, description string, defValue bool) (result b
 		consoleln(description)
 		return realSelectYesNo(question, defValue)
 	}
-	core.ZLog.Debug().Msgf("Binary question: %s; default is: %t", question, defValue)
+	logQuestion("Binary question: %s; default is: "+strconv.FormatBool(defValue), question)
 	result = defValue
 	err := runField(prompt.NewConfirm().Title(question).Description(description).Value(&result))
 	checkPromptErr(err, "yes/no")
@@ -204,11 +204,11 @@ func realGetStringDescribed(msg, description, def string, validator func(string)
 		}
 		return realGetString(msg, []string{def}, validator)
 	}
-	core.ZLog.Debug().Msgf("String prompt with message: %s", msg)
+	logQuestion("String prompt with message: %s", msg)
 	result = def
 	err := runField(prompt.NewInput().Title(msg).Description(description).Validate(nonNilValidator(validator)).Value(&result))
 	checkPromptErr(err, "text input")
-	core.ZLog.Debug().Msgf("Given answer: %s", result)
+	logAnswer(msg, result)
 	return
 }
 
@@ -367,7 +367,7 @@ func nonNilValidator(validator func(string) error) func(string) error {
 
 // Get user input in form of a string by giving them the message.
 func realGetString(message string, suggestions []string, validator func(string) error) (result string) {
-	core.ZLog.Debug().Msgf("String prompt with message: %s", message)
+	logQuestion("String prompt with message: %s", message)
 	validator = nonNilValidator(validator)
 	var err error
 	switch len(suggestions) {
@@ -391,19 +391,37 @@ func realGetString(message string, suggestions []string, validator func(string) 
 			Inline(false).Validate(validator).Value(&result))))
 	}
 	checkPromptErr(err, "text input")
-	if unloggedAnswer(message) {
-		core.ZLog.Debug().Msg("Given answer: " + core.Redacted)
-	} else {
-		core.ZLog.Debug().Msgf("Given answer: %s", result)
-	}
+	logAnswer(message, result)
 	return
 }
 
+// personalQuestions start the questions whose answers are never logged: who
+// a person is, or the login of a storage or a mail server. (E-mail addresses
+// are taken out of every answer.)
+var personalQuestions = []string{registerEmailPrompt, storageLoginPrompt, adminFirstNamePrompt, adminLastNamePrompt, alertUserPrompt}
+
 // unloggedAnswer reports whether the answer to the prompt message stays out
-// of the log: the e-mail address for the mailing list, the logins of a
-// storage for archives.
+// of the log.
 func unloggedAnswer(message string) bool {
-	return strings.HasPrefix(message, registerEmailPrompt) || strings.HasPrefix(message, storageLoginPrompt)
+	return aboutUsers(lastCommand) || slices.ContainsFunc(personalQuestions, func(q string) bool { return strings.HasPrefix(message, q) })
+}
+
+// logQuestion logs a question; format has one %s for it. The questions about
+// the ELN's users repeat their names, so they are left out.
+func logQuestion(format, question string) {
+	if aboutUsers(lastCommand) {
+		question = core.Redacted
+	}
+	core.ZLog.Debug().Msgf(format, core.WithoutEmails(question))
+}
+
+// logAnswer logs the answer to the prompt message, without what names a
+// person.
+func logAnswer(message, answer string) {
+	if unloggedAnswer(message) {
+		answer = core.Redacted
+	}
+	core.ZLog.Debug().Msgf("Given answer: %s", core.WithoutEmails(answer))
 }
 
 // realGetSecret asks for one hidden value (no confirmation, may be empty);

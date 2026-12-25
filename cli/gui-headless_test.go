@@ -8,6 +8,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/Chemotion/chemOrc/core"
 )
 
 // The headless server's signal watcher: a signal shuts the server down; once
@@ -151,5 +153,18 @@ func TestHeadlessSSHUserIsNeverGuessed(t *testing.T) {
 	currentUserName = func() string { return "" }
 	if got := headlessSSHUser(); got != "<USER>" {
 		t.Errorf("user = %q", got)
+	}
+}
+
+// The server stops with its terminal too, not only at Ctrl-C and SIGTERM.
+func TestWatchShutdownSignalsAsksForTheEndingSignals(t *testing.T) {
+	origNotify, origStop := signalNotify, signalStop
+	t.Cleanup(func() { signalNotify, signalStop = origNotify, origStop })
+	var asked []os.Signal
+	signalNotify = func(_ chan<- os.Signal, sig ...os.Signal) { asked = sig }
+	signalStop = func(chan<- os.Signal) {}
+	watchShutdownSignals(func() {})()
+	if !slices.Equal(asked, core.EndingSignals()) {
+		t.Errorf("asked for %v, want %v", asked, core.EndingSignals())
 	}
 }

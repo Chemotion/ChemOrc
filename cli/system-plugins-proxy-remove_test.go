@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"os"
 	"strings"
 	"testing"
@@ -111,5 +112,26 @@ func TestOfferRestartOfAsksOnlyWhenThereIsSomethingToRestart(t *testing.T) {
 	defer core.Conf.Set(core.JoinKey(core.StateWord, "dry-run"), false)
 	if err := offerRestartOf([]string{"main"}); err != nil || asked != 0 {
 		t.Errorf("dry run: asked %d times (%v)", asked, err)
+	}
+}
+
+// An instance that can't be restarted doesn't keep the next ones from it.
+func TestOfferRestartOfTriesEveryInstance(t *testing.T) {
+	teardown := testSetup(t)
+	defer teardown()
+	origPrompter, orig := prompter, restartInstance
+	defer func() { prompter, restartInstance = origPrompter, orig }()
+	prompter = stubPrompter{confirmFn: func() bool { return true }}
+	var tried []string
+	restartInstance = func(name string) error {
+		tried = append(tried, name)
+		if name == "one" {
+			return errors.New("port taken")
+		}
+		return nil
+	}
+	err := offerRestartOf([]string{"one", "two"})
+	if strings.Join(tried, ",") != "one,two" || err == nil || !strings.Contains(err.Error(), "one: port taken") {
+		t.Errorf("tried %v, err %v", tried, err)
 	}
 }

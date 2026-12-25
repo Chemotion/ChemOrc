@@ -163,10 +163,13 @@ const receiverSilentText = "The telemetry receiver does not answer yet: reports 
 // telemetrySendCmd is what the daily cron job runs. It is hidden and in no
 // menu: it sends only when this month's report has not gone out.
 var telemetrySendCmd = &cobra.Command{
-	Use:    "send",
-	Args:   cobra.NoArgs,
-	Hidden: true,
-	Short:  "Send this month's telemetry report if it is due (run by the daily job)",
+	Use: "send",
+	// it sends beside a running dashboard too, and then notes that only when
+	// it can
+	Annotations: traits(readOnly),
+	Args:        cobra.NoArgs,
+	Hidden:      true,
+	Short:       "Send this month's telemetry report if it is due (run by the daily job)",
 	RunE: func(_ *cobra.Command, _ []string) error {
 		_, err := engine.SendTelemetry(false)
 		return err

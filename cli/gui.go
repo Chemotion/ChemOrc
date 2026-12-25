@@ -29,6 +29,9 @@ var guiRootCmd = &cobra.Command{
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		host := guiBindHost(cmd)
 		port, _ := cmd.Flags().GetInt("port")
+		if err := checkGUIPort(port); err != nil {
+			return err
+		}
 		if err := applyServerToken(cmd); err != nil {
 			return err
 		}
@@ -109,4 +112,13 @@ func init() {
 	connectGuiCmd.Flags().StringVar(&clientSSHUser, "ssh-user", "", "Remote SSH username (optional)")
 	connectGuiCmd.Flags().StringVar(&clientSSHToken, "token", "", "One-time connection token (optional, resolved via remote chem_orc.yml if empty)")
 	connectGuiCmd.Flags().IntVar(&connectRemoteGuiPort, "remote-gui-port", 0, "Loopback port the GUI server is listening on on remote server (optional, resolved via remote chem_orc.yml if empty)")
+}
+
+// checkGUIPort refuses a port the dashboard can't be reached at again: 0 is
+// any free one, which the commands to connect with would not know.
+func checkGUIPort(port int) error {
+	if port < 1 || port > 65535 {
+		return toError("--port must be between 1 and 65535, not %d", port)
+	}
+	return nil
 }

@@ -305,6 +305,9 @@ it the port of the ELN is open on this machine only. --` + flagShow + ` shows th
 				}
 			}
 		}
+		if apache == core.ShibbolethApacheChemOrc && flagOn(cmd, flagElsewhere) {
+			return toError("--%s is for an Apache of your institution, not for chemOrc's own", flagElsewhere)
+		}
 		restart, err := signin.ChooseShibbolethApache(apache, elsewhere)
 		if err != nil {
 			return toError("could not choose this Apache: %w", err)

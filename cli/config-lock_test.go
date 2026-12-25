@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"errors"
+	"os"
 	"strings"
 	"testing"
 
@@ -154,4 +156,24 @@ func TestSelectOnlyInstanceInMemoryForReadOnlyCommands(t *testing.T) {
 	if got := core.Conf.GetString(key); got != "before" {
 		t.Errorf("the stored selection was changed to %q", got)
 	}
+}
+
+// Without a usable lock file nobody is told to stop a dashboard: a command
+// ends with the real reason, a scheduled backup goes on.
+func TestUnusableLockFileIsNotBlamedOnTheDashboard(t *testing.T) {
+	teardown := testSetup(t)
+	defer teardown()
+	core.ReleaseConfigLock()
+	core.Conf.SetConfigFile(core.DefaultConfigFilepath)
+	if err := os.MkdirAll(core.ConfigLockFilename, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	err := lockConfigFor(findCommand(t, "switch"))
+	if !errors.Is(err, core.ErrNoLock) || strings.Contains(err.Error(), "dashboard") {
+		t.Errorf("instance switch: err = %v, want ErrNoLock without a word about the dashboard", err)
+	}
+	if err := lockConfigFor(findCommand(t, "instance backup snapshot")); err != nil {
+		t.Errorf("a backup needs only the operation lock: %v", err)
+	}
+	core.ReleaseOpsLock()
 }

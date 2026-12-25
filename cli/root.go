@@ -38,6 +38,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -129,7 +130,7 @@ var rootCmd = &cobra.Command{
 		core.ZBoth.Info().Msgf("Welcome to %s!", core.NameCLI)
 		announceCronFailures()
 		announceStaleBackups()
-		if err := announceKnownBadImages(); err != nil {
+		if err := announceKnownBadImages(cmd); err != nil {
 			return err
 		}
 		installationAtStart(cmd)
@@ -170,7 +171,7 @@ var rootCmd = &cobra.Command{
 		if core.CurrentInstance == "" {
 			takeoverHint()
 			if menuDepth == 0 {
-				if err := offerOnboarding(); err != nil {
+				if err := offerOnboarding(cmd); err != nil {
 					return err
 				}
 			}
@@ -302,6 +303,17 @@ func announceCancelled() {
 // pre-run.
 var lastCommand *cobra.Command
 
+// aboutUsers: cmd is one of `instance users`.
+func aboutUsers(cmd *cobra.Command) bool {
+	return cmd != nil && cmd.Parent() != nil && cmd.Parent().Name() == core.UsersCommand
+}
+
+// takesPersonalData: cmd has a flag that names a person, so an error of it
+// may repeat an e-mail address.
+func takesPersonalData(cmd *cobra.Command) bool {
+	return aboutUsers(cmd) || slices.ContainsFunc(append([]string{core.RegisterEmailFlag}, core.PersonalFlags...), func(f string) bool { return cmd.Flags().Lookup(f) != nil })
+}
+
 // logCommandFailure writes the final line of a failed run: the command, the
 // reference a user quotes ("<run>/<op>", see core.ReferenceFor) and
 // where the details are, with the error after it. Nothing on the console in
@@ -315,6 +327,11 @@ func logCommandFailure(cmd *cobra.Command, err error) {
 	}
 	core.LogRunHeader() // a no-op when the pre-run wrote it
 	ref := core.ReferenceFor(err)
+	if logged := engine.WithoutEmails(err); takesPersonalData(cmd) && logged.Error() != err.Error() {
+		core.ZLog.Error().Err(logged).Str("ref", ref).Msgf("`%s` failed (reference %s)", cmd.CommandPath(), ref)
+		core.ConsoleError(err, "`%s` failed (reference %s); details in %s", cmd.CommandPath(), ref, core.LogDisplayName)
+		return
+	}
 	core.ZBoth.Error().Err(err).Str("ref", ref).Msgf("`%s` failed (reference %s); details in %s", cmd.CommandPath(), ref, core.LogDisplayName)
 }
 
@@ -435,11 +452,18 @@ func announceStaleBackups() {
 // matrix moved off a known-bad image (engine.ApplyKnownBadImages, which has
 // already written the replacement into compose.orc.yml), and offers to
 // restart each running instance so that it uses the replacement. Quiet
-// mode and cron say nothing and change nothing: the next start applies it.
-func announceKnownBadImages() error {
-	if core.QuietRun() || os.Getenv(core.InvokedByEnv) == core.IfaceCron || core.PendingMigration != "" {
+// mode, cron and a dry run say nothing and change nothing: the next start
+// applies it. The dashboard's own commands leave it to the dashboard, which
+// shows a notice.
+func announceKnownBadImages(cmd *cobra.Command) error {
+	if core.QuietRun() || core.DryRun() || os.Getenv(core.InvokedByEnv) == core.IfaceCron || core.PendingMigration != "" || cmd != nil && isSelfLocking(cmd) {
 		return nil
 	}
+	release, ok := lockForOffer(cmd, "known-bad images")
+	if !ok {
+		return nil
+	}
+	defer release()
 	for _, applied := range applyKnownBadImages() {
 		for _, c := range applied.Changes {
 			core.ZBoth.Warn().Str("instance", applied.Instance).Str("service", c.Service).Str("image", c.Image).Str("known_bad", c.Current).
@@ -500,6 +524,7 @@ var applyKnownBadImages = engine.ApplyKnownBadImages
 func init() {
 	// Initialize engine global state
 	wd, _ := os.Getwd()
+	core.TakeScheduledRunArg()
 	core.CommandForCLI = commandForCLI(runtime.GOOS, os.Args[0], wd)
 	// rootCmd is built before init() runs, so its Use cannot read CommandForCLI.
 	// cobra takes the command's name from Use's first word.

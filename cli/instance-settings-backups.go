@@ -163,7 +163,7 @@ func chooseBackend() (core.RemoteBackend, error) {
 	for i, b := range backends {
 		titles[i] = b.Title
 	}
-	picked, err := prompter.Select("Where should the archives be kept?", titles)
+	picked, err := prompter.Select("Which kind of storage?", titles)
 	if err != nil {
 		return core.RemoteBackend{}, err
 	}
@@ -530,11 +530,15 @@ func runPlaceSet(cmd *cobra.Command, kind string) error {
 	if err != nil || !proceed {
 		return err
 	}
-	if _, err := backup.SetLocation(name, kind, l, password, takeOver); err != nil {
+	check, err := backup.SetLocation(name, kind, l, password, takeOver)
+	if err != nil {
 		return toError("could not set the %s location: %w", kind, err)
 	}
 	if core.DryRun() {
 		return nil
+	}
+	if check.KeptKey != "" {
+		core.ZBoth.Info().Msg(backup.PlaceLoginsKeptNotice(name, kind, place.Location, check.KeptKey))
 	}
 	if l.Local {
 		core.ZBoth.Info().Msgf("The %s of %s are kept on this computer and at %s from now on; each `instance backup %s` sends there what it makes.", kinds, name, locationOf(l.Location), kind)

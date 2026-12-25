@@ -455,7 +455,7 @@ func afterPatchChange(cmd *cobra.Command, instanceName string) error {
 		return err
 	}
 	if !running {
-		core.ZBoth.Info().Msgf("%s is not running: the change takes effect at its next start (`%s on`).", instanceName, core.CommandForCLI)
+		core.ZBoth.Info().Msgf("%s is not running: the change takes effect at its next start (`%s on -i %s`).", instanceName, core.CommandForCLI, instanceName)
 		return nil
 	}
 	restart, _ := cmd.Flags().GetBool("restart")
@@ -465,7 +465,7 @@ func afterPatchChange(cmd *cobra.Command, instanceName string) error {
 		}
 	}
 	if !restart {
-		core.ZBoth.Info().Msgf("Restart needed: the change takes effect when eln and worker of %s start again (`%s restart`, or `--restart` next time).", instanceName, core.CommandForCLI)
+		core.ZBoth.Info().Msgf("Restart needed: the change takes effect when eln and worker of %s start again (`%s restart -i %s`, or `--restart` next time).", instanceName, core.CommandForCLI, instanceName)
 		return nil
 	}
 	return patch.RestartAfterPatch(instanceName)

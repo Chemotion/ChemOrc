@@ -25,10 +25,13 @@ const (
 	flagAlertPassword = "password-file"
 	flagAlertURL      = "url-file"
 	flagAlertLike     = "settings-of"
+
+	// alertUserPrompt asks for a login; the answer is not logged
+	alertUserPrompt = "User name at the mail server?"
 )
 
 var alertsCmd = &cobra.Command{
-	Use:         "alerts",
+	Use:         core.AlertsCommand,
 	Annotations: traits(readOnly),
 	Args:        cobra.NoArgs,
 	Short:       "Tell an administrator when a scheduled job fails, by e-mail or through a webhook (off until set up)",
@@ -47,6 +50,14 @@ var alertsCmd = &cobra.Command{
 	},
 }
 
+// alertSignedIn says as whom the mail is sent, "" without a sign-in.
+func alertSignedIn(s alerts.Status) string {
+	if s.Mail == nil || s.Mail.Username == "" {
+		return ""
+	}
+	return "; signs in as " + s.Mail.Username
+}
+
 var alertsStatusCmd = &cobra.Command{
 	Use:         "status",
 	Annotations: traits(readOnly),
@@ -60,10 +71,7 @@ var alertsStatusCmd = &cobra.Command{
 		}
 		if m := s.Mail; m != nil {
 			b.WriteString(core.ToSprintf("By e-mail to %s, from %s, through %s:%d (encryption: %s", strings.Join(m.To, ", "), m.From, m.Host, m.Port, m.Security))
-			if m.Username != "" {
-				b.WriteString("; signs in as " + m.Username)
-			}
-			b.WriteString(").\n")
+			b.WriteString(alertSignedIn(s) + ").\n")
 		}
 		if s.Webhook {
 			b.WriteString("Through a webhook at " + s.WebhookHost + ".\n")
@@ -74,7 +82,11 @@ var alertsStatusCmd = &cobra.Command{
 		if s.Airgapped {
 			b.WriteString("This installation is air-gapped: no alert is sent.\n")
 		}
-		telemetryPrint(b.String())
+		if quietMode() { // the log, which leaves out who gets them
+			core.ZLog.Info().Msg(core.WithoutEmails(strings.TrimSpace(strings.ReplaceAll(b.String(), alertSignedIn(s), ""))))
+			return nil
+		}
+		console(b.String())
 		return nil
 	},
 }
@@ -112,7 +124,7 @@ func alertMailAnswers(cmd *cobra.Command) (m alerts.MailSettings, password, like
 		{flagAlertFrom, "Which address do they come from?", "The sender; the mail server must accept it.", &m.From, true},
 		{flagAlertHost, "Which mail server sends them?", "For example smtp.example.org.", &m.Host, true},
 		{flagAlertSecurity, "", "", &m.Security, false},
-		{flagAlertUser, "User name at the mail server?", "Leave empty if it takes mail without a sign-in.", &m.Username, false},
+		{flagAlertUser, alertUserPrompt, "Leave empty if it takes mail without a sign-in.", &m.Username, false},
 	}
 	*texts[0].value = strings.Join(m.To, ", ")
 	hostBefore, securityBefore := m.Host, m.Security
@@ -160,6 +172,9 @@ func alertMailAnswers(cmd *cobra.Command) (m alerts.MailSettings, password, like
 		m.Port, _ = strconv.Atoi(strings.TrimSpace(port))
 	}
 	if m.Username == "" {
+		if given(flagAlertPassword) {
+			return m, "", like, toError("--%s is the password of a user name: give --%s too", flagAlertPassword, flagAlertUser)
+		}
 		return m, "", like, nil
 	}
 	if given(flagAlertPassword) {

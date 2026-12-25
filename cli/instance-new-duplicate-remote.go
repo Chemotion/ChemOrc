@@ -120,6 +120,17 @@ var duplicateRemoteCmd = &cobra.Command{
 			externalPath = ""
 		}
 
+		// The key of an encrypted set, before anything is sent: without it
+		// the other host can't open the set.
+		keyPath, keyID := "", ""
+		if backup.IsEncryptedFile(dbPath) {
+			var removeKey func()
+			if keyPath, keyID, removeKey, err = setKeyFile(set.Manifest); err != nil {
+				return err
+			}
+			defer removeKey()
+		}
+
 		// Staging lives under the remote home: "~/" stays outside the quotes
 		// on the remote command line (remoteShellPath) and becomes a
 		// home-relative path for scp (scpRemotePath).
@@ -199,11 +210,6 @@ var duplicateRemoteCmd = &cobra.Command{
 			}
 		}
 		if enc != "" {
-			keyPath, keyID, removeKey, err := setKeyFile(set.Manifest)
-			if err != nil {
-				return err
-			}
-			defer removeKey()
 			if err := scpToRemote(set.Manifest, host, sshUser, sshPort, stagingDir+"/backup"+core.BackupManifestSuffix); err != nil {
 				return toError("failed to copy the snapshot's manifest to remote host: %w", err)
 			}
@@ -219,7 +225,7 @@ var duplicateRemoteCmd = &cobra.Command{
 		core.ZBoth.Info().Msgf("Restoring into new instance '%s' on %s...", remoteName, host)
 		out, err := runSSHExec(host, sshUser, sshPort, remoteCommand)
 		if err != nil {
-			return toError("remote restore failed on %s: %w\n%s", host, err, string(out))
+			return toError("remote restore failed on %s: %w; the reason is in the log of the %s there (`system check log --level error`)\n%s", host, err, core.NameCLI, string(out))
 		}
 		if remoteOut := strings.TrimSpace(string(out)); remoteOut != "" {
 			core.ZBoth.Info().Msg(remoteOut)

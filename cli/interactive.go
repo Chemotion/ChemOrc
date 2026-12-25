@@ -193,7 +193,7 @@ func resolveString(cmd *cobra.Command, flag, msg string, validate func(string) e
 		v := flagVal(cmd, flag)
 		if validate != nil {
 			if err := validate(v); err != nil {
-				return "", err
+				return "", toError("--%s: %w", flag, err)
 			}
 		}
 		return v, nil

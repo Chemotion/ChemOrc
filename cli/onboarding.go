@@ -6,6 +6,7 @@ import (
 
 	"github.com/Chemotion/chemOrc/core"
 	"github.com/Chemotion/chemOrc/engine"
+	"github.com/spf13/cobra"
 )
 
 // The CLI's side of the onboarding (engine/onboarding.go): before the first
@@ -117,7 +118,7 @@ func onboardingHeading(s engine.OnboardingStep) string {
 // while no instance exists, and while a step is unanswered. An answer is
 // stored as soon as it is given; a step whose action fails is not, so it
 // is offered again next time.
-func offerOnboarding() error {
+func offerOnboarding(cmd *cobra.Command) error {
 	switch {
 	case quietMode():
 		return nil
@@ -130,6 +131,11 @@ func offerOnboarding() error {
 		core.ZLog.Debug().Msgf("The onboarding is not offered: %s", o.Reason)
 		return nil
 	}
+	release, ok := lockForOffer(cmd, "onboarding")
+	if !ok {
+		return nil
+	}
+	defer release()
 	consoleln("\n" + o.Welcome)
 	consoleln("\nFirst, your first instance. " + o.FirstInstance + " It is created now and downloaded after the questions below.")
 	first, err := onboardingCreateInstance()

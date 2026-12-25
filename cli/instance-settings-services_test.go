@@ -26,6 +26,10 @@ services:
     image: complat/chemotion:eln-4.0.2
   ketchersvc:
     image: complat/chemotion:ketchersvc-4.0.2
+  spectra:
+    image: complat/chemotion:spectra-4.0.1
+  msconvert:
+    image: complat/chemotion:msconvert-4.0.1
 `)
 	if err := core.WriteFileDefault(core.JoinPath(instDir, core.ComposeFilename), mockCompose); err != nil {
 		t.Fatalf("failed to write compose.yml: %v", err)
@@ -93,6 +97,10 @@ func TestManageServicesEnableInvalidName(t *testing.T) {
 		t.Errorf("expected an error for an unknown service name")
 	} else if !strings.Contains(err.Error(), "not found") {
 		t.Errorf("unexpected error: %v", err)
+	}
+	// a service that goes with another one names that one
+	if _, err := resolveServiceName("testinst", []string{"msconvert"}); err == nil || !strings.Contains(err.Error(), "goes on and off with spectra") {
+		t.Errorf("msconvert: %v", err)
 	}
 }
 

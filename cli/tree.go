@@ -109,10 +109,10 @@ var instanceSettingsCmd = &cobra.Command{
 	Use:         "settings",
 	Annotations: traits(readOnly),
 	Args:        cobra.NoArgs,
-	Short:       "Change the instance's configuration files, services, address, privileges, archive storage and ELN patches",
+	Short:       "Change the instance's configuration files, services, address, privileges, backup places and ELN patches",
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		items := subItems(cmd, "config", "services", "address", "privileges", "networks")
-		items = append(items, labeledSubItems(cmd, [2]string{"archives", "archives - keep the archives in a bucket or on another server"})...)
+		items = append(items, labeledSubItems(cmd, [2]string{"backups", "backups - where the snapshots and archives are kept"})...)
 		if core.InstanceStatus(core.CurrentInstance) != core.StatusCreated {
 			items = append(items, subItems(cmd, "patch")...)
 		}

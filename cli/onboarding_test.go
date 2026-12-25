@@ -117,7 +117,7 @@ func TestOnboardingYesToEveryStep(t *testing.T) {
 		},
 		stringFn: func() string { return "a@example.org" },
 	}
-	if err := offerOnboarding(); err != nil {
+	if err := offerOnboarding(nil); err != nil {
 		t.Fatal(err)
 	}
 	if calls.history != 1 || !slices.Equal(calls.tools, []string{"glances", "dozzle", "goaccess"}) || !slices.Equal(calls.proxy, []string{"traefik"}) || !slices.Equal(calls.shared, []string{"true,a@example.org"}) {
@@ -163,7 +163,7 @@ func TestOnboardingCreatesTheInstanceFirstAndSetsItUpLast(t *testing.T) {
 	}
 	prompter = stubPrompter{confirmFn: func() bool { return true }, selectFn: func(o []string) string { return o[0] }, stringFn: func() string { return "" }}
 	var err error
-	out := captureOutput(func() { err = offerOnboarding() })
+	out := captureOutput(func() { err = offerOnboarding(nil) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -185,7 +185,7 @@ func TestOnboardingWithoutAnInstanceStillStartsThePlugins(t *testing.T) {
 	calls := onboardingTestSetup(t, pendingOnboarding(), nil)
 	prompter = stubPrompter{confirmFn: func() bool { return true }, selectFn: func(o []string) string { return o[0] }, stringFn: func() string { return "" }}
 	var err error
-	out := captureOutput(func() { err = offerOnboarding() })
+	out := captureOutput(func() { err = offerOnboarding(nil) })
 	if err != nil || len(calls.setups) != 0 || !slices.Equal(calls.tools, []string{"glances", "dozzle", "goaccess"}) {
 		t.Errorf("declined: %v, %+v", err, calls)
 	}
@@ -197,7 +197,7 @@ func TestOnboardingWithoutAnInstanceStillStartsThePlugins(t *testing.T) {
 	onboardingCreateInstance = func() (firstInstance, error) { return firstInstance{}, errors.New("no room") }
 	asked := false
 	prompter = stubPrompter{confirmFn: func() bool { asked = true; return true }}
-	if err := offerOnboarding(); err == nil || !strings.Contains(err.Error(), "no room") {
+	if err := offerOnboarding(nil); err == nil || !strings.Contains(err.Error(), "no room") {
 		t.Errorf("a failed creation: %v", err)
 	}
 	if asked || len(calls.events) != 0 {
@@ -210,7 +210,7 @@ func TestOnboardingInstanceSetupFailureIsSaid(t *testing.T) {
 	calls := onboardingTestSetup(t, pendingOnboarding(), map[string]error{"instance": errors.New("registry down")})
 	onboardingCreateInstance = func() (firstInstance, error) { return firstInstance{name: "first", start: true}, nil }
 	prompter = stubPrompter{confirmFn: func() bool { return true }, selectFn: func(o []string) string { return o[0] }, stringFn: func() string { return "" }}
-	if err := offerOnboarding(); err != nil {
+	if err := offerOnboarding(nil); err != nil {
 		t.Fatal(err)
 	}
 	if len(calls.setups) != 1 || len(calls.tools) != 3 {
@@ -222,7 +222,7 @@ func TestOnboardingInstanceSetupFailureIsSaid(t *testing.T) {
 func TestOnboardingSkipEveryStep(t *testing.T) {
 	calls := onboardingTestSetup(t, pendingOnboarding(), nil)
 	prompter = stubPrompter{confirmFn: func() bool { return false }} // Select: the first, "later"
-	if err := offerOnboarding(); err != nil {
+	if err := offerOnboarding(nil); err != nil {
 		t.Fatal(err)
 	}
 	if calls.history+len(calls.tools)+len(calls.proxy)+len(calls.shared) != 0 {
@@ -242,7 +242,7 @@ func TestOnboardingFailedStepIsAskedAgain(t *testing.T) {
 		core.OnboardingTelemetry: errors.New("not delivered"),
 	})
 	prompter = stubPrompter{confirmFn: func() bool { return true }, selectFn: func(o []string) string { return o[1] }}
-	if err := offerOnboarding(); err != nil {
+	if err := offerOnboarding(nil); err != nil {
 		t.Fatal(err)
 	}
 	if calls.history != 1 || len(calls.tools) != 3 || len(calls.proxy) != 1 || len(calls.shared) != 1 || len(calls.records) != 0 {
@@ -252,7 +252,7 @@ func TestOnboardingFailedStepIsAskedAgain(t *testing.T) {
 	// a cancelled proxy configure ends the run
 	onboardingTestSetup(t, pendingOnboarding(), map[string]error{core.OnboardingProxy: errUserCancelled})
 	prompter = stubPrompter{confirmFn: func() bool { return false }, selectFn: func(o []string) string { return o[1] }}
-	if err := offerOnboarding(); !errors.Is(err, errUserCancelled) {
+	if err := offerOnboarding(nil); !errors.Is(err, errUserCancelled) {
 		t.Errorf("a cancelled configure: %v", err)
 	}
 }
@@ -281,7 +281,7 @@ func TestOnboardingNotOffered(t *testing.T) {
 			calls := onboardingTestSetup(t, pendingOnboarding(), nil)
 			was := asked()
 			setup()
-			if err := offerOnboarding(); err != nil {
+			if err := offerOnboarding(nil); err != nil {
 				t.Fatal(err)
 			}
 			if *was || calls.history+len(calls.tools)+len(calls.proxy)+len(calls.shared)+len(calls.records) != 0 {
@@ -299,7 +299,7 @@ func TestOnboardingNotOffered(t *testing.T) {
 	calls := onboardingTestSetup(t, o, nil)
 	var confirms int
 	prompter = stubPrompter{confirmFn: func() bool { confirms++; return true }}
-	if err := offerOnboarding(); err != nil {
+	if err := offerOnboarding(nil); err != nil {
 		t.Fatal(err)
 	}
 	if confirms != 0 || calls.history+len(calls.tools) != 0 || !slices.Equal(calls.records, []string{"proxy=skipped"}) {
@@ -327,7 +327,7 @@ func TestOnboardingWithCoreState(t *testing.T) {
 	}
 	var confirms int
 	prompter = stubPrompter{confirmFn: func() bool { confirms++; return false }}
-	if err := offerOnboarding(); err != nil {
+	if err := offerOnboarding(nil); err != nil {
 		t.Fatal(err)
 	}
 	if confirms != 1 || len(calls.tools) != 0 {
@@ -352,7 +352,7 @@ func TestOnboardingWithoutGitLeavesOutHistory(t *testing.T) {
 	var confirms int
 	prompter = stubPrompter{confirmFn: func() bool { confirms++; return false }}
 	var offerErr error
-	out := captureOutput(func() { offerErr = offerOnboarding() })
+	out := captureOutput(func() { offerErr = offerOnboarding(nil) })
 	if offerErr != nil {
 		t.Fatal(offerErr)
 	}
@@ -383,7 +383,7 @@ func TestOnboardingProxyUnblocksTheNetworkDashboard(t *testing.T) {
 	}
 	prompter = stubPrompter{confirmFn: func() bool { return true }, selectFn: func(o []string) string { return o[1] }}
 	var err error
-	out := captureOutput(func() { err = offerOnboarding() })
+	out := captureOutput(func() { err = offerOnboarding(nil) })
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -2,13 +2,13 @@ package cli
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/Chemotion/chemOrc/core"
-	"github.com/Chemotion/chemOrc/engine"
 	"github.com/Chemotion/chemOrc/engine/proxy"
 	"github.com/spf13/cobra"
 )
@@ -246,6 +246,12 @@ has commands of its own (` + "`system plugins sign-in shibboleth`" + `).`,
 			}
 		}
 
+		for flag, needs := range map[string]string{"dashboard-port": "--type traefik", "ssl-email": "--ssl-type " + core.SSLLetsEncrypt} {
+			if flagChanged(cmd, flag) && (flag == "dashboard-port" && proxyType != "traefik" || flag == "ssl-email" && sslType != core.SSLLetsEncrypt) {
+				return toError("--%s needs %s", flag, needs)
+			}
+		}
+
 		// Before anything is written: ports that are in use or a tool's.
 		if err := proxy.CheckPorts(proxyType, httpPort, httpsPort, dashboardPort, sslType); err != nil {
 			return toError("%w", err)
@@ -313,10 +319,7 @@ has commands of its own (` + "`system plugins sign-in shibboleth`" + `).`,
 				return err
 			}
 			if restart {
-				if err := proxy.StopProxy(); err != nil {
-					return toError("failed to stop proxy service: %w", err)
-				}
-				if err := proxy.StartProxy(); err != nil {
+				if err := proxy.RestartProxy(); err != nil {
 					return toError("failed to restart proxy service: %w", err)
 				}
 				core.ShowDone("Proxy service restarted successfully!", "restart the proxy service")
@@ -327,7 +330,7 @@ has commands of its own (` + "`system plugins sign-in shibboleth`" + `).`,
 }
 
 // offerInstanceRestart says which running instances need a restart because
-// the proxy's type changed, and offers it; quiet mode names the command.
+// the proxy is new or of another type, and offers it; quiet mode names the command.
 func offerInstanceRestart(oldType, newType string) error {
 	if core.DryRun() {
 		return nil
@@ -336,13 +339,14 @@ func offerInstanceRestart(oldType, newType string) error {
 	if len(names) == 0 {
 		return nil
 	}
-	core.ZBoth.Info().Msgf("The proxy is %s now, not %s: %s answer(s) 404 until restarted.", newType, oldType, strings.Join(names, ", "))
+	core.ZBoth.Info().Msgf("The proxy (%s) can't reach %s until restarted.", newType, strings.Join(names, ", "))
 	return offerRestartOf(names)
 }
 
 // offerRestartOf offers to restart the running instances names, which take
 // a change of the proxy only when their containers are made again; quiet
-// mode names the command. With no names, or in a dry run, it does nothing.
+// mode names the command. One that fails doesn't keep the others from it. With
+// no names, or in a dry run, it does nothing.
 func offerRestartOf(names []string) error {
 	if len(names) == 0 || core.DryRun() {
 		return nil
@@ -355,12 +359,13 @@ func offerRestartOf(names []string) error {
 	if err != nil || !restart {
 		return err
 	}
+	var errs []error
 	for _, name := range names {
-		if err := engine.InstanceRestart(name); err != nil {
-			return err
+		if err := restartInstance(name); err != nil {
+			errs = append(errs, toError("could not restart %s: %w", name, err))
 		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 // proxyPortValidate is the check of a proxy port's question: portValidateOwn,
