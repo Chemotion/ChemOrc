@@ -88,17 +88,14 @@ func GetSnapshotsInfo(givenName string) ([]SnapshotInfo, error) {
 	if err != nil {
 		return nil, err
 	}
+	markVerified(givenName, backups)
 	markRetention(backups, time.Now(), RetentionOf(givenName))
 	if keptOnlyThere(name, core.BackupKindSnapshot) {
 		// every set here waits to be sent, unless the place would never
 		// take it: the place is not read for a list
 		keepUnsent(givenName, backups, nil, false)
 	}
-	records := VerifyRecords(givenName)
 	for i := range backups {
-		if r, ok := records[verifyKey(VerifyKindSnapshot, backups[i].TimestampStr)]; ok {
-			backups[i].Verified = &r
-		}
 		if backups[i].Incomplete {
 			backups[i].Reason += "; INCOMPLETE, " + missingParts(backups[i]) + " missing, not restorable"
 		}
@@ -108,6 +105,16 @@ func GetSnapshotsInfo(givenName string) ([]SnapshotInfo, error) {
 		backups[i].Where = core.BackupWhereHere
 	}
 	return backups, nil
+}
+
+// markVerified adds the result of its last verification to each of sets.
+func markVerified(givenName string, sets []SnapshotInfo) {
+	records := VerifyRecords(givenName)
+	for i := range sets {
+		if r, ok := records[verifyKey(VerifyKindSnapshot, sets[i].TimestampStr)]; ok {
+			sets[i].Verified = &r
+		}
+	}
 }
 
 // SnapshotsIn lists the snapshot sets in dir whose files start with the
@@ -431,8 +438,8 @@ func PruneSnapshots(givenName string) (deletedCount int, unsent []string, err er
 		there, err := snapshotsAtPlace(givenName, readWithin)
 		outdated := keepUnsent(givenName, snapshots, there, err == nil)
 		if len(outdated) > 0 {
-			core.LogDecision(givenName, "snapshot prune").Str("choice", "prune").Strs("outdated", outdated).Str("reason", "the remote place's retention would never take them").
-				Msgf("%d snapshot set(s) of %s are not at the remote place, and its retention would never take them: they follow the retention here.", len(outdated), givenName)
+			core.LogDecision(givenName, "snapshot prune").Str("choice", "prune").Strs("outdated", outdated).Str("reason", "never sent: past the remote place's retention, or damaged").
+				Msgf("%d snapshot set(s) of %s are not at the remote place and are never sent there (its retention would not take them, or they are damaged): they follow the retention here.", len(outdated), givenName)
 		}
 	}
 	if unsent = UnsentStamps(snapshots); len(unsent) > 0 && core.DryRun() {

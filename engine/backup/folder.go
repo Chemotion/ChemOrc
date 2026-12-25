@@ -57,7 +57,7 @@ func archiveInstanceFolder(givenName, dest string) error {
 	tmp := partialPath(dest)
 	_ = os.Remove(tmp) // a leftover of an interrupted run
 	core.LogInfo("Backing up the folder of %s (without its backups and logs)...", givenName)
-	argv := []string{"run", "--rm", "-v", instancePath + ":/src:ro", "-v", filepath.Dir(dest) + ":/out", core.ImageBusybox, "sh", "-c", FolderArchiveScript(filepath.Base(tmp))}
+	argv := core.HelperRun("-v", instancePath+":/src:ro", "-v", filepath.Dir(dest)+":/out", core.ImageBusybox, "sh", "-c", FolderArchiveScript(filepath.Base(tmp)))
 	timed := core.TimeStep(givenName, "folder archive")
 	err = core.CallVirtualizer(argv)
 	timed(err)
@@ -166,7 +166,8 @@ func RestoreFolderInto(givenName, archivePath string) (err error) {
 	}
 	if IsEncryptedFile(archivePath) {
 		// busybox reads a plain archive: a private copy for the restore only
-		scratch, errTmp := os.MkdirTemp(core.WorkDir, ".restore-folder-")
+		removeOldScratchFolders(core.WorkDir, core.RestoreFolderScratchPrefix)
+		scratch, errTmp := os.MkdirTemp(core.WorkDir, core.RestoreFolderScratchPrefix)
 		if errTmp != nil {
 			return errTmp
 		}
@@ -183,8 +184,8 @@ func RestoreFolderInto(givenName, archivePath string) (err error) {
 	if err != nil {
 		return err
 	}
-	argv := []string{"run", "--rm", "-v", instancePath + ":/mountedFolder", "-v", filepath.Dir(archivePath) + ":/archive:ro", core.ImageBusybox,
-		"sh", "-c", FolderRestoreScript(), "sh", "/mountedFolder", "/archive/" + filepath.Base(archivePath)}
+	argv := core.HelperRun("-v", instancePath+":/mountedFolder", "-v", filepath.Dir(archivePath)+":/archive:ro", core.ImageBusybox,
+		"sh", "-c", FolderRestoreScript(), "sh", "/mountedFolder", "/archive/"+filepath.Base(archivePath))
 	timed := core.TimeStep(givenName, "folder restore")
 	err = core.CallVirtualizer(argv)
 	timed(err)

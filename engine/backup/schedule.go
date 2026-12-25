@@ -1,6 +1,7 @@
 package backup
 
 import (
+	"errors"
 	"slices"
 
 	"github.com/Chemotion/chemOrc/core"
@@ -130,8 +131,21 @@ var (
 	jobArchive  = core.ScheduleJobName(core.ScheduleJobArchive)
 )
 
-// SetBackupSchedule writes the backup and prune schedule to the crontab.
-func SetBackupSchedule(givenName string, sched BackupSchedule) (err error) {
+// ErrRetiredSchedule refuses a backup schedule for a retired instance.
+var ErrRetiredSchedule = errors.New("a retired instance gets no backup schedule")
+
+// SetBackupSchedule writes the backup and prune schedule to the crontab. A
+// retired instance gets none: it stays off, and the one that replaced it has
+// its backups.
+func SetBackupSchedule(givenName string, sched BackupSchedule) error {
+	if retired := core.InstanceRetired(givenName); retired != nil && sched.Any() {
+		return core.ToError("%w: %s was replaced by %s; schedule the backups of that one", ErrRetiredSchedule, givenName, retired.ReplacedBy)
+	}
+	return setBackupSchedule(givenName, sched)
+}
+
+// setBackupSchedule is SetBackupSchedule for any instance.
+func setBackupSchedule(givenName string, sched BackupSchedule) (err error) {
 	done := core.ActionStart("backup schedule", givenName)
 	defer func() { done(err, recover()) }()
 	name := core.InternalNameOrEmpty(givenName)
@@ -237,7 +251,7 @@ func setSchedule(name string, jobs map[string][]string, sched BackupSchedule) er
 	for _, j := range all {
 		var spec *core.ScheduledJob
 		if j.on {
-			spec = &core.ScheduledJob{Cron: j.cron, Dir: dir, Commands: [][]string{j.args}}
+			spec = &core.ScheduledJob{Cron: j.cron, Dir: dir, Args: j.args}
 		}
 		if err := core.Sched.Set(name, j.job, spec); err != nil {
 			return err
@@ -460,7 +474,7 @@ func dropRemotePrune(givenName, kind string) {
 		return
 	}
 	sched.Prunes.Of(place).Enabled = false
-	if err := SetBackupSchedule(givenName, sched); err != nil {
+	if err := setBackupSchedule(givenName, sched); err != nil {
 		core.LogWarn(err, "Could not take the prune of %s off the backup schedule of %s; set the schedule again", place, givenName)
 		return
 	}

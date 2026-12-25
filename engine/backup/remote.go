@@ -464,6 +464,7 @@ func sendPending(givenName, stamp string) error {
 	if err != nil {
 		return core.ToError("snapshot %s of %s was taken here, but %s could not be read to send it there: %w", stamp, givenName, where, err)
 	}
+	markVerified(givenName, here)
 	r := PlaceRetention(givenName, core.PlaceName(core.BackupKindSnapshot, core.BackupPlaceRemote))
 	pending := pendingSets(here, remoteSetsOf(list), time.Now(), r)
 	var catchUp []string
@@ -492,7 +493,9 @@ func sendPending(givenName, stamp string) error {
 // pendingSets are the full sets of here (newest first) that are not among
 // the sets there, and that the retention r of the place keeps among all of
 // them: a set the place would prune at once is not sent. Database-only and
-// incomplete sets are never sent. Newest first.
+// incomplete sets are never sent, nor is one that failed its last verification
+// (Verified): there it would look sound, and take the place of a good one.
+// Newest first.
 func pendingSets(here []SnapshotInfo, there []RemoteSet, now time.Time, r Retention) []SnapshotInfo {
 	sent := map[string]bool{}
 	all := []SnapshotInfo{}
@@ -502,7 +505,7 @@ func pendingSets(here []SnapshotInfo, there []RemoteSet, now time.Time, r Retent
 	}
 	candidates := map[string]bool{}
 	for _, s := range here {
-		if s.Full && !sent[s.TimestampStr] {
+		if s.Full && !sent[s.TimestampStr] && (s.Verified == nil || s.Verified.OK) {
 			candidates[s.TimestampStr] = true
 			all = append(all, SnapshotInfo{TimestampStr: s.TimestampStr, Time: s.Time, Full: true})
 		}
@@ -817,7 +820,7 @@ func fetchSet(repo ResticRepo, set RemoteSet, dir, name string) (err error) {
 	stageName := "." + name + ".remote-stage"
 	stage := filepath.Join(instances, stageName)
 	clean := func() {
-		if err := core.CallVirtualizer([]string{"run", "--rm", "-v", instances + ":/w", core.ImageBusybox, "rm", "-rf", "/w/" + stageName}); err != nil {
+		if err := core.CallVirtualizer(core.HelperRun("-v", instances+":/w", core.ImageBusybox, "rm", "-rf", "/w/"+stageName)); err != nil {
 			core.LogWarn(err, "Could not remove the staging folder %s; remove it by hand (it may need root)", stage)
 		}
 	}
@@ -916,7 +919,7 @@ func claimStage(instances, stageName string) error {
 	}
 	owner := core.ToSprintf("%d:%d", os.Getuid(), os.Getgid())
 	script := core.ToSprintf("chown -R -h %s -- %s && find %s -type d -exec chmod u+rwx -- {} +", owner, core.ShellQuoteArg("/w/"+stageName), core.ShellQuoteArg("/w/"+stageName))
-	if err := core.CallVirtualizer([]string{"run", "--rm", "-v", instances + ":/w", core.ImageBusybox, "sh", "-c", script}); err != nil {
+	if err := core.CallVirtualizer(core.HelperRun("-v", instances+":/w", core.ImageBusybox, "sh", "-c", script)); err != nil {
 		return err
 	}
 	core.LogDecision("", "folder owner").Str("folder", filepath.Join(instances, stageName)).Str("choice", "current user").

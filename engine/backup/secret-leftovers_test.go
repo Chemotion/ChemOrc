@@ -59,3 +59,29 @@ func TestSecretLeftoversAreRemoved(t *testing.T) {
 		t.Errorf("a folder was removed: %v", err)
 	}
 }
+
+// The folder with keys or a decrypted copy that a killed run left goes with
+// the next run; one that may still be in use, and other folders, stay.
+func TestOldScratchFoldersAreRemoved(t *testing.T) {
+	resticTestSetup(t)
+	old := time.Now().Add(-core.SecretScratchAge - time.Hour)
+	folders := map[string]bool{core.RestoreFolderScratchPrefix + "1": true, core.RestoreFolderScratchPrefix + "2": false, "other": false}
+	for name := range folders {
+		path := core.WorkPath(name)
+		if err := os.MkdirAll(path, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if name == core.RestoreFolderScratchPrefix+"2" {
+			continue
+		}
+		if err := os.Chtimes(path, old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	removeOldScratchFolders(core.WorkDir, core.RestoreFolderScratchPrefix)
+	for name, gone := range folders {
+		if core.ExistingDir(core.WorkPath(name)) == gone {
+			t.Errorf("%s: gone should be %v", name, gone)
+		}
+	}
+}

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -84,6 +85,15 @@ func (l RemotePlace) Validate() error {
 	}
 	if m := locationPassword.FindStringSubmatch(l.Location); m != nil && !portInLocation.MatchString(m[1]) {
 		return core.ToError("the location must not hold a password: it is shown and logged. Give the user name and the password (or the key file) apart from it")
+	}
+	if b.Scheme == "sftp" {
+		authority, port := sftpTarget(l.Location)
+		if strings.HasPrefix(authority, "-") || strings.Contains(authority, "@-") {
+			return core.ToError("the server's name or the user name in the location must not start with a dash")
+		}
+		if n, err := strconv.Atoi(port); port != "" && (err != nil || n < 1 || n > 65535) {
+			return core.ToError("%q in the location is no port", port)
+		}
 	}
 	for name, value := range l.Variables {
 		known := slices.ContainsFunc(b.Vars, func(v core.PlaceVariable) bool { return v.Name == name })
@@ -350,6 +360,8 @@ func resticReason(out string, ended bool) string {
 	reason := strings.TrimPrefix(fatal, "Fatal: ")
 	if retried != "" && (ended || strings.Contains(reason, "sftp session")) {
 		reason = retried
+	} else if ended && strings.HasSuffix(reason, "context canceled") {
+		reason = "" // restic was stopped while it waited: nothing answered
 	}
 	return core.RedactSecrets(reason)
 }
@@ -436,6 +448,9 @@ type PlaceCheck struct {
 	// are not this one.
 	Others  []string `json:"others"`
 	Message string   `json:"message"`
+	// KeptKey is the kept key of the credentials file the logins of the
+	// former place are under, when another one replaced it.
+	KeptKey string `json:"keptKey,omitempty"`
 }
 
 // ErrArchivesOfOthers refuses a location that holds another instance's
@@ -647,7 +662,19 @@ func SetLocation(givenName, kind string, l RemotePlace, password string, takeOve
 	// Setting a place again is the answer to a server whose key changed: the
 	// key known so far goes after the checks that can refuse this and before anything below talks to the server, and
 	// what it learns now (restic init) is kept for every later use.
-	if err := os.Remove(filepath.Join(dir, core.ArchiveKnownHostsFilename)); err != nil && !os.IsNotExist(err) {
+	// When this fails, the place kept so far has its known key again.
+	knownHosts := filepath.Join(dir, core.ArchiveKnownHostsFilename)
+	if known, errRead := os.ReadFile(knownHosts); errRead == nil {
+		defer func() {
+			if err == nil {
+				return
+			}
+			if errBack := core.WriteFileAtomic(knownHosts, known, core.PrivateFileMode); errBack != nil {
+				core.LogWarn(errBack, "The host key known so far could not be put back")
+			}
+		}()
+	}
+	if err := os.Remove(knownHosts); err != nil && !os.IsNotExist(err) {
 		core.LogWarn(err, "The host key known so far could not be removed")
 	}
 	// saves the password before anything is made with it
@@ -677,8 +704,14 @@ func SetLocation(givenName, kind string, l RemotePlace, password string, takeOve
 		core.LogDecision(givenName, kind+" location").Str("choice", "host key learned").Str("location", l.Location).
 			Msgf("Learned the host key of the server of %s; a later change of it is refused.", l.Location)
 	}
-	if err := savePlace(name, kind, l); err != nil {
+	former, _ := readPlace(name, kind)
+	if res.KeptKey, err = replacePlace(name, kind, l); err != nil {
 		return res, core.ToError("could not save the location: %w", err)
+	}
+	if res.KeptKey != "" && former != nil {
+		notice := PlaceLoginsKeptNotice(givenName, kind, former.Location, res.KeptKey)
+		core.LogDecision(givenName, kind+" location").Str("choice", "former logins kept").Str("was", former.Location).Str("logins kept under", res.KeptKey).Msg(notice)
+		res.Message = strings.TrimSpace(res.Message + " " + notice)
 	}
 	if kind == core.BackupKindArchive && !l.Local {
 		setArchiveStamp(name, newestArchiveTime(givenName, res))
@@ -867,17 +900,43 @@ func RemoveLocationKeeping(givenName, kind string) (keptKey string, err error) {
 // instance keeps its own). It returns the kept key.
 func keepPlaceAside(name, kind string) (key string, err error) {
 	err = core.UpdateCredentials("kept the "+kind+" place of "+name+" aside", func(c *core.Credentials) error {
+		key = asidePlace(c, name, kind)
+		return nil
+	})
+	return key, err
+}
+
+// asidePlace is keepPlaceAside in c; "" without such a place.
+func asidePlace(c *core.Credentials, name, kind string) (key string) {
+	entry := c.Instances[name]
+	place, ok := entry.Places[kind]
+	if !ok {
+		return ""
+	}
+	kept := core.InstanceCredentials{ArchivePassword: entry.ArchivePassword, Places: map[string]core.CredentialsPlace{kind: place}}
+	if kind == core.BackupKindSnapshot && len(entry.BackupKeys) > 0 {
+		kept.BackupKeys = maps.Clone(entry.BackupKeys)
+	}
+	key = c.KeepAside(name, kept, time.Now())
+	delete(entry.Places, kind)
+	c.Instances[name] = entry
+	return key
+}
+
+// replacePlace is savePlace that keeps the logins of a former place at another
+// location aside, in the same step: what is there stays there, perhaps as the
+// only copies. It returns the kept key.
+func replacePlace(name, kind string, l RemotePlace) (key string, err error) {
+	defer ForgetSharedListings()
+	err = core.UpdateCredentials(kind+" place of "+name, func(c *core.Credentials) error {
+		if former, ok := c.Instances[name].Places[kind]; ok && strings.TrimRight(former.Location, "/") != strings.TrimRight(l.Location, "/") {
+			key = asidePlace(c, name, kind)
+		}
 		entry := c.Instances[name]
-		place, ok := entry.Places[kind]
-		if !ok {
-			return nil
+		if entry.Places == nil {
+			entry.Places = map[string]core.CredentialsPlace{}
 		}
-		kept := core.InstanceCredentials{ArchivePassword: entry.ArchivePassword, Places: map[string]core.CredentialsPlace{kind: place}}
-		if kind == core.BackupKindSnapshot && len(entry.BackupKeys) > 0 {
-			kept.BackupKeys = maps.Clone(entry.BackupKeys)
-		}
-		key = c.KeepAside(name, kept, time.Now())
-		delete(entry.Places, kind)
+		entry.Places[kind] = placeFromLocation(l)
 		c.Instances[name] = entry
 		return nil
 	})

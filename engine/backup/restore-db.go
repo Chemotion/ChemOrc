@@ -100,10 +100,10 @@ func verifyPgDumpStream(gz io.Reader) error {
 // and, if db was not running before, stops db again (restores start it): the
 // instance then runs what it ran before. Call resume whether the restore
 // succeeded or not.
-func pauseForRestore(givenName, instanceDir string) (resume func() error, err error) {
+func pauseForRestore(givenName, instanceDir string) (dbRuns bool, resume func() error, err error) {
 	running, err := core.RunningComposeServices(instanceDir)
 	if err != nil {
-		return nil, err
+		return false, nil, err
 	}
 	var paused []string
 	for _, svc := range RestorePausedServices {
@@ -118,7 +118,7 @@ func pauseForRestore(givenName, instanceDir string) (resume func() error, err er
 		if err := core.CallVirtualizerDir(instanceDir, stop); err != nil {
 			// Some may have stopped: start them again before giving up.
 			_ = core.CallVirtualizerDir(instanceDir, append([]string{"compose", "start"}, paused...))
-			return nil, core.ToError("could not stop %s: %w", strings.Join(paused, ", "), err)
+			return dbWasRunning, nil, core.ToError("could not stop %s: %w", strings.Join(paused, ", "), err)
 		}
 	}
 	resume = func() error {
@@ -142,7 +142,7 @@ func pauseForRestore(givenName, instanceDir string) (resume func() error, err er
 		}
 		return nil
 	}
-	return resume, nil
+	return dbWasRunning, resume, nil
 }
 
 // RestoreDBFromFile is RestoreDB for a dump at any path: InstanceRestore
@@ -186,7 +186,7 @@ func RestoreDBFromFile(givenName, backupFilePath string) (err error) {
 		}
 	}
 
-	resume, err := pauseForRestore(givenName, instanceDir)
+	dbRuns, resume, err := pauseForRestore(givenName, instanceDir)
 	if err != nil {
 		return core.ToError("database left untouched: %w", err)
 	}
@@ -200,8 +200,8 @@ func RestoreDBFromFile(givenName, backupFilePath string) (err error) {
 		}
 	}()
 
-	// Make sure db container is running
-	if err := core.CallVirtualizerDir(instanceDir, []string{"compose", "up", "-d", core.ServiceDB}); err != nil {
+	// The dump is loaded into a running database
+	if err := startDB(instanceDir, dbRuns); err != nil {
 		return core.ToError("failed to start the database container: %w", err)
 	}
 

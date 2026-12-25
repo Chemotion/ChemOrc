@@ -381,16 +381,14 @@ func TestResticBackup_Success(t *testing.T) {
 		t.Errorf("the compose archive %q was not mounted, or not removed afterwards", composeSource)
 	}
 
-	if len(virtualizerArgs) != 3 {
-		t.Fatalf("expected 3 CallVirtualizerDir invocations (db up, db dump, cleanup), got %v", virtualizerArgs)
+	// the database runs: it is not started again
+	if len(virtualizerArgs) != 2 {
+		t.Fatalf("expected 2 CallVirtualizerDir invocations (db dump, cleanup), got %v", virtualizerArgs)
 	}
-	if got := strings.Join(virtualizerArgs[0], " "); got != "compose up -d db" {
-		t.Errorf("db must be up before the one-off dump, got %q", got)
-	}
-	if got := strings.Join(virtualizerArgs[1], " "); got != "compose run --rm --no-deps --cap-add DAC_OVERRIDE -e BACKUP_WHAT=db eln chemotion backup" {
+	if got := strings.Join(virtualizerArgs[0], " "); got != "compose run --rm --no-deps --cap-add DAC_OVERRIDE -e BACKUP_WHAT=db eln chemotion backup" {
 		t.Errorf("dump argv = %q", got)
 	}
-	cleanup := virtualizerArgs[2]
+	cleanup := virtualizerArgs[1]
 	if cleanup[len(cleanup)-1] != dump || strings.Contains(strings.Join(cleanup, " "), "backup-*") {
 		t.Errorf("cleanup must remove exactly the new dump, got %q", cleanup)
 	}
@@ -952,6 +950,21 @@ func TestComposeLookupsReadEveryComposeFile(t *testing.T) {
 // here with the host's sh and tar), the settings (the current ones, for an
 // archive from before archived settings), the compose archive; the staging
 // folder goes again.
+func TestStagedLinksAreRefused(t *testing.T) {
+	stage, outside := t.TempDir(), t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(stage, "instance")); err != nil {
+		t.Skip(err)
+	}
+	mustWrite(t, filepath.Join(outside, core.ComposeFilename), "x")
+	if err := refuseStagedLinks(stage, filepath.Join(stage, "instance", core.ComposeFilename)); err == nil {
+		t.Error("a file behind a linked folder was taken")
+	}
+	mustWrite(t, filepath.Join(stage, "data", "a"), "x")
+	if err := refuseStagedLinks(stage, filepath.Join(stage, "data")); err != nil {
+		t.Error(err)
+	}
+}
+
 func TestArchiveToSnapshotSet(t *testing.T) {
 	if _, err := exec.LookPath("tar"); err != nil {
 		t.Skip("needs tar")
@@ -1161,5 +1174,30 @@ func TestListedArchivesCarryTheKeyOfTheirCopies(t *testing.T) {
 	}
 	if list[0].Key == "" || list[0].Key != list[1].Key || list[0].Key == list[2].Key {
 		t.Errorf("keys: %q %q %q", list[0].Key, list[1].Key, list[2].Key)
+	}
+}
+
+// An archive cut short leaves neither its database dump, which is not
+// encrypted, nor the folder with the keys; an earlier dump is not its own.
+func TestRemoveArchiveLeftovers(t *testing.T) {
+	resticTestSetup(t)
+	dir := filepath.Join(resticTestInstance(t), "backup")
+	write := func(name string) string {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte("data"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	earlier := write("backup-2026-01-01T00-00.sql.gz")
+	before := resticListDumps(dir)
+	dump := write("backup-2026-12-03T10-00.sql.gz")
+	scratch := filepath.Join(core.InstanceBackupDir("inst1-123"), core.ArchiveComposeScratchPrefix+"1")
+	if err := os.MkdirAll(scratch, 0700); err != nil {
+		t.Fatal(err)
+	}
+	removeArchiveLeftovers("inst1-123", dir, before)
+	if !core.ExistingFile(earlier) || core.ExistingFile(dump) || core.ExistingDir(scratch) {
+		t.Errorf("earlier dump there %v, own dump there %v, keys there %v", core.ExistingFile(earlier), core.ExistingFile(dump), core.ExistingDir(scratch))
 	}
 }

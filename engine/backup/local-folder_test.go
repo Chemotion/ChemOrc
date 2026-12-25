@@ -275,3 +275,36 @@ func TestCheckLocalFolderWarnsWhileRunning(t *testing.T) {
 		t.Errorf("warnings: %v", change.Warnings)
 	}
 }
+
+// The lost+found of a disk mounted at the backup folder is the disk's: it is
+// neither counted, which only root could, nor moved with the backups.
+func TestSetLocalFolderLeavesLostAndFound(t *testing.T) {
+	internal, _ := localFolderFixture(t)
+	coretest.OnAnotherDisk(t)
+	own := core.WorkPath(core.InstancesWord, internal, core.InstanceBackupFolder)
+	lost := filepath.Join(own, core.LostAndFoundFolder)
+	if err := os.Mkdir(lost, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(lost, "#1"), []byte("0123456789"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(lost, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(lost, 0o700) })
+	chosen := filepath.Join(t.TempDir(), "disk", "eln-snapshots")
+	change, err := SetLocalFolder("main", core.BackupKindSnapshot, chosen, false)
+	if !errors.Is(err, ErrLocalFolderMove) || change.Entries != 2 || change.Bytes != 20 {
+		t.Fatalf("unconfirmed: %+v, %v; want 2 entries of 20 bytes", change, err)
+	}
+	if _, err := SetLocalFolder("main", core.BackupKindSnapshot, chosen, true); err != nil {
+		t.Fatal(err)
+	}
+	if entries, _ := os.ReadDir(chosen); len(entries) != 2 {
+		t.Errorf("the chosen folder holds %v, want the 2 snapshot files", entries)
+	}
+	if !core.ExistingDir(lost) {
+		t.Error("lost+found went")
+	}
+}
