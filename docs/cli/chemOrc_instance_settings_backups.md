@@ -30,7 +30,7 @@ chemOrc instance settings backups [flags]
 
 ### SEE ALSO
 
-* [chemOrc instance settings](chemOrc_instance_settings.md)	 - Change the instance's configuration files, services, address, privileges, archive storage and ELN patches
+* [chemOrc instance settings](chemOrc_instance_settings.md)	 - Change the instance's configuration files, services, address, privileges, backup places and ELN patches
 * [chemOrc instance settings backups archives](chemOrc_instance_settings_backups_archives.md)	 - Keep the archives of an instance on this computer, at a remote place (a bucket, another server), or both
 * [chemOrc instance settings backups snapshots](chemOrc_instance_settings_backups_snapshots.md)	 - Keep the snapshots of an instance on this computer, at a remote place (a bucket, another server), or both
 

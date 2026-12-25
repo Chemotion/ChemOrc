@@ -31,6 +31,8 @@ needs nothing but Docker.
 
 - On Windows, use [PowerShell 7](https://learn.microsoft.com/en-us/powershell/scripting/install/installing-powershell)
   (`pwsh`, which must be in your `PATH`) rather than the Windows PowerShell that comes with it.
+- If Microsoft Defender blocks `chemOrc.exe`, see
+  [Scheduled jobs on Windows](../instance/backups.md#scheduled-jobs-on-windows).
 - On macOS, if a security message blocks the first run, allow the program under
   **System Settings → Privacy & Security**.
 - **Run it from the same folder every time.** Instances, backups, logs and the configuration file are all

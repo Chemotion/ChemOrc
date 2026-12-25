@@ -10,7 +10,7 @@ chemOrc instance upgrade [flags]
 
 ```
   -h, --help[=true|false]           help for upgrade
-      --no-backup[=true|false]      In quiet mode, upgrade without taking a snapshot first (by default a quiet upgrade snapshots the stopped instance first)
+      --no-backup[=true|false]      Upgrade without taking a snapshot first: there is then no way back
       --prepare[=true|false]        Pull the images and take a snapshot, don't do the upgrade (the dashboard's preparation); finish later with --upgrade-only
       --pull-only[=true|false]      Pull image for use in upgrade, don't do the upgrade
       --start[=true|false]          Start the instance once it is upgraded (default: ask, or don't in quiet mode)

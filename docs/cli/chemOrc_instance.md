@@ -31,7 +31,7 @@ chemOrc instance [flags]
 * [chemOrc instance check](chemOrc_instance_check.md)	 - Look at the instance: its status, its logs, whether its backups read back intact
 * [chemOrc instance maintain](chemOrc_instance_maintain.md)	 - Open a console in the instance, copy files in or out, reset the ELN's code (the app volume) or remove it
 * [chemOrc instance new](chemOrc_instance_new.md)	 - Create a new instance: fresh, from a backup or as a duplicate of an existing one (to restore an existing instance, or roll back an upgrade, use `instance backup restore`)
-* [chemOrc instance settings](chemOrc_instance_settings.md)	 - Change the instance's configuration files, services, address, privileges, archive storage and ELN patches
+* [chemOrc instance settings](chemOrc_instance_settings.md)	 - Change the instance's configuration files, services, address, privileges, backup places and ELN patches
 * [chemOrc instance upgrade](chemOrc_instance_upgrade.md)	 - Upgrade (the selected) instance of chemOrc
 * [chemOrc instance users](chemOrc_instance_users.md)	 - Manage users such as create, update and delete users and unlock them for Chemotion ELN
 

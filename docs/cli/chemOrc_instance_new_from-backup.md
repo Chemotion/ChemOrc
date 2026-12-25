@@ -17,21 +17,21 @@ chemOrc instance new from-backup [flags]
       --adopt-installation[=true|false]   Take over the identity of the installation that made the backup (into an empty work folder only; asked otherwise, never done in quiet mode without this)
       --archive-location string           Rebuild the instances whose archives are at this location (a bucket or server, restic's way: s3:https://host/bucket/folder); with --storage-logins-file, --storage-key-file and --archive-password-file, else asked
       --archive-password-file string      A file whose first line is the password of the restic repository at the place (the instance's archive password)
-      --copy-backups[=true|false]         With --scan: copy the backups found into the new instances
+      --copy-backups[=true|false]         When rebuilding (--scan or a location): copy the backups found into the new instances
       --credentials-file string           A copy of the chem_orc.credentials of the installation that made the backups: the logins of their remote places, the archive passwords and the backup keys; read for this run only
-      --data string                       Absolute path to the database backup file (e.g. /my/path/backup.data.tar.gz)
+      --data string                       Absolute path to the data backup file (e.g. /my/path/backup.data.tar.gz)
       --db string                         Absolute path to the database backup file (e.g. /my/path/backup.sql.gz)
       --folder string                     Path to the snapshot's instance folder archive (.folder.tar.gz: compose files, .env, shared/, services/); by default the one next to --db
   -h, --help[=true|false]                 help for from-backup
-      --instances string                  With --scan: the instances to rebuild, comma-separated (quiet mode needs it)
+      --instances string                  When rebuilding (--scan or a location): the instances to rebuild, comma-separated (quiet mode needs it)
       --key-file string                   A backup key file (age identity) for encrypted snapshots whose key is not in chem_orc.credentials; used for this run only (more keys are asked for)
-      --leave-backups[=true|false]        With --scan: leave the backups found where they are
+      --leave-backups[=true|false]        When rebuilding (--scan or a location): leave the backups found where they are
   -n, --name string                       Name for the new instance (default "must.be.given")
-      --recreate-schedules[=true|false]   With --scan: set up the backup schedules the backups record again
+      --recreate-schedules[=true|false]   When rebuilding (--scan or a location): set up the backup schedules the backups record again
       --scan string                       Rebuild the instances whose backups were copied into this folder (instances/<name>/backup and archive, or chemCLI 0.2's backup files), each under its own name and address
       --secrets string                    Path to the snapshot's .secrets.env (OTP_SECRET_KEY etc.); by default the one next to --db is used. Without it users lose their two-factor authentication
       --settings string                   Path to the snapshot's settings (.settings.yml: services, networks, configuration); by default the one next to --db
-      --skip-schedules[=true|false]       With --scan: don't set up the recorded backup schedules
+      --skip-schedules[=true|false]       When rebuilding (--scan or a location): don't set up the recorded backup schedules
       --snapshot-location string          Rebuild the instances whose snapshots are at this remote place (instance settings backups snapshots), each from its newest full snapshot there (or the one chosen); with the same login flags as --archive-location
       --start[=true|false]                Start the new instance after a successful restore (default: ask, or no in quiet mode)
       --storage-key-file string           The key file of the storage (an SSH private key, a Google service account file); its content is stored

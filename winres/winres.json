@@ -1,0 +1,22 @@
+{
+  "RT_VERSION": {
+    "#1": {
+      "0000": {
+        "fixed": {
+          "file_version": "0.0.0.0",
+          "product_version": "0.0.0.0"
+        },
+        "info": {
+          "0409": {
+            "CompanyName": "Team Chemotion, KIT",
+            "FileDescription": "chemOrc, the orchestrator for Chemotion ELN",
+            "InternalName": "chemOrc",
+            "LegalCopyright": "Copyright © 2022 Peter Krauß, Shashank S. Harivyasi",
+            "OriginalFilename": "chemOrc.exe",
+            "ProductName": "chemOrc"
+          }
+        }
+      }
+    }
+  }
+}

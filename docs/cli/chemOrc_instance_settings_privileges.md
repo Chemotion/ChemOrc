@@ -45,7 +45,7 @@ chemOrc instance settings privileges [flags]
 
 ### SEE ALSO
 
-* [chemOrc instance settings](chemOrc_instance_settings.md)	 - Change the instance's configuration files, services, address, privileges, archive storage and ELN patches
+* [chemOrc instance settings](chemOrc_instance_settings.md)	 - Change the instance's configuration files, services, address, privileges, backup places and ELN patches
 * [chemOrc instance settings privileges minimal](chemOrc_instance_settings_privileges_minimal.md)	 - Drop every Linux capability the services don't need (written into compose.orc.yml)
 * [chemOrc instance settings privileges standard](chemOrc_instance_settings_privileges_standard.md)	 - Run the services with the images' own privileges (the default)
 

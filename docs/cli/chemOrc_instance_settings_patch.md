@@ -44,7 +44,7 @@ chemOrc instance settings patch [flags]
 
 ### SEE ALSO
 
-* [chemOrc instance settings](chemOrc_instance_settings.md)	 - Change the instance's configuration files, services, address, privileges, archive storage and ELN patches
+* [chemOrc instance settings](chemOrc_instance_settings.md)	 - Change the instance's configuration files, services, address, privileges, backup places and ELN patches
 * [chemOrc instance settings patch add](chemOrc_instance_settings_patch_add.md)	 - Add patches: from the feed, commits of a repository, or git format-patch files
 * [chemOrc instance settings patch available](chemOrc_instance_settings_patch_available.md)	 - List the patches of the feed for an instance, as a dependency tree
 * [chemOrc instance settings patch list](chemOrc_instance_settings_patch_list.md)	 - List the patches of an instance

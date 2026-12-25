@@ -13,7 +13,7 @@ chemOrc instance check logs [flags]
       --details[=true|false]      --details flag as received by docker logs command
       --follow[=true|false]       --follow flag as received by docker logs command
   -h, --help[=true|false]         help for logs
-      --service string            show the log of a given service (default "eln")
+      --service string            show the log of this service (default: ask)
       --since string              --since flag as received by docker logs command
   -n, --tail string               --tail flag as received by docker logs command (default "all")
   -t, --timestamps[=true|false]   --timestamps flag as received by docker logs command

@@ -181,7 +181,7 @@ installation key's copy `.chemorc-installation`, every cron job of this folder (
 daily check, telemetry, and the instances' backup schedules), chemOrc's own services (the
 reverse proxy and Dozzle, with their folders, and their containers, volumes and networks
 of this installation, even those their folders no longer name), the networks it made for this
-installation, and its lock files (but not the empty `chemorc/crontab.lock` in your user's cache
+installation, the history of its files (`.chemorc/history.git`, which holds secrets), and its lock files (but not the empty `chemorc/crontab.lock` in your user's cache
 folder, which your other work folders use too). Your backups are kept, in `instances/<internal-name>.removed-<YYYYMMDD-HHMMSS>/`:
 they are your data; delete those folders yourself once you no longer need them. Folders chosen for
 backups outside the instances' folders stay as they are; the uninstall names them. Removing a single instance

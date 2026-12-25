@@ -76,7 +76,7 @@ disagrees with `core.PrivilegeSets`.
 **Drafting a row** (`go run ./tools/matrix -tag v4.0.2 [-compose <path or URL>]`): it reads
 the release's compose.yml (images), the ELN repo's `.service-dependencies` at the tag
 (product versions; a developer step, never chemOrc's) and `docker image inspect` of the
-pulled images (digests), and prints the row for review. It first compares each service's
+pulled images (digests), and prints the row for review. Without `-compose` it takes payload/compose.yml itself for the release's. It first compares each service's
 environment variable names in the release's compose.yml with payload/compose.yml and with
 what the generator sets, and stops (exit 3) on a difference until it is run again with
 `-env-reviewed`.
@@ -152,7 +152,7 @@ the block is a plain trailer paragraph, git reads it too
 | `Advisory` | the GitHub advisory `GHSA-xxxx-xxxx-xxxx`, once it is public. |
 | `Upstream` | `<owner>/<repo>@<40-hex sha>` the fix comes from. |
 | `Requires` | `CP-… v<min>, …`: the patches the diff is made on top of (direct ones only), each with its minimum version. |
-| `Supersedes` | `CP-…, …`: patches this one replaces as a whole. |
+| `Supersedes` | `CP-…, …`: patches this one replaces as a whole. A patch gives way only on the ELN versions this one applies to (or is fixed in), and a global patch only to a global one. |
 | `Migrations` | `yes`/`no`: whether the diff adds database migrations (a revert does not undo them). |
 | `Requires-Restart` | `yes` (the only value of schema 1). |
 | `Scope` | `global` (offered to everyone it applies to) or `private` (applied only by a site that names it; not confidential — the branch is public). |

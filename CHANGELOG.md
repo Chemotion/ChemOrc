@@ -248,7 +248,8 @@ command and flag.
 ### On the command line
 
 - **Tab completes** commands, flags and the names of your instances: `system completion enable`.
-- **On Windows**, chemOrc runs in PowerShell and in cmd: scheduled jobs go to the Task Scheduler,
+- **On Windows**, chemOrc runs in PowerShell and in cmd: scheduled jobs go to the Task Scheduler
+  (each task starts `chemOrc.exe` itself, without a shell in between),
   Tab completion works in PowerShell, and the commands it suggests (`.\chemOrc.exe …`) run when
   pasted.
 - **Menu entries are coloured** by what they do: look, upgrade, change, or delete. `--accessible` adds

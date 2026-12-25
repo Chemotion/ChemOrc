@@ -99,7 +99,7 @@ show this warning when an upgrade crosses into 4.x.
 
 ## An instance on ELN 3
 
-chemOrc installs and manages **ELN 4 and newer only**. An instance on an older ELN (for example one carried
+chemOrc installs and manages **ELN 4 and newer only**, and an upgrade never goes back to an older ELN. An instance on an older ELN (for example one carried
 over from chemCLI 0.2) can only be upgraded, turned off, backed up, listed, removed, and have its logs read.
 Every other command refuses and says so; the dashboard shows an "Upgrade required" notice and offers only
 those actions, and the API answers other requests on it with `412` (`"status": "upgrade-required"`). An

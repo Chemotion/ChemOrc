@@ -119,6 +119,14 @@ is not logged in has no running containers to back up anyway. For a server that 
 unattended, run chemOrc on Linux. Uninstalling chemOrc deletes every task of the
 installation; `schtasks /Query /FO CSV /NH` lists what is left.
 
+**If Microsoft Defender or another virus scanner blocks chemOrc**: a new program that few
+computers have seen, and that adds a scheduled task, can look suspicious to it. Download chemOrc
+only from its [release page](https://github.com/Chemotion/ChemOrc/releases) and compare the
+file's checksum (`Get-FileHash .\chemOrc.exe`) with the `sha256` shown there. If they match, it is a false alarm: ask your
+administrator to allow the program, or
+[report it to Microsoft](https://www.microsoft.com/en-us/wdsi/filesubmission). The tasks start
+`chemOrc.exe` directly, with the arguments you see in the Task Scheduler.
+
 ## Retention
 
 Pruning (the dashboard's *clean-up*) deletes the backups that are past the retention rules. By default it
@@ -229,7 +237,7 @@ public and stay in `archive-known-hosts` in the instance's backup or archive fol
 Removing an instance keeps in the file what still opens its remaining backups, under the key
 `<internal-name>.removed-<YYYYMMDD-HHMMSS>`: the logins of its remote places, and the archive password and backup
 keys of folders chosen for its backups. Without them nobody could open those backups. `instance settings backups
-... local` keeps the logins of a place no longer used in the same way.
+... local` keeps the logins of a place no longer used in the same way, and so does choosing another remote place.
 
 Once the backups are gone, **Kept Logins** on the Instance page lists these entries (it is there only when there
 are some), with a **Forget** button that asks first. On the command line, `system maintain credentials forget`

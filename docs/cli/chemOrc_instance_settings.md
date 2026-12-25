@@ -1,6 +1,6 @@
 ## chemOrc instance settings
 
-Change the instance's configuration files, services, address, privileges, archive storage and ELN patches
+Change the instance's configuration files, services, address, privileges, backup places and ELN patches
 
 ```
 chemOrc instance settings [flags]
