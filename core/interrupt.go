@@ -15,7 +15,7 @@ var (
 	interruptExit   = os.Exit
 )
 
-// OnInterrupt watches for SIGINT and SIGTERM while an operation that leaves
+// OnInterrupt watches for EndingSignals while an operation that leaves
 // files behind runs. On a signal it writes one warn line (what was running,
 // the run reference), runs cleanup — given InterruptCleanupWait, no longer
 // — and ends the process with ExitCodeSignalBase plus the signal's number.
@@ -29,7 +29,7 @@ func OnInterrupt(what string, cleanup func()) (stop func()) {
 		return func() {}
 	}
 	sigs := make(chan os.Signal, 1)
-	interruptNotify(sigs, os.Interrupt, syscall.SIGTERM)
+	interruptNotify(sigs, EndingSignals()...)
 	done := make(chan struct{})
 	var once sync.Once
 	Go(func() {

@@ -1,10 +1,5 @@
 package core
 
-import (
-	"slices"
-	"sync"
-)
-
 // A dry run is either the whole process's (--dry-run, cli_state.dry-run in
 // Conf) or one operation's: the dashboard runs a request with ?dry-run=true
 // dry while it answers other requests for real at the same time. The
@@ -17,52 +12,30 @@ var dryScope = new(ScopeKey)
 // RunDry runs fn as a dry run on the calling goroutine: DryRun reports true
 // to everything fn runs there (and on goroutines it starts with Go), and is
 // unchanged everywhere else. What fn sets in Conf holds until it returns and is
-// then put back: Conf outlives the operation, and the next real change would
-// write it to the configuration file.
+// then put back: Conf outlives the operation. A write of the configuration
+// file that another goroutine makes meanwhile leaves it out
+// (SafeViper.withoutDryLocked).
 func RunDry(fn func()) {
 	run := &dryRun{}
 	end := Scoped(dryScope, run)
 	defer func() {
 		end()
-		run.undo()
+		Conf.undoDry(run)
 	}()
 	fn()
 }
 
-// dryRun is one RunDry: the settings changed in it, as they were before.
-type dryRun struct {
-	mu      sync.Mutex
-	changed []drySetting
-}
+// dryRun is one RunDry; the settings changed in it are kept by the
+// configuration they belong to (SafeViper.dry).
+type dryRun struct{ _ byte } // not empty: two runs need two addresses
 
-type drySetting struct {
-	conf   *SafeViper
-	key    string
-	before any // nil when it was not set
-}
-
-func (r *dryRun) undo() {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	for _, s := range slices.Backward(r.changed) {
-		if err := s.conf.Replace(s.key, s.before); err != nil {
-			LogWarn(err, "The setting %s was not put back after a dry run", s.key)
-		}
-	}
-	r.changed = nil
-}
-
-// noteDrySetting keeps the value of key for the end of the RunDry that the
-// calling goroutine runs in, if any.
-func noteDrySetting(conf *SafeViper, key string) {
+// currentDryRun is the RunDry the calling goroutine runs in, nil for none.
+func currentDryRun() *dryRun {
 	runs := ScopedValues(dryScope)
 	if len(runs) == 0 {
-		return
+		return nil
 	}
-	run := runs[0].(*dryRun)
-	run.mu.Lock()
-	defer run.mu.Unlock()
-	run.changed = append(run.changed, drySetting{conf, key, conf.settingAt(key)})
+	return runs[0].(*dryRun)
 }
 
 // runsDry reports whether the calling goroutine runs inside RunDry.

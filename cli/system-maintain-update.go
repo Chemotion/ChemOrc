@@ -10,6 +10,7 @@ import (
 
 var updateSelfAdvancedRootCmd = &cobra.Command{
 	Use:   "update",
+	Args:  cobra.NoArgs,
 	Short: "Update " + core.NameCLI + " itself",
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		if core.ToBool(flagVal(cmd, "force")) {
@@ -18,7 +19,10 @@ var updateSelfAdvancedRootCmd = &cobra.Command{
 		if core.ToBool(flagVal(cmd, "disable-autocheck")) {
 			if core.ExistingFile(core.Conf.ConfigFileUsed()) {
 				core.Conf.Set(core.JoinKey(core.StateWord, "version_checked_on"), time.Now().Add(time.Duration(876576)*time.Hour))
-				core.WriteConfig(false)
+				if err := core.WriteConfig(false); err != nil {
+					return toError("could not store the setting: %w", err)
+				}
+				core.ShowDone("%s no longer looks for a newer version by itself; `%s system maintain update` still does.", "stop looking for a newer version", core.NameCLI, core.CommandForCLI)
 			} else if core.CurrentInstance == "" {
 				core.ZBoth.Info().Err(toError("no config file")).Msgf("This flag stores the settings in config file which is created only on installation. Please re-run the command after installation.")
 			} else {

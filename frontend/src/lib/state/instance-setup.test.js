@@ -90,6 +90,18 @@ describe("following the setup of a created instance", () => {
     s.stop();
   });
 
+  it("ends once the instance is gone", async () => {
+    server([{ state: "downloading", start: true }]);
+    const s = createInstanceSetup({});
+    await s.watch("new-one");
+    globalThis.fetch = vi.fn(async (url) => (url.includes("/setup") ? answer({ error: "no such instance" }, false) : answer({ active: false })));
+    await vi.advanceTimersByTimeAsync(2000);
+    expect([s.active, s.name, s.state]).toEqual([false, "", "none"]);
+    const asked = globalThis.fetch.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(globalThis.fetch.mock.calls.length).toBe(asked);
+  });
+
   it("follows nothing and keeps nothing after a reset", async () => {
     server([{ state: "downloading", start: true }]);
     const s = createInstanceSetup({});

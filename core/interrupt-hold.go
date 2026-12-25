@@ -3,8 +3,10 @@ package core
 import (
 	"errors"
 	"os"
+	"os/signal"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 )
 
@@ -76,10 +78,38 @@ func HoldInterrupt(what string) (release func(err *error)) {
 	}
 }
 
+// hangupIgnored: this process was started to survive its terminal (nohup).
+// Read before anything asks for the signal, which ends the ignoring.
+var hangupIgnored = signal.Ignored(syscall.SIGHUP)
+
+// EndingSignals are the signals that end this run: Ctrl-C, SIGTERM and, unless
+// it was started to survive that, the end of its terminal.
+func EndingSignals() []os.Signal {
+	if hangupIgnored {
+		return []os.Signal{os.Interrupt, syscall.SIGTERM}
+	}
+	return []os.Signal{os.Interrupt, syscall.SIGTERM, syscall.SIGHUP}
+}
+
+// undoing counts the undos that run (Undoing).
+var undoing atomic.Int32
+
+// Undoing runs undo, which takes a held operation back. What it starts again
+// is waited for as usual, also when a signal is why it runs (StopWaiting).
+func Undoing(undo func() error) error {
+	undoing.Add(1)
+	defer undoing.Add(-1)
+	return undo()
+}
+
+// StopWaiting reports whether a signal ends a wait for a service: not while
+// an undo runs, which needs the service as much as the operation did.
+func StopWaiting() bool { return undoing.Load() == 0 && Interrupted() != nil }
+
 // watchHeld remembers the signals that come until stop is called.
 func watchHeld() (stop func()) {
 	sigs, done, ended := make(chan os.Signal, 1), make(chan struct{}), make(chan struct{})
-	interruptNotify(sigs, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	interruptNotify(sigs, EndingSignals()...)
 	Go(func() {
 		defer close(ended)
 		for {

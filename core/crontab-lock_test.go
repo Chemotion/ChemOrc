@@ -63,7 +63,7 @@ func TestCrontabChangesMadeAtOnceAllSurvive(t *testing.T) {
 		})
 	}
 	for _, owner := range owners {
-		spec := &ScheduledJob{Cron: "0 2 * * *", Dir: t.TempDir(), Commands: [][]string{{"instance", "backup", "snapshot"}}}
+		spec := &ScheduledJob{Cron: "0 2 * * *", Dir: t.TempDir(), Args: []string{"instance", "backup", "snapshot"}}
 		run(func() error { return crontabScheduler{}.Set(owner, "SNAPSHOT", spec) })
 	}
 	run(func() error { return crontabScheduler{}.RemoveOwner("gone") })
@@ -102,7 +102,7 @@ func TestCrontabLockHeldElsewhereIsAnError(t *testing.T) {
 	if err := LockFileNonBlock(held); err != nil {
 		t.Fatal(err)
 	}
-	spec := &ScheduledJob{Cron: "0 2 * * *", Dir: dir, Commands: [][]string{{"x"}}}
+	spec := &ScheduledJob{Cron: "0 2 * * *", Dir: dir, Args: []string{"x"}}
 	err = crontabScheduler{}.Set("a-1", "SNAPSHOT", spec)
 	if err == nil || !strings.Contains(err.Error(), "crontab") {
 		t.Fatalf("Set with the lock held elsewhere: %v", err)
@@ -120,7 +120,7 @@ func TestCrontabIsChangedWhereNoLockCanBe(t *testing.T) {
 	if err := os.WriteFile(file, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	spec := &ScheduledJob{Cron: "0 2 * * *", Dir: t.TempDir(), Commands: [][]string{{"x"}}}
+	spec := &ScheduledJob{Cron: "0 2 * * *", Dir: t.TempDir(), Args: []string{"x"}}
 	for name, dir := range map[string]string{"no folder": "", "not makeable": filepath.Join(file, "sub")} {
 		useCrontabLockDir(t, dir)
 		current := slowCrontab(t, "")

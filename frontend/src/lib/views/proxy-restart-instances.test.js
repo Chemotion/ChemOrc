@@ -10,8 +10,8 @@ vi.mock("../state/ask.svelte.js", () => ({ ask: vi.fn(async () => true), askText
 const reply = (data, ok = true, status = 200) =>
   Promise.resolve({ ok, status, json: () => Promise.resolve(data), text: () => Promise.resolve(typeof data === 'string' ? data : JSON.stringify(data)) });
 
-// After a change of the proxy's type the instances it serves answer 404 until
-// they are restarted: the dashboard offers that, as the CLI does.
+// After a change of the proxy's type the proxy can't reach the instances it
+// serves until they are restarted: the dashboard offers that, as the CLI does.
 describe('restarting the instances after a change of the proxy type', () => {
   let state;
   let notify;
@@ -46,7 +46,7 @@ describe('restarting the instances after a change of the proxy type', () => {
     await fireEvent.click(await button());
     await waitFor(() => expect(notify.setSuccess).toHaveBeenLastCalledWith('Restarted main, lab'));
     expect(restarted).toEqual(['main', 'lab']);
-    await waitFor(() => expect(screen.queryByText(/404 until restarted/)).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByText(/can't reach .* until restarted/)).not.toBeInTheDocument());
     expect(changed).toHaveBeenCalled();
   });
 

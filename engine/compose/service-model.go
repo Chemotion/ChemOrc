@@ -164,15 +164,16 @@ func InitialServiceModels(givenName string, compServices *yaml.Node, carried map
 }
 
 // removeServiceContainers stops and removes the containers of services that
-// were just turned off (`compose rm -s -f`), while compose.orc.yml still
-// names them: once it removes them Compose no longer knows them, and their
-// containers would keep running. A failure is logged and returned; the
-// caller goes on turning them off.
+// were just turned off (`compose rm -s -f`). Compose reads compose.yml alone
+// here: compose.orc.yml takes these services out, and Compose refuses to
+// remove the containers of a service it doesn't know. The project is named
+// after the folder either way. A failure is logged and returned; the services
+// stay turned off.
 func removeServiceContainers(givenName, instanceDir string, services []string) error {
 	if len(services) == 0 {
 		return nil
 	}
-	argv := append([]string{"compose", "rm", "-s", "-f"}, services...)
+	argv := append([]string{"compose", "-f", core.ComposeFilename, "rm", "-s", "-f"}, services...)
 	err := core.CallVirtualizerDir(instanceDir, argv)
 	event := core.LogDecision(givenName, "container removed on disable").Strs("services", services)
 	if err != nil {

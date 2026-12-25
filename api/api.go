@@ -198,7 +198,7 @@ func jsonWithMember(body []byte, name string, value any) ([]byte, bool) {
 // be large, and patches, which keep a limit of their own); any other route,
 // multipart or not, has the API's limit.
 func bodyLimitFor(r *http.Request) int64 {
-	path := r.URL.Path
+	path := strings.TrimSuffix(r.URL.Path, "/") // the router takes both
 	switch {
 	case !strings.HasPrefix(path, "/api"):
 		return 0
@@ -208,6 +208,8 @@ func bodyLimitFor(r *http.Request) int64 {
 		return core.APIAuthBodyMaxBytes
 	case path == "/api/workspace/file":
 		return core.APIFileSaveMaxBytes
+	case path == "/api/system/sign-in/shibboleth/idp", path == "/api/system/sign-in/shibboleth/idp/check":
+		return core.APIIdpBodyMaxBytes
 	}
 	return core.APIBodyMaxBytes
 }
@@ -448,7 +450,7 @@ func operationGate(next marten.Handler) marten.Handler {
 	return func(c *marten.Ctx) error {
 		method := c.Request.Method
 		path := c.Request.URL.Path
-		if !strings.HasPrefix(path, "/api") || method == "GET" || method == "OPTIONS" || gateExempt(path) {
+		if !strings.HasPrefix(path, "/api") || method == "GET" || method == "HEAD" || method == "OPTIONS" || gateExempt(path) {
 			return next(c)
 		}
 		release, ok := beginTitledOperation(method+" "+path, operationTitle(method, path))

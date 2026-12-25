@@ -102,7 +102,7 @@ export function createSettingsState({ notify, onInstancesChanged, isReady = () =
   const shibbolethGuide = createShibbolethGuide({
     notify,
     noteRestartInstances: (names) => {
-      restartInstances = names;
+      restartInstances = [...new Set([...restartInstances, ...names])];
       proxyRemovedRestart = false;
     },
     onProxyChanged: () => fetchProxyStatus()
@@ -251,8 +251,6 @@ export function createSettingsState({ notify, onInstancesChanged, isReady = () =
     notify.setError("");
     notify.setSuccess("");
     proxiedInstances = [];
-    restartInstances = [];
-    proxyRemovedRestart = false;
     proxyWarnings = [];
     try {
       const res = await sendJSON("/api/system/proxy/configure", "POST", {
@@ -269,8 +267,13 @@ export function createSettingsState({ notify, onInstancesChanged, isReady = () =
         const data = await readJSON(res);
         proxyCertificate.clear();
         proxiedInstances = Array.isArray(data.proxiedInstances) ? data.proxiedInstances : [];
-        restartInstances = Array.isArray(data.restartInstances) ? data.restartInstances : [];
-        shibbolethGuide.noteProxyChange();
+        // those of an earlier change that were not restarted still need it
+        const toRestart = Array.isArray(data.restartInstances) ? data.restartInstances : [];
+        if (toRestart.length > 0) {
+          restartInstances = [...new Set([...restartInstances, ...toRestart])];
+          proxyRemovedRestart = false;
+          shibbolethGuide.noteProxyChange();
+        }
         proxyWarnings = Array.isArray(data.warnings) ? data.warnings : [];
         notify.setSuccess(data.restarted ? "Proxy configuration saved, and the proxy restarted with it" : "Proxy configuration saved successfully");
         await fetchProxyStatus();
@@ -287,7 +290,7 @@ export function createSettingsState({ notify, onInstancesChanged, isReady = () =
   }
 
   // restartRoutedInstances restarts, one after the other, the instances that
-  // answer 404 since the proxy's type changed, as the CLI offers after
+  // the proxy can't reach since it is new or of another type, as the CLI offers after
   // configure. Each one that came back leaves the list; a failure ends it, so
   // the button stays for the rest.
   async function restartRoutedInstances() {
@@ -564,9 +567,37 @@ export function createSettingsState({ notify, onInstancesChanged, isReady = () =
   }
 
   // reset drops what the signed-in session typed or read that is private:
-  // the certificate and its key, the sign-in guides' secrets and drafts. The
-  // next login reads the rest again.
+  // reset: the session ended; nothing read or typed here stays, and the next
+  // login reads it all again
   function reset() {
+    for (const load of [proxyLoad, staleLoad, imagesLoad, retiredLoad, telemetryLoad]) load.reset();
+    for (const tool of [dozzle, goaccess, glances]) tool.reset();
+    proxyStatus = "Unknown";
+    proxyType = "nginx";
+    proxyHttpPort = 80;
+    proxyHttpsPort = 443;
+    proxyDashboardPort = "";
+    proxyDashboardDefaultPort = 0;
+    proxySSLType = "none";
+    proxySSLEmail = "";
+    proxiedInstances = [];
+    restartInstances = [];
+    proxyWarnings = [];
+    airgapped = false;
+    traefikDashboardPath = "";
+    proxyConfiguredType = "";
+    configuredProxyType = "";
+    traefikShared = null;
+    proxyRemovedRestart = false;
+    staleResources = [];
+    staleLoaded = false;
+    imageCleanup = null;
+    selectedImages = [];
+    retiredCleanup = null;
+    telemetry = null;
+    telemetryPreview = null;
+    telemetryLoaded = false;
+    registerAvailable = false;
     proxyCertificate.clear();
     shibbolethGuide.forget();
     oidcGuide.forget();

@@ -689,11 +689,8 @@ describe('App Dashboard', () => {
     await waitFor(() => {
       expect(fetchSpy).toHaveBeenCalledWith(
         expect.stringContaining('/api/instances/testinst/config/spectra'),
-        // A brand-new key with numeric-looking text is auto-coerced to a
-        // number (see ConfigEditorModal's coerceValue) so a value like
-        // database.yml's `pool: 5` round-trips as a real YAML integer
-        // instead of silently becoming the string "5".
-        expect.objectContaining({ method: 'POST', body: JSON.stringify({ key: 'timeout', value: 30 }) })
+        // sent as typed: the server works out the YAML type
+        expect.objectContaining({ method: 'POST', body: JSON.stringify({ key: 'timeout', value: '30' }) })
       );
     });
 
@@ -1652,7 +1649,7 @@ describe('App Dashboard', () => {
     expect(Array.from(screen.getByLabelText('Proxy Type').querySelectorAll('option')).map((o) => o.value)).toEqual(['traefik']);
   });
 
-  // A changed proxy type leaves routed instances answering 404 until restarted.
+  // A changed proxy type can't reach routed instances until they are restarted.
   it('names the running instances to restart after the proxy type changed', async () => {
     mockRestart = ['web'];
     render(App);
@@ -1663,7 +1660,7 @@ describe('App Dashboard', () => {
     const [saveProxyBtn] = screen.getAllByRole('button', { name: 'Save Configuration' });
     await fireEvent.click(saveProxyBtn);
     expect(await screen.findByText(
-      "The proxy's type changed: web answer(s) 404 until restarted."
+      "The proxy can't reach web until restarted."
     )).toBeInTheDocument();
   });
 

@@ -232,7 +232,7 @@ describe("the place of the archives on the Backups page", () => {
     respond = (method, suffix, body) => {
       if (method !== "POST" || suffix) return undefined;
       return body.takeOver
-        ? reply({ place: saved, check: { exists: true, archives: 2, others: ["other"], message: "ok" } })
+        ? reply({ place: saved, check: { exists: true, archives: 2, others: ["other"], keptKey: "inst-1.removed-1", message: "The logins stay under inst-1.removed-1." } })
         : reply({ error: "the location holds the archives of another instance", confirm: "takeOver", others: ["other"] }, 409);
     };
     const backups = setup();
@@ -248,7 +248,7 @@ describe("the place of the archives on the Backups page", () => {
     await fireEvent.click(section().getByRole("button", { name: "Use them as this instance's" }));
     await waitFor(() => expect(changed).toBe(1));
     expect(calls.at(-1).body).toMatchObject({ takeOver: true, password: "archive-pw", variables: { AWS_SECRET_ACCESS_KEY: "top-secret" } });
-    expect(notify.setSuccess).toHaveBeenCalled();
+    expect(notify.setSuccess.mock.calls.at(-1)[0]).toContain("The logins stay under inst-1.removed-1.");
     // the list of archives was read again, the form is closed, nothing typed is left
     expect(listReads).toBe(1);
     expect(section().queryByLabelText("Location")).toBeNull();

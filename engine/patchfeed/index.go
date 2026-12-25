@@ -67,32 +67,96 @@ func (idx *Index) Lookup(id string) *Entry {
 	return nil
 }
 
-// SupersededBy is the id of the patch that supersedes id (the first by
-// id, among entries that are not withdrawn and have a known schema), ""
-// when none does.
-func (idx *Index) SupersededBy(id string) string {
-	by := ""
-	for i := range idx.Patches {
-		e := &idx.Patches[i]
-		if e.ID == id || e.Withdrawn() || !e.KnownSchema() {
+// SupersededBy is the id of the patch that takes the place of id on an ELN of
+// version eln ("" for any), "" when none does. Only one that serves the same
+// instances counts: it applies to eln or is fixed there, and is global when id
+// is. One that doesn't is passed over for the patch that supersedes it. The
+// first by id wins; withdrawn patches and those of an unknown schema don't
+// count.
+func (idx *Index) SupersededBy(id, eln string) string {
+	return idx.supersededBy(id, eln, map[string]bool{id: true})
+}
+
+func (idx *Index) supersededBy(id, eln string, seen map[string]bool) string {
+	old := idx.Lookup(id)
+	direct := idx.superseders(id)
+	for _, e := range direct {
+		inPlace := eln == "" || AtOrAfter(eln, e.FixedIn) || MustParseRange(e.AppliesTo).Contains(eln)
+		if inPlace && (old == nil || old.Scope != ScopeGlobal || e.Scope == ScopeGlobal) {
+			return e.ID
+		}
+	}
+	for _, e := range direct {
+		if seen[e.ID] {
 			continue
 		}
-		for _, s := range e.Supersedes {
-			if s == id && (by == "" || e.ID < by) {
-				by = e.ID
+		seen[e.ID] = true
+		if by := idx.supersededBy(e.ID, eln, seen); by != "" && by != id {
+			if old == nil || old.Scope != ScopeGlobal || idx.Lookup(by).Scope == ScopeGlobal {
+				return by
 			}
 		}
 	}
-	return by
+	return ""
 }
 
-// Replacement follows the supersede chain from id to the patch that
-// replaces it now; id itself when nothing supersedes it. A loop ends the
-// walk.
-func (idx *Index) Replacement(id string) string {
+// superseders are the patches that name id in Supersedes, by id, without the
+// withdrawn ones and those of an unknown schema.
+func (idx *Index) superseders(id string) (out []*Entry) {
+	for i := range idx.Patches {
+		e := &idx.Patches[i]
+		if e.ID != id && !e.Withdrawn() && e.KnownSchema() && slices.Contains(e.Supersedes, id) {
+			out = append(out, e)
+		}
+	}
+	slices.SortFunc(out, func(a, b *Entry) int { return strings.Compare(a.ID, b.ID) })
+	return out
+}
+
+// Superseded are the ids of the patches e takes the place of, directly or
+// through a patch it supersedes, the nearest first.
+func (idx *Index) Superseded(e *Entry) []string {
+	seen := map[string]bool{e.ID: true}
+	var ids []string
+	for todo := e.Supersedes; len(todo) > 0; todo = todo[1:] {
+		if seen[todo[0]] {
+			continue
+		}
+		seen[todo[0]] = true
+		ids = append(ids, todo[0])
+		if older := idx.Lookup(todo[0]); older != nil {
+			todo = append(slices.Clone(todo), older.Supersedes...)
+		}
+	}
+	return ids
+}
+
+// AppliedReplacement is the id of an applied patch that supersedes id,
+// directly or through others, "" when there is none.
+func (idx *Index) AppliedReplacement(id string, applied map[string]int) string {
+	seen := map[string]bool{id: true}
+	for todo := []string{id}; len(todo) > 0; todo = todo[1:] {
+		for _, e := range idx.superseders(todo[0]) {
+			if seen[e.ID] {
+				continue
+			}
+			if applied[e.ID] > 0 {
+				return e.ID
+			}
+			seen[e.ID] = true
+			todo = append(todo, e.ID)
+		}
+	}
+	return ""
+}
+
+// Replacement follows the supersede chain from id to the patch that takes its
+// place now on an ELN of version eln ("" for any); id itself when nothing
+// does. A loop ends the walk.
+func (idx *Index) Replacement(id, eln string) string {
 	seen := map[string]bool{id: true}
 	for {
-		by := idx.SupersededBy(id)
+		by := idx.SupersededBy(id, eln)
 		if by == "" || seen[by] {
 			return id
 		}

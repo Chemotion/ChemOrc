@@ -26,7 +26,7 @@ chemOrc instance settings services [flags]
 
 ### SEE ALSO
 
-* [chemOrc instance settings](chemOrc_instance_settings.md)	 - Change the instance's configuration files, services, address, privileges, archive storage and ELN patches
+* [chemOrc instance settings](chemOrc_instance_settings.md)	 - Change the instance's configuration files, services, address, privileges, backup places and ELN patches
 * [chemOrc instance settings services address](chemOrc_instance_settings_services_address.md)	 - Let the ELN get a service from another server, or from this instance again
 * [chemOrc instance settings services disable](chemOrc_instance_settings_services_disable.md)	 - Disable a service for an instance
 * [chemOrc instance settings services enable](chemOrc_instance_settings_services_enable.md)	 - Enable a service for an instance

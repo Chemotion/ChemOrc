@@ -342,10 +342,24 @@ func writePulledIn(givenName, filename, content string) error {
 		core.LogInfo("[DRY-RUN] Would write %s for instance %s (%d bytes)", filename, givenName, len(content))
 		return nil
 	}
+	return putPulledIn(givenName, path, []byte(content))
+}
+
+// putPulledIn writes the pulled-in file at path. The folder is the ELN
+// container's too, so a link in it is refused rather than followed.
+func putPulledIn(givenName, path string, content []byte) error {
+	root := core.WorkPath(core.InstancesWord, core.InternalNameOrEmpty(givenName))
+	rel, err := filepath.Rel(root, path)
+	if err != nil {
+		return err
+	}
+	if err := core.RefuseLinks(root, rel); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 		return err
 	}
-	if err := os.WriteFile(path, []byte(content), core.PulledInFileMode); err != nil {
+	if err := os.WriteFile(path, content, core.PulledInFileMode); err != nil {
 		return err
 	}
 	return os.Chmod(path, core.PulledInFileMode) // an existing file keeps its mode on write
@@ -488,7 +502,7 @@ func SnapshotEdit(givenName, kind, filename string) (undo func()) {
 		}
 		var err error
 		if errRead == nil {
-			err = os.WriteFile(path, content, core.PulledInFileMode)
+			err = putPulledIn(givenName, path, content)
 		} else if os.IsNotExist(errRead) {
 			err = os.Remove(path)
 			if os.IsNotExist(err) {

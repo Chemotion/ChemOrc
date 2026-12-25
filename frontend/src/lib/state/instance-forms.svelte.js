@@ -118,7 +118,7 @@ export function createInstanceForms({ dialogs, getSelectedInstance, loadSnapshot
       },
       resetNewInstanceForm: () => (newInstance = newInstanceForm()),
       setShowNewInstanceModal: (show) => (dialogs.open.newInstance = show),
-      getRestoreInstanceForm: () => ({ ...restoreBackup }),
+      getRestoreInstanceForm: () => ({ ...restoreBackup, accessAddress: restoreBackup.accessAddress.trim() }),
       setShowRestoreBackupModal: (show) => (dialogs.open.restoreBackup = show),
       getDuplicateName: () => duplicateName,
       setShowDuplicateModal: (show) => (dialogs.open.duplicate = show),

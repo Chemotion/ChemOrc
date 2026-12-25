@@ -51,6 +51,7 @@ func ResetInstance(givenName string) (err error) {
 	}
 
 	core.LogInfo("Resetting instance by removing volume %s", target)
+	core.RemoveLeftoverHelpers(core.GetInternalName(givenName), core.InstallationID())
 	var errRemove error
 	if out, err = core.ExecCommand(nil, core.Virtualizer, "volume", "rm", target); err != nil {
 		errRemove = core.ToError("removing the app volume %s of %s failed: %w", target, givenName, err)

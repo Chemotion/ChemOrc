@@ -22,6 +22,7 @@ function instance(over = {}) {
     mailBody: "Hello,\n\nplease register us & ours.",
     registration: null,
     signIn,
+    signInRead: true,
     otherSignIns: ["openid_connect"],
     accounts: 0,
     steps: [
@@ -251,6 +252,34 @@ describe("the guide", () => {
     expect(posts.some((p) => p.url.endsWith("/restart"))).toBe(false);
   });
 
+  it("does not save over a sign-in that could not be read", async () => {
+    answers.checklist = checklist({ idpEntityId: "https://idp.example.org/idp", instances: [instance({ signInRead: false })] });
+    await open();
+    const step = (await screen.findByText("Switch the sign-in on in the ELN")).closest("details");
+    await fireEvent.input(within(step).getByLabelText("Name on the button"), { target: { value: "Example University" } });
+    expect(within(step).getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(within(step).getByText(/these are only the defaults/)).toBeInTheDocument();
+  });
+
+  it("lists two certificates that read the same", async () => {
+    answers.post = { "/shibboleth/idp/check": () => reply({ ...report, certificates: [report.certificates[0], report.certificates[0]] }) };
+    await open();
+    await fireEvent.input(await screen.findByLabelText("Address of the metadata"), { target: { value: "https://idp.example.org/md" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Check" }));
+    expect(await screen.findAllByText(/valid until 2031-05-01/)).toHaveLength(2);
+  });
+
+  it("keeps the instances to restart when the next step finds none", async () => {
+    answers.post = { "/shibboleth/idp/check": () => reply(report), "/shibboleth/idp": () => reply({ idp: report, restartInstances: [] }) };
+    state.noteRestartInstances(["beta"]);
+    await open();
+    await fireEvent.input(await screen.findByLabelText("Address of the metadata"), { target: { value: "https://idp.example.org/md" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Check" }));
+    await fireEvent.click(await screen.findByRole("button", { name: "Use this IdP" }));
+    await waitFor(() => expect(posts).toHaveLength(2));
+    expect(state.restartInstances).toEqual(["beta"]);
+  });
+
   it("lists the results of the checks and the accounts that signed in", async () => {
     answers.checklist = checklist({ idpEntityId: "https://idp.example.org/idp", instances: [instance({ accounts: 3 })] });
     answers.post = { "/shibboleth/check": () => reply({ checks: [{ title: "The IdP's metadata", ok: true, text: "It describes Example University." }, { title: "The button in the ELN", ok: false, text: "the ELN shows none." }] }) };
@@ -366,10 +395,10 @@ describe("the three Apaches", () => {
     expect(await within(step).findByText("The port of alpha opens differently after a restart.")).toBeInTheDocument();
     await waitFor(() => expect(state.restartInstances).toEqual(["alpha"]));
     expect(within(step).getByRole("button", { name: "Restart alpha" })).toBeInTheDocument();
-    expect(screen.queryByText(/The proxy's type changed/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/The proxy can't reach/)).not.toBeInTheDocument();
     answers.post = { "/api/system/proxy/configure": () => reply({ status: "success", restartInstances: ["alpha"] }) };
     await state.saveProxyConfig();
-    expect(await screen.findByText(/The proxy's type changed: alpha/)).toBeInTheDocument();
+    expect(await screen.findByText(/The proxy can't reach alpha/)).toBeInTheDocument();
   });
 
   it("shows no warning while it runs on this machine, and forgets the box for chemOrc's own", async () => {

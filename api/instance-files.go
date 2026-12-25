@@ -36,6 +36,9 @@ func handleUploadFile(c *marten.Ctx) error {
 	if _, tooLarge := errors.AsType[*http.MaxBytesError](parseErr); tooLarge {
 		return c.JSON(http.StatusRequestEntityTooLarge, marten.M{"error": core.ToSprintf("the upload is larger than %d GiB", copyInLimit>>30)})
 	}
+	if parseErr != nil {
+		return c.BadRequest("the upload could not be read: " + parseErr.Error())
+	}
 	destPath := c.Request.FormValue("destPath")
 	if destPath == "" {
 		return c.BadRequest("destPath parameter is required")
@@ -72,7 +75,9 @@ func handleUploadFile(c *marten.Ctx) error {
 	out.Close() // Close before copy so it's flushed to disk
 
 	// Copy into instance using our helper (sets permissions cleanly)
-	if err := engine.CopyIntoInstance(name, tempFile, destPath); err != nil {
+	if err := engine.CopyIntoInstance(name, tempFile, destPath); errors.Is(err, engine.ErrInstanceDestination) {
+		return c.BadRequest(err.Error())
+	} else if err != nil {
 		return c.ServerError(err.Error())
 	}
 

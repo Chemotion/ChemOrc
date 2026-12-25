@@ -87,14 +87,14 @@ var credentialsAcknowledgeCmd = &cobra.Command{
 			core.ZBoth.Info().Msgf("A copy of this version (%s) was saved already.", core.ShortCredentialsVersion(version))
 			return nil
 		}
-		ok, err := confirmAction("you keep a copy of "+core.CredentialsFilename+" version "+core.ShortCredentialsVersion(version), true, "")
+		ok, err := confirmAction("Do you keep a copy of "+core.CredentialsFilename+", version "+core.ShortCredentialsVersion(version)+"?", true, "")
 		if err != nil || !ok {
 			return err
 		}
 		if err := core.MarkCredentialsSaved(version, "acknowledged on the command line"); err != nil {
 			return err
 		}
-		core.ZBoth.Info().Msgf("Recorded that a copy of %s (version %s) is kept.", core.CredentialsFilename, core.ShortCredentialsVersion(version))
+		core.ShowDone("Recorded that a copy of %s (version %s) is kept.", "", core.CredentialsFilename, core.ShortCredentialsVersion(version))
 		return nil
 	},
 }
@@ -152,7 +152,7 @@ var credentialsForgetCmd = &cobra.Command{
 		if err := core.ForgetCredentials(key); err != nil {
 			return err
 		}
-		core.ZBoth.Info().Msgf("Forgot the entry %s of %s.", key, core.CredentialsFilename)
+		core.ShowDone("Forgot the entry %s of %s.", "forget the entry %s of %s", key, core.CredentialsFilename)
 		return nil
 	},
 }

@@ -45,7 +45,7 @@ func TestAnnounceKnownBadImages(t *testing.T) {
 				}}}}
 			}
 			var err error
-			captureOutput(func() { err = announceKnownBadImages() })
+			captureOutput(func() { err = announceKnownBadImages(nil) })
 			if err != nil {
 				t.Fatal(err)
 			}

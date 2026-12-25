@@ -57,6 +57,9 @@ var restoreActiveCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
+		if err := checkRestoreType(cmd, target, archiveID != ""); err != nil {
+			return err
+		}
 		if archiveID == "" && !remote {
 			if err := ensureRestoreKeys(cmd, instanceName, stamp); err != nil {
 				return err
@@ -82,6 +85,7 @@ var restoreActiveCmd = &cobra.Command{
 			}
 			return err
 		}
+		wanted := stamp // a failed fetch leaves no stamp to name
 		switch {
 		case remote && archiveID != "":
 			core.ZBoth.Info().Msgf("Making a snapshot of %s from archive %s at its remote place first...", instanceName, archiveID)
@@ -91,7 +95,7 @@ var restoreActiveCmd = &cobra.Command{
 		case remote:
 			core.ZBoth.Info().Msgf("Fetching snapshot %s of %s from its remote place first...", stamp, instanceName)
 			if stamp, err = fetchRemoteSnapshot(instanceName, stamp); err != nil {
-				return toError("could not fetch snapshot %s from the remote place: %w", stamp, err)
+				return toError("could not fetch snapshot %s from the remote place: %w", wanted, err)
 			}
 			if !core.DryRun() {
 				if err := ensureRestoreKeys(cmd, instanceName, stamp); err != nil {
@@ -103,6 +107,11 @@ var restoreActiveCmd = &cobra.Command{
 			if stamp, err = backup.ArchiveToSnapshotSet(instanceName, archiveID); err != nil {
 				return toError("could not restore archive %s: %w", archiveID, err)
 			}
+		}
+		if core.DryRun() && (remote || archiveID != "") {
+			// no snapshot was made, so there is none to plan the rest with
+			core.LogInfo("[DRY-RUN] would then turn %s off, keep it as a retired instance and build a new one from that snapshot", instanceName)
+			return nil
 		}
 		opts.Stamp = stamp
 		res, err := replaceInstance(instanceName, opts)
@@ -123,6 +132,22 @@ var restoreActiveCmd = &cobra.Command{
 		}
 		return nil
 	},
+}
+
+// checkRestoreType refuses a target that is not of the kind --type names.
+func checkRestoreType(cmd *cobra.Command, target string, isArchive bool) error {
+	typeFlag, err := backupTypeFlag(cmd)
+	if err != nil || typeFlag == "" || target == "" {
+		return err
+	}
+	found := core.BackupKindSnapshot
+	if isArchive {
+		found = core.BackupKindArchive
+	}
+	if typeFlag != found {
+		return toError("%s is of the kind %s, not %s as --type says", target, found, typeFlag)
+	}
+	return nil
 }
 
 // ensureRestoreKeys makes sure the key of the snapshot of stamp (""
@@ -154,12 +179,18 @@ func restoreSource(cmd *cobra.Command, instanceName, target string) (stamp, arch
 	if target != "" {
 		// a whole stamp settles it; otherwise the archives matter too
 		var archives []backup.ResticSnapshotInfo
+		var errArchives error
 		if !exactSnapshot(target, snapshots) {
-			if listed, errArchives := backup.ResticSnapshots(instanceName); errArchives == nil {
-				archives = listed
+			if core.DryRun() && !readsLikeStamp(target) {
+				return "", target, nil // a dry run doesn't open the archives to look
 			}
+			archives, errArchives = backup.ResticSnapshots(instanceName)
 		}
-		return pickRestoreTarget(target, snapshots, archives)
+		stamp, archiveID, err = pickRestoreTarget(target, snapshots, archives)
+		if err != nil && errArchives != nil {
+			return "", "", toError("%w; the archives of %s could not be listed: %w", err, instanceName, errArchives)
+		}
+		return stamp, archiveID, err
 	}
 
 	typeFlag, err := backupTypeFlag(cmd)
@@ -193,6 +224,9 @@ func restoreSource(cmd *cobra.Command, instanceName, target string) (stamp, arch
 		}
 		return strings.Fields(picked)[0], "", nil
 	case core.BackupKindArchive:
+		if core.DryRun() {
+			return "", "", errDryRunArchives()
+		}
 		archives, err := backup.ResticSnapshots(instanceName)
 		if err != nil {
 			return "", "", toError("failed to list restic archives: %w", err)
@@ -224,6 +258,16 @@ func exactSnapshot(target string, snapshots []backup.SnapshotInfo) bool {
 		}
 	}
 	return false
+}
+
+// readsLikeStamp tells whether target can be a snapshot's stamp or the start of
+// one, as an archive's ID hardly ever can.
+func readsLikeStamp(target string) bool { return strings.Trim(target, "0123456789-") == "" }
+
+// errDryRunArchives: an archive can only be picked from the list, which a dry
+// run does not read.
+func errDryRunArchives() error {
+	return toError("a dry run does not open the archives, so there is no list to choose from: give the archive's ID as an argument")
 }
 
 // pickRestoreTarget says which snapshot or archive a target (a stamp, an

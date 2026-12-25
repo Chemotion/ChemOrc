@@ -42,15 +42,21 @@ func AcquireOpsLock(wait time.Duration) error {
 	if opsLock != nil {
 		return nil
 	}
-	file, err := os.OpenFile(OpsLockPath(), os.O_CREATE|os.O_WRONLY, PrivateFileMode)
+	file, err := OpenLockFile(OpsLockPath(), os.O_CREATE|os.O_WRONLY)
 	if err != nil {
-		return ToError("failed to open the operation lock file: %w", err)
+		return ToError("%w (%w)", ErrNoLock, err)
 	}
 	deadline := time.Now().Add(wait)
 	for logged := false; ; {
-		if errLock := LockFileNonBlock(file); errLock == nil {
+		errLock := lockNonBlock(file)
+		if errLock == nil {
 			opsLock = &LockFile{file: file}
 			return nil
+		}
+		if !isLockHeld(errLock) {
+			// waiting would not help
+			_ = file.Close()
+			return ToError("%w (%s: %w)", ErrNoLock, OpsLockPath(), errLock)
 		}
 		if !time.Now().Before(deadline) {
 			_ = file.Close()

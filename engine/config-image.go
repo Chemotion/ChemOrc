@@ -65,8 +65,8 @@ func readElnImageFile(givenName, name string) (string, bool, error) {
 		return f.(imageFile).content, f.(imageFile).found, nil
 	}
 	timed := core.TimeStep(givenName, "read a file of the eln image")
-	out, err := core.ExecCommand(nil, core.Virtualizer, "run", "--rm", "--network", "none",
-		"--entrypoint", "/bin/sh", image, "-c", config.ImageFileScript(), "sh", config.AppPath(name))
+	out, err := core.ExecCommand(nil, core.Virtualizer, core.HelperRun("--network", "none",
+		"--entrypoint", "/bin/sh", image, "-c", config.ImageFileScript(), "sh", config.AppPath(name))...)
 	timed(err)
 	if err != nil {
 		return "", false, err

@@ -2,7 +2,6 @@ package core
 
 import (
 	"encoding/json"
-	"io"
 	"os"
 	"slices"
 	"strings"
@@ -73,7 +72,7 @@ func parseImageRecord(content []byte) ImageRecord {
 	return record
 }
 
-// UpdateImageRecord runs change on the record under a lock on the file and
+// UpdateImageRecord runs change on the record under a lock and
 // writes it back (0600) when change reports a change. A dry run writes
 // nothing; neither does a work folder without chem_orc.yml (nothing is
 // installed there).
@@ -81,19 +80,17 @@ func UpdateImageRecord(change func(*ImageRecord) bool) error {
 	if DryRun() || !ExistingFile(Conf.ConfigFileUsed()) {
 		return nil
 	}
-	file, err := os.OpenFile(ImageRecordPath(), os.O_RDWR|os.O_CREATE, PrivateFileMode)
+	lock, err := OpenLockFile(SidecarLockPath(ImageRecordPath()), os.O_CREATE|os.O_WRONLY)
 	if err != nil {
 		return err
 	}
-	defer file.Close()
-	if err := LockFileBlocking(file); err != nil {
+	defer lock.Close()
+	if err := LockFileBlocking(lock); err != nil {
 		return err
 	}
-	defer func() { _ = UnlockFile(file) }()
-	_ = file.Chmod(PrivateFileMode)
-	hideDotFile(ImageRecordPath())
-	content, err := io.ReadAll(file)
-	if err != nil {
+	defer func() { _ = UnlockFile(lock) }()
+	content, err := os.ReadFile(ImageRecordPath())
+	if err != nil && !os.IsNotExist(err) {
 		return err
 	}
 	record := parseImageRecord(content)
@@ -105,11 +102,8 @@ func UpdateImageRecord(change func(*ImageRecord) bool) error {
 	if err != nil {
 		return err
 	}
-	if err := file.Truncate(0); err != nil {
-		return err
-	}
-	_, err = file.WriteAt(append(out, '\n'), 0)
-	return err
+	// replaced whole: it is read without the lock
+	return WriteFileAtomic(ImageRecordPath(), append(out, '\n'), PrivateFileMode)
 }
 
 // RecordImageRefs adds what refs names (image reference → what references

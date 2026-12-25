@@ -56,7 +56,12 @@ describe("what the Logs page shows", () => {
   const own = [{ name: "db" }];
   // as the page does it: opening any page leaves a linked instance
   const make = () => {
-    const logs = createLogsPage({ openPage: () => logs.pageOpened() });
+    const logs = createLogsPage({
+      openPage: (then) => {
+        logs.pageOpened();
+        then?.();
+      }
+    });
     return logs;
   };
 
@@ -67,6 +72,15 @@ describe("what the Logs page shows", () => {
     expect(logs.servicesOf(own)).toEqual([{ name: "eln" }]);
     logs.openLinked({ instance: "other", service: "all" }, "lab");
     expect(logs.servicesOf(own)).toEqual([]);
+  });
+
+  it("keeps the linked instance when the page opens later, and changes nothing when it doesn't", () => {
+    let open;
+    const logs = createLogsPage({ openPage: (then) => (open = () => (logs.pageOpened(), then?.())) });
+    logs.openLinked({ instance: "other", service: "eln" }, "lab");
+    expect([logs.instance, logs.service]).toEqual(["", "all"]);
+    open();
+    expect([logs.instance, logs.service]).toEqual(["other", "eln"]);
   });
 
   it("goes back to the selected instance on a link to it, on another page and on a switch", () => {

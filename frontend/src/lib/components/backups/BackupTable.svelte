@@ -16,7 +16,7 @@
   const marked = $derived(rows.some((r) => r.goes.length));
   const retired = $derived(!!$selectedInstanceRetired);
   const waiting = $derived(read.local === "loading" || read.remote === "loading");
-  const failed = $derived(read.local === "failed" || read.remote === "failed" || read.remote === "problem");
+  const failed = $derived(read.local === "failed" || read.remote === "failed" || read.place.state === "problem");
   const where = $derived(read.place.state === "ok" ? read.place.remote : "");
 
   const WHERE = { here: "this computer", there: "remote", both: "both", unsent: "this computer, not sent yet", unknown: "not checked" };

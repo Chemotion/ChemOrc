@@ -182,10 +182,21 @@ func pruneRemote(givenName, kind string, force bool) error {
 
 // remoteRestoreSource resolves what is restored from the remote places: a
 // snapshot set (its stamp; "" the newest full one) or an archive ID. A
-// target is looked for among the sets, then the archives.
+// target is looked for among the sets, then the archives. With --type only the
+// place of that kind is read: the other one may not answer.
 func remoteRestoreSource(cmd *cobra.Command, givenName, target string) (stamp, archiveID string, err error) {
-	snapPlace, errSnap := backup.PlaceOf(givenName, core.BackupKindSnapshot)
-	archPlace, errArch := backup.PlaceOf(givenName, core.BackupKindArchive)
+	typeFlag, err := backupTypeFlag(cmd)
+	if err != nil {
+		return "", "", err
+	}
+	var snapPlace, archPlace backup.PlaceInfo
+	var errSnap, errArch error
+	if typeFlag != core.BackupKindArchive {
+		snapPlace, errSnap = backup.PlaceOf(givenName, core.BackupKindSnapshot)
+	}
+	if typeFlag != core.BackupKindSnapshot {
+		archPlace, errArch = backup.PlaceOf(givenName, core.BackupKindArchive)
+	}
 	if err := errors.Join(errSnap, errArch); err != nil {
 		return "", "", toError("could not tell where the backups of %s are: %w", givenName, err)
 	}
@@ -193,7 +204,10 @@ func remoteRestoreSource(cmd *cobra.Command, givenName, target string) (stamp, a
 		return "", "", toError("%s", snapPlace.Problem+archPlace.Problem)
 	}
 	if snapPlace.Location == "" && archPlace.Location == "" {
-		return "", "", backup.NoRemotePlaceError(givenName, "")
+		return "", "", backup.NoRemotePlaceError(givenName, typeFlag)
+	}
+	if core.DryRun() {
+		return remoteTargetUnseen(target, typeFlag, snapPlace, archPlace)
 	}
 	var sets []backup.RemoteSet
 	if snapPlace.Location != "" {
@@ -212,14 +226,35 @@ func remoteRestoreSource(cmd *cobra.Command, givenName, target string) (stamp, a
 		return archives, nil
 	}
 	if target != "" {
-		return resolveRemoteTarget(target, sets, listArchives)
+		return resolveRemoteTarget(target, typeFlag, sets, listArchives)
 	}
-	return pickRemoteInteractively(cmd, givenName, snapPlace, archPlace, sets, listArchives)
+	return pickRemoteInteractively(givenName, typeFlag, snapPlace, archPlace, sets, listArchives)
+}
+
+// remoteTargetUnseen takes the target as given: a dry run does not read what is
+// at the remote places. Without --type, and with a place of each kind, a target
+// that reads like a snapshot's stamp is one.
+func remoteTargetUnseen(target, typeFlag string, snapPlace, archPlace backup.PlaceInfo) (stamp, archiveID string, err error) {
+	switch {
+	case typeFlag != "":
+	case snapPlace.Location == "":
+		typeFlag = core.BackupKindArchive
+	case archPlace.Location != "" && !readsLikeStamp(target):
+		typeFlag = core.BackupKindArchive
+	}
+	if typeFlag != core.BackupKindArchive {
+		return target, "", nil
+	}
+	if target == "" {
+		return "", "", errDryRunArchives()
+	}
+	return "", target, nil
 }
 
 // resolveRemoteTarget finds target among the remote sets, then among the
-// archives (by ID or a unique start of it).
-func resolveRemoteTarget(target string, sets []backup.RemoteSet, listArchives func() ([]backup.ResticSnapshotInfo, error)) (stamp, archiveID string, err error) {
+// archives (by ID or a unique start of it); typeFlag is the only kind looked
+// at ("" both).
+func resolveRemoteTarget(target, typeFlag string, sets []backup.RemoteSet, listArchives func() ([]backup.ResticSnapshotInfo, error)) (stamp, archiveID string, err error) {
 	if set, errSet := backup.PickRemoteSet(sets, target); errSet == nil {
 		return set.Stamp, "", nil
 	} else if errors.Is(errSet, backup.ErrSetAmbiguous) || errors.Is(errSet, backup.ErrSetIncomplete) {
@@ -242,6 +277,9 @@ func resolveRemoteTarget(target string, sets []backup.RemoteSet, listArchives fu
 	case 1:
 		return "", found[0], nil
 	case 0:
+		if typeFlag != "" {
+			return "", "", toError("%q is no %s at the remote place (see `instance backup list --%s --type %s`)", target, typeFlag, core.RemoteFlag, typeFlag)
+		}
 		return "", "", toError("%q is neither a snapshot nor an archive at the remote places (see `instance backup list --%s`)", target, core.RemoteFlag)
 	}
 	return "", "", toError("%q matches more than one archive at the remote place; give more of it. It matches: %s", target, strings.Join(found, ", "))
@@ -250,11 +288,7 @@ func resolveRemoteTarget(target string, sets []backup.RemoteSet, listArchives fu
 // pickRemoteInteractively chooses, without a target, the kind (--type, the
 // only place there is, or asked) and then the set or archive: asked, or
 // in quiet mode the newest full set.
-func pickRemoteInteractively(cmd *cobra.Command, givenName string, snapPlace, archPlace backup.PlaceInfo, sets []backup.RemoteSet, listArchives func() ([]backup.ResticSnapshotInfo, error)) (stamp, archiveID string, err error) {
-	typeFlag, err := backupTypeFlag(cmd)
-	if err != nil {
-		return "", "", err
-	}
+func pickRemoteInteractively(givenName, typeFlag string, snapPlace, archPlace backup.PlaceInfo, sets []backup.RemoteSet, listArchives func() ([]backup.ResticSnapshotInfo, error)) (stamp, archiveID string, err error) {
 	if typeFlag == "" {
 		switch {
 		case archPlace.Location == "":
@@ -271,9 +305,6 @@ func pickRemoteInteractively(cmd *cobra.Command, givenName string, snapPlace, ar
 	}
 	switch typeFlag {
 	case core.BackupKindSnapshot:
-		if snapPlace.Location == "" {
-			return "", "", backup.NoRemotePlaceError(givenName, core.BackupKindSnapshot)
-		}
 		newest, err := backup.PickRemoteSet(sets, "")
 		if err != nil {
 			return "", "", err

@@ -42,11 +42,11 @@ func estimateSnapshotBytes(givenName string, withData bool) uint64 {
 
 // requireSnapshotSpace refuses a snapshot or an archive (what) when the
 // file system that holds dir (where it is written) can't take it; when the
-// instance's backups are encrypted the estimate is doubled, for the plain and
-// the encrypted copy that exist side by side.
-func requireSnapshotSpace(givenName, what, dir string, withData bool) error {
+// instance's snapshots are encrypted (twoCopies: not an archive) the estimate
+// is doubled, for the plain and the encrypted copy that exist side by side.
+func requireSnapshotSpace(givenName, what, dir string, withData, twoCopies bool) error {
 	need := estimateSnapshotBytes(givenName, withData)
-	if EncryptionOf(givenName).Enabled {
+	if twoCopies && EncryptionOf(givenName).Enabled {
 		// a file is encrypted beside its plain copy before that goes
 		need *= 2
 	}

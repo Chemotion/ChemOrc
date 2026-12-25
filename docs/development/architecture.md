@@ -378,7 +378,9 @@ change there, not a hunt through generators.
 - **The way back.** `engine/proxy/way-back.go`. `StartProxy` notes the settings the proxy started with
   (`core.ProxyWorkedFile`). With other settings it also watches the web server's container for
   `core.ProxySettleTime`, and on a failure `goBack` writes the files for the noted settings again and
-  starts those; the error then is `ErrWentBack` (`wentBack` in the API's answer).
+  starts those; the error then is `ErrWentBack` (`wentBack` in the API's answer). A running proxy
+  takes a change through `RestartProxy`: it downloads while the former proxy still serves, then
+  holds signals from the stop on until a proxy runs again.
 - **Shibboleth SP.** Stays RSA (`ShibbolethSPKeyAlgorithm`): the SP signs with RSA-SHA256 and
   IdPs encrypt to RSA. The size is a proxy setting (`ProxySettings.ShibbolethKeyBits`,
   `shibboleth_key_bits` in the proxy compose file's `x-chemorc-settings`; `idp --key-bits`,

@@ -25,6 +25,10 @@ import (
 // name, its values are fixed names.
 const ComponentLabel = "net.chemotion.orc.component"
 
+// HelperComponent is the ComponentLabel value of a helper container
+// (HelperRun).
+const HelperComponent = "helper"
+
 // Companion is one entry of the registry.
 type Companion struct {
 	// Name is how chemOrc calls it: its menu entry, the log name of its

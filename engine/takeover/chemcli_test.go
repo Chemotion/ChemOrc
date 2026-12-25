@@ -1080,3 +1080,36 @@ func TestRestoreChemCLIFileReplacesLinksAndReadOnlyFiles(t *testing.T) {
 		}
 	}
 }
+
+// A compose file outside the work folder is neither archived nor changed: it
+// couldn't be put back.
+func TestTakeOverChemCLILeavesFilesOutsideAlone(t *testing.T) {
+	dir := takeoverFolder(t)
+	stubChemCLIDocker(t)
+	fixedTakeoverClock(t)
+	outside := filepath.Join(filepath.Dir(dir), "outside.yml")
+	if err := os.WriteFile(outside, []byte("services: {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Remove(outside) })
+	env := filepath.Join(dir, core.InstancesWord, fixtureMain, core.InstanceEnvFilename)
+	if err := os.WriteFile(env, []byte("COMPOSE_FILE=docker-compose.yml:docker-compose.cli.yml:../../../outside.yml\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p, err := PreviewChemCLITakeover()
+	if err != nil || len(p.Problems) > 0 {
+		t.Fatalf("problems %q, err %v", p.Problems, err)
+	}
+	done, err := TakeOverChemCLI(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name := range readTakeoverArchive(t, filepath.Join(dir, done.Archive)) {
+		if strings.Contains(name, "outside.yml") {
+			t.Errorf("the archive holds %s", name)
+		}
+	}
+	if content, _ := os.ReadFile(outside); string(content) != "services: {}\n" {
+		t.Errorf("the file outside changed: %q", content)
+	}
+}

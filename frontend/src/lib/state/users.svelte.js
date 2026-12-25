@@ -118,7 +118,9 @@ export function createUsersState({ notify }) {
     }
   }
 
+  // createUser says whether the account was made.
   async function createUser(instanceName, details) {
+    let made = false;
     notify.setLoading(true);
     notify.setError("");
     notify.setSuccess("");
@@ -126,6 +128,7 @@ export function createUsersState({ notify }) {
       const res = await sendJSON(instancePath(instanceName, "users"), "POST", details);
       const data = await readJSON(res);
       if (res.ok) {
+        made = true;
         notify.setSuccess(`User "${details.email}" created successfully.`);
         await fetchUsers(instanceName);
       } else {
@@ -136,6 +139,7 @@ export function createUsersState({ notify }) {
     } finally {
       notify.setLoading(false);
     }
+    return made;
   }
 
   async function updateUser(instanceName, { firstname, lastname, abbreviation, password }) {

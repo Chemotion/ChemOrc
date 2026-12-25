@@ -142,3 +142,78 @@ func TestProxyEndsTheUseOfAnOwnApache(t *testing.T) {
 		t.Errorf("files left: %v", entries)
 	}
 }
+
+// A proxy that could not be set up leaves the site's own Apache in charge,
+// with its files, and the proxy's folders that were removed are back.
+func TestFailedProxySetupKeepsTheOwnApache(t *testing.T) {
+	ownApacheFixture(t, core.ShibbolethSettings{Apache: core.ShibbolethApacheOwn, IdpMetadata: "https://idp.example.org/md"})
+	config := core.WorkPath(core.DefaultConfigFilepath)
+	t.Chdir(core.WorkDir)
+	if err := os.WriteFile(config, []byte("version: \""+core.VersionConfig+"\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	core.Conf.SetConfigFile(config)
+	before := core.ReadShibbolethSettings()
+	if err := SaveShibbolethSettings(core.ShibbolethSettings{IdpMetadata: before.IdpMetadata}); err != nil {
+		t.Fatal(err)
+	}
+	putSignInBack(before)
+	if s := core.ReadShibbolethSettings(); !s.Own() {
+		t.Errorf("stored %+v", s)
+	}
+	if entries, _ := os.ReadDir(OwnApacheFolder()); len(entries) == 0 {
+		t.Error("the files for the own Apache are not back")
+	}
+}
+
+// The IdP's metadata file is the only copy: it survives a visit to another
+// Apache, so that a return finds it, and goes when the IdP is taken off.
+func TestIdpFileSurvivesAnotherApache(t *testing.T) {
+	ownApacheFixture(t, core.ShibbolethSettings{Apache: core.ShibbolethApacheOwn})
+	file := filepath.Join(OwnApacheFolder(), core.IdpMetadataFilename)
+	if err := os.MkdirAll(OwnApacheFolder(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte("<EntityDescriptor/>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, apache := range []string{core.ShibbolethApacheOwn, core.ShibbolethApacheChemOrc, core.ShibbolethApacheOwn, core.ShibbolethApacheReady, core.ShibbolethApacheOwn} {
+		core.SetShibbolethSettings(core.ShibbolethSettings{Apache: apache, IdpMetadata: file})
+		if err := WriteOwnApacheFiles(); err != nil {
+			t.Fatalf("%s: %v", apache, err)
+		}
+		if got, _ := os.ReadFile(file); string(got) != "<EntityDescriptor/>" {
+			t.Fatalf("%s: the IdP's file is %q", apache, got)
+		}
+		_, err := os.Stat(filepath.Join(OwnApacheFolder(), core.ShibbolethSPFilename))
+		if made := err == nil; made != (apache == core.ShibbolethApacheOwn) {
+			t.Errorf("%s: service provider file there: %v", apache, made)
+		}
+	}
+	core.SetShibbolethSettings(core.ShibbolethSettings{Apache: core.ShibbolethApacheOwn})
+	if err := WriteOwnApacheFiles(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(file); !os.IsNotExist(err) {
+		t.Error("the file of an IdP taken off is still there")
+	}
+}
+
+func TestFolderSnapshotMakesRemovedFoldersAgain(t *testing.T) {
+	root := t.TempDir()
+	file := root + "/shibboleth/deep/sp.pem"
+	if err := os.MkdirAll(root+"/shibboleth/deep", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := snapshotProxyFolder(root)
+	if err := os.RemoveAll(root + "/shibboleth"); err != nil {
+		t.Fatal(err)
+	}
+	s.restore()
+	if got, _ := os.ReadFile(file); string(got) != "x" {
+		t.Errorf("not put back: %q", got)
+	}
+}

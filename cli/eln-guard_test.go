@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/Chemotion/chemOrc/core"
+	"github.com/spf13/cobra"
 )
 
 // elnGuardSetup makes testinst run ELN image (and selects it).
@@ -131,5 +132,30 @@ func TestELNGuardIgnoresTheSelectionForAllInstances(t *testing.T) {
 	resetCommandFlagsRecursively(rootCmd)
 	if err := elnGuardFor(findCommand(t, "instance backup schedule")); !errors.Is(err, core.ErrELNBelowMinimum) {
 		t.Errorf("schedule of the selected instance: err = %v, want a refusal", err)
+	}
+}
+
+// Setting up a sign-in changes the instance's ELN: refused below ELN 4,
+// also though the commands are among the system's.
+func TestELNGuardCoversTheSignIns(t *testing.T) {
+	elnGuardSetup(t, "complat/chemotion:eln-3.1.5")
+	guarded := 0
+	var walk func(cmd *cobra.Command, path string)
+	walk = func(cmd *cobra.Command, path string) {
+		for _, sub := range cmd.Commands() {
+			walk(sub, path+" "+sub.Name())
+		}
+		err := refuseBelowMinimumELN(rootCmd, path, "testinst")
+		if want := readsInstance(cmd); errors.Is(err, core.ErrELNBelowMinimum) != want {
+			t.Errorf("%s: err = %v, want refused %v", path, err, want)
+		} else if want {
+			guarded++
+		}
+	}
+	for _, sub := range commandAt(rootCmd, "system plugins sign-in").Commands() {
+		walk(sub, "system plugins sign-in "+sub.Name())
+	}
+	if guarded == 0 {
+		t.Error("no sign-in command works on an instance")
 	}
 }

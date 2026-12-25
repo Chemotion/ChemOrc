@@ -103,6 +103,10 @@ func (r yamlRedaction) replace(node *yaml.Node) {
 			if node.Value != "" {
 				node.Value, node.Style, node.Tag = Redacted, 0, "!!str"
 			}
+		case secretSetting.MatchString(text) && IsSecretName(secretSetting.FindStringSubmatch(text)[2]):
+			// "NAME=value", as a recorded setting is kept: the value may have
+			// spaces, so all of it goes
+			node.Value, node.Style, node.Tag = secretSetting.FindStringSubmatch(text)[1]+Redacted, 0, "!!str"
 		case RedactText(text) != text:
 			// a binary value that holds a secret goes whole
 			redacted := Redacted
@@ -117,6 +121,10 @@ func (r yamlRedaction) replace(node *yaml.Node) {
 		r.replace(child)
 	}
 }
+
+// secretSetting is a scalar that sets a name: an optional section, the name,
+// "=" and a value.
+var secretSetting = regexp.MustCompile(`^((?:[a-z]+:)?([A-Za-z0-9_.-]+)=)[^\n]`)
 
 // commentSetting is a commented-out line that sets a name: the comment marks
 // and indentation, a list dash, the name (quoted or not) and the value.

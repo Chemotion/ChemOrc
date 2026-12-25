@@ -326,6 +326,7 @@ func feedPatchesCheck(givenName string, feedChecked bool) func(PatchList) error 
 func AddPatchFromRepo(givenName, repoURL string, shas []string, feedChecked bool) (_ string, err error) {
 	done := core.ActionStart("patch add", givenName)
 	defer func() { done(err, recover()) }()
+	defer core.HoldInterrupt("patching of " + givenName)(&err)
 	if core.Airgapped() {
 		return "", core.ToError("this installation is air-gapped, and adding patches from a repository makes the container fetch them from the network; add `git format-patch` files instead")
 	}
@@ -405,6 +406,7 @@ func patchFilesAt(hostPath string) (files []string, single bool, err error) {
 func AddPatchFromPath(givenName, hostPath string, feedChecked bool) (_ string, err error) {
 	done := core.ActionStart("patch add", givenName)
 	defer func() { done(err, recover()) }()
+	defer core.HoldInterrupt("patching of " + givenName)(&err)
 	if _, err := patchInstanceDir(givenName); err != nil {
 		return "", err
 	}
@@ -533,6 +535,7 @@ func addStaged(givenName string, files []stagedFile, single bool) (string, error
 func RevertPatch(givenName, sha string) (_ string, err error) {
 	done := core.ActionStart("patch revert", givenName)
 	defer func() { done(err, recover()) }()
+	defer core.HoldInterrupt("patching of " + givenName)(&err)
 	sha = strings.ToLower(strings.TrimSpace(sha))
 	if !patchSHA.MatchString(sha) {
 		return "", core.ToError("%q is not a commit SHA (see instance settings patch list)", sha)
@@ -598,6 +601,7 @@ func revertGuard(givenName string, target PatchEntry, list PatchList) error {
 func ResetPatches(givenName string) (_ string, err error) {
 	done := core.ActionStart("patch reset", givenName)
 	defer func() { done(err, recover()) }()
+	defer core.HoldInterrupt("patching of " + givenName)(&err)
 	list, err := ListPatches(givenName)
 	if err != nil {
 		return "", err

@@ -479,3 +479,51 @@ func TestARefusedRecipientDoesNotStopTheOthers(t *testing.T) {
 		})
 	}
 }
+
+// When the settings can't be written only the secret that came with them is
+// taken back: the other one may have been stored meanwhile.
+func TestAFailedChangeTakesBackItsOwnSecretOnly(t *testing.T) {
+	mail := MailSettings{To: []string{"a@example.org"}, From: "orc@example.org", Host: "smtp.example.org", Username: "orc"}
+	for name, c := range map[string]struct {
+		change func() error
+		other  func(*core.AlertCredentials)
+		want   core.AlertCredentials
+	}{
+		"e-mail": {func() error { return SetMail(mail, "MAILfake02") },
+			func(a *core.AlertCredentials) { a.WebhookURL = hook + "2" }, core.AlertCredentials{MailPassword: "MAILfake01", WebhookURL: hook + "2"}},
+		"webhook": {func() error { return SetWebhook(hook + "2") },
+			func(a *core.AlertCredentials) { a.MailPassword = "MAILfake02" }, core.AlertCredentials{MailPassword: "MAILfake02", WebhookURL: hook}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fixture(t)
+			if err := errors.Join(SetMail(mail, "MAILfake01"), SetWebhook(hook)); err != nil {
+				t.Fatal(err)
+			}
+			orig := writeSettings
+			t.Cleanup(func() { writeSettings = orig })
+			writeSettings = func(string, any) error {
+				return errors.Join(errors.New("disk full"), core.UpdateCredentials("another change", func(cr *core.Credentials) error {
+					c.other(&cr.Alerts)
+					return nil
+				}))
+			}
+			if err := c.change(); err == nil || !strings.Contains(err.Error(), "disk full") {
+				t.Fatalf("error %v", err)
+			}
+			if now, err := core.ReadCredentials(); err != nil || now.Alerts != c.want {
+				t.Errorf("stored %+v, want %+v (%v)", now.Alerts, c.want, err)
+			}
+		})
+	}
+}
+
+func TestOnlyAPlainNameGreetsTheServer(t *testing.T) {
+	for name, want := range map[string]bool{
+		"eln.example.org": true, "labor-büro": true,
+		"this computer": false, "a b": false, "a\tb": false, "a\r\nRCPT": false, "a\x00b": false, "a\u00a0b": false,
+	} {
+		if greets(name) != want {
+			t.Errorf("%q: %v", name, !want)
+		}
+	}
+}

@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	"go.yaml.in/yaml/v3"
@@ -335,10 +336,15 @@ func CredentialsSavedVersion() string {
 	return strings.TrimSpace(string(content))
 }
 
+// credentialsSavedMu: two downloads of the dashboard may record at once.
+var credentialsSavedMu sync.Mutex
+
 // MarkCredentialsSaved records that a copy of version was saved, in its
 // own private file: never in chem_orc.yml, so that it may be recorded
 // while an operation holds that.
 func MarkCredentialsSaved(version string, how string) error {
+	credentialsSavedMu.Lock()
+	defer credentialsSavedMu.Unlock()
 	if DryRun() {
 		LogInfo("[DRY-RUN] would record that a copy of %s (version %s) was saved", CredentialsFilename, ShortCredentialsVersion(version))
 		return nil

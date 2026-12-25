@@ -11,6 +11,7 @@ import (
 	"github.com/Chemotion/chemOrc/core"
 	"github.com/Chemotion/chemOrc/engine/backup"
 	"github.com/Chemotion/chemOrc/engine/compose"
+	"github.com/Chemotion/chemOrc/engine/proxy"
 )
 
 // IsInstancePingable periodically pings the instance url and checks if it's responsive.
@@ -192,6 +193,7 @@ func InstanceStart(givenName string) (err error) {
 	}
 	// networks left behind by a switch of its networks (per-link/shared)
 	compose.PruneStaleNetworks(givenName)
+	proxy.LeftProxyNetwork(givenName)
 	// compose does not wait when no service depends on eln's health
 	compose.WaitWhileStarting(givenName)
 	timedWait := core.TimeStep(givenName, "wait for the instance to answer")

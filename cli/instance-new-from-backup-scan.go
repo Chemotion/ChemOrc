@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/Chemotion/chemOrc/core"
@@ -9,7 +10,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// The flags of `instance new from-backup --scan`: which instances,
+// The flags of `instance new from-backup --scan` and of the locations: which instances,
 // and the answers to its questions; quiet mode needs --instances, and one
 // of each pair that applies.
 const (
@@ -38,6 +39,31 @@ var (
 	recoverInstance            = engine.RecoverInstance
 	recoverSite                = engine.RecoverSite
 )
+
+// checkRecoveryFlags refuses the flags that would do nothing: the answers of
+// a rebuild without one, the logins of a remote place without a location,
+// and the identity of another installation where instances exist.
+func checkRecoveryFlags(cmd *cobra.Command) error {
+	atLocation := flagChanged(cmd, flagArchiveLocation) || flagChanged(cmd, flagSnapshotLocation)
+	if !atLocation && !flagChanged(cmd, flagScan) {
+		for _, f := range []string{flagInstances, flagRecreateSchedules, flagSkipSchedules, flagCopyBackups, flagLeaveBackups} {
+			if flagChanged(cmd, f) {
+				return toError("--%s goes with --%s, --%s or --%s", f, flagScan, flagArchiveLocation, flagSnapshotLocation)
+			}
+		}
+	}
+	if !atLocation {
+		for _, f := range []string{flagStorageLoginsFile, flagStorageKeyFile, flagArchivePasswordFile} {
+			if flagChanged(cmd, f) {
+				return toError("--%s goes with --%s or --%s", f, flagArchiveLocation, flagSnapshotLocation)
+			}
+		}
+	}
+	if core.ToBool(flagVal(cmd, flagAdoptInstallation)) && len(core.AllInstances()) > 0 {
+		return toError("--%s works only in a work folder without instances", flagAdoptInstallation)
+	}
+	return nil
+}
 
 // recoverFromScan is `instance new from-backup --scan <folder>`: it lists the
 // instances whose backups folder holds (engine.ScanForRecovery), rebuilds the
@@ -114,6 +140,14 @@ func recoverFromLocation(cmd *cobra.Command, flag string) error {
 	sources, err := find(l, password)
 	if err != nil {
 		return err // names the location and the reason
+	}
+	if len(sources) == 0 && core.DryRun() {
+		names := flagVal(cmd, flagInstances)
+		if names == "" {
+			names = "the instances you choose"
+		}
+		core.ZBoth.Info().Msgf("[DRY-RUN] Would rebuild %s from the %s at %s. A dry run does not read the place, so whether they are there was not checked.", names, kinds, locationOf(l.Location))
+		return nil
 	}
 	if len(sources) == 0 {
 		return toError("found no %s of instances at %s", kinds, locationOf(l.Location))
@@ -257,12 +291,12 @@ func chooseRecoverySources(cmd *cobra.Command, sources []engine.RecoverySource) 
 	case flagChanged(cmd, flagInstances):
 		for name := range strings.SplitSeq(flagVal(cmd, flagInstances), ",") {
 			name = strings.TrimSpace(name)
-			if name == "" {
+			if name == "" || slices.Contains(sourceNames(chosen), name) {
 				continue
 			}
 			s, ok := byName[name]
 			if !ok {
-				return nil, toError("the backups of %q are not in the folder (found: %s)", name, strings.Join(sourceNames(sources), ", "))
+				return nil, toError("found no backups of %q there (found: %s)", name, strings.Join(sourceNames(sources), ", "))
 			}
 			if ok, why := s.Recoverable(); !ok {
 				return nil, toError("%s can't be rebuilt: %s", name, why)
@@ -403,11 +437,11 @@ func init() {
 	restoreInstanceRootCmd.Flags().String(flagCredentialsFile, "", "A copy of the "+core.CredentialsFilename+" of the installation that made the backups: the logins of their remote places, the archive passwords and the backup keys; read for this run only")
 	restoreInstanceRootCmd.Flags().String(flagSnapshotLocation, "", "Rebuild the instances whose snapshots are at this remote place (instance settings backups snapshots), each from its newest full snapshot there (or the one chosen); with the same login flags as --"+flagArchiveLocation)
 	addLocationInputFlags(restoreInstanceRootCmd)
-	restoreInstanceRootCmd.Flags().String(flagInstances, "", "With --scan: the instances to rebuild, comma-separated (quiet mode needs it)")
-	restoreInstanceRootCmd.Flags().Bool(flagRecreateSchedules, false, "With --scan: set up the backup schedules the backups record again")
-	restoreInstanceRootCmd.Flags().Bool(flagSkipSchedules, false, "With --scan: don't set up the recorded backup schedules")
-	restoreInstanceRootCmd.Flags().Bool(flagCopyBackups, false, "With --scan: copy the backups found into the new instances")
-	restoreInstanceRootCmd.Flags().Bool(flagLeaveBackups, false, "With --scan: leave the backups found where they are")
+	restoreInstanceRootCmd.Flags().String(flagInstances, "", "When rebuilding (--scan or a location): the instances to rebuild, comma-separated (quiet mode needs it)")
+	restoreInstanceRootCmd.Flags().Bool(flagRecreateSchedules, false, "When rebuilding (--scan or a location): set up the backup schedules the backups record again")
+	restoreInstanceRootCmd.Flags().Bool(flagSkipSchedules, false, "When rebuilding (--scan or a location): don't set up the recorded backup schedules")
+	restoreInstanceRootCmd.Flags().Bool(flagCopyBackups, false, "When rebuilding (--scan or a location): copy the backups found into the new instances")
+	restoreInstanceRootCmd.Flags().Bool(flagLeaveBackups, false, "When rebuilding (--scan or a location): leave the backups found where they are")
 	// --key-file: added with the flags of a restore from named files
 	restoreInstanceRootCmd.Flags().Bool(flagAdoptInstallation, false, "Take over the identity of the installation that made the backup (into an empty work folder only; asked otherwise, never done in quiet mode without this)")
 }

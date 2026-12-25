@@ -1,10 +1,12 @@
 package cli
 
 import (
+	"bytes"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/Chemotion/chemOrc/core"
@@ -228,9 +230,39 @@ var workspaceEditCmd = &cobra.Command{
 		if err != nil {
 			return toError("failed to read file: %w", err)
 		}
-		updated, err := editWorkspaceContentInEditor(string(b), filepath.Ext(targetPath))
-		if err != nil {
-			return toError("failed to edit file content: %w", err)
+		updated := string(b)
+		for {
+			if updated, err = editInEditor(updated, filepath.Ext(targetPath)); err != nil {
+				return toError("failed to edit file content: %w", err)
+			}
+			problem := workspaceContentProblem(resolved, updated)
+			if problem == nil {
+				break
+			}
+			if quietMode() {
+				return toError("%s was not saved: %w", targetPath, problem)
+			}
+			core.ZBoth.Warn().Msgf("chemOrc could not use %s like this, so it is not saved: %v", targetPath, problem)
+			again, err := prompter.Confirm("Open your text again to correct it? (No drops your changes.)", true)
+			if err != nil {
+				return err
+			}
+			if !again {
+				return toError("%s was not saved: %w", targetPath, problem)
+			}
+		}
+		if updated == string(b) {
+			core.ZBoth.Info().Msgf("Nothing was changed in %s.", targetPath)
+			return nil
+		}
+		if now, _, err := readWorkspaceFile(resolved); err != nil || !bytes.Equal(now, b) {
+			overwrite, err := confirmAction(toSprintf("%s was changed by something else while you edited it. Save your text and lose that change?", targetPath), false, "it was not saved; edit it again")
+			if err != nil {
+				return err
+			}
+			if !overwrite {
+				return toError("%s was not saved: it was changed by something else meanwhile", targetPath)
+			}
 		}
 		if err := writeWorkspaceFile(resolved, []byte(updated), mode); err != nil {
 			return toError("failed to save changes: %w", err)
@@ -239,6 +271,44 @@ var workspaceEditCmd = &cobra.Command{
 		return nil
 	},
 }
+
+// workspaceContentProblem is why content can't be saved as the workspace file
+// resolved: chemOrc doesn't start with a chem_orc.yml it can't read.
+func workspaceContentProblem(resolved, content string) error {
+	if resolved != core.DefaultConfigFilepath {
+		return nil
+	}
+	return core.ValidateConfigText([]byte(content))
+}
+
+// defaultEditors are tried in turn where EDITOR is not set.
+func defaultEditors(goos string) [][]string {
+	if goos == "windows" {
+		return [][]string{{"notepad"}}
+	}
+	return [][]string{{"nano"}, {"vi"}}
+}
+
+// editorCommand is the program EDITOR names and its options ("code --wait").
+// A path may hold spaces, whole or in quotes ("C:\Program Files\...").
+func editorCommand(value string) []string {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return nil
+	}
+	if core.ExistingFile(value) {
+		return []string{value}
+	}
+	if rest, quoted := strings.CutPrefix(value, `"`); quoted {
+		if program, options, closed := strings.Cut(rest, `"`); closed && program != "" {
+			return append([]string{program}, strings.Fields(options)...)
+		}
+	}
+	return strings.Fields(value)
+}
+
+// editInEditor lets the user edit a text; tests answer for the user.
+var editInEditor = editWorkspaceContentInEditor
 
 func editWorkspaceContentInEditor(initialContent, extension string) (string, error) {
 	tempFile, err := os.CreateTemp("", "chemorc-workspace-*"+extension)
@@ -253,31 +323,22 @@ func editWorkspaceContentInEditor(initialContent, extension string) (string, err
 	}
 	tempFile.Close()
 
-	editor := os.Getenv("EDITOR")
-	if editor == "" {
-		editor = "nano"
+	run := func(editor []string) error {
+		cmd := exec.Command(editor[0], append(editor[1:], tempFile.Name())...)
+		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+		return cmd.Run()
 	}
-
-	editorParts := strings.Fields(editor) // EDITOR may carry options ("code --wait")
-	if len(editorParts) == 0 {
-		editorParts = []string{"nano"}
+	editors := defaultEditors(runtime.GOOS)
+	if own := editorCommand(os.Getenv("EDITOR")); len(own) > 0 {
+		editors = [][]string{own}
 	}
-	editorCmd := exec.Command(editorParts[0], append(editorParts[1:], tempFile.Name())...)
-	editorCmd.Stdin = os.Stdin
-	editorCmd.Stdout = os.Stdout
-	editorCmd.Stderr = os.Stderr
-	if err := editorCmd.Run(); err != nil {
-		if editor == "nano" {
-			editorCmd = exec.Command("vi", tempFile.Name())
-			editorCmd.Stdin = os.Stdin
-			editorCmd.Stdout = os.Stdout
-			editorCmd.Stderr = os.Stderr
-			if err := editorCmd.Run(); err != nil {
-				return "", err
-			}
-		} else {
-			return "", err
+	for _, editor := range editors {
+		if err = run(editor); err == nil {
+			break
 		}
+	}
+	if err != nil {
+		return "", err
 	}
 
 	updatedBytes, err := os.ReadFile(tempFile.Name())

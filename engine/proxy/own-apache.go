@@ -238,8 +238,11 @@ func (o OwnApache) install(elsewhere, withSP bool) string {
 // WriteOwnApacheFiles makes the files again for the stored settings and the
 // current instances. It removes those of instances that are gone, and all of
 // them when none are needed; a file that is as it should be is not touched.
+// The IdP's metadata file stays as long as the settings name it: it is the
+// only copy, and a later return to this Apache needs it.
 func WriteOwnApacheFiles() error {
-	own, err := DescribeOwnApache(core.ReadShibbolethSettings())
+	settings := core.ReadShibbolethSettings()
+	own, err := DescribeOwnApache(settings)
 	if err != nil {
 		return err
 	}
@@ -256,6 +259,9 @@ func WriteOwnApacheFiles() error {
 		name := entry.Name()
 		made := strings.HasSuffix(name, ".conf") || name == core.ShibbolethSPFilename || name == core.ShibbolethMapFilename || name == core.ShibbolethInstallFilename || name == core.IdpMetadataFilename
 		if _, ok := wanted[name]; ok || !made || entry.IsDir() {
+			continue
+		}
+		if filepath.Join(own.Folder, name) == settings.IdpMetadata {
 			continue
 		}
 		if err := os.Remove(filepath.Join(own.Folder, name)); err != nil {

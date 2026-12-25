@@ -58,11 +58,14 @@ func TestSnapshotSpaceHasHeadroomForEncryption(t *testing.T) {
 	t.Cleanup(func() { core.FreeSpace = orig })
 	enough := core.WithMargin(estimateSnapshotBytes("spaceenc", true)) + 1
 	core.FreeSpace = func(string) (uint64, error) { return enough, nil }
-	if err := requireSnapshotSpace("spaceenc", "a snapshot", dir, true); err != nil {
+	if err := requireSnapshotSpace("spaceenc", "a snapshot", dir, true, true); err != nil {
 		t.Fatalf("a plain snapshot should fit: %v", err)
 	}
 	core.Conf.Set(core.JoinKey(encryptionConfKey("spaceenc"), "enabled"), true)
-	if err := requireSnapshotSpace("spaceenc", "a snapshot", dir, true); err == nil {
+	if err := requireSnapshotSpace("spaceenc", "a snapshot", dir, true, true); err == nil {
 		t.Fatal("an encrypted snapshot needs room for the plain and the encrypted copy")
+	}
+	if err := requireSnapshotSpace("spaceenc", "an archive", dir, true, false); err != nil {
+		t.Errorf("an archive has no second copy: %v", err)
 	}
 }

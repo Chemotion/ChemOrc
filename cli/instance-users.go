@@ -58,7 +58,7 @@ func updateUserInteraction(givenName, email string, firstname *string, lastname 
 var userActions = []string{"list", "describe", "create", "update", "unlock", "reset-2fa", "delete"}
 
 var userInstanceRootCmd = &cobra.Command{
-	Use: "users",
+	Use: core.UsersCommand,
 	// users live in the ELN's database
 	Annotations: traits(readOnly),
 	Args:        cobra.NoArgs,
@@ -130,7 +130,7 @@ var userActionCmds = []*cobra.Command{
 
 // flagNewEmail changes the address of the user `update` acts on (--email
 // and --user name the user).
-const flagNewEmail = "new-email"
+const flagNewEmail = core.NewEmailFlag
 
 // userInput is what the flags of a user subcommand give: userKey names an
 // existing user (--user, or --email as before); passwordGiven says that
@@ -310,9 +310,11 @@ func resetTwoFactorAction(in userInput) error {
 			return nil
 		}
 	}
-	if _, _, err := engine.ResetTwoFactor(core.CurrentInstance, ref.Email); err != nil {
+	ref, wasOn, err := engine.ResetTwoFactor(core.CurrentInstance, ref.Email)
+	if err != nil {
 		return toError("failed to reset two-factor sign-in: %w", err)
 	}
+	consoleln(engine.TwoFactorResetMessage(ref, wasOn))
 	return nil
 }
 

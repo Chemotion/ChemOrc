@@ -11,7 +11,6 @@ import (
 	"os/signal"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
 
 	"github.com/Chemotion/chemOrc/api"
@@ -40,6 +39,9 @@ goes on, and says "Reconnected." when it is back. A reconnection never asks for 
 or agent login. Ctrl-C ends the connection; the headless server keeps running.`,
 	Args: cobra.MaximumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
+		if flagChanged(cmd, "port") {
+			return toError("--port is for the server's side; give --local-port for this machine or --remote-gui-port for the server's")
+		}
 		host, err := resolveConnectServer(args)
 		if err != nil {
 			return err
@@ -110,8 +112,14 @@ or agent login. Ctrl-C ends the connection; the headless server keeps running.`,
 				return toError("remote chem_orc.yml does not contain active GUI session info; is the headless server running?")
 			}
 
-			remoteGuiPort = configYml.GUIState.Port
-			apiToken = configYml.GUIState.Token
+			remoteGuiPort, apiToken = configYml.GUIState.Port, configYml.GUIState.Token
+			// what was given counts
+			if connectRemoteGuiPort != 0 {
+				remoteGuiPort = connectRemoteGuiPort
+			}
+			if clientSSHToken != "" {
+				apiToken = clientSSHToken
+			}
 		}
 
 		// Local port defaults to the remote GUI port (the resolved value the
@@ -146,7 +154,7 @@ or agent login. Ctrl-C ends the connection; the headless server keeps running.`,
 		tunnelArgs := sshTunnelArgs(sshHostAlias, clientSSHUser, clientSSHPort, clientLocalPort, remoteGuiPort)
 		// before the tunnel starts: a signal must never leave it behind
 		sigChan := make(chan os.Signal, 1)
-		signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM)
+		signal.Notify(sigChan, core.EndingSignals()...)
 		defer signal.Stop(sigChan)
 		tunnel, errStart := startSSHTunnel(tunnelArgs, true)
 		if errStart != nil {

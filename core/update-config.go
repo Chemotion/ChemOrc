@@ -99,6 +99,9 @@ func (c *ConfigChange) RemoveFile(path string) error {
 // KeepFile notes a file that the change is about to have written or removed
 // by other code (a compose file, say), so that it is put back too.
 func (c *ConfigChange) KeepFile(path string) error {
+	if DryRun() {
+		return nil // no file is written, so none is put back
+	}
 	info, err := os.Stat(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		c.files = append(c.files, changedFile{path: path})

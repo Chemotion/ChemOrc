@@ -2,6 +2,7 @@ package backup
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -49,6 +50,24 @@ func removeSecretLeftovers() {
 			continue
 		}
 		core.ZLog.Info().Str("file", e.Name()).Str("reason", "left behind by a killed run").Msg("Removed a secret file")
+	}
+}
+
+// removeOldScratchFolders removes the folders in dir whose names start with
+// prefix and that a killed run left behind (older than core.SecretScratchAge):
+// they hold keys, or a decrypted copy.
+func removeOldScratchFolders(dir, prefix string) {
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		info, err := e.Info()
+		if err != nil || !e.IsDir() || !strings.HasPrefix(e.Name(), prefix) || time.Since(info.ModTime()) < core.SecretScratchAge {
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(dir, e.Name())); err != nil {
+			core.LogWarn(err, "Could not remove the leftover %s", e.Name())
+			continue
+		}
+		core.ZLog.Info().Str("folder", e.Name()).Str("reason", "left behind by a killed run").Msg("Removed a folder with secrets")
 	}
 }
 

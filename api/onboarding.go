@@ -100,7 +100,10 @@ func handleOnboardingStep(c *marten.Ctx) error {
 		return busyAnswer(c, c.Request.Method, c.Request.URL.Path)
 	}
 	defer release()
-	if _, err := engine.OnboardingStartTool(step); err != nil {
+	historyBeforeAction(historyIfaceGUI)
+	_, err := engine.OnboardingStartTool(step)
+	historyRecord("onboarding "+step, historyIfaceGUI, err != nil)
+	if err != nil {
 		return c.ServerError(err.Error())
 	}
 	return onboardingAnswer(c, tool.Title+" is running.")

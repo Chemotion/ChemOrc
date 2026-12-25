@@ -38,6 +38,9 @@ var restoreInstanceRootCmd = &cobra.Command{
 				return toError("cannot use the credentials file %s: %w", f, err)
 			}
 		}
+		if err := checkRecoveryFlags(cmd); err != nil {
+			return err
+		}
 		switch {
 		case flagChanged(cmd, flagScan):
 			return recoverFromScan(cmd, flagVal(cmd, flagScan))
@@ -45,9 +48,6 @@ var restoreInstanceRootCmd = &cobra.Command{
 			return recoverFromLocation(cmd, flagArchiveLocation)
 		case flagChanged(cmd, flagSnapshotLocation):
 			return recoverFromLocation(cmd, flagSnapshotLocation)
-		}
-		if flagChanged(cmd, flagInstances) {
-			return toError("--%s goes with --%s, --%s or --%s", flagInstances, flagScan, flagArchiveLocation, flagSnapshotLocation)
 		}
 		db, err := resolveString(cmd, "db", "Please enter the absolute path of your database backup file (e.g. /path/to/backup.sql.gz)", fileValidate)
 		if err != nil {
@@ -147,7 +147,7 @@ func init() {
 	restoreInstanceRootCmd.Flags().String("use", core.ComposeEmbedded, composeUseHelp("create the instance with")+"; without --use, the backup's own when it has one")
 	restoreInstanceRootCmd.Flags().String("address", core.AddressDefault, "Web-address (or hostname) for accessing the instance")
 	restoreInstanceRootCmd.Flags().String("db", "", "Absolute path to the database backup file (e.g. /my/path/backup.sql.gz)")
-	restoreInstanceRootCmd.Flags().String("data", "", "Absolute path to the database backup file (e.g. /my/path/backup.data.tar.gz)")
+	restoreInstanceRootCmd.Flags().String("data", "", "Absolute path to the data backup file (e.g. /my/path/backup.data.tar.gz)")
 	restoreInstanceRootCmd.Flags().String("folder", "", "Path to the snapshot's instance folder archive (.folder.tar.gz: compose files, .env, shared/, services/); by default the one next to --db")
 	restoreInstanceRootCmd.Flags().String("settings", "", "Path to the snapshot's settings (.settings.yml: services, networks, configuration); by default the one next to --db")
 	restoreInstanceRootCmd.Flags().Bool("start", false, "Start the new instance after a successful restore (default: ask, or no in quiet mode)")

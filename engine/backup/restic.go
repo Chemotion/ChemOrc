@@ -303,6 +303,22 @@ func resticNewDump(before, after map[string]os.FileInfo) string {
 	return newest
 }
 
+// removeArchiveLeftovers removes what an archive that is cut short leaves: the
+// dump that is not in before, the database in plain, and the folder with the
+// compose files and keys. The host removes both: the folders are its own.
+func removeArchiveLeftovers(name, dumpDir string, before map[string]os.FileInfo) {
+	if dump := resticNewDump(before, resticListDumps(dumpDir)); dump != "" {
+		if err := os.Remove(filepath.Join(dumpDir, dump)); err != nil {
+			core.LogWarn(err, "Could not remove the database dump %s, which is not encrypted; remove it yourself", filepath.Join(dumpDir, dump))
+		}
+		_ = os.Remove(filepath.Join(dumpDir, "backup.sql.gz")) // the link to it
+	}
+	scratch, _ := filepath.Glob(filepath.Join(core.InstanceBackupDir(name), core.ArchiveComposeScratchPrefix+"*"))
+	for _, dir := range scratch {
+		_ = os.RemoveAll(dir)
+	}
+}
+
 // resticDataSource returns what the eln service mounts at ElnDataDir — the
 // ELN's user data (attachments, images) — as a `docker run -v` source: the
 // Docker volume's real name (compose.orc.yml gives every volume an
@@ -384,7 +400,7 @@ func ResticBackup(givenName string) (err error) {
 	// an archive kept elsewhere takes only the dump here
 	primary, _ := archivePrimaryLocation(name)
 	elsewhere := primary != nil
-	if err := requireSnapshotSpace(givenName, "an archive of "+givenName, resticRepoDir(name), !elsewhere); err != nil {
+	if err := requireSnapshotSpace(givenName, "an archive of "+givenName, resticRepoDir(name), !elsewhere, false); err != nil {
 		return err
 	}
 
@@ -417,20 +433,30 @@ func ResticBackup(givenName string) (err error) {
 	if err != nil {
 		return err
 	}
-	if !running[core.ServiceDB] {
-		defer func() {
-			if err := core.CallVirtualizerDir(instanceDir, []string{"compose", "stop", "--timeout", core.StopTimeoutSeconds, core.ServiceDB}); err != nil {
-				core.LogWarn(err, "Could not stop the database of %s again after the archive", givenName)
-			}
-		}()
+	stopDB := func() {
+		if running[core.ServiceDB] {
+			return
+		}
+		if err := core.CallVirtualizerDir(instanceDir, []string{"compose", "stop", "--timeout", core.StopTimeoutSeconds, core.ServiceDB}); err != nil {
+			core.LogWarn(err, "Could not stop the database of %s again after the archive", givenName)
+		}
 	}
-	if err := core.CallVirtualizerDir(instanceDir, []string{"compose", "up", "-d", core.ServiceDB}); err != nil {
+	defer stopDB()
+	before := resticListDumps(backupDir)
+	if !core.DryRun() {
+		removeOldScratchFolders(core.InstanceBackupDir(name), core.ArchiveComposeScratchPrefix)
+		// a signal ends the process without the deferred clean-ups
+		defer core.OnInterrupt("archive of "+givenName, func() {
+			removeArchiveLeftovers(name, backupDir, before)
+			stopDB()
+		})()
+	}
+	if err := startDB(instanceDir, running[core.ServiceDB]); err != nil {
 		return core.ToError("failed to start the database container: %w", err)
 	}
 	if err := waitDBReady(instanceDir); err != nil {
 		return err
 	}
-	before := resticListDumps(backupDir)
 	if err := core.CallVirtualizerDir(instanceDir, compose.ElnOneOffArgv([]string{"-e", "BACKUP_WHAT=db"}, "chemotion", "backup")); err != nil {
 		return core.ToError("failed to create database dump for archive: %w", err)
 	}
@@ -634,8 +660,8 @@ func claimArchiveStage(stageDir string) error {
 	if len(foreign) == 0 {
 		return nil
 	}
-	args := []string{"run", "--rm", "-v", stageDir + ":/stage", core.ImageBusybox, "sh", "-c", claimStageScript, "sh",
-		strconv.Itoa(os.Getuid()), strconv.Itoa(os.Getgid())}
+	args := core.HelperRun("-v", stageDir+":/stage", core.ImageBusybox, "sh", "-c", claimStageScript, "sh",
+		strconv.Itoa(os.Getuid()), strconv.Itoa(os.Getgid()))
 	if err := core.CallVirtualizer(append(args, foreign...)); err != nil {
 		return core.ToError("could not hand %s to the current user: %w", strings.Join(foreign, ", "), err)
 	}
@@ -788,7 +814,7 @@ func (r ResticRepo) runOnce(ctx context.Context, seconds int, resticArgs []strin
 	}
 	defer removePassFile()
 
-	cmdArgs := []string{"run", "--rm"}
+	cmdArgs := core.HelperRun()
 	where := "/repo"
 	var options, locationDocker []string
 	if r.Location == nil {
@@ -862,14 +888,14 @@ func (r ResticRepo) probeHostKeyChanged(dockerArgs, resticOptions []string) bool
 	if authority == "" || len(sshArgs) == 0 {
 		return false
 	}
-	args := append([]string{"run", "--rm"}, dockerArgs...)
+	args := core.HelperRun(dockerArgs...)
 	args = append(args, "--entrypoint", "ssh", core.ImageRestic)
 	args = append(args, sshArgs...)
 	args = append(args, "-o", "BatchMode=yes", "-o", "ConnectTimeout=10")
 	if port != "" {
 		args = append(args, "-p", port)
 	}
-	args = append(args, authority, "true")
+	args = append(args, "--", authority, "true")
 	out, _ := core.ExecCommand(nil, core.Virtualizer, args...)
 	changed := strings.Contains(string(out), sshHostKeyChanged)
 	core.LogDebug("host key probe for %s: changed=%t", r.Label, changed)
@@ -1018,7 +1044,7 @@ func ArchiveToSet(repo ResticRepo, snapshotID string, target ArchiveSetTarget) (
 		return "", err
 	}
 	clean := func() {
-		if err := core.CallVirtualizer([]string{"run", "--rm", "-v", instances + ":/w", core.ImageBusybox, "rm", "-rf", "/w/" + stageName}); err != nil {
+		if err := core.CallVirtualizer(core.HelperRun("-v", instances+":/w", core.ImageBusybox, "rm", "-rf", "/w/"+stageName)); err != nil {
 			core.LogWarn(err, "Could not remove the staging folder %s; remove it by hand (it may need root)", stageDir)
 		}
 	}
@@ -1043,6 +1069,11 @@ func ArchiveToSet(repo ResticRepo, snapshotID string, target ArchiveSetTarget) (
 	}
 	staged := filepath.Join(stageDir, filepath.FromSlash(core.ResticArchiveRoot))
 	stagedDump := filepath.Join(stageDir, filepath.FromSlash(core.ResticArchiveDBDump))
+	for _, path := range []string{filepath.Join(staged, "instance", core.ComposeFilename), filepath.Join(staged, "data"), stagedDump} {
+		if err = refuseStagedLinks(stageDir, path); err != nil {
+			return "", core.ToError("restic archive %s cannot be restored: %w", snap.ID, err)
+		}
+	}
 	switch {
 	case !core.ExistingFile(filepath.Join(staged, "instance", core.ComposeFilename)):
 		err = core.ToError("the archive has no %s in its instance folder", core.ComposeFilename)
@@ -1080,6 +1111,9 @@ func ArchiveToSet(repo ResticRepo, snapshotID string, target ArchiveSetTarget) (
 		}
 	}()
 	copyIn := func(src, suffix string) error {
+		if err := refuseStagedLinks(stageDir, src); err != nil {
+			return err
+		}
 		if !core.ExistingFile(src) {
 			return nil
 		}
@@ -1107,8 +1141,8 @@ func ArchiveToSet(repo ResticRepo, snapshotID string, target ArchiveSetTarget) (
 	dataFile, folderFile := filepath.Base(prefix+core.SnapshotDataSuffix), filepath.Base(prefix+core.SnapshotFolderSuffix)
 	backupAbs, _ := filepath.Abs(destFolder)
 	written = append(written, prefix+core.SnapshotDataSuffix, prefix+core.SnapshotFolderSuffix)
-	if err = core.CallVirtualizer([]string{"run", "--rm", "-v", stageDir + ":/stage:ro", "-v", backupAbs + ":/out", core.ImageBusybox,
-		"sh", "-c", archiveSetScript, "sh", dataFile, folderFile}); err != nil {
+	if err = core.CallVirtualizer(core.HelperRun("-v", stageDir+":/stage:ro", "-v", backupAbs+":/out", core.ImageBusybox,
+		"sh", "-c", archiveSetScript, "sh", dataFile, folderFile)); err != nil {
 		return "", core.ToError("could not pack the archived data and folder: %w", err)
 	}
 	claimFiles(destFolder, []string{dataFile, folderFile})
@@ -1120,6 +1154,16 @@ func ArchiveToSet(repo ResticRepo, snapshotID string, target ArchiveSetTarget) (
 	core.LogDecision(repo.Label, "archive to snapshot").Str("choice", stamp).Str("archive", shortResticID(snap.ID)).
 		Msgf("Made snapshot %s of %s from archive %s.", stamp, repo.Label, shortResticID(snap.ID))
 	return stamp, nil
+}
+
+// refuseStagedLinks: an archive holds real files and folders where chemOrc
+// put them; a link there could name any file of this computer.
+func refuseStagedLinks(stageDir, path string) error {
+	rel, err := filepath.Rel(stageDir, path)
+	if err != nil {
+		return err
+	}
+	return core.RefuseLinks(stageDir, rel)
 }
 
 // ResticSnapshots lists the snapshots in the instance's restic repository,

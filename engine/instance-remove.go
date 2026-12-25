@@ -74,6 +74,7 @@ func RemoveInstanceKeeping(givenName string, force, withBackups bool) (keptIn, l
 	} else if keptIn, loginsKey, err = moveBackupsAside(givenName, name); err != nil {
 		return "", "", core.ToError("could not keep the backups of %s, so nothing was removed: it is off, and its data and backups are all still there; turn it on again to use it, or fix the problem and repeat the removal: %w", givenName, err)
 	}
+	core.RemoveLeftoverHelpers(name, core.InstallationID())
 	// containers and volumes in one call: the volumes without a name are
 	// found only through their containers
 	if errDown := core.CallVirtualizerDir(instanceDir, []string{"compose", "down", "--remove-orphans", "--volumes"}); errDown == nil {

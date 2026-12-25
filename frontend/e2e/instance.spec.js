@@ -543,7 +543,7 @@ test.describe("services and configuration files", () => {
     await editor.getByLabel("New configuration key value").fill("30");
     await add.click();
     await expect.poll(() => app.sent("POST", "/api/instances/testinst/config/spectra").length).toBe(1);
-    expect(app.sent("POST", "/api/instances/testinst/config/spectra")[0].body).toEqual({ key: "timeout", value: 30 });
+    expect(app.sent("POST", "/api/instances/testinst/config/spectra")[0].body).toEqual({ key: "timeout", value: "30" });
   });
 
   test("Restart Now of the configuration offer restarts the instance and closes the editor", async ({ app }) => {

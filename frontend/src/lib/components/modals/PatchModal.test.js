@@ -131,6 +131,37 @@ describe('PatchModal', () => {
     ]);
   });
 
+  it('adds a patch beside feed patches once the admin agrees', async () => {
+    const listed = fetchSpy.getMockImplementation();
+    const bodies = [];
+    fetchSpy.mockImplementation((url, options) => {
+      if (!url.endsWith('/patches/add')) return listed(url, options);
+      bodies.push(JSON.parse(options.body));
+      return bodies.length === 1
+        ? reply({ error: 'needs an answer', confirm: [{ kind: 'feed-patches', message: 'This instance has feed patches.', items: ['CP-2026-0001 v1'] }] }, false, 409)
+        : reply({ message: 'Patches added.', running: false });
+    });
+    render(PatchModal, { show: true, instanceName: 'testinst' });
+    await fireEvent.click(await screen.findByLabelText(/File or folder on the host/));
+    await fireEvent.input(screen.getByLabelText(/Path on the host/), { target: { value: '/srv/fix.patch' } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+    await fireEvent.click(await screen.findByRole('button', { name: 'Go on' }));
+    await waitFor(() => expect(bodies).toHaveLength(2));
+    expect(bodies[1]).toEqual({ path: '/srv/fix.patch', localPatchesChecked: true });
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Go on' })).toBeNull());
+  });
+
+  it('shows what a failed feed patch did, and offers the restart', async () => {
+    render(PatchModal, { show: true, instanceName: 'testinst' });
+    const apply = (await screen.findAllByRole('button', { name: /Apply/ }))[0];
+    feedReplies = [reply({ error: 'step 2 failed' }, false, 500)];
+    listAnswer = { ...listAnswer, patches: [...listAnswer.patches, { sha: 'abc1234', date: '2026-11-12', subject: 'Step one', source: '', reverted: false }] };
+    await fireEvent.click(apply);
+    expect(await screen.findByText('Step one')).toBeInTheDocument();
+    expect(screen.getByText('step 2 failed')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Restart eln and worker now' })).toBeInTheDocument();
+  });
+
   it('applies nothing when the admin cancels', async () => {
     feedReplies = [reply({ error: 'private', confirm: [{ kind: 'private', message: 'CP-2026-0002 is private', items: [] }], plan: [] }, false, 409)];
     render(PatchModal, { show: true, instanceName: 'testinst' });

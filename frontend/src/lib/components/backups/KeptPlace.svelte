@@ -4,7 +4,7 @@
   // retention every other place follows until it has its own.
   import DataState from "../DataState.svelte";
   import PeriodSelect from "../PeriodSelect.svelte";
-  import { loading } from "../../state/app-state.js";
+  import { loading, selectedInstanceRetired } from "../../state/app-state.js";
 
   let { backups, place, idPrefix, what, locked = false } = $props();
 
@@ -12,7 +12,7 @@
   const draft = $derived(backups.draftOf(place));
   const ownNote = $derived(retention && retention.own === false ? "Follows the retention of the snapshots on this computer until it is saved here." : "");
   const unsaved = $derived(backups.keptUnsaved(place));
-  const scheduleOff = $derived(locked || !backups.backupScheduleSupported || $loading);
+  const scheduleOff = $derived(locked || !!$selectedInstanceRetired || !backups.backupScheduleSupported || $loading);
 </script>
 
 <DataState

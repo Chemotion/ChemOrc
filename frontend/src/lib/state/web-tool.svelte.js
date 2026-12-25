@@ -63,8 +63,20 @@ export function createWebTool({ notify, name, title, settings: initial = {} }) {
     }
   }
 
+  // reset: the session ended; the next login reads the tool again
+  function reset() {
+    statusLoad.reset();
+    status = "Unknown";
+    port = "";
+    path = "";
+    info = {};
+    Object.assign(settings, initial);
+    loaded = false;
+  }
+
   return {
     title,
+    reset,
     settings,
     get status() {
       return status;

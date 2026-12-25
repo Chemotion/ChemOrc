@@ -536,8 +536,8 @@ func sendTelemetry(force bool, record func(change func() error)) (TelemetrySendR
 // retries.
 func telemetryRecord(change func() error) {
 	if err := change(); err != nil {
-		if errors.Is(err, core.ErrConfigLocked) {
-			core.LogDebug("Telemetry state not saved: another chemOrc process holds the configuration.")
+		if errors.Is(err, core.ErrConfigLocked) || errors.Is(err, core.ErrNoLock) {
+			core.LogDebug("Telemetry state not saved: %v", err)
 		} else {
 			core.LogWarn(err, "Could not save the telemetry state.")
 		}
@@ -630,7 +630,7 @@ func sendTelemetryWithdrawal() bool {
 
 // TelemetryExplained says what the monthly report holds, before anything is
 // asked.
-var TelemetryExplained = core.ToSprintf("%s can report, once a month, how many instances you run, their ELN versions, each instance's address "+
+var TelemetryExplained = core.ToSprintf("%s can report, once a month, how many instances you run, their ELN versions, each instance's address, "+
 	"how many users each has and how many were active in the last %d months. No instance names, computer names, user names or e-mail addresses are sent.", core.NameCLI, core.TelemetryActiveMonths)
 
 // TelemetryConsentDue reports whether the user should be asked: telemetry is

@@ -90,6 +90,9 @@ func TestRemotePlaceValidate(t *testing.T) {
 		"another variable":    {RemotePlace{Location: "s3:https://h/b", Variables: map[string]string{"AWS_ACCESS_KEY_ID": "a", "AWS_SECRET_ACCESS_KEY": "b", "AWS_SESSION_TOKEN": "c"}}, ""},
 		"port and @ in path":  {RemotePlace{Location: "s3:https://h:9000/b/a@b", Variables: secret}, ""},
 		"sftp":                {RemotePlace{Location: "sftp://u@h:22//x", KeyFile: "KEY"}, ""},
+		"sftp host as option": {RemotePlace{Location: "sftp:-oProxyCommand=x:/a", KeyFile: "KEY"}, "must not start with a dash"},
+		"sftp host in URL":    {RemotePlace{Location: "sftp://u@-oProxyCommand=x//a", KeyFile: "KEY"}, "must not start with a dash"},
+		"sftp user as option": {RemotePlace{Location: "sftp://-oX@h//a", KeyFile: "KEY"}, "must not start with a dash"},
 		"rest without user":   {RemotePlace{Location: "rest:https://h/x"}, ""},
 		"folder":              {RemotePlace{Location: "/srv/archives"}, "must start with"},
 		"rclone":              {RemotePlace{Location: "rclone:remote:x"}, "must start with"},
@@ -291,6 +294,26 @@ func TestSetArchiveLocation_KeepsTheKeyLearnedAtInit(t *testing.T) {
 	}
 	if got, err := os.ReadFile(known); err != nil || string(got) != "learned key" {
 		t.Errorf("host key after setting the place: %q, %v", got, err)
+	}
+}
+
+// A place that could not be set leaves the host key of the one kept so far.
+func TestSetArchiveLocation_AFailureKeepsTheKnownHostKey(t *testing.T) {
+	resticTestSetup(t)
+	known := filepath.Join(core.InstanceArchiveDir("inst1-123"), core.ArchiveKnownHostsFilename)
+	if err := os.MkdirAll(filepath.Dir(known), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(known, []byte("old key"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f := &fakeStorage{password: "theirs", snapshots: fmt.Sprintf(oneArchive, "old-11111111")}
+	f.install(t)
+	if _, err := SetLocation("inst1", core.BackupKindArchive, s3Location(), "wrong", false); err == nil {
+		t.Fatal("a wrong password was taken")
+	}
+	if got, err := os.ReadFile(known); err != nil || string(got) != "old key" {
+		t.Errorf("host key after the failure: %q, %v", got, err)
 	}
 }
 
@@ -695,6 +718,11 @@ func TestLocationErrorTellsATimeout(t *testing.T) {
 			t.Errorf("%s: %v", status, err)
 		}
 	}
+	// a firewall that drops everything: restic was stopped before it had a reason
+	out = "signal terminated received, cleaning up\n" + `{"message_type":"exit_error","code":130,"message":"Fatal: unable to open config file: context canceled\nrest:http://192.0.2.1/x/"}`
+	if err := locationError(l, out, errors.New("exit status 130")); !strings.Contains(err.Error(), "does not answer") || !strings.Contains(err.Error(), "timed out") {
+		t.Errorf("silence: %v", err)
+	}
 	if err := locationError(l, "Fatal: wrong password or no key found", errors.New("exit status 1")); !strings.Contains(err.Error(), "can't be used") {
 		t.Errorf("another failure: %v", err)
 	}
@@ -755,5 +783,46 @@ func TestSFTPTarget(t *testing.T) {
 		if host != want[0] || port != want[1] {
 			t.Errorf("%s: %q %q, want %q %q", location, host, port, want[0], want[1])
 		}
+	}
+}
+
+// Another remote place replaces the former one: what is there stays there, so
+// the logins that reach it are kept aside. The same place again keeps none.
+func TestSetLocationKeepsTheFormerLogins(t *testing.T) {
+	resticTestSetup(t)
+	f := &fakeStorage{}
+	f.install(t)
+	first := s3SnapshotLocation()
+	first.Local = true
+	set := func(l RemotePlace) PlaceCheck {
+		t.Helper()
+		check, err := SetLocation("inst1", core.BackupKindSnapshot, l, "", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return check
+	}
+	if check := set(first); check.KeptKey != "" {
+		t.Errorf("the first place kept %q", check.KeptKey)
+	}
+	again := first
+	again.Location += "/"
+	if check := set(again); check.KeptKey != "" {
+		t.Errorf("the same place kept %q", check.KeptKey)
+	}
+	next := s3SnapshotLocation()
+	next.Local = true
+	next.Location = strings.TrimRight(next.Location, "/") + "-new"
+	check := set(next)
+	if check.KeptKey == "" || !strings.Contains(check.Message, check.KeptKey) {
+		t.Fatalf("nothing kept: %+v", check)
+	}
+	c, _ := core.ReadCredentials()
+	if got := c.Of("inst1-123").Places[core.BackupKindSnapshot].Location; got != next.Location {
+		t.Errorf("the place is %q", got)
+	}
+	kept := c.Of(check.KeptKey)
+	if strings.TrimRight(kept.Places[core.BackupKindSnapshot].Location, "/") != first.Location || kept.Places[core.BackupKindSnapshot].Variables["AWS_SECRET_ACCESS_KEY"] == "" || kept.ArchivePassword == "" {
+		t.Errorf("kept under %s: %+v", check.KeptKey, kept)
 	}
 }

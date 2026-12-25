@@ -605,3 +605,29 @@ func TestSnapshotKeptOnlyThereShowsItsAge(t *testing.T) {
 		t.Error("the stamp file does not belong in the snapshot folder")
 	}
 }
+
+// A set that failed its last verification is not sent later either: at the
+// place it would look sound.
+func TestDamagedSetIsNeverSent(t *testing.T) {
+	resticTestSetup(t)
+	l := s3SnapshotLocation()
+	l.Local = true
+	remotePlaceSetup(t, core.BackupKindSnapshot, l)
+	f := newFakeRepos(t)
+	writeSet(t, "20261129-020000")
+	writeSet(t, "20261130-020000")
+	for stamp, ok := range map[string]bool{"20261129-020000": true, "20261130-020000": false} {
+		if err := recordVerify("inst1", VerifyResult{Kind: VerifyKindSnapshot, Target: stamp, OK: ok, Reason: "broken"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.repos[l.Location] = []ResticSnapshotInfo{}
+	stubTake(t, "20261201-020000")
+	if err := InstanceSnapshot("inst1", core.PortionFull); err != nil {
+		t.Fatal(err)
+	}
+	calls := strings.Join(f.calls, "\n")
+	if !strings.Contains(calls, "20261201-020000") || !strings.Contains(calls, "20261129-020000") || strings.Contains(calls, "20261130-020000") {
+		t.Errorf("calls:\n%s", calls)
+	}
+}

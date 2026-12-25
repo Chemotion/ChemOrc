@@ -81,6 +81,10 @@ const (
 	// default: cron jobs set it to IfaceCron. Every log line carries it as
 	// `iface`.
 	InvokedByEnv = "CHEMORC_INVOKED_BY"
+	// ScheduledRunArg, as the first argument, says the same as
+	// InvokedByEnv=IfaceCron: a task of the Windows Task Scheduler can't set
+	// an environment variable (TakeScheduledRunArg).
+	ScheduledRunArg = "--scheduled"
 	// ServerTokenEnv holds the dashboard's session token, as --token
 	// does, but out of the process list.
 	ServerTokenEnv = "CHEMORC_SERVER_TOKEN"
@@ -461,7 +465,12 @@ const (
 	CopyingFilePrefix           = ".copying-"
 	MovingPathPrefix            = ".moving-"
 	ArchiveComposeScratchPrefix = ".archive-compose-"
-	FinderInfoFilename          = ".DS_Store"
+	// RestoreFolderScratchPrefix starts the folder in the work folder with the
+	// decrypted instance folder of a snapshot while a restore reads it.
+	RestoreFolderScratchPrefix = ".restore-folder-"
+	// LostAndFoundFolder is in the root of an ext file system, for its repair.
+	LostAndFoundFolder = "lost+found"
+	FinderInfoFilename = ".DS_Store"
 	// BackupFolderExample is the example of a full path a message gives.
 	BackupFolderExample = "/mnt/backups/eln"
 	// RemovedFolderInfix: `instance maintain remove` keeps the backups of an
@@ -1066,7 +1075,7 @@ const (
 	ShibbolethSPKeyBits       = 3072                                                 // default RSA size of the SP key (Shibboleth keygen's default); see ShibbolethSPKeyBitsAllowed
 	ShibbolethSPCertYears     = 10                                                   // validity of the SP's self-signed certificate
 	IdpMetadataFetchTimeout   = 30 * time.Second                                     // reading an IdP metadata URL at proxy configure
-	IdpMetadataFilename       = "idp-metadata.xml"                                   // an uploaded IdP metadata file, in proxy/
+	IdpMetadataFilename       = "idp-metadata.xml"                                   // an IdP metadata file given as a file; in proxy/ with a digest of its content in the name
 	IdpMetadataMaxBytes       = 2 << 20                                              // no single IdP's metadata is larger; a federation's is
 	IdpMetadataExpiryWarn     = 60 * 24 * time.Hour                                  // metadata valid for less than this gets a warning
 	ShibbolethClockSkew       = 3 * time.Minute                                      // how far the IdP's clock may be off (shibboleth2.xml)
@@ -1287,6 +1296,12 @@ const (
 	RegisterEmailMaxLength = 254
 	RegisterCommand        = "register"
 	RegisterEmailFlag      = "email"
+	// UsersCommand is the command word of `instance users`, NewEmailFlag its
+	// flag for another address: what names a user stays out of the log.
+	UsersCommand = "users"
+	// AlertsCommand is the command word of `system plugins alerts`.
+	AlertsCommand = "alerts"
+	NewEmailFlag  = "new-email"
 	// AdminEmailFlag, AdminFirstNameFlag and AdminLastNameFlag name the admin
 	// account of a new instance; their values are kept out of the log.
 	AdminEmailFlag     = "admin-email"
@@ -1319,16 +1334,13 @@ const (
 	// with the built-in SchtasksBinary (core/schtasks.go), one per
 	// job, in the folder SchtasksRootFolder\<installation id> (the folder
 	// SchtasksUnkeyedFolder until the installation has an id), named
-	// <job><SchtasksNameSeparator><owner>. SchtasksShell runs a task's
-	// command chain (set the environment, run chemOrc once or twice).
+	// <job><SchtasksNameSeparator><owner>.
 	// A task is made from an XML definition (/TR is limited to 261 characters);
 	// SchtasksStartDate is the date its triggers start on.
 	SchtasksBinary        = "schtasks"
 	SchtasksRootFolder    = "chemOrc"
 	SchtasksUnkeyedFolder = "default"
 	SchtasksNameSeparator = "."
-	SchtasksShell         = "cmd.exe"
-	SchtasksShellArgs     = "/S /C"
 	SchtasksStartDate     = "2000-01-01"
 	SchtasksXMLNamespace  = "http://schemas.microsoft.com/windows/2004/02/mit/task"
 	InstallationCronHour  = 1
@@ -1711,12 +1723,17 @@ var (
 	// log (the command line is logged at every start).
 	SecretFlags = []string{"password", "token", "value"}
 	// SecretCommandFlags are flags whose values never reach the log when the
-	// command line holds the command word they are listed under (the same
-	// flag elsewhere, e.g. a user's --email, is logged).
+	// command line holds the command word they are listed under.
 	SecretCommandFlags = map[string][]string{RegisterCommand: {RegisterEmailFlag}}
 	// PersonalFlags are flags whose values name a person: they are left out
-	// of the logged command line, but an error may repeat them.
-	PersonalFlags = []string{AdminEmailFlag, AdminFirstNameFlag, AdminLastNameFlag, "to"}
+	// of the logged command line.
+	PersonalFlags = []string{AdminEmailFlag, AdminFirstNameFlag, AdminLastNameFlag, "to", "ssl-email"}
+	// PersonalCommandFlags are the same for one command word: elsewhere such
+	// a flag names something else (the attribute an identity provider sends).
+	PersonalCommandFlags = map[string][]string{
+		UsersCommand:  {"user", "email", NewEmailFlag, "firstname", "lastname"},
+		AlertsCommand: {"from", "username"},
+	}
 )
 
 // Privileges of an instance (engine/compose/privileges.go), recorded in
@@ -2089,9 +2106,11 @@ var RemoteBackends = []RemoteBackend{
 // CopyScript is what the helper container runs to copy a file or folder into
 // or out of an instance's folder (engine/instance-files.go). It is constant: the paths arrive
 // as positional parameters ("$1" the destination, "$2" the source), so no file
-// name is ever read as shell code. The copy is followed by opening up the
-// permissions, so that the ELN container and the host user can both use it.
-const CopyScript = `mkdir -p -- "$(dirname -- "$1")" && cp -rf -- "$2" "$1" && (find "$1" -type d -exec chmod 777 {} + || true) && (find "$1" -type f -exec chmod 666 {} + || true)`
+// name is ever read as shell code. Into a folder that is there, the source
+// goes under its own name. The permissions of the copy, and of nothing else
+// in the folder, are then opened up, so that the ELN container and the host
+// user can both use it.
+const CopyScript = `mkdir -p -- "$(dirname -- "$1")" && made=$1 && if [ -d "$1" ]; then made=$1/$(basename -- "$2"); fi && cp -rf -- "$2" "$1" && (find "$made" -type d -exec chmod 777 {} + || true) && (find "$made" -type f -exec chmod 666 {} + || true)`
 
 // Limits of the dashboard's API server. A request body that isn't an upload
 // (multipart: files and patches keep their own limits) may be at most
@@ -2104,7 +2123,10 @@ const (
 	APIBodyMaxBytes     = 1 << 20
 	APIAuthBodyMaxBytes = 4 << 10
 	APIFileSaveMaxBytes = 32 << 20
-	APIHeaderTimeout    = 10 * time.Second
+	// The IdP's metadata comes as text in JSON, where quotes and line ends
+	// take two bytes; the text itself is at most IdpMetadataMaxBytes.
+	APIIdpBodyMaxBytes = 2*IdpMetadataMaxBytes + 4<<10
+	APIHeaderTimeout   = 10 * time.Second
 )
 
 // Who contacts an internet address.

@@ -5,12 +5,14 @@ import "github.com/Chemotion/chemOrc/core"
 // InstancesToRestart names the running instances that need a restart after
 // the proxy's type changed from oldType to the configured one (nginx to
 // Traefik, say): a container keeps the routing it was made with, so a
-// routed instance answers 404 until its containers are made again. None
-// when the type did not change, or there was no proxy before. The command
-// line and the dashboard both use it.
+// routed instance can't be reached through the proxy until its containers are
+// made again. Where there was no proxy before (oldType ""), only Traefik needs
+// that: it finds an instance by its containers' labels, while the others reach
+// it over a network that a running instance joins. None when the type did not
+// change. The command line and the dashboard both use it.
 func InstancesToRestart(oldType string) []string {
 	settings, ok := ReadProxySettings()
-	if !ok || oldType == "" || oldType == settings.Type {
+	if !ok || oldType == settings.Type || (oldType == "" && settings.Type != "traefik") {
 		return nil
 	}
 	instances, err := core.GetInstances()

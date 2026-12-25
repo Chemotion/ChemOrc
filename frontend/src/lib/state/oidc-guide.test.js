@@ -45,6 +45,13 @@ describe("helpers", () => {
     expect(changes.join(" ")).not.toContain("hunter2");
   });
 
+  it("counts a return address that no longer fits as a change", () => {
+    const current = { enable: true, label: "OpenID", issuer: "https://a", clientId: "eln", hasSecret: true, redirectUri: "https://old.example.org/cb" };
+    const draft = { label: "OpenID", issuer: "https://a", clientId: "eln", secret: "" };
+    expect(describeChange(current, draft, "https://old.example.org/cb")).toEqual([]);
+    expect(describeChange(current, draft, "https://new.example.org/cb")).toEqual(["Send users back to https://new.example.org/cb, the instance's address now."]);
+  });
+
   it("needs an issuer, a client ID and a secret, which may be the saved one", () => {
     expect(canSave(unset, { issuer: "https://x.example.org", clientId: "a", secret: "" })).toBe(false);
     expect(canSave(unset, { issuer: "https://x.example.org", clientId: "a", secret: "s" })).toBe(true);

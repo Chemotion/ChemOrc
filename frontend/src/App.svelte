@@ -371,7 +371,7 @@
     onPlaceChanged: () => systemToolsState.fetchKeptLogins()
   });
 
-  const logsPage = createLogsPage({ openPage: () => navigateTo("logs") });
+  const logsPage = createLogsPage({ openPage: (then) => navigateTo("logs", then) });
   const followHash = createHashLinks({
     isLoggedOut: () => connectionState === "logged-out",
     isInstance: (name) => name === selected.name || instances.includes(name),
@@ -392,6 +392,7 @@
 
   // Polling intervals
   let statusPollInterval;
+  let polling = false; // a slow answer isn't asked for again meanwhile
 
   // Initialize. The onMount callback itself must not be async: Svelte only
   // runs a cleanup function returned synchronously, and an async callback
@@ -451,15 +452,20 @@
     statusPollInterval = setInterval(async () => {
       // pause polling while an operation runs — it would only queue behind
       // the single-operation gate and confuse the picture
-      if (operations.running) return;
-      if (connectionState === "connected") {
-        if (selected.name) {
-          await selected.fetchStatus(selected.name);
+      if (operations.running || polling) return;
+      polling = true;
+      try {
+        if (connectionState === "connected") {
+          if (selected.name) {
+            await selected.fetchStatus(selected.name);
+          }
+          // keep the host-diagnostics footer live (parity with CLI `info --watch`)
+          await host.fetchInfo();
+        } else if (connectionState === "reconnecting") {
+          await checkBackendConnection();
         }
-        // keep the host-diagnostics footer live (parity with CLI `info --watch`)
-        await host.fetchInfo();
-      } else if (connectionState === "reconnecting") {
-        await checkBackendConnection();
+      } finally {
+        polling = false;
       }
     }, 10000);
   }
@@ -485,7 +491,7 @@
     try {
       const res = await apiFetch("/api/instances");
       if (res.ok) {
-        await initDashboard();
+        await startDashboard();
       }
     } catch (e) {
       // connectivity state itself is tracked centrally by the API client
@@ -543,9 +549,8 @@
           // the backend just told us this instance is already active — no
           // need to switch to it again
           alreadyActive = !!initial;
-        } else if (instances.length > 0) {
-          initial = instances[0];
         }
+        if (!initial && instances.length > 0) initial = instances[0];
 
         // select sets the name once the backend switched
         if (initial) {
@@ -593,9 +598,15 @@
     dialogs.closeTop();
   }
 
-  function navigateTo(page) {
-    if (page === currentPage) openPage(page);
-    else leaving(() => openPage(page));
+  // then runs once the page is open: later, or never, when the user is asked
+  // about what isn't saved on the page left
+  function navigateTo(page, then) {
+    const go = () => {
+      openPage(page);
+      then?.();
+    };
+    if (page === currentPage) go();
+    else leaving(go);
   }
 
   function openPage(page) {
@@ -624,6 +635,8 @@
       workspaceState.fetchWorkspaceFiles();
     } else if (page === "airgap") {
       settingsState.fetchProxyStatus(); // says whether this installation is air-gapped
+    } else if (page === "plugins") {
+      alertsState.fetchStatus(); // the ELNs' e-mail settings may be new
     } else if (page === "advanced") {
       settingsState.fetchStaleResources();
       settingsState.fetchTelemetry();

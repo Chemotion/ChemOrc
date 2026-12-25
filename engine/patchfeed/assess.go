@@ -79,7 +79,7 @@ func (idx *Index) Applicable(e *Entry, eln string) (ok bool, reason, detail stri
 	case !MustParseRange(e.AppliesTo).Contains(eln):
 		return false, ReasonNotApplicable, e.AppliesTo
 	}
-	if by := idx.SupersededBy(e.ID); by != "" {
+	if by := idx.SupersededBy(e.ID, eln); by != "" {
 		return false, ReasonSuperseded, by
 	}
 	return true, "", ""
@@ -96,10 +96,7 @@ func (idx *Index) RequirementMet(r Requirement, eln string, applied map[string]i
 	if e := idx.Lookup(r.ID); e != nil && AtOrAfter(eln, e.FixedIn) {
 		return true
 	}
-	if repl := idx.Replacement(r.ID); repl != r.ID && applied[repl] > 0 {
-		return true
-	}
-	return false
+	return idx.AppliedReplacement(r.ID, applied) != ""
 }
 
 // Assess says what each patch of the index means for an instance of ELN
@@ -110,6 +107,9 @@ func (idx *Index) Assess(eln string, applied map[string]int) []Assessment {
 		e := &idx.Patches[i]
 		a := Assessment{Entry: e, Applied: applied[e.ID], ChainSeverity: e.Severity}
 		ok, reason, detail := idx.Applicable(e, eln)
+		if by := idx.AppliedReplacement(e.ID, applied); ok && by != "" {
+			ok, reason, detail = false, ReasonSuperseded, by
+		}
 		a.Applicable = ok
 		switch {
 		case !ok:
@@ -121,7 +121,7 @@ func (idx *Index) Assess(eln string, applied map[string]int) []Assessment {
 		default:
 			a.Offered = true
 		}
-		for _, s := range e.Supersedes {
+		for _, s := range idx.Superseded(e) {
 			if applied[s] > 0 {
 				a.Replaces = append(a.Replaces, s)
 			}
@@ -139,7 +139,7 @@ func (idx *Index) Assess(eln string, applied map[string]int) []Assessment {
 		if !out[i].Offered {
 			continue
 		}
-		closure, err := idx.Closure(out[i].Entry.ID)
+		closure, err := idx.Closure(out[i].Entry.ID, eln)
 		if err != nil {
 			continue
 		}
@@ -164,9 +164,9 @@ type TreeLine struct {
 
 // Tree orders the assessments as a dependency tree: each patch indented
 // under every shown patch it requires, roots and siblings by id. show
-// selects what appears; a patch whose requirements are all hidden is a
+// selects what appears, eln is the version assessed; a patch whose requirements are all hidden is a
 // root.
-func (idx *Index) Tree(as []Assessment, show func(Assessment) bool) []TreeLine {
+func (idx *Index) Tree(as []Assessment, eln string, show func(Assessment) bool) []TreeLine {
 	shown := map[string]Assessment{}
 	for _, a := range as {
 		if show(a) {
@@ -177,7 +177,7 @@ func (idx *Index) Tree(as []Assessment, show func(Assessment) bool) []TreeLine {
 	var roots []string
 	for id, a := range shown {
 		parents := 0
-		for _, r := range idx.resolvedRequires(a.Entry) {
+		for _, r := range idx.resolvedRequires(a.Entry, eln) {
 			if _, ok := shown[r]; ok {
 				children[r] = append(children[r], id)
 				parents++

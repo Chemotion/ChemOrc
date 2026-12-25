@@ -2,6 +2,7 @@
   // Stop Proxy or Remove Proxy while containers that are not chemOrc's use
   // Traefik: the user types the word before the request is repeated with force.
   import { modal } from "../../util/modal.js";
+  import { loggedOut } from "../../state/app-state.js";
 
   const WORD = "traefik";
   // pending: {action: "stop"|"remove", names}, or null
@@ -20,6 +21,12 @@
     onCancel();
   }
 
+  function onKeydown(event) {
+    if (!pending || event.key !== "Escape" || $loggedOut) return;
+    event.stopImmediatePropagation();
+    cancel();
+  }
+
   function submit(event) {
     event.preventDefault();
     if (!ready) return;
@@ -27,6 +34,8 @@
     onConfirm();
   }
 </script>
+
+<svelte:window onkeydowncapture={onKeydown} />
 
 {#if pending}
   {#key pending}

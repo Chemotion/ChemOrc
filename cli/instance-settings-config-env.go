@@ -235,6 +235,15 @@ func (q *envQuestions) askSecret(s config.EnvSettingValue, explanation string) e
 	return nil
 }
 
+// askConfigValue asks for the value of key, hidden when it looks like a
+// secret's.
+func askConfigValue(key string) (string, error) {
+	if core.IsSecretName(key) {
+		return hiddenInput("Enter the value (it is not shown):")
+	}
+	return prompter.String("Enter the value:", nil)
+}
+
 // askOther asks for a variable the catalogue doesn't have, as the command
 // does without --key; it is saved at once.
 func (q *envQuestions) askOther() error {
@@ -242,13 +251,13 @@ func (q *envQuestions) askOther() error {
 	if err != nil {
 		return err
 	}
-	value, err := prompter.String("Enter the value:", nil)
-	if err != nil {
-		return err
-	}
 	if _, ok := config.FindEnvSetting(key); ok {
 		core.ZBoth.Warn().Msgf("%s is one of the settings above; change it there.", key)
 		return nil
+	}
+	value, err := askConfigValue(key)
+	if err != nil {
+		return err
 	}
 	changed, err := config.SetStructuredConfigValue(q.instance, "env", key, value, "")
 	if err != nil {
@@ -267,11 +276,21 @@ func (q *envQuestions) askTestMail() error {
 		return err
 	}
 	if err := engine.SendTestMail(q.instance, to, q.values); err != nil {
-		core.ZBoth.Warn().Msg(err.Error())
+		core.ZLog.Warn().Err(engine.WithoutEmails(err)).Msg("The test e-mail was not sent")
+		consoleln(core.Paint(err.Error(), core.TextYellow))
 		return nil
 	}
-	core.ShowDone("The mail server accepted the test e-mail to %s. Look whether it arrives, in the spam folder too.", "send a test e-mail to %s", to)
+	showTestMailSent(to)
 	return nil
+}
+
+// showTestMailSent says that the test e-mail to an address was accepted; the
+// log leaves the address out.
+func showTestMailSent(to string) {
+	if core.DryRun() {
+		return // the engine said what it would do
+	}
+	core.InfoWithSecret(toSprintf("The mail server accepted the test e-mail to %s. Look whether it arrives, in the spam folder too.", to), to)
 }
 
 // save writes the answers; done is false when the values can't be used
@@ -350,7 +369,7 @@ var configTestMailCmd = &cobra.Command{
 		if err := engine.SendTestMail(instanceName, to, nil); err != nil {
 			return toError("%w", err)
 		}
-		core.ShowDone("The mail server accepted the test e-mail to %s. Look whether it arrives, in the spam folder too.", "send a test e-mail to %s", to)
+		showTestMailSent(to)
 		return nil
 	},
 }

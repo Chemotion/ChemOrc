@@ -11,7 +11,7 @@ import (
 // CopyFileMode copies src to a new file dest (which must not exist) with the
 // given mode, streaming (archives can be many gigabytes) and syncing it to
 // disk before it reports success.
-func CopyFileMode(src, dest string, mode os.FileMode) error {
+func CopyFileMode(src, dest string, mode os.FileMode) (err error) {
 	in, err := os.Open(src)
 	if err != nil {
 		return err
@@ -21,6 +21,11 @@ func CopyFileMode(src, dest string, mode os.FileMode) error {
 	if err != nil {
 		return err
 	}
+	defer func() {
+		if err != nil {
+			_ = os.Remove(dest) // half a copy must not pass for one
+		}
+	}()
 	if _, err := io.Copy(out, in); err != nil {
 		_ = out.Close()
 		return err

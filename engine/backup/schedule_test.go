@@ -1,6 +1,7 @@
 package backup
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -180,5 +181,35 @@ func TestCronCommandEscapesPercent(t *testing.T) {
 	}
 	if strings.Contains(strings.ReplaceAll(got, `\%`, ""), "%") {
 		t.Errorf("unescaped %% left in %s", got)
+	}
+}
+
+// A retired instance gets no schedule, but one it still has can be taken off,
+// also in part: the prune of a remote place that is gone.
+func TestARetiredInstanceGetsNoSchedule(t *testing.T) {
+	crontab := pruneScheduleSetup(t)
+	remotePlaceSetup(t, core.BackupKindSnapshot, s3Location())
+	sched := BackupSchedule{SnapshotEnabled: true, SnapshotCron: "0 2 * * *",
+		Prunes: PruneSchedule{SnapshotRemote: JobTime{Enabled: true, Cron: "15 4 * * *"}}}
+	if err := SetBackupSchedule("inst1", sched); err != nil {
+		t.Fatal(err)
+	}
+	core.SetRetired("inst1", &core.Retired{Since: "2026-12-07", ReplacedBy: "main"})
+	before := *crontab
+	if err := SetBackupSchedule("inst1", sched); !errors.Is(err, ErrRetiredSchedule) || !strings.Contains(err.Error(), "main") {
+		t.Errorf("a schedule for a retired instance: %v", err)
+	}
+	if *crontab != before {
+		t.Error("the refused schedule changed the crontab")
+	}
+	dropRemotePrune("inst1", core.BackupKindSnapshot)
+	if now, err := GetBackupSchedule("inst1"); err != nil || now.Prunes.SnapshotRemote.Enabled || !now.SnapshotEnabled {
+		t.Errorf("after the remote place is gone: %+v, %v", now, err)
+	}
+	if err := SetBackupSchedule("inst1", BackupSchedule{}); err != nil {
+		t.Errorf("taking the schedule off: %v", err)
+	}
+	if now, _ := GetBackupSchedule("inst1"); now.Any() {
+		t.Errorf("still scheduled: %+v", now)
 	}
 }

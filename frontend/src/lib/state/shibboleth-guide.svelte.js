@@ -168,6 +168,14 @@ export function createShibbolethGuide({ notify, noteRestartInstances, onProxyCha
     open = false;
   }
 
+  // noteRestart adds the instances a step found to restart to those still
+  // waiting for it; a step that found none leaves them and their reason.
+  function noteRestart(why, names) {
+    if (!Array.isArray(names) || names.length === 0) return;
+    restartWhy = why;
+    noteRestartInstances?.(names);
+  }
+
   // ---- the proxy ----
 
   async function startProxy() {
@@ -241,8 +249,7 @@ export function createShibbolethGuide({ notify, noteRestartInstances, onProxyCha
       const answer = await reply(await sendJSON("/api/system/sign-in/shibboleth/idp", "POST", { ...idpBody(), contact: idpContact.trim(), ...(ownsProxy() && idpKeyBits ? { keyBits: Number(idpKeyBits) } : {}) }));
       idpChanging = false;
       idpReport = null;
-      restartWhy = "type";
-      noteRestartInstances?.(Array.isArray(answer.restartInstances) ? answer.restartInstances : []);
+      noteRestart("type", answer.restartInstances);
       announce(ownsProxy() ? `The proxy now sends sign-ins to ${answer.idp?.name || answer.idp?.entityId || "your IdP"}.` : `The files for your Apache are made for ${answer.idp?.name || answer.idp?.entityId || "your IdP"}.`);
       await Promise.all([refresh(), onProxyChanged?.()]);
     } catch (e) {
@@ -284,8 +291,7 @@ export function createShibbolethGuide({ notify, noteRestartInstances, onProxyCha
     try {
       const answer = await reply(await sendJSON("/api/system/sign-in/shibboleth/apache", "POST", choice));
       apacheDraft = null;
-      restartWhy = "port";
-      noteRestartInstances?.(Array.isArray(answer.restartInstances) ? answer.restartInstances : []);
+      noteRestart("port", answer.restartInstances);
       announce("The Apache is chosen.");
       await refresh();
     } catch (e) {

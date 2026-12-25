@@ -40,7 +40,7 @@ func TestBackupScheduleOnTheTaskScheduler(t *testing.T) {
 	}
 	// the prune task prunes the snapshots on this computer, and only them
 	prune := f.Action(want[1])
-	if !strings.HasSuffix(prune, `"--type" "snapshot" "--force""`) || strings.Contains(prune, `"--type" "archive"`) {
+	if !strings.HasSuffix(prune, `"--type" "snapshot" "--force"`) || strings.Contains(prune, `"--type" "archive"`) {
 		t.Errorf("prune action: %s", prune)
 	}
 	if snap := f.Action(want[2]); !strings.Contains(snap, `"instance" "backup" "snapshot" "-q" "-i" "testschedule"`) {

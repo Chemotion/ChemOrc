@@ -250,3 +250,32 @@ func TestPickRestoreTargetRefusesAmbiguity(t *testing.T) {
 		t.Error("nothing matches")
 	}
 }
+
+// An archive here: a dry run says what it would do with it and names no other
+// snapshot; archives that can't be listed are the reason given, not a missing
+// target.
+func TestRestoreFromAnArchiveHere(t *testing.T) {
+	archSetup(t)
+	f := &archStorage{}
+	f.install(t)
+	got := restoreFixture(t)
+	repo := core.JoinPath(core.WorkDir, core.InstancesWord, "testinst-12345", core.InstanceArchiveFolder)
+	if err := core.MkdirAllDefault(repo); err != nil {
+		t.Fatal(err)
+	}
+	if err := core.WriteFileDefault(core.JoinPath(repo, "config"), []byte("x")); err != nil {
+		t.Fatal(err)
+	}
+	prompter = stubPrompter{confirmFn: func() bool { return true }, selectFn: func(options []string) string { return options[len(options)-1] }}
+
+	out, err := runRestore(t, "--dry-run", "abcd1234", "--take-name", "--move-backups")
+	if err != nil || !strings.Contains(out, "would restore restic archive abcd1234") || !strings.Contains(out, "would then turn testinst off") || *got != nil {
+		t.Errorf("dry run: %v, restored %+v\n%s", err, *got, out)
+	}
+	if _, err := runRestore(t, "--dry-run", "--take-name", "--move-backups"); err == nil || !strings.Contains(err.Error(), "a dry run does not open the archives") {
+		t.Errorf("a dry run without an ID: %v", err)
+	}
+	if _, err := runRestore(t, "--quiet", "abcd1234", "--take-name", "--move-backups"); err == nil || !strings.Contains(err.Error(), "could not be listed") || *got != nil {
+		t.Errorf("archives that can't be read: %v", err)
+	}
+}

@@ -6,6 +6,7 @@ import (
 	_ "embed"
 	"encoding/binary"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
 	"strings"
@@ -192,6 +193,7 @@ func recordAuthFailure(ip string) {
 	now := authNow()
 	state, ok := authFailures[ip]
 	if !ok {
+		forgetOldAuthFailures(now)
 		state = &authFailState{}
 		authFailures[ip] = state
 	}
@@ -212,6 +214,29 @@ func recordAuthFailure(ip string) {
 	state.lockedUntil = now.Add(cooldown)
 	state.count, state.windowStart = 0, now
 	core.LogSecurity("login-lockout", ip, fmt.Sprintf("GUI logins from this address locked for %s after repeated failures", cooldown))
+}
+
+// authFailuresMax is how many addresses' failures are remembered at once.
+const authFailuresMax = 10_000
+
+// forgetOldAuthFailures makes room once many addresses failed: first those
+// whose failures no longer count, then any that isn't locked out. The
+// caller holds the lock.
+func forgetOldAuthFailures(now time.Time) {
+	if len(authFailures) < authFailuresMax {
+		return
+	}
+	maps.DeleteFunc(authFailures, func(_ string, s *authFailState) bool {
+		return now.After(s.lockedUntil) && now.Sub(s.windowStart) > authFailureWindow && now.Sub(s.lastLockout) > authLockoutMemory
+	})
+	for ip, s := range authFailures {
+		if len(authFailures) < authFailuresMax {
+			return
+		}
+		if now.After(s.lockedUntil) {
+			delete(authFailures, ip)
+		}
+	}
 }
 
 // resetAuthFailures clears the failure state for an IP after a success.

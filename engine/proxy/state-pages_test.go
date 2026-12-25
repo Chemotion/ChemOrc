@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -140,6 +141,35 @@ func TestSyncStatePages(t *testing.T) {
 	syncStatePages()
 	if got, _ := readState(t); got.State != "off" {
 		t.Errorf("sync replaced the state: %+v", got)
+	}
+}
+
+// The web servers run as another user: they must get into the folders of the
+// pages, also into those that a strict umask closed.
+func TestPageFoldersAreOpenToTheWebServer(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no such modes on Windows")
+	}
+	stateTestSetup(t)
+	root := filepath.Join(core.ProxyCompanion.Dir(), core.ProxyPagesFolder)
+	folders := []string{root, filepath.Join(root, core.ProxyDefaultPageFolder), statePageDir("eln.example.org")}
+	for _, folder := range folders {
+		if err := os.MkdirAll(folder, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(statePageDir("eln.example.org"), "state.html"), []byte("page"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	syncStatePages()
+	for _, folder := range folders {
+		info, err := os.Stat(folder)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm() != 0o755 {
+			t.Errorf("%s has mode %o, want 755", folder, info.Mode().Perm())
+		}
 	}
 }
 

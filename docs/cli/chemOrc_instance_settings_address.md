@@ -44,5 +44,5 @@ chemOrc instance settings address [<url>] [flags]
 
 ### SEE ALSO
 
-* [chemOrc instance settings](chemOrc_instance_settings.md)	 - Change the instance's configuration files, services, address, privileges, archive storage and ELN patches
+* [chemOrc instance settings](chemOrc_instance_settings.md)	 - Change the instance's configuration files, services, address, privileges, backup places and ELN patches
 

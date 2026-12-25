@@ -45,7 +45,7 @@ chemOrc instance settings networks [flags]
 
 ### SEE ALSO
 
-* [chemOrc instance settings](chemOrc_instance_settings.md)	 - Change the instance's configuration files, services, address, privileges, archive storage and ELN patches
+* [chemOrc instance settings](chemOrc_instance_settings.md)	 - Change the instance's configuration files, services, address, privileges, backup places and ELN patches
 * [chemOrc instance settings networks per-link](chemOrc_instance_settings_networks_per-link.md)	 - Give each pair of services that talk a network of their own
 * [chemOrc instance settings networks shared](chemOrc_instance_settings_networks_shared.md)	 - Put all services on the one network of compose.yml (the default)
 

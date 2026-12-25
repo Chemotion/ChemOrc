@@ -120,7 +120,8 @@ func handleSetAddress(c *marten.Ctx) error {
 	changed := accessAddress != before.AccessAddress && !dry
 	status := core.InstanceStatus(name)
 	running := core.ElementInSlice(status, &[]string{core.StatusExited, core.StatusCreated}) == -1
-	res := addressResponse{Address: accessAddress, PublicURL: publicURL, Changed: changed, RestartNeeded: changed && running}
+	res := addressResponse{Address: accessAddress, PublicURL: publicURL, Changed: changed, RestartNeeded: changed && running,
+		Routed: instanceRouted(name), NoProxy: core.InstanceNoProxy(name)}
 	switch {
 	case dry:
 		res.Message = fmt.Sprintf("[DRY-RUN] the address would be %s.", accessAddress)

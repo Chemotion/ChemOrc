@@ -99,6 +99,10 @@ func UpgradeFromParcel(parcelPath, givenName string) (err error) {
 		core.LogInfo("[DRY-RUN] Would verify the parcel %s, load its images and upgrade %s with them.", parcelPath, givenName)
 		return nil
 	}
+	// before the instance is stopped for it
+	if err := core.RefuseOlderELN(givenName, core.LatestForThisCLIRelease); err != nil {
+		return err
+	}
 	manifest, imagesTarPath, err := verifyParcelWithSpace(parcelPath, givenName)
 	if err != nil {
 		return err

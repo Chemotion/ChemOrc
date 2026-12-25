@@ -1,6 +1,7 @@
 package compose
 
 import (
+	"errors"
 	"io"
 	"os"
 	"reflect"
@@ -225,7 +226,7 @@ services:
 		t.Errorf("ketchersvc not found in service list")
 	}
 
-	if !reflect.DeepEqual(removed, []string{"compose rm -s -f ketchersvc"}) {
+	if !reflect.DeepEqual(removed, []string{"compose -f compose.yml rm -s -f ketchersvc"}) {
 		t.Errorf("containers removed on disable: %q", removed)
 	}
 	// Turning it off again removes nothing more
@@ -259,7 +260,7 @@ services:
 	if models["spectra"].Enabled || models["msconvert"].Enabled {
 		t.Errorf("spectra and msconvert should be off in the model: %+v", models)
 	}
-	if removed[len(removed)-1] != "compose rm -s -f spectra msconvert" {
+	if removed[len(removed)-1] != "compose -f compose.yml rm -s -f spectra msconvert" {
 		t.Errorf("containers removed: %q", removed)
 	}
 
@@ -958,5 +959,29 @@ func TestConfigureServiceDependsOnMapForm(t *testing.T) {
 	db := core.FindMapValue(deps, "db")
 	if db == nil || core.FindMapValue(db, "condition") == nil || core.FindMapValue(db, "condition").Value != "service_healthy" {
 		t.Error("the condition of db was not kept")
+	}
+}
+
+// The containers go once compose.orc.yml takes the services out: until then
+// the change can still fail.
+func TestContainersAreRemovedAfterTheChangeIsWritten(t *testing.T) {
+	instName, internal := elnLinkInstance(t)
+	orig := core.CallVirtualizerDir
+	t.Cleanup(func() { core.CallVirtualizerDir = orig })
+	asked := false
+	core.CallVirtualizerDir = func(_ string, args []string) error {
+		if slices.Contains(args, "rm") {
+			asked = true
+			if orc, _ := os.ReadFile(core.WorkPath(core.InstancesWord, internal, core.OrcComposeFilename)); !strings.Contains(string(orc), "ketchersvc: !reset null") {
+				t.Errorf("removed before the change was written:\n%s", orc)
+			}
+		}
+		return errors.New("no answer")
+	}
+	if err := ConfigureService(instName, "ketchersvc", false); err != nil {
+		t.Errorf("a container that can't be removed made the change fail: %v", err)
+	}
+	if !asked {
+		t.Error("no container was removed")
 	}
 }

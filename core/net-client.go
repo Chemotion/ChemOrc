@@ -239,7 +239,7 @@ func downloadFile(fileURL string, downloadLocation string, limit int64) (filepat
 		status, answered := errors.AsType[*netStatusError](err)
 		err = downloadFailure(fileURL, err)
 		if answered && status.code == http.StatusNotFound && strings.Contains(fileURL, LatestReleaseFiles) {
-			LogDecision("", "latest release").Str("choice", "without the file").Str("url", fileURL).
+			LogDecision("", "latest release").Str("choice", "without the file").Str("url", RedactSecrets(fileURL)).
 				Msg("The latest release does not have this file (it may be older than this version): going on without it")
 		} else if firstDownloadWarning(fileURL) {
 			LogWarn(err, "Download failed from URL: %s", fileURL)

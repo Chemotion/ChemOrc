@@ -31,7 +31,8 @@ func TestShibbolethAPI(t *testing.T) {
 		{"/api/system/sign-in/shibboleth/idp/check", `{}`, "either the address"},
 		{"/api/system/sign-in/shibboleth/idp/check", `{"source":"https://x.example.org","content":"<x/>"}`, "either the address"},
 		{"/api/system/sign-in/shibboleth/idp/check", `{"content":"<x/>"}`, "no SAML metadata"},
-		{"/api/system/sign-in/shibboleth/idp/check", `{"content":"` + strings.Repeat("x", core.IdpMetadataMaxBytes) + `"}`, "too large"},
+		{"/api/system/sign-in/shibboleth/idp/check", `{"content":"` + strings.Repeat("x", core.IdpMetadataMaxBytes+1) + `"}`, "too large"},
+		{"/api/system/sign-in/shibboleth/idp/check", `{"content":"` + strings.Repeat("x", 3*core.IdpMetadataMaxBytes) + `"}`, "too large"},
 		{"/api/system/sign-in/shibboleth/idp", `{"content":"<x/>"}`, "no reverse proxy yet"},
 		{"/api/system/sign-in/shibboleth/apache", `{"apache":"iis"}`, "no choice of an Apache"},
 		{"/api/system/sign-in/shibboleth/off", `{}`, "not set up"},
@@ -52,5 +53,17 @@ func TestShibbolethAPI(t *testing.T) {
 	}
 	if code, _ := shibRequest(t, http.MethodGet, "/api/instances/testinst/sign-in/shibboleth/metadata", ""); code != http.StatusBadRequest {
 		t.Errorf("metadata without a proxy: %d", code)
+	}
+}
+
+// Metadata of the allowed size fits, however much JSON's escapes add to it.
+func TestIdpBodyLeavesRoomForEscapes(t *testing.T) {
+	content := strings.Repeat("\"\n", core.IdpMetadataMaxBytes/2)
+	body, err := json.Marshal(map[string]any{"content": content, "contact": "admin@example.org", "keyBits": 4096})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(body) > core.APIIdpBodyMaxBytes {
+		t.Errorf("the request has %d bytes, the limit is %d", len(body), core.APIIdpBodyMaxBytes)
 	}
 }

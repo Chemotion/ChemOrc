@@ -51,19 +51,46 @@ func schtasksTaskName(owner, job string) string {
 	return schtasksFolder() + `\` + job + SchtasksNameSeparator + schtasksNameUnsafe.ReplaceAllString(owner, "_")
 }
 
+// schtasksTaskNames are the names the task of owner's job may have: the
+// current one first, then those of the installation's previous ids.
+func schtasksTaskNames(owner, job string) []string {
+	name := schtasksTaskName(owner, job)
+	names, base := []string{name}, strings.TrimPrefix(name, schtasksFolder())
+	for _, folder := range schtasksFolders()[1:] {
+		names = append(names, folder+base)
+	}
+	return names
+}
+
+// schtasksFolders are the folders this installation's tasks may be in: that of
+// its id, then those of the ids it had before.
+func schtasksFolders() []string {
+	folders := []string{schtasksFolder()}
+	for _, id := range InstallationIDs() {
+		if folder := `\` + SchtasksRootFolder + `\` + id; folder != folders[0] {
+			folders = append(folders, folder)
+		}
+	}
+	return folders
+}
+
 // schtasksRun runs schtasks with args.
 func schtasksRun(args ...string) ([]byte, error) {
 	return ExecCommand(nil, SchtasksBinary, args...)
 }
 
 // schtasksTasks lists the full names of the tasks in this installation's
-// folder (`schtasks /Query /FO CSV /NH`, whose first column is the name).
+// folders (`schtasks /Query /FO CSV /NH`, whose first column is the name).
 func schtasksTasks() ([]string, error) {
 	out, err := schtasksRun("/Query", "/FO", "CSV", "/NH")
 	if err != nil {
 		return nil, err
 	}
-	return tasksInFolder(string(out), schtasksFolder()), nil
+	var tasks []string
+	for _, folder := range schtasksFolders() {
+		tasks = append(tasks, tasksInFolder(string(out), folder)...)
+	}
+	return tasks, nil
 }
 
 // tasksInFolder picks, from the CSV listing of `schtasks /Query /FO CSV
@@ -106,7 +133,13 @@ func (s schtasksScheduler) Get(owner, job string) (string, bool, error) {
 	if err != nil {
 		return "", false, err
 	}
-	name, found := hasTask(tasks, schtasksTaskName(owner, job))
+	var name string
+	found := false
+	for _, candidate := range schtasksTaskNames(owner, job) {
+		if name, found = hasTask(tasks, candidate); found {
+			break
+		}
+	}
 	if !found {
 		return "", false, nil
 	}
@@ -122,9 +155,9 @@ func (s schtasksScheduler) Get(owner, job string) (string, bool, error) {
 func (s schtasksScheduler) Set(owner, job string, spec *ScheduledJob) error {
 	name := schtasksTaskName(owner, job)
 	if spec == nil {
-		return s.delete(name)
+		return s.delete(schtasksTaskNames(owner, job)...)
 	}
-	doc, err := TaskXML(scheduledExecutable(), absWorkFolder(spec.Dir), spec.Commands, spec.Cron)
+	doc, err := TaskXML(scheduledExecutable(), absWorkFolder(spec.Dir), spec.Args, spec.Cron)
 	if err != nil {
 		return err
 	}
@@ -133,7 +166,7 @@ func (s schtasksScheduler) Set(owner, job string, spec *ScheduledJob) error {
 		return nil
 	}
 	// The task is made from an XML file: /TR is limited to 261 characters,
-	// which a real path and a chain of two commands exceed.
+	// which a real path and a command exceed.
 	file, err := os.CreateTemp("", "chemorc-task-*.xml")
 	if err != nil {
 		return ToError("could not write the definition of the task %s: %w", name, err)
@@ -150,21 +183,27 @@ func (s schtasksScheduler) Set(owner, job string, spec *ScheduledJob) error {
 		return ToError("could not schedule %s: %w", name, err)
 	}
 	LogDebug("Scheduled the task %s (%s).", name, spec.Cron)
+	// one made under a former id would run beside it
+	if former := schtasksTaskNames(owner, job)[1:]; len(former) > 0 {
+		return s.delete(former...)
+	}
 	return nil
 }
 
-// delete removes the task name when it exists.
-func (schtasksScheduler) delete(name string) error {
+// delete removes the tasks names, as far as they exist.
+func (schtasksScheduler) delete(names ...string) error {
 	tasks, err := schtasksTasks()
 	if err != nil {
 		return err
 	}
-	existing, found := hasTask(tasks, name)
-	if !found {
-		return nil
-	}
-	if _, err := schtasksRun("/Delete", "/F", "/TN", existing); err != nil {
-		return ToError("could not remove the task %s: %w", existing, err)
+	for _, name := range names {
+		existing, found := hasTask(tasks, name)
+		if !found {
+			continue
+		}
+		if _, err := schtasksRun("/Delete", "/F", "/TN", existing); err != nil {
+			return ToError("could not remove the task %s: %w", existing, err)
+		}
 	}
 	return nil
 }
@@ -281,58 +320,57 @@ func xmlText(s string) string {
 	return b.String()
 }
 
-// SchtasksArguments is the Arguments of a task's action: cmd.exe runs one
-// command line that sets InvokedByEnv and runs execPath once per entry of
-// commands (each with its arguments), stopping at the first that fails
-// (/S /C, the whole chain in one pair of quotes). Every path and argument is
-// in double quotes; a value that can't be quoted safely for cmd.exe (a double
-// quote, a "%", a line break) is refused.
-func SchtasksArguments(execPath string, commands [][]string) (string, error) {
-	quote := func(v string) (string, error) {
-		if strings.Contains(v, "%") {
-			return "", ToError("can't schedule a command with %q in it: the Task Scheduler reads a %% as the start of a variable. Use a folder without %% in its name", v)
-		}
-		if v == "" || strings.ContainsAny(v, "\"\r\n") {
-			return "", ToError("can't schedule a command with %q in it: Task Scheduler would misread it", v)
-		}
-		return `"` + v + `"`, nil
+// taskArguments is the Arguments of a task's action: ScheduledRunArg, then
+// args, each in double quotes. What the Task Scheduler or the program would
+// read as something else is refused: an empty value, a double quote, a
+// backslash before the closing quote, a line break, a variable.
+func taskArguments(args []string) (string, error) {
+	if len(args) == 0 {
+		return "", ToError("a scheduled job needs a command")
 	}
-	qExec, err := quote(execPath)
-	if err != nil {
-		return "", err
-	}
-	chain := []string{`set "` + InvokedByEnv + "=" + IfaceCron + `"`}
-	for _, args := range commands {
-		parts := []string{qExec}
-		for _, a := range args {
-			q, err := quote(a)
-			if err != nil {
-				return "", err
-			}
-			parts = append(parts, q)
+	parts := []string{ScheduledRunArg}
+	for _, arg := range args {
+		if arg == "" || strings.ContainsAny(arg, "\"\r\n") || strings.HasSuffix(arg, `\`) {
+			return "", ToError("can't schedule a command with %q in it: Task Scheduler would misread it", arg)
 		}
-		chain = append(chain, strings.Join(parts, " "))
+		parts = append(parts, `"`+arg+`"`)
 	}
-	return SchtasksShellArgs + ` "` + strings.Join(chain, " && ") + `"`, nil
+	return strings.Join(parts, " "), nil
+}
+
+// checkTaskText refuses a value the Task Scheduler would change: it replaces
+// a variable, the text between two "%", in every part of an action.
+func checkTaskText(values ...string) error {
+	for _, v := range values {
+		if strings.Count(v, "%") > 1 {
+			return ToError("can't schedule a job with %q in it: the Task Scheduler reads the text between two %% as a variable. Use a folder with at most one %% in its path", v)
+		}
+		if strings.ContainsAny(v, "\r\n") {
+			return ToError("can't schedule a job with a line break in %q", v)
+		}
+	}
+	return nil
 }
 
 // TaskXML is the definition of a task (the Task Scheduler's XML, schema 1.2)
-// that runs chemOrc at the time cron names: cmd.exe with SchtasksArguments in
-// the work folder dir. It runs as the user who made it, only while that user
+// that runs chemOrc (execPath) with args in the work folder dir at the time
+// cron names. The task starts chemOrc itself, not a shell: virus scanners
+// distrust a task that runs cmd.exe, and rules that allow a program by its
+// publisher see the program. It runs as the user who made it, only while that user
 // is logged on (LogonType InteractiveToken, no stored password), without
 // elevated rights. The text is what EncodeUTF16LE writes for
 // `schtasks /Create /XML`, and CronFromTaskXML reads the time back from it.
-func TaskXML(execPath, dir string, commands [][]string, cron string) (string, error) {
+func TaskXML(execPath, dir string, args []string, cron string) (string, error) {
 	sched, err := parseTaskSchedule(cron)
 	if err != nil {
 		return "", err
 	}
-	args, err := SchtasksArguments(execPath, commands)
+	arguments, err := taskArguments(args)
 	if err != nil {
 		return "", err
 	}
-	if strings.ContainsAny(dir, "\r\n") {
-		return "", ToError("can't schedule a job in a folder with a line break in its name")
+	if err := checkTaskText(execPath, dir, arguments); err != nil {
+		return "", err
 	}
 	start := ToSprintf("%sT%02d:%02d:00", SchtasksStartDate, sched.hour, sched.minute)
 	var trigger string
@@ -361,7 +399,7 @@ func TaskXML(execPath, dir string, commands [][]string, cron string) (string, er
 		`<Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>` +
 		`<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>` +
 		`<Enabled>true</Enabled><ExecutionTimeLimit>PT0S</ExecutionTimeLimit></Settings>` +
-		`<Actions Context="Author"><Exec><Command>` + SchtasksShell + `</Command><Arguments>` + xmlText(args) +
+		`<Actions Context="Author"><Exec><Command>` + xmlText(execPath) + `</Command><Arguments>` + xmlText(arguments) +
 		`</Arguments><WorkingDirectory>` + xmlText(dir) + `</WorkingDirectory></Exec></Actions></Task>`, nil
 }
 

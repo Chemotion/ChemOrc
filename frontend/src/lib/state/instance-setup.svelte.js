@@ -26,13 +26,17 @@ export function createInstanceSetup({ onFinished = () => {}, onAdminPending = ()
 
   async function ask(mine) {
     let data = null;
+    let gone = false;
     try {
       const res = await apiFetch(instancePath(name, "setup"));
       data = res.ok ? await readJSON(res) : null;
+      gone = res.status === 400 || res.status === 404;
     } catch {
       // the connection watch of the page says so; what is known stays
     }
     if (mine !== run) return;
+    // the instance was removed meanwhile: nothing is left to follow
+    if (gone) return reset();
     if (data) {
       const wasActive = active();
       now = { state: data.state || "none", error: data.error || "", start: data.start !== false };
@@ -54,6 +58,16 @@ export function createInstanceSetup({ onFinished = () => {}, onAdminPending = ()
     clearTimeout(timer);
     timer = null;
     progress.stop();
+  }
+
+  // reset: the session ended, or the instance is gone; nothing of it is
+  // followed or kept
+  function reset() {
+    stop();
+    name = "";
+    now = { state: "none", error: "", start: true };
+    admin = { state: "", error: "" };
+    retryError = "";
   }
 
   return {
@@ -93,14 +107,7 @@ export function createInstanceSetup({ onFinished = () => {}, onAdminPending = ()
       return ask(run);
     },
     stop,
-    // reset: the session ended; nothing of it is followed or kept
-    reset() {
-      stop();
-      name = "";
-      now = { state: "none", error: "", start: true };
-      admin = { state: "", error: "" };
-      retryError = "";
-    },
+    reset,
     async retry() {
       retryError = "";
       try {

@@ -47,7 +47,7 @@ func TestWorkFolderJobsOnTheTaskScheduler(t *testing.T) {
 	if action := f.Action(wantNames[0]); !strings.Contains(action, `"system" "maintain" "check-installation" "-q"`) {
 		t.Errorf("installation action: %s", action)
 	}
-	if action := f.Action(wantNames[1]); !strings.Contains(action, `"system" "telemetry" "send" "-q"`) || !strings.Contains(action, core.InvokedByEnv+"="+core.IfaceCron) {
+	if action := f.Action(wantNames[1]); !strings.Contains(action, `"system" "telemetry" "send" "-q"`) || !strings.Contains(action, " "+core.ScheduledRunArg+" ") {
 		t.Errorf("telemetry action: %s", action)
 	}
 	if on, err := TelemetryScheduleInstalled(); err != nil || !on {

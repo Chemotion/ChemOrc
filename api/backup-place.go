@@ -220,7 +220,8 @@ func placeError(c *marten.Ctx, err error) error {
 	var refused *backup.RemotePlaceError
 	switch {
 	case errors.Is(err, backup.ErrArchivePassword), errors.Is(err, backup.ErrNoRemotePlace), errors.Is(err, backup.ErrNoSuchSet),
-		errors.Is(err, backup.ErrSetAmbiguous), errors.Is(err, backup.ErrSetIncomplete):
+		errors.Is(err, backup.ErrSetAmbiguous), errors.Is(err, backup.ErrSetIncomplete),
+		errors.Is(err, backup.ErrRetiredSchedule):
 		return c.BadRequest(err.Error())
 	case errors.As(err, &refused):
 		return c.JSON(http.StatusBadGateway, marten.M{"error": err.Error()})

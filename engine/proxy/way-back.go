@@ -127,7 +127,9 @@ func goBack(failed, worked ProxySettings, errStart error) error {
 		if errRefresh := refreshPublicURLs(); errRefresh != nil {
 			core.LogWarn(errRefresh, "Could not set the instances' public addresses back to the former proxy's")
 		}
-		err = bringUp(worked)
+		if err = pullProxyImages(); err == nil {
+			err = bringUp(worked)
+		}
 	}
 	if err != nil {
 		return core.ToError("the %s proxy did not start: %w. The former %s proxy could not be started again either: %w", failed.Type, errStart, worked.Type, err)

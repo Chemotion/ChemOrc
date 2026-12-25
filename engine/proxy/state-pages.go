@@ -177,12 +177,31 @@ func defaultPage() ([]byte, error) {
 	return sb.Bytes(), err
 }
 
+// makePageFolder creates a folder of pages, and the one it is in, so that the
+// web servers can read it: they run as another user, whatever the umask here.
+// A folder that an earlier run left closed is opened as well.
+func makePageFolder(dir string) error {
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return err
+	}
+	folders := []string{dir}
+	if parent := filepath.Dir(dir); filepath.Base(parent) == core.ProxyPagesFolder {
+		folders = append(folders, parent)
+	}
+	for _, folder := range folders {
+		if err := os.Chmod(folder, 0755); err != nil { // #nosec G302 -- pages anyone may see
+			return err
+		}
+	}
+	return nil
+}
+
 // writeDefaultPage puts the default page where the web servers have it.
 func writeDefaultPage(root string) {
 	page, err := defaultPage()
 	if err == nil {
 		dir := filepath.Join(root, core.ProxyDefaultPageFolder)
-		if err = os.MkdirAll(dir, 0755); err == nil {
+		if err = makePageFolder(dir); err == nil {
 			tmp := filepath.Join(dir, ".state.html.new")
 			if err = os.WriteFile(tmp, page, 0644); err == nil {
 				_ = os.Chmod(tmp, 0644) // the web server is another user, whatever the umask here
@@ -212,7 +231,7 @@ func writeStatePage(host string, p pageState) error {
 		return err
 	}
 	dir := statePageDir(host)
-	if err := os.MkdirAll(dir, 0755); err != nil {
+	if err := makePageFolder(dir); err != nil {
 		return err
 	}
 	for name, content := range map[string][]byte{"state.html": page, "state.json": data} {
@@ -241,6 +260,9 @@ func syncStatePages() {
 		host := core.GetHost(inst.AccessAddress)
 		keep[pageFolder(host)] = true
 		if core.ExistingFile(filepath.Join(statePageDir(host), "state.html")) {
+			if err := makePageFolder(statePageDir(host)); err != nil {
+				core.LogWarn(err, "Could not open the folder of the pages of %s to the proxy", inst.Name)
+			}
 			continue
 		}
 		if err := writeStatePage(host, restingState(inst.Name, nil)); err != nil {
@@ -248,7 +270,7 @@ func syncStatePages() {
 		}
 	}
 	root := filepath.Join(core.ProxyCompanion.Dir(), core.ProxyPagesFolder)
-	if err := os.MkdirAll(root, 0755); err != nil { // the mount needs it
+	if err := makePageFolder(root); err != nil { // the mount needs it
 		core.LogWarn(err, "Could not create %s", root)
 	}
 	writeDefaultPage(root)

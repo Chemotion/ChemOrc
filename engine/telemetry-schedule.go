@@ -72,7 +72,7 @@ func setWorkFolderCronJob(job, expr string, args []string, on bool) error {
 	workDir := telemetryWorkDir()
 	var spec *core.ScheduledJob
 	if on {
-		spec = &core.ScheduledJob{Cron: expr, Dir: workDir, Commands: [][]string{args}}
+		spec = &core.ScheduledJob{Cron: expr, Dir: workDir, Args: args}
 	}
 	return core.Sched.Set(telemetryCronOwner(workDir), job, spec)
 }

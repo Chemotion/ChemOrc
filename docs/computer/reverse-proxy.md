@@ -89,8 +89,8 @@ the port when it isn't 443/80. `system plugins proxy configure` updates it and n
 concerned; restart those that are running (`./chemOrc restart -i <name>`).
 
 After a change of the
-proxy's type (nginx to Traefik, say) they answer 404 until then; the command offers to restart
-them, and so does the Plugins page.
+proxy's type (nginx to Traefik, say), and with a new Traefik, the proxy can't reach them until then;
+the command offers to restart them, and so does the Plugins page.
 
 A `PUBLIC_URL`
 of your own in an instance's `.env` (`instance settings config set .env`) does not change this: the

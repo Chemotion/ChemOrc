@@ -1130,7 +1130,7 @@ func copyRecoveredBackups(src RecoverySource, givenName, internal string) error 
 		if errFrom != nil || errTo != nil {
 			return core.ToError("cannot resolve the archive folders")
 		}
-		if err := core.CallVirtualizer([]string{"run", "--rm", "-v", from + ":/from:ro", "-v", to + ":/to", core.ImageBusybox, "cp", "-a", "/from/.", "/to/"}); err != nil {
+		if err := core.CallVirtualizer(core.HelperRun("-v", from+":/from:ro", "-v", to+":/to", core.ImageBusybox, "cp", "-a", "/from/.", "/to/")); err != nil {
 			return core.ToError("could not copy the archive: %w", err)
 		}
 		core.ClaimFolderContents(dest)
@@ -1205,6 +1205,9 @@ func RecoverSite(chosen []RecoverySource, opts SiteRecoveryOptions) ([]RecoveryO
 		for _, p := range prepared {
 			if p.DB == "" {
 				continue
+			}
+			if _, _, ok := InstallationCopyForDump(p.DB); !ok {
+				continue // an older backup; another may hold the copy
 			}
 			if err := OfferInstallationOfDump(p.DB, opts.OfferAdoption); err != nil {
 				cleanup()

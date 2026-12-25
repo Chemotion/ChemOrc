@@ -105,7 +105,7 @@ func RecordedCronFailure(job, instance, ref string, err error) (CronFailure, err
 		reason = RedactSecrets(err.Error())
 	}
 	if len(reason) > cronFailureReasonMax {
-		reason = reason[:cronFailureReasonMax] + "…"
+		reason = strings.ToValidUTF8(reason[:cronFailureReasonMax], "") + "…"
 	}
 	failure := CronFailure{Job: job, Instance: instance, Time: time.Now().Format(time.RFC3339), Ref: ref, Reason: reason}
 	_, errWrite := withCronFailures(true, func(failures []CronFailure) []CronFailure {

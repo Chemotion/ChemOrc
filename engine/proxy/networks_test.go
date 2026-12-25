@@ -435,6 +435,41 @@ func TestPruneWithoutAProxy(t *testing.T) {
 	}
 }
 
+// A restart takes an instance off its network with a proxy that is gone; the
+// network goes with it. An instance that the proxy routes keeps its own.
+func TestLeftProxyNetwork(t *testing.T) {
+	coretest.CoreTestFixture(t)
+	seed, _, _ := core.NewInstallationKey()
+	if err := core.SetInstallation(seed, nil); err != nil {
+		t.Fatal(err)
+	}
+	setProxyTestInstances(t, map[string]string{"alpha": "https://a.example.org"})
+	alphaNet := ProxyProjectName() + "-alpha-123"
+	fake := stubNetworkDocker(t, map[string]int{alphaNet: 0})
+	core.RunDry(func() { LeftProxyNetwork("alpha") })
+	if _, ok := fake.networks[alphaNet]; !ok {
+		t.Fatalf("a dry run removed the network; calls %q", fake.calls)
+	}
+	if err := core.MkdirAllDefault(core.ProxyCompanion.Dir()); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeProxyCompose(core.ProxyCompanion.Dir(), "services: {}\n", ProxySettings{Type: "nginx", HTTPPort: 80, SSL: core.SSLNone}); err != nil {
+		t.Fatal(err)
+	}
+	fake.calls = nil
+	LeftProxyNetwork("alpha")
+	if len(fake.calls) != 0 {
+		t.Errorf("a routed instance: calls %q, want none", fake.calls)
+	}
+	if err := os.RemoveAll(core.ProxyCompanion.Dir()); err != nil {
+		t.Fatal(err)
+	}
+	LeftProxyNetwork("alpha")
+	if _, ok := fake.networks[alphaNet]; ok {
+		t.Errorf("the network stayed although the proxy is gone; calls %q", fake.calls)
+	}
+}
+
 func TestNetworkKeyNeverRepeatsAFixedKey(t *testing.T) {
 	for _, folder := range []string{"default", sharedNetworkKey} {
 		if networkKey(folder) == folder {

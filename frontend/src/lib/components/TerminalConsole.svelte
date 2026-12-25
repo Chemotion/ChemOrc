@@ -24,6 +24,7 @@
   let termSocket;
   let termInstance = $state.raw();
   let fitAddon;
+  let closed = $state(false); // the connection ended and none took its place
 
   // The console connects for one instance and type. Changing either (the
   // Console page's Shell/Rails/PostgreSQL buttons) must reconnect: before,
@@ -62,6 +63,7 @@
     connectedKey = consoleKey;
 
     closeTerminal();
+    closed = false;
 
     const term = (termInstance = new Terminal({
       cursorBlink: true,
@@ -113,7 +115,10 @@
       if (socket !== termSocket) return;
       if (event?.code === 1000 && event.reason === CONSOLE_ENDED && openedAt && Date.now() - openedAt >= RESTART_MIN_MS) {
         initTerminal(); // a fresh console in place of the one that was exited
-      } else if (event?.code === 1001) {
+        return;
+      }
+      closed = true;
+      if (event?.code === 1001) {
         term.write("\r\n*** chemOrc stopped: console closed ***\r\n");
       } else {
         term.write("\r\n*** Connection Closed ***\r\n");
@@ -152,8 +157,17 @@
 </script>
 
 <div bind:this={terminalElement} class="terminal-container" style:display={visible ? null : "none"} style="height: 100%; min-height: 450px; background-color: #1a202c; border-radius: 6px; padding: 12px;"></div>
+{#if closed && visible}
+  <button class="btn btn-neutral reconnect" onclick={initTerminal}>Reconnect</button>
+{/if}
 
 <style>
+  .reconnect {
+    position: absolute;
+    top: 20px;
+    right: 28px;
+    z-index: 5;
+  }
   .terminal-container {
     width: 100%;
     box-sizing: border-box;

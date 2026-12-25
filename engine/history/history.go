@@ -666,6 +666,23 @@ func HistoryDisable(deleteRepo bool) error {
 	return nil
 }
 
+// RemoveAtUninstall deletes the history, which holds the secrets of the
+// installation and of its instances, and records nothing more in this run.
+func RemoveAtUninstall() {
+	historyMu.Lock()
+	defer historyMu.Unlock()
+	if !HistoryRepoExists() {
+		return
+	}
+	core.Conf.Set(core.JoinKey(core.HistoryWord, "enabled"), false)
+	if err := os.RemoveAll(historyGitDir()); err != nil {
+		core.LogWarn(err, "Could not delete %s: delete it yourself, it holds secrets", historyGitDir())
+		return
+	}
+	_ = os.Remove(core.WorkPath(core.HistoryDirName)) // only if empty
+	core.LogInfo("Deleted the history of chemOrc's files, which held secrets.")
+}
+
 // HistoryEntry is one record of the history.
 type HistoryEntry struct {
 	ID      string // short commit id
@@ -1072,6 +1089,12 @@ func (r historyRepo) restoreFile(target, path string) error {
 		return err
 	}
 	dest := filepath.Join(r.workTree, filepath.FromSlash(path))
+	// an instance's containers may write to some of its folders
+	if parts := strings.SplitN(path, "/", 3); len(parts) == 3 && parts[0] == core.InstancesWord {
+		if err := core.RefuseLinks(filepath.Join(r.workTree, parts[0], parts[1]), filepath.FromSlash(parts[2])); err != nil {
+			return core.ToError("refusing to restore %s: %w", path, err)
+		}
+	}
 	mode := core.PrivateFileMode
 	if info, errStat := os.Lstat(dest); errStat == nil {
 		if !info.Mode().IsRegular() {
@@ -1082,8 +1105,17 @@ func (r historyRepo) restoreFile(target, path string) error {
 	if err := os.MkdirAll(filepath.Dir(dest), 0755); err != nil {
 		return core.ToError("cannot restore %s: %w", path, err)
 	}
-	tmp := dest + ".chemorc-restore"
-	if err := os.WriteFile(tmp, content, mode); err != nil {
+	f, err := os.CreateTemp(filepath.Dir(dest), ".chemorc-restore-*")
+	if err != nil {
+		return core.ToError("cannot restore %s: %w", path, err)
+	}
+	tmp := f.Name()
+	_, err = f.Write(content)
+	if errClose := f.Close(); err == nil {
+		err = errClose
+	}
+	if err != nil {
+		_ = os.Remove(tmp)
 		return core.ToError("cannot restore %s: %w", path, err)
 	}
 	if err := os.Chmod(tmp, mode); err != nil {

@@ -123,6 +123,8 @@ func InstanceUpgrade(givenName, use string, pull bool) (err error) {
 	if err := carryPortOver(givenName, composeFile, newComposeFile); err != nil {
 		return err
 	}
+	// while compose.yml names the old image, whose files the copies are of
+	ownEdits := config.ReadOwnEdits(givenName)
 	oldComposeFile, err := swapComposeFiles(name, composeFile, newComposeFile)
 	if err != nil {
 		return err
@@ -155,7 +157,7 @@ func InstanceUpgrade(givenName, use string, pull bool) (err error) {
 		}
 		return err
 	}
-	return recordUpgrade(givenName, use, newImage)
+	return recordUpgrade(givenName, use, newImage, ownEdits)
 }
 
 // upgradeStop is why an upgrade stopped after the compose files were swapped.
@@ -186,8 +188,40 @@ func warnOfLostPatches(givenName string) {
 	}
 }
 
+// CheckUpgradeTarget refuses a compose file that can't be upgraded to: one
+// that can't be read, or an ELN older than chemOrc manages or the instance
+// runs. An upgrade asks before its first step, so that a refusal costs no
+// download, no snapshot and no stopped instance. It changes nothing.
+func CheckUpgradeTarget(givenName, use string) error {
+	file, err := fetchComposeFile(use)
+	if err != nil {
+		return err
+	}
+	defer os.Remove(file)
+	newCompose, err := compose.ParseCompose(file)
+	if err != nil {
+		return err
+	}
+	_, err = upgradeImage(givenName, &newCompose)
+	return err
+}
+
+// upgradeImage is the ELN image of the compose file, or why the instance
+// can't be upgraded to it.
+func upgradeImage(givenName string, newCompose *viper.Viper) (string, error) {
+	image := newCompose.GetString(core.JoinKey("services", core.PrimaryService, "image"))
+	if image == "" {
+		return "", core.ToError("Failed to identify %s image in the compose file.", core.PrimaryService)
+	}
+	if err := core.RefuseImageBelowMinimum(image, "upgrade to"); err != nil {
+		return "", err
+	}
+	return image, core.RefuseOlderELN(givenName, core.ElnVersionFromImage(image))
+}
+
 // readUpgradeTarget reads the fetched compose file: an upgrade to an ELN
-// below MinimumELNVersion is refused before anything is pulled or changed. A
+// below MinimumELNVersion, or older than the instance's, is refused before
+// anything is pulled or changed. A
 // refusal removes the file, and so does one that can't be read.
 func readUpgradeTarget(givenName, use, newComposeFile string) (newCompose viper.Viper, newImage string, err error) {
 	usable := false
@@ -199,11 +233,7 @@ func readUpgradeTarget(givenName, use, newComposeFile string) (newCompose viper.
 	if newCompose, err = compose.ParseCompose(newComposeFile); err != nil {
 		return newCompose, "", err
 	}
-	newImage = newCompose.GetString(core.JoinKey("services", core.PrimaryService, "image"))
-	if newImage == "" {
-		return newCompose, "", core.ToError("Failed to identify %s image in the compose file.", core.PrimaryService)
-	}
-	if err := core.RefuseImageBelowMinimum(newImage, "upgrade to"); err != nil {
+	if newImage, err = upgradeImage(givenName, &newCompose); err != nil {
 		return newCompose, "", err
 	}
 	core.WarnNewerELN(givenName, newImage)
@@ -339,6 +369,9 @@ func overrideForUpgrade(givenName, name string) *upgradeStop {
 // those of the new release, without starting them.
 func replaceContainers(givenName, name, newImage string) *upgradeStop {
 	instanceDir := core.WorkPath(core.InstancesWord, name)
+	if image := compose.ELNImage(givenName); image != "" {
+		newImage = image // the release matrix may replace the release's own
+	}
 	if errInspect := core.CallVirtualizer([]string{"image", "inspect", newImage}); errInspect != nil {
 		return &upgradeStop{
 			msg:   core.ToSprintf("New image %s is not available locally. Pull the image or check your connection. ABORT!", newImage),
@@ -356,6 +389,7 @@ func replaceContainers(givenName, name, newImage string) *upgradeStop {
 			afterUndo: ": repeat the upgrade, or turn it on to use it as before", cause: errInterrupt,
 		}
 	}
+	core.RemoveLeftoverHelpers(name, core.InstallationID())
 	if errRm := core.CallVirtualizerDir(instanceDir, []string{"volume", "rm", "-f", name + "_chemotion_app"}); errRm != nil {
 		return &upgradeStop{
 			msg:       "Failed to remove old app volume. Check log. ABORT! The containers are removed and the instance is off",
@@ -413,7 +447,7 @@ var ErrUpgradeNotRecorded = errors.New("the configuration file could not be upda
 // config files in line with it. The upgrade is done by then: a configuration
 // file that can't be written is an ErrUpgradeNotRecorded that says how to go
 // on, a config file that can't be rendered is a warning.
-func recordUpgrade(givenName, use, newImage string) error {
+func recordUpgrade(givenName, use, newImage string, ownEdits config.OwnEdits) error {
 	oldVersion := core.GetELNVersion(givenName)
 	core.Conf.Set(core.JoinKey(core.InstancesWord, givenName, "image"), newImage)
 	patch.AfterFreshAppVolume(givenName)
@@ -423,7 +457,7 @@ func recordUpgrade(givenName, use, newImage string) error {
 	// pulled-in config copies replace the image's files whole: render
 	// them again from the new image plus the keys the admin set, so
 	// the old release's paths don't survive
-	if _, errRebuild := config.RebuildPulledInConfigs(givenName); errRebuild != nil {
+	if _, errRebuild := config.RebuildPulledInConfigs(givenName, ownEdits); errRebuild != nil {
 		core.LogWarn(errRebuild, "Some config files of %s could not be rendered from the new image and keep their old copy; check them with `instance settings config view`", givenName)
 	}
 	if errWrite != nil {

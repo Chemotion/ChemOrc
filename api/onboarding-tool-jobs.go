@@ -32,6 +32,14 @@ func runToolJob(step string) {
 	tool := engine.OnboardingTool(step)
 	label := "onboarding " + step
 	release := waitForGate(label, "Downloading and starting the "+tool.Title, instanceSetupIdle)
+	defer release()
+	// whatever ends this early must not leave the job running for ever
+	ended := false
+	defer func() {
+		if !ended {
+			toolJobs.set(step, setupInfo{State: setupFailed, Error: "the setup ended unexpectedly; see the log"})
+		}
+	}()
 	historyBeforeAction(historyIfaceGUI)
 	toolJobs.set(step, setupInfo{State: setupDownloading})
 	err := runRecovered(func() error {
@@ -40,10 +48,10 @@ func runToolJob(step string) {
 	})
 	final := setupInfo{State: setupNone}
 	if err != nil {
-		final = setupInfo{State: setupFailed, Error: err.Error()}
+		final = setupInfo{State: setupFailed, Error: core.RedactSecrets(err.Error())}
 		core.ZBoth.Error().Err(err).Str("step", step).Msg("The setup of the plugin failed")
 	}
 	toolJobs.set(step, final)
+	ended = true
 	historyRecord(label, historyIfaceGUI, err != nil)
-	release()
 }

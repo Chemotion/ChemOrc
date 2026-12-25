@@ -60,6 +60,15 @@ from the other and `LogFatal`s if the given name doesn't exist.
   `ModifyContainer` splits the command into argv words (`rm`, `-rf`). A failure to
   remove `shared` aborts the removal with an error (instance folder and config entry
   kept); a failure to remove `services` is only a warning.
+- **The database during a backup** (`startDB`, `engine/backup/backup.go`): a snapshot, an archive
+  and a database restore start `db` only when it is not running. `compose up -d db` on a running
+  one starts what `db` depends on again, so `dbupgrade`, beside the server that uses the same files.
+- **Helper containers** (`core/helper-containers.go`): every short `docker run --rm` is
+  built with `core.HelperRun`, which labels it (`net.chemotion.orc.component=helper` and the
+  installation's id; a guard test checks this). Docker leaves one behind when chemOrc is cut
+  off between its creation and its start, and it then blocks the removal of a volume it
+  mounts. So remove, reset, upgrade and uninstall call `core.RemoveLeftoverHelpers` before
+  they remove a volume. It never touches a running helper.
 - **Duplicate/Restore by replacement** (`engine/instance-duplicate.go`,
   `engine/instance-replace.go`, [Restore by replacement](#restore-by-replacement-engineinstance-replacego)) — both end in *`InstanceCreate` a new instance →
   `InstanceRestore` one snapshot set into it, with the set's keys*. Duplicate
@@ -591,15 +600,20 @@ swaps it (`SetSchedulerForTest`).
   through `core.ExecCommand`. A task is made from an XML definition
   (`schtasks /Create /XML <temp file> /TN … /F`; the file is UTF-16 LE with a byte order mark,
   removed after the call), never with `/TR`, which is limited to 261 characters, less than a
-  real path and a prune chain need. `/Delete /F` removes, `/Query /FO CSV /NH` lists the
+  real path and a prune command need. `/Delete /F` removes, `/Query /FO CSV /NH` lists the
   folder, `/Query /TN … /XML` reads a time back. The cron expression is translated
   (`parseTaskSchedule`: a single minute, a single hour or `*`/`*/N`, a single weekday or day of
   the month; anything else is refused up front) into a `TimeTrigger` with a `Repetition`
   (hourly) or a `CalendarTrigger` (`ScheduleByDay`, `ScheduleByWeek`, `ScheduleByMonth`), and
   `CronFromTaskXML` reads it back exactly (round-trip tested). The action (`TaskXML`) is
-  `cmd.exe` with the arguments `/S /C "set CHEMORC_INVOKED_BY=cron && <exe> <args> [&& <exe>
-  <args>]"`, every value double-quoted (`SchtasksArguments`; a value with a `"`, a `%` or a
-  line break is refused), and `WorkingDirectory` set to the work folder. Tasks run as the user
+  chemOrc itself with the arguments `--scheduled <args>`, every value double-quoted
+  (`taskArguments`), and `WorkingDirectory` set to the work folder. There is no `cmd.exe` in
+  between: virus scanners distrust a task that runs a shell, and rules that allow a program by
+  its publisher see chemOrc. A task can't set an environment variable, so `--scheduled` stands
+  for `CHEMORC_INVOKED_BY=cron`: `core.TakeScheduledRunArg` turns it into that and takes it out
+  of `os.Args` before anything reads them (it is no cobra flag). What the Task Scheduler would
+  misread is refused: a `"`, a line break, a backslash at the end of an argument, and two `%`
+  in one value (the text between them is a variable to it). Tasks run as the user
   who made them, only while they are logged on (`LogonType` InteractiveToken, no stored
   password, least privilege).
   Uninstall removes the installation's whole folder of tasks. An unstubbed `schtasks` call

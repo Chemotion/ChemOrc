@@ -684,6 +684,9 @@ func waitServicesHealthy(givenName string, services []string, timeout time.Durat
 		if ready == len(services) {
 			return true, ""
 		}
+		if core.StopWaiting() {
+			return false, "the wait was stopped"
+		}
 		if time.Now().After(deadline) {
 			if slices.Contains(services, core.PrimaryService) && WaitWhilePreparing(givenName) {
 				deadline = time.Now().Add(timeout)

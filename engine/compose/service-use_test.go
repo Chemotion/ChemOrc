@@ -217,7 +217,7 @@ func TestNoValueSurvivesARebuild(t *testing.T) {
 	if _, err := ToggleService(instName, "spectra", false); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := config.RebuildPulledInConfigs(instName); err != nil {
+	if _, err := config.RebuildPulledInConfigs(instName, nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := pullin(internal, "config/spectra.yml"); !strings.Contains(got, ":url: ~") {

@@ -377,3 +377,29 @@ func TestWaitWhileUnhealthyRunningStopsAtACrashLoop(t *testing.T) {
 		t.Errorf("waited %s, %d looks", took, looks)
 	}
 }
+
+// What an undo starts again is waited for, also when a signal is why it runs.
+func TestWaitWhileUnhealthyRunningGoesOnInAnUndo(t *testing.T) {
+	stubStates(t, map[string]ServiceRuntime{"eln": {State: "running", Health: "starting"}}, map[string]ServiceRuntime{"eln": {State: "running", Health: "healthy"}})
+	orig := core.ELNUnhealthyLimit
+	core.ELNUnhealthyLimit = time.Minute
+	t.Cleanup(func() { core.ELNUnhealthyLimit = orig; core.ForgetInterrupt() })
+	var err error
+	defer core.HoldInterrupt("restore of img")(&err)
+	self, ferr := os.FindProcess(os.Getpid())
+	if ferr != nil || self.Signal(syscall.SIGTERM) != nil {
+		t.Skip("this system cannot signal itself")
+	}
+	for range 200 {
+		if core.Interrupted() != nil {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	_ = core.Undoing(func() error {
+		if !WaitWhileUnhealthyRunning("img") {
+			t.Error("the undo did not wait for the ELN")
+		}
+		return nil
+	})
+}

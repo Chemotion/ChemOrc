@@ -28,6 +28,13 @@ var upgradeInstanceRootCmd = &cobra.Command{
 		if n := countTrue(pull, prepare, onlyUpgrade); n > 1 {
 			return toError("--pull-only, --prepare and --upgrade-only are alternatives: give at most one")
 		}
+		noBackup := core.ToBool(flagVal(cmd, "no-backup"))
+		if (pull || prepare) && core.ToBool(flagVal(cmd, "start")) {
+			return toError("--start starts the upgraded instance, and --pull-only and --prepare upgrade nothing")
+		}
+		if prepare && noBackup {
+			return toError("--prepare takes a snapshot; use --pull-only to download only")
+		}
 		backup, stop, upgradeOnly := false, false, false
 		upgrade := !pull
 		switch {
@@ -54,13 +61,17 @@ var upgradeInstanceRootCmd = &cobra.Command{
 				use = u
 			}
 			warnBeforeUpgrade(currentVersion, use)
-			choice, err := prompter.Select("What do you want to do", []string{"download and upgrade now (a snapshot is taken first)", "prepare: download and take a snapshot, upgrade later", "upgrade now (prepared earlier)", "download only", core.ColoredExit})
+			now := "download and upgrade now (a snapshot is taken first)"
+			if noBackup {
+				now = "download and upgrade now (without a snapshot)"
+			}
+			choice, err := prompter.Select("What do you want to do", []string{now, "prepare: download and take a snapshot, upgrade later", "upgrade now (prepared earlier)", "download only", core.ColoredExit})
 			if err != nil {
 				return err
 			}
 			switch choice {
-			case "download and upgrade now (a snapshot is taken first)":
-				pull, backup, stop, upgrade = true, true, true, true
+			case now:
+				pull, backup, stop, upgrade = true, !noBackup, true, true
 			case "prepare: download and take a snapshot, upgrade later":
 				pull, backup, stop, upgrade = true, true, false, false
 			case "upgrade now (prepared earlier)":
@@ -74,6 +85,10 @@ var upgradeInstanceRootCmd = &cobra.Command{
 		}
 		if quietMode() && upgrade {
 			warnBeforeUpgrade(currentVersion, use)
+		}
+		// before a download, a snapshot or a stop
+		if err := engine.CheckUpgradeTarget(core.CurrentInstance, use); err != nil {
+			return upgradeError(err)
 		}
 		if pull {
 			if _, err := compose.ParseAndPullCompose(use); err != nil {
@@ -97,7 +112,7 @@ var upgradeInstanceRootCmd = &cobra.Command{
 			// Quiet mode takes the snapshot the interactive "download and upgrade now" takes,
 			// once the instance is known to be off (there is no rollback to ELN 3 with chemOrc, so a scripted 3 → 4
 			// upgrade must not run without one); --no-backup skips it.
-			if quietMode() && !core.ToBool(flagVal(cmd, "no-backup")) && !onlyUpgrade {
+			if quietMode() && !noBackup && !onlyUpgrade {
 				if err := snapshotBeforeUpgrade(core.CurrentInstance, core.PortionFull); err != nil {
 					return toError("snapshot before the upgrade failed, nothing was upgraded (--no-backup skips the snapshot): %w", err)
 				}
@@ -151,5 +166,5 @@ func init() {
 	upgradeInstanceRootCmd.Flags().Bool("prepare", false, "Pull the images and take a snapshot, don't do the upgrade (the dashboard's preparation); finish later with --upgrade-only")
 	upgradeInstanceRootCmd.Flags().Bool("upgrade-only", false, "Do the upgrade without pulling or taking a snapshot (after --prepare); the instance must be off")
 	upgradeInstanceRootCmd.Flags().Bool("start", false, "Start the instance once it is upgraded (default: ask, or don't in quiet mode)")
-	upgradeInstanceRootCmd.Flags().Bool("no-backup", false, "In quiet mode, upgrade without taking a snapshot first (by default a quiet upgrade snapshots the stopped instance first)")
+	upgradeInstanceRootCmd.Flags().Bool("no-backup", false, "Upgrade without taking a snapshot first: there is then no way back")
 }

@@ -682,11 +682,10 @@ func TestInstanceUpgradeVariants(t *testing.T) {
 				config.ImageFileReader = func(string, string) (string, bool, error) { return "", false, coretest.ErrStubFailed }
 			},
 			config: strings.Replace(upgraded, `"image"`, `"config":{"spectra":["chemspectra.url=http://mine/"]},"image"`, 1),
-			events: with(map[string][]string{written: {
-				written,
-				"decision config rebuilt (kept)",
-				"warn: Some config files of upginst could not be rendered from the new image and keep their old copy; check them with `instance settings config view`",
-			}}),
+			events: with(map[string][]string{
+				upgradeEvents[7]: {"decision config edits (<nil>)", upgradeEvents[7]},
+				written:          {written, "decision config rebuilt (kept)"},
+			}),
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

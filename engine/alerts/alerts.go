@@ -165,7 +165,9 @@ func SetMail(m MailSettings, password string) error {
 	if m.Username != "" {
 		value["username"] = m.Username
 	}
-	if err := store("the e-mail of the alerts", mailKey(), value, c.Alerts, func(a *core.AlertCredentials) { a.MailPassword = password }); err != nil {
+	if err := store("the e-mail of the alerts", mailKey(), value,
+		func(a *core.AlertCredentials) { a.MailPassword = password },
+		func(a *core.AlertCredentials) { a.MailPassword = c.Alerts.MailPassword }); err != nil {
 		return err
 	}
 	core.ZLog.Info().Str("decision", "alerts by e-mail").Str("host", m.Host).Int("port", m.Port).Str("security", m.Security).Bool("signed_in", m.Username != "").Int("recipients", len(m.To)).Msg("Alerts about failed scheduled jobs go out by e-mail")
@@ -191,7 +193,9 @@ func SetWebhook(address string) error {
 	if err != nil {
 		return err
 	}
-	if err := store("the webhook of the alerts", webhookKey(), map[string]any{"enabled": true}, c.Alerts, func(a *core.AlertCredentials) { a.WebhookURL = u.String() }); err != nil {
+	if err := store("the webhook of the alerts", webhookKey(), map[string]any{"enabled": true},
+		func(a *core.AlertCredentials) { a.WebhookURL = u.String() },
+		func(a *core.AlertCredentials) { a.WebhookURL = c.Alerts.WebhookURL }); err != nil {
 		return err
 	}
 	core.ZLog.Info().Str("decision", "alerts through a webhook").Str("host", u.Host).Bool("encrypted", u.Scheme == "https").Msg("Alerts about failed scheduled jobs go to a webhook")
@@ -225,9 +229,10 @@ func Remove(way string) error {
 	})
 }
 
-// store writes the secret, then the settings that make chemOrc use it, and
-// puts the secret back as it was (before) when the settings can't be written.
-func store(what, key string, value map[string]any, before core.AlertCredentials, change func(*core.AlertCredentials)) error {
+// store writes the secret (change), then the settings that make chemOrc use
+// it, and puts the secret back (undo) when the settings can't be written.
+// undo touches that secret only: another one may have been stored meanwhile.
+func store(what, key string, value map[string]any, change, undo func(*core.AlertCredentials)) error {
 	if core.DryRun() {
 		core.LogInfo("[DRY-RUN] would store %s in %s and %s", what, core.DefaultConfigFilepath, core.CredentialsFilename)
 		return nil
@@ -238,10 +243,10 @@ func store(what, key string, value map[string]any, before core.AlertCredentials,
 	}); err != nil {
 		return err
 	}
-	err := core.ReplaceAndWrite(key, value)
+	err := writeSettings(key, value)
 	if err != nil {
 		if errBack := core.UpdateCredentials("put back "+what, func(c *core.Credentials) error {
-			c.Alerts = before
+			undo(&c.Alerts)
 			return nil
 		}); errBack != nil {
 			core.LogWarn(errBack, "Could not put back %s", what)
@@ -249,6 +254,9 @@ func store(what, key string, value map[string]any, before core.AlertCredentials,
 	}
 	return err
 }
+
+// writeSettings is replaced in tests.
+var writeSettings = core.ReplaceAndWrite
 
 // computer is how an alert names this computer.
 func computer() string {

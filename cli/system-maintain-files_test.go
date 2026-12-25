@@ -3,6 +3,7 @@ package cli
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -220,5 +221,90 @@ func TestWorkspaceCLIRefusesALinkToTheWorkFolder(t *testing.T) {
 	}
 	if _, err := os.Lstat("evil.txt"); !os.IsNotExist(err) {
 		t.Errorf("evil.txt exists: %v", err)
+	}
+}
+
+// `edit` saves no configuration chemOrc could not start with, offers the text
+// again, and takes no change of somebody else away unasked.
+func TestEditingTheConfigurationIsSafe(t *testing.T) {
+	const good = "version: \"3.0\"\ncli_state:\n  version: 3.0.0\n  quiet: false\n"
+	const better = "version: \"3.0\"\ncli_state:\n  version: 3.0.0\n  quiet: true\n"
+	const foreign = "version: \"3.0\"\ncli_state:\n  version: 3.0.0\n  debug: true\n"
+	if err := core.ValidateConfigText([]byte(good)); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name    string
+		texts   []string // what the editor gives back, one after the other
+		quiet   bool
+		answers []bool
+		foreign bool // another program writes the file meanwhile
+		saved   string
+		refusal string
+	}{
+		{name: "a valid change", texts: []string{better}, saved: better},
+		{name: "no change", texts: []string{good}, saved: good},
+		{name: "broken, then corrected", texts: []string{"version: [", better}, answers: []bool{true}, saved: better},
+		{name: "broken, given up", texts: []string{"version: ["}, answers: []bool{false}, saved: good, refusal: "was not saved"},
+		{name: "broken, quiet", texts: []string{"version: ["}, quiet: true, saved: good, refusal: "was not saved"},
+		{name: "changed meanwhile, quiet", texts: []string{better}, quiet: true, foreign: true, saved: foreign, refusal: "changed by something else"},
+		{name: "changed meanwhile, kept", texts: []string{better}, answers: []bool{false}, foreign: true, saved: foreign, refusal: "changed by something else"},
+		{name: "changed meanwhile, overwritten", texts: []string{better}, answers: []bool{true}, foreign: true, saved: better},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			defer testSetup(t)()
+			orig := editInEditor
+			t.Cleanup(func() { editInEditor = orig })
+			given := []string{}
+			editInEditor = func(text, _ string) (string, error) {
+				given = append(given, text)
+				if c.foreign {
+					if err := os.WriteFile(core.DefaultConfigFilepath, []byte(foreign), 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				return c.texts[len(given)-1], nil
+			}
+			asked := 0
+			prompter = stubPrompter{confirmFn: func() bool { asked++; return c.answers[asked-1] }}
+			core.Conf.Set(core.JoinKey(core.StateWord, "quiet"), c.quiet)
+			if err := os.WriteFile(core.DefaultConfigFilepath, []byte(good), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			var err error
+			captureOutput(func() { err = workspaceEditCmd.RunE(workspaceEditCmd, []string{core.DefaultConfigFilepath}) })
+			if (c.refusal == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), c.refusal)) {
+				t.Errorf("error %v, want %q", err, c.refusal)
+			}
+			if b, _ := os.ReadFile(core.DefaultConfigFilepath); string(b) != c.saved {
+				t.Errorf("saved %q, want %q", b, c.saved)
+			}
+			if asked != len(c.answers) || len(given) != len(c.texts) {
+				t.Errorf("asked %d times, edited %d times", asked, len(given))
+			}
+			if len(given) == 2 && given[1] != c.texts[0] {
+				t.Errorf("the second round started from %q, not from the user's text", given[1])
+			}
+		})
+	}
+}
+
+// EDITOR may hold options, and a path with spaces, whole or in quotes.
+func TestTheEditorsCommand(t *testing.T) {
+	spaced := filepath.Join(t.TempDir(), "my editor")
+	if err := os.WriteFile(spaced, nil, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for value, want := range map[string][]string{
+		"":                               nil,
+		"  ":                             nil,
+		"vi":                             {"vi"},
+		"code --wait":                    {"code", "--wait"},
+		spaced:                           {spaced},
+		`"C:\Program Files\x.exe" -m -n`: {`C:\Program Files\x.exe`, "-m", "-n"},
+	} {
+		if got := editorCommand(value); !slices.Equal(got, want) {
+			t.Errorf("%q: %q, want %q", value, got, want)
+		}
 	}
 }

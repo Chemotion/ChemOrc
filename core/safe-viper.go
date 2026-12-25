@@ -44,6 +44,9 @@ type SafeViper struct {
 	// Replace can pin them again in the Viper it builds.
 	pinned map[string]any
 
+	// dry are the settings that running dry runs have changed, oldest first.
+	dry []drySetting
+
 	// seen is the checksum of the configuration file as it was last read or
 	// written here; nil before that.
 	seen *[sha256.Size]byte
@@ -139,9 +142,10 @@ func (c *SafeViper) ConfigFileUsed() string {
 // alone, because pinning them would freeze the flags' values; they're only
 // read leaf by leaf, where this problem doesn't occur.
 func (c *SafeViper) Set(key string, value any) {
-	noteDrySetting(c, key)
+	run := currentDryRun()
 	c.rmu.Lock()
 	defer c.rmu.Unlock()
+	c.noteChangeLocked(run, key, value)
 	path := strings.Split(strings.ToLower(key), ".")
 	if len(path) == 1 || c.hasBoundFlagUnderLocked(path[0]) {
 		c.v.Set(key, value)
@@ -170,9 +174,14 @@ func (c *SafeViper) Set(key string, value any) {
 // Viper whose file layer is the current settings with the change made, binds
 // the flags again and pins again what was Set under them.
 func (c *SafeViper) Replace(key string, value any) error {
-	noteDrySetting(c, key)
+	run := currentDryRun()
 	c.rmu.Lock()
 	defer c.rmu.Unlock()
+	c.noteChangeLocked(run, key, value)
+	return c.replaceLocked(key, value)
+}
+
+func (c *SafeViper) replaceLocked(key string, value any) error {
 	path := strings.Split(strings.ToLower(key), ".")
 	settings := c.v.AllSettings()
 	if value == nil {
@@ -215,8 +224,16 @@ func (c *SafeViper) Replace(key string, value any) error {
 func (c *SafeViper) settingAt(key string) any {
 	c.rmu.RLock()
 	defer c.rmu.RUnlock()
-	var value any = c.v.AllSettings()
-	for _, seg := range strings.Split(strings.ToLower(key), ".") {
+	return c.settingAtLocked(key)
+}
+
+func (c *SafeViper) settingAtLocked(key string) any {
+	return valueInTree(c.v.AllSettings(), strings.Split(strings.ToLower(key), "."))
+}
+
+// valueInTree is tree[path...], nil when it is not there.
+func valueInTree(value any, path []string) any {
+	for _, seg := range path {
 		tree, ok := value.(map[string]any)
 		if !ok {
 			return nil
@@ -276,8 +293,9 @@ func (c *SafeViper) WriteConfigWith(overrides map[string]any) error {
 	c.rmu.Lock()
 	defer c.rmu.Unlock()
 	source := c.v
-	if len(overrides) > 0 {
+	if len(overrides) > 0 || len(c.dry) > 0 {
 		settings := c.v.AllSettings()
+		c.withoutDryLocked(settings)
 		for key, value := range overrides {
 			setInTree(settings, strings.Split(strings.ToLower(key), "."), value)
 		}

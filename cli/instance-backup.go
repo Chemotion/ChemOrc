@@ -379,7 +379,7 @@ func pruneInstance(instanceName, typeFlag string, force bool) error {
 	if err != nil {
 		return toError("failed to prune snapshots: %w", err)
 	}
-	core.ZBoth.Info().Msgf("Cleanup successful! Deleted %d old snapshot files.", deleted)
+	core.ShowDone("Cleanup successful! Deleted %d old snapshot files.", "delete %d old snapshot files", deleted)
 	return nil
 }
 
@@ -516,6 +516,11 @@ var backupsScheduleCmd = &cobra.Command{
 			retention = backup.PlaceRetention(instanceName, place)
 			if retentionChanged, err = retentionFromFlags(cmd, &retention); err != nil {
 				return err
+			}
+			if retentionChanged { // before the schedule is saved
+				if err := retention.Validate(); err != nil {
+					return err
+				}
 			}
 		}
 		sched, err := get()

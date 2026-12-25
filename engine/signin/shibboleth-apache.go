@@ -182,7 +182,7 @@ func enableOwnShibboleth(f shibbolethFront, source string, content []byte) (repo
 		}
 	}
 	if len(content) > 0 {
-		source, report, err = proxy.StoreIdpMetadata(proxy.OwnApacheFolder(), content)
+		source, report, err = proxy.StoreOwnApacheIdpMetadata(content)
 	} else {
 		report, err = proxy.CheckIdpMetadata(source)
 	}
@@ -237,10 +237,7 @@ func DisableShibboleth() (stillOn []string, err error) {
 	if !wasRunning {
 		return stillOn, nil
 	}
-	if err := proxy.StopProxy(); err != nil {
-		return stillOn, err
-	}
-	return stillOn, proxy.StartProxy()
+	return stillOn, proxy.RestartProxy()
 }
 
 // ShownButtons are the routed instances whose ELN shows, or may show, the

@@ -144,4 +144,22 @@ describe("the alerts card", () => {
     expect(screen.getByTestId("alerts-airgapped")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Send a Test Alert" })).toBeDisabled();
   });
+
+  it("reads again what an ELN has now, and keeps what is typed and not saved", async () => {
+    const alerts = createAlertsState({ notify });
+    render(AlertsCard, { alerts });
+    await screen.findByLabelText("Mail server");
+    sources = [eln("main", "mail.example.org")];
+    await alerts.fetchStatus();
+    expect(await screen.findByRole("button", { name: "Use the E-mail Settings of main" })).toBeInTheDocument();
+    await fireEvent.input(screen.getByLabelText(/Send to/), { target: { value: "me@example.org" } });
+    await fireEvent.input(screen.getByLabelText(/Address/), { target: { value: "https://chat.example.org/x" } });
+    await alerts.fetchStatus();
+    expect(screen.getByLabelText(/Send to/)).toHaveValue("me@example.org");
+    expect(screen.getByLabelText(/Address/)).toHaveValue("https://chat.example.org/x");
+    status = { ...off, webhook: true, webhookHost: "chat.example.org" };
+    await fireEvent.click(screen.getByRole("button", { name: "Save Webhook" }));
+    await waitFor(() => expect(screen.getByLabelText(/New address/)).toHaveValue(""));
+    expect(screen.getByLabelText(/Send to/)).toHaveValue("me@example.org");
+  });
 });

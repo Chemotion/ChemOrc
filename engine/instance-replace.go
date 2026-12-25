@@ -101,8 +101,7 @@ func (u *undoStack) push(what string, do func() error) {
 func (u *undoStack) run() error {
 	var errs []error
 	for _, s := range slices.Backward(u.steps) {
-
-		if err := s.do(); err != nil {
+		if err := core.Undoing(s.do); err != nil {
 			core.LogDecision(u.givenName, "undo").Str("step", s.what).Str("choice", "failed").Err(err).Msgf("Could not undo: %s", s.what)
 			errs = append(errs, core.ToError("%s: %w", s.what, err))
 			continue

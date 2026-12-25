@@ -78,7 +78,7 @@
           <button
             type="button"
             class="btn btn-neutral"
-            disabled={!workspace.fileLoaded || !!workspace.secretInstruction}
+            disabled={!workspace.fileLoaded || !!workspace.secretInstruction || workspace.fileIsBinary}
             onclick={() => workspace.downloadWorkspaceFile()}>Download File</button
           >
         {:else}

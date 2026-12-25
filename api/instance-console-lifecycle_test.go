@@ -159,3 +159,35 @@ func TestSignalInMask(t *testing.T) {
 		t.Error("misread the masks")
 	}
 }
+
+// A browser that is gone without saying so (it answers no ping) ends the
+// console and its process.
+func TestConsoleEndsWhenTheBrowserIsSilent(t *testing.T) {
+	teardown := apiTestSetup(t)
+	defer teardown()
+	origWait, origPing := consolePongWait, consolePingPeriod
+	consolePongWait, consolePingPeriod = 300*time.Millisecond, 50*time.Millisecond
+	defer func() { consolePongWait, consolePingPeriod = origWait, origPing }()
+	defer consoleSessions.Wait()
+	standInConsole(t, "exec sleep 60")
+	conn := dialConsole(t)
+	// reading answers the pings: the console stays
+	_ = conn.SetReadDeadline(time.Now().Add(time.Second))
+	if _, _, err := conn.ReadMessage(); err == nil || websocket.IsCloseError(err, websocket.CloseNormalClosure, websocket.CloseAbnormalClosure) {
+		t.Fatalf("the console of an answering browser ended: %v", err)
+	}
+	// no more reading, no more answers
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		liveConsolesMu.Lock()
+		left := len(liveConsoles)
+		liveConsolesMu.Unlock()
+		if left == 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the console of a silent browser stays")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}

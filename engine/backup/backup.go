@@ -178,7 +178,7 @@ func TakeSnapshot(givenName, portion string) (set SnapshotSet, err error) {
 		return set, core.ToError("Failed to create consolidated snapshot folder on host %s: %w", destFolder, err)
 	}
 
-	if err := requireSnapshotSpace(givenName, "a snapshot of "+givenName, destFolder, wantData); err != nil {
+	if err := requireSnapshotSpace(givenName, "a snapshot of "+givenName, destFolder, wantData, true); err != nil {
 		return set, err
 	}
 
@@ -339,7 +339,7 @@ func snapshotDBAndData(givenName string, wantDB, wantData bool, prefix string, s
 			}
 		}()
 	}
-	if err := core.CallVirtualizerDir(instanceDir, []string{"compose", "up", "-d", core.ServiceDB}); err != nil {
+	if err := startDB(instanceDir, running[core.ServiceDB]); err != nil {
 		return core.ToError("failed to start the database container: %w", err)
 	}
 
@@ -587,7 +587,7 @@ func claimFiles(dir string, names []string) {
 		files := strings.Join(quoted, " ")
 		// only files: chown and chmod would follow a link
 		script := core.ToSprintf("cd /claim && for f in %s; do if [ -f \"$f\" ] && [ ! -L \"$f\" ]; then chown -h %d:%d -- \"$f\" && chmod %o -- \"$f\" || exit 1; fi; done", files, os.Getuid(), os.Getgid(), core.SnapshotFileMode)
-		if err := core.CallVirtualizer([]string{"run", "--rm", "-v", absDir + ":/claim", core.ImageBusybox, "sh", "-c", script}); err != nil {
+		if err := core.CallVirtualizer(core.HelperRun("-v", absDir+":/claim", core.ImageBusybox, "sh", "-c", script)); err != nil {
 			core.LogWarn(err, "Could not hand %s in %s over to the current user; copying them instead.", strings.Join(foreign, ", "), dir)
 		}
 	}
@@ -838,6 +838,17 @@ func composeVolumeName(instanceDir, key string) (name string, err error) {
 		}
 	})
 	return name, err
+}
+
+// startDB starts the database of an instance, unless it is running. Never
+// `up` with a running one: that starts the services db depends on again too,
+// so dbupgrade, which works on the database's files, beside the server that
+// uses them, and waits until it ends.
+func startDB(instanceDir string, running bool) error {
+	if running {
+		return nil
+	}
+	return core.CallVirtualizerDir(instanceDir, []string{"compose", "up", "-d", core.ServiceDB})
 }
 
 // waitDBReady waits up to 30 seconds for the instance's db container to

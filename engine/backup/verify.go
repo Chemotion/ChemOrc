@@ -98,14 +98,10 @@ func recordVerify(givenName string, res VerifyResult) error {
 		return err
 	}
 	path := verifyRecordPath(name)
-	tmp := path + ".partial"
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return err
 	}
-	if err := os.WriteFile(tmp, data, core.PrivateFileMode); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return core.WriteFileAtomic(path, data, core.PrivateFileMode)
 }
 
 // finishVerify logs and records a result.

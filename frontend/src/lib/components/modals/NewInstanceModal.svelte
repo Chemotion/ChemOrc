@@ -126,7 +126,7 @@
           }
         : null,
       name: newInstanceName.trim(),
-      address: webAccess ? newInstanceAddress : "",
+      address: webAccess ? newInstanceAddress.trim() : "",
       port: newInstancePort,
       use: newInstanceUse,
       skipServices: optionalServices.filter((svc) => skipped[svc.name]).map((svc) => svc.name),

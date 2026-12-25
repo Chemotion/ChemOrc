@@ -5,6 +5,9 @@
 *.so
 *.dylib
 
+# the Windows details of a build (.github/scripts/windows-details.sh)
+*.syso
+
 # Test binary, built with `go test -c`
 *.test
 

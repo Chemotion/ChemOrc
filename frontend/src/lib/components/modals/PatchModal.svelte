@@ -133,6 +133,13 @@
       } else {
         if (!(res.status === 409 && isBusyAnswer(data))) error = errorText(data, `Failed to ${path} patches`);
         if (data.output) output = data.output;
+        // some steps may be done: the list tells, and whether to restart
+        const before = JSON.stringify(info?.patches || []);
+        await load();
+        if (JSON.stringify(info?.patches || []) !== before) {
+          restartOffered = !!info?.running;
+          onchanged?.();
+        }
       }
     } catch (e) {
       error = e.message;
@@ -168,7 +175,8 @@
   }
 
   function add(answers = {}) {
-    const checked = !!answers["local-patches"];
+    // the server asks with either kind: what is to be checked differs
+    const checked = !!(answers["local-patches"] || answers["feed-patches"]);
     const resend = (more) => add({ ...answers, ...more });
     if (mode === "upload") {
       if (files.length === 0) {

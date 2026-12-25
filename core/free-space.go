@@ -94,7 +94,7 @@ func DirBytes(dir string, skip ...string) uint64 {
 // VolumeBytes is the size of a Docker volume, measured by a busybox `du`
 // (a query: it reads only); 0 when it can't be measured.
 func VolumeBytes(volume string) int64 {
-	out, err := ExecCommand(nil, Virtualizer, "run", "--rm", "-v", volume+":/v:ro", ImageBusybox, "du", "-sk", "/v")
+	out, err := ExecCommand(nil, Virtualizer, HelperRun("-v", volume+":/v:ro", ImageBusybox, "du", "-sk", "/v")...)
 	if err != nil {
 		LogDebugErr(err, "Could not measure the volume %s", volume)
 		return 0

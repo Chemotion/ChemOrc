@@ -102,7 +102,12 @@ var fileFlags = []string{
 // flagSuggestion is what Tab offers as the value of a flag of the command at
 // path.
 func flagSuggestion(path, flag string) suggest {
+	if slices.ContainsFunc(core.BackupPlaces, func(place string) bool { return flag == pruneFlag(place) }) {
+		return words(periodWords...)
+	}
 	switch flag {
+	case flagPlace:
+		return words(core.BackupPlaces...)
 	case "selected-instance", "instance":
 		return instanceNames
 	case "name":
@@ -112,7 +117,7 @@ func flagSuggestion(path, flag string) suggest {
 		return instanceNames
 	case "service":
 		return serviceNames
-	case "snapshot", "archive", "prune":
+	case "snapshot", "archive":
 		return words(periodWords...)
 	case "type":
 		if path == "system plugins proxy configure" {

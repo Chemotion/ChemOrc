@@ -276,6 +276,27 @@ func TestTakeSnapshot_ClaimsRootOwnedFiles(t *testing.T) {
 	}
 }
 
+// A running database is left alone: `up` would start dbupgrade, which works
+// on its files, beside it.
+func TestStartDB(t *testing.T) {
+	coretest.CoreTestFixture(t)
+	orig := core.CallVirtualizerDir
+	defer func() { core.CallVirtualizerDir = orig }()
+	for running, want := range map[bool]string{true: "", false: "compose up -d db"} {
+		var calls []string
+		core.CallVirtualizerDir = func(_ string, args []string) error {
+			calls = append(calls, strings.Join(args, " "))
+			return nil
+		}
+		if err := startDB("x", running); err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Join(calls, ", "); got != want {
+			t.Errorf("database running %v: ran %q, want %q", running, got, want)
+		}
+	}
+}
+
 // The snapshot runs `chemotion backup` in a one-off eln container,
 // after db is up and answering (the one-off has --no-deps).
 func TestTakeSnapshot_OneOffElnArgv(t *testing.T) {

@@ -27,6 +27,20 @@ describe("the host's details and notices", () => {
     expect(host.error).toBe("");
   });
 
+  it("keeps a notice the server did not clear, and forgets what was dismissed after a reset", async () => {
+    const host = createHostInfo({});
+    await host.fetchInfo();
+    answers["/api/system/cron-failures/clear"] = () => json({}, 500);
+    await host.dismiss.cron();
+    expect(host.info.cronFailures).toEqual(["backup failed"]);
+    answers["/api/system/cron-failures/clear"] = () => json({});
+    await host.dismiss.cron();
+    expect(host.info.cronFailures).toEqual([]);
+    host.dismiss.patches();
+    host.reset();
+    expect(host.dismissed.patches).toBe(false);
+  });
+
   it("shows no part as the whole answer: a change without an answer is dropped", async () => {
     const host = createHostInfo({});
     host.patch({ credentials: {} });

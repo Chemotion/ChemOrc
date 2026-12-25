@@ -2,20 +2,22 @@ package core
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 )
 
 // ScheduledJob is what a scheduler runs: chemOrc, in the work folder Dir,
-// once per entry of Commands (their arguments), one after the other, at the
-// time the five-field cron expression Cron names. The expression is the one
+// with the arguments Args, at the time the five-field cron expression Cron
+// names. The expression is the one
 // form of a time that chemOrc keeps (chem_orc.yml's backup_schedule); a
 // scheduler that is not cron translates it.
 type ScheduledJob struct {
-	Cron     string
-	Dir      string
-	Commands [][]string
+	Cron string
+	Dir  string
+	Args []string
 }
 
 // Scheduler is the host's way of running jobs at a set time: crontab on
@@ -124,36 +126,48 @@ func (c crontabScheduler) Set(owner, job string, spec *ScheduledJob) error {
 // checkCronJobText refuses a job a crontab line can't hold: a line break in
 // the folder or an argument would start a second crontab line.
 func checkCronJobText(spec *ScheduledJob) error {
-	if len(spec.Commands) == 0 {
-		return ToError("a scheduled job needs at least one command")
+	if len(spec.Args) == 0 {
+		return ToError("a scheduled job needs a command")
 	}
 	if strings.ContainsAny(spec.Dir, "\r\n") {
 		return ToError("the folder of a scheduled job can't contain a line break")
 	}
-	for _, args := range spec.Commands {
-		for _, arg := range args {
-			if strings.ContainsAny(arg, "\r\n") {
-				return ToError("an argument of a scheduled job can't contain a line break")
-			}
+	for _, arg := range spec.Args {
+		if strings.ContainsAny(arg, "\r\n") {
+			return ToError("an argument of a scheduled job can't contain a line break")
 		}
 	}
 	return nil
 }
 
 // cronJobLine is the command of a crontab block: cd into the work folder,
-// then each command of the job. Defense in depth: cron runs the line via
+// then the command of the job. Defense in depth: cron runs the line via
 // `/bin/sh -c`, unlike this codebase's argv-only exec.Command calls, so
 // every interpolated value is quoted (instance names are validated, but the
 // folder or the executable may hold a space), and a "%" is escaped.
 func cronJobLine(spec *ScheduledJob) string {
 	execPath := scheduledExecutable()
 	qDir := strings.ReplaceAll(ShellQuoteArg(absWorkFolder(spec.Dir)), "%", `\%`)
-	var line strings.Builder
-	line.WriteString(ToSprintf("cd %s && %s", qDir, CronCommand(execPath, spec.Commands[0])))
-	for _, args := range spec.Commands[1:] {
-		line.WriteString(" && " + CronCommand(execPath, args))
+	return ToSprintf("cd %s && %s%s", qDir, cronPath(), CronCommand(execPath, spec.Args))
+}
+
+// cronLookPath finds a program; a variable for tests.
+var cronLookPath = exec.LookPath
+
+// cronPath is the start of a crontab command that adds the folder of the
+// docker command to cron's own PATH, which is /usr/bin:/bin or little more:
+// Docker Desktop, for one, puts it into /usr/local/bin. "" where cron finds
+// it anyway, or where it isn't found now.
+func cronPath() string {
+	found, err := cronLookPath(Virtualizer)
+	if err != nil {
+		return ""
 	}
-	return line.String()
+	dir := filepath.Dir(found)
+	if !filepath.IsAbs(dir) || slices.Contains([]string{"/usr/bin", "/bin"}, dir) || strings.ContainsAny(dir, "\r\n:") {
+		return ""
+	}
+	return ToSprintf(`export PATH="$PATH":%s && `, strings.ReplaceAll(ShellQuoteArg(dir), "%", `\%`))
 }
 
 func (crontabScheduler) RemoveOwner(owner string) error {

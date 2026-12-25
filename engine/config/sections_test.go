@@ -231,7 +231,7 @@ func TestRebuildAppliesSections(t *testing.T) {
 	}
 	// a newer image: another shared list, a new key, a longer production list
 	stubImage(t, map[string]string{"config/converter.yml": "shared:\n  :url: http://converter:5000/\n  :ext:\n    - .new\nproduction:\n  :ext:\n    - .n1\n    - .n2\n"})
-	rebuilt, err := RebuildPulledInConfigs("alpha")
+	rebuilt, err := RebuildPulledInConfigs("alpha", nil)
 	if err != nil || len(rebuilt) != 1 {
 		t.Fatalf("rebuilt=%v err=%v", rebuilt, err)
 	}
@@ -248,7 +248,7 @@ func TestKeyNamedLikeASectionSurvivesRebuild(t *testing.T) {
 		t.Fatal(err)
 	}
 	stubImage(t, map[string]string{"config/converter.yml": converterImage(t)})
-	if _, err := RebuildPulledInConfigs("alpha"); err != nil {
+	if _, err := RebuildPulledInConfigs("alpha", nil); err != nil {
 		t.Fatal(err)
 	}
 	secs, _ := GetConfigSections("alpha", "converter")

@@ -233,11 +233,10 @@ export function createPlaceController({ getInstance, notify, state, afterChange 
     }
     state.place = data.place;
     closeForm();
-    notify.setSuccess(
-      data.place.local
-        ? `The ${kinds} are kept on this computer and at ${data.place.location} from now on.`
-        : `The ${kinds} are kept at ${data.place.location} from now on.`
-    );
+    const where = data.place.local ? `on this computer and at ${data.place.location}` : `at ${data.place.location}`;
+    // the logins of a replaced place stay under a kept key, which the message names
+    const kept = data.check && data.check.keptKey ? " " + data.check.message : "";
+    notify.setSuccess(`The ${kinds} are kept ${where} from now on.${kept}`);
     if (afterChange) await afterChange();
     return true;
   }

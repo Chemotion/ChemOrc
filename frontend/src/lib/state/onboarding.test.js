@@ -294,6 +294,26 @@ describe("the Getting started page", () => {
     expect(onboarding.onboarding.steps.find((s) => s.name === "history").state).toBe("skipped");
   });
 
+  it("goes on following a plugin when an answer fails", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      jobs = { dozzle: { state: "waiting" } };
+      await onboarding.fetchOnboarding();
+      const usual = globalThis.fetch;
+      let late;
+      globalThis.fetch = vi.fn((url, options) => (options?.method === "POST" ? reply({ error: "busy" }, 500) : new Promise((resolve) => (late = () => resolve(usual(url))))));
+      await vi.advanceTimersByTimeAsync(2100); // a poll is on its way
+      expect(await onboarding.skipStep("history")).toBe(false);
+      late();
+      globalThis.fetch = usual;
+      const before = usual.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(2100);
+      expect(usual.mock.calls.length).toBeGreaterThan(before);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("stops asking after a failed read once the session is over", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {

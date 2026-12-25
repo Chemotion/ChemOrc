@@ -10,7 +10,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"syscall"
 
 	"github.com/Chemotion/chemOrc/api"
 	"github.com/Chemotion/chemOrc/core"
@@ -26,6 +25,9 @@ var headlessGuiCmd = &cobra.Command{
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		host := guiBindHost(cmd)
 		port, _ := cmd.Flags().GetInt("port")
+		if err := checkGUIPort(port); err != nil {
+			return err
+		}
 		if err := applyServerToken(cmd); err != nil {
 			return err
 		}
@@ -163,12 +165,12 @@ func headlessHostName() string {
 	return name
 }
 
-// watchShutdownSignals calls shutdown on SIGINT or SIGTERM. The returned stop
+// watchShutdownSignals calls shutdown on core.EndingSignals. The returned stop
 // unregisters the signal channel and ends the watching goroutine (waiting for
 // it); call it once the server has stopped.
 func watchShutdownSignals(shutdown func()) (stop func()) {
 	sigChan := make(chan os.Signal, 1)
-	signalNotify(sigChan, syscall.SIGINT, syscall.SIGTERM)
+	signalNotify(sigChan, core.EndingSignals()...)
 	done := make(chan struct{})
 	ended := make(chan struct{})
 	go func() {

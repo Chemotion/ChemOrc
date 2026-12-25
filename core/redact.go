@@ -57,7 +57,8 @@ func RedactYAML(content []byte) []byte {
 
 // IsSecretFile reports whether the file at path holds one of chemOrc's own
 // backup credentials, which the file explorers never show: the credentials
-// file, a snapshot's secrets, a backup key. The ELN's
+// file, a snapshot's secrets or its copy of the installation's key, a backup
+// key. The ELN's
 // own configuration files (a pulled-in .env, database.yml) are shown as they
 // are: they are the admin's to read and edit there.
 func IsSecretFile(path string) bool {
@@ -68,6 +69,8 @@ func IsSecretFile(path string) bool {
 		return true
 	case strings.HasSuffix(base, SnapshotSecretsSuffix):
 		return true
+	case strings.HasSuffix(base, SnapshotInstallationSuffix), base == InstallationFilename:
+		return true // the installation's private key
 	case strings.HasSuffix(base, strings.ToLower(BackupKeyFileSuffix)):
 		return true
 	}

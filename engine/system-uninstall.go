@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Chemotion/chemOrc/core"
+	"github.com/Chemotion/chemOrc/engine/history"
 	"github.com/Chemotion/chemOrc/engine/proxy"
 )
 
@@ -90,6 +91,7 @@ func AdvancedUninstall(removeLogfile bool) (err error) {
 		}
 	}
 	keepCredentialsFile()
+	history.RemoveAtUninstall()
 	core.LogInfo("%s was successfully uninstalled.", core.NameCLI)
 	if removeLogfile {
 		for _, name := range core.LogFileNames() {
@@ -112,18 +114,29 @@ func AdvancedUninstall(removeLogfile bool) (err error) {
 }
 
 // keepCredentialsFile keeps the credentials file, like the backups it
-// opens, and says so; only one that holds nothing goes.
+// opens, and says so, without the secrets of the alerts; one that no backup
+// needs goes.
 func keepCredentialsFile() {
 	path := core.CredentialsPath()
 	if !core.ExistingFile(path) {
 		return
 	}
-	if c, err := core.ReadCredentials(); err == nil && len(c.Instances) == 0 {
+	c, err := core.ReadCredentials()
+	if err == nil && c.Alerts != (core.AlertCredentials{}) {
+		// no job is left to tell about
+		if err := core.UpdateCredentials("removed the secrets of the alerts", func(c *core.Credentials) error {
+			c.Alerts = core.AlertCredentials{}
+			return nil
+		}); err != nil {
+			core.LogWarn(err, "Could not remove the e-mail password and the webhook of the alerts from %s", path)
+		}
+	}
+	if err == nil && len(c.Instances) == 0 {
 		if err := os.Remove(path); err != nil {
-			core.LogWarn(err, "Failed to delete %s, which holds nothing.", path)
+			core.LogWarn(err, "Failed to delete %s, which no backup needs.", path)
 		} else {
-			core.LogDecision("", "credentials file").Str("choice", "deleted").Str("file", path).Str("reason", "it holds nothing").
-				Msgf("Deleted %s: it held no credentials.", path)
+			core.LogDecision("", "credentials file").Str("choice", "deleted").Str("file", path).Str("reason", "no backup needs it").
+				Msgf("Deleted %s: it held nothing a backup needs.", path)
 		}
 		_ = os.Remove(core.SidecarLockPath(path))
 		return
@@ -168,9 +181,11 @@ func removeInstancesFolderButBackups() {
 // down with its volumes and deletes its folder, removes what of it is left
 // by label (removeCompanionLeftovers), and removes the networks chemOrc
 // made outside compose for this installation (the per-instance proxy
-// networks, labelled with its id). Failures are logged; the uninstall goes
+// networks, labelled with its id). Helper containers an interrupted run left
+// behind go first: they may hold a volume. Failures are logged; the uninstall goes
 // on.
 func removeWorkFolderServices(installationIDs []string) {
+	core.RemoveLeftoverHelpers("", installationIDs...)
 	for _, c := range core.Companions {
 		dir := c.Dir()
 		if core.ExistingFile(c.ComposePath()) {
@@ -259,7 +274,7 @@ func uninstallLockFiles() []string {
 	dir := filepath.Dir(cfg)
 	// the pre-hidden names go too, in case an older run left them
 	return []string{
-		core.SidecarLockPath(cfg), filepath.Join(dir, core.ConfigLockFilename), filepath.Join(dir, core.OpsLockFilename),
+		core.SidecarLockPath(cfg), core.SidecarLockPath(core.ImageRecordPath()), filepath.Join(dir, core.ConfigLockFilename), filepath.Join(dir, core.OpsLockFilename),
 		cfg + core.LockFileSuffix, filepath.Join(dir, "chem_orc"+core.LockFileSuffix), filepath.Join(dir, "chem_orc.ops"+core.LockFileSuffix),
 	}
 }

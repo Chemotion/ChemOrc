@@ -20,6 +20,12 @@ const (
 	flagAdminPasswordFile = "admin-password-file"
 )
 
+// The questions for the admin's name, whose answers are not logged.
+const (
+	adminFirstNamePrompt = "First name of the admin"
+	adminLastNamePrompt  = "Last name of the admin"
+)
+
 // adminFlags are the flags of the admin account, the password file last.
 var adminFlags = []string{flagAdminEmail, flagAdminFirstName, flagAdminLastName, flagAdminPasswordFile}
 
@@ -69,8 +75,8 @@ func freshAdmin(cmd *cobra.Command, start bool) (*engine.AdminAccount, error) {
 		validate       func(string) error
 	}{
 		{flagAdminEmail, "E-mail address of the admin", &a.Email, adminEmailValidate},
-		{flagAdminFirstName, "First name of the admin", &a.Firstname, nameValidate},
-		{flagAdminLastName, "Last name of the admin", &a.Lastname, nameValidate},
+		{flagAdminFirstName, adminFirstNamePrompt, &a.Firstname, nameValidate},
+		{flagAdminLastName, adminLastNamePrompt, &a.Lastname, nameValidate},
 	} {
 		switch {
 		case flagChanged(cmd, f.flag):
@@ -119,6 +125,10 @@ var setUpAdminAccount = engine.SetUpAdminAccount
 
 func setUpGivenAdmin(name string, a *engine.AdminAccount) {
 	if a == nil {
+		return
+	}
+	if core.DryRun() {
+		core.LogInfo("[DRY-RUN] would replace the default admin account of %s with the one given", name)
 		return
 	}
 	if err := setUpAdminAccount(name, *a); err != nil {

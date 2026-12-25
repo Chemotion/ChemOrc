@@ -149,11 +149,12 @@ func ReadLog(f LogFilter, emit func(LogEntry) error) error {
 	var cutoff time.Time
 	haveMain := false
 	for _, part := range parts {
-		if !part.Warn {
-			haveMain = true
-			if t, ok := firstLogTime(part); ok {
-				cutoff = t
-			}
+		if part.Warn {
+			continue
+		}
+		// a part without a readable line (empty, damaged) tells nothing
+		if t, ok := firstLogTime(part); ok {
+			haveMain, cutoff = true, t
 			break
 		}
 	}
@@ -166,9 +167,6 @@ func ReadLog(f LogFilter, emit func(LogEntry) error) error {
 		}
 	}
 	for _, part := range ordered {
-		if part.Warn && haveMain && cutoff.IsZero() {
-			continue
-		}
 		if err := readLogPart(part, f, func(e LogEntry) error {
 			if part.Warn && haveMain && !e.Time.Before(cutoff) {
 				return nil

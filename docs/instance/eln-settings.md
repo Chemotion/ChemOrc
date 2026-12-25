@@ -100,5 +100,6 @@ earlier edit or a chemCLI 0.2 takeover) stays mounted and is rebuilt on an upgra
   `key=value`). These files hold passwords and keys: chemOrc's log names the file, section and key
   of each change, never a value.
 - **An upgrade** makes each copy again from the new release's file and the keys you set through
-  chemOrc. A copy you edited as a whole is kept as it is: compare it with the new release's file
+  chemOrc. What you changed in `.env` by hand besides those keys is carried over too. A copy of another
+  file that you edited by hand is kept as it is: compare it with the new release's file
   (see [Which ELN versions chemOrc installs](upgrading-the-eln.md#which-eln-versions-chemorc-installs)).

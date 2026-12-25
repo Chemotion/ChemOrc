@@ -13,7 +13,7 @@ import { apiFetch, getJSON, instancePath, sendJSON } from "./api.js";
 
 // describeChange lists, in words, what saving `draft` changes of the sign-in
 // `current`; empty when nothing. The secret is only ever said to be changed.
-export function describeChange(current, draft) {
+export function describeChange(current, draft, redirectUri = "") {
   const changes = [];
   const button = (label) => `"Login with ${label}"`;
   const label = draft.label.trim() || current.label;
@@ -21,6 +21,8 @@ export function describeChange(current, draft) {
   else if (current.label !== label) changes.push(`Change the button from ${button(current.label)} to ${button(label)}.`);
   if (current.issuer !== draft.issuer.trim()) changes.push(`Use the provider at ${draft.issuer.trim() || "…"}.`);
   if (current.clientId !== draft.clientId.trim()) changes.push(`Use the client ID ${draft.clientId.trim() || "…"}.`);
+  // the address the ELN names no longer fits the instance's own
+  if (redirectUri && current.redirectUri && current.redirectUri !== redirectUri) changes.push(`Send users back to ${redirectUri}, the instance's address now.`);
   if (draft.secret !== "") changes.push(current.hasSecret ? "Replace the saved client secret." : "Save the client secret.");
   return changes;
 }

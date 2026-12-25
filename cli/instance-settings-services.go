@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/Chemotion/chemOrc/core"
@@ -504,6 +505,11 @@ func resolveServiceName(instanceName string, args []string) (string, error) {
 	}
 	if len(args) > 0 && args[0] != "" {
 		if core.ElementInSlice(args[0], &names) == -1 {
+			for _, name := range names { // shown by the list, but with no switch of its own
+				if slices.Contains(compose.CompanionsOf(name), args[0]) {
+					return "", toError("%s goes on and off with %s: name that one", args[0], name)
+				}
+			}
 			return "", toError("service %s not found for instance %s (available: %s)", args[0], instanceName, strings.Join(names, ", "))
 		}
 		return args[0], nil

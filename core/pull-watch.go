@@ -11,7 +11,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -56,7 +55,7 @@ func startPullWatch(command string) (ctx context.Context, w *pullWatch, end func
 	pullMu.Unlock()
 
 	signals := make(chan os.Signal, 1)
-	interruptNotify(signals, os.Interrupt, syscall.SIGTERM)
+	interruptNotify(signals, EndingSignals()...)
 	done := make(chan struct{})
 	finished := make(chan struct{})
 	Go(func() {

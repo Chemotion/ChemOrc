@@ -229,3 +229,22 @@ func TestAutoCheckUpdateUnpublishedReleaseWarnsOnce(t *testing.T) {
 		t.Error("the check was not recorded")
 	}
 }
+
+// A chemOrc newer than the one that last wrote chem_orc.yml, as after every
+// update by hand, is nothing to warn about; an older one is.
+func TestOnlyAnOlderProgramIsWarnedAbout(t *testing.T) {
+	coretest.ConfigBaselineFixture(t)
+	orig, origLog := core.VersionCLI, core.ZLog
+	t.Cleanup(func() { core.VersionCLI, core.ZLog = orig, origLog })
+	core.VersionCLI = "3.1.0"
+	core.Conf.Set(core.JoinKey(core.StateWord, "version_checked_on"), time.Now())
+	for recorded, warned := range map[string]bool{"3.1.0": false, "3.0.0": false, "3.1.0-rc.2": false, "3.2.0": true, "": false} {
+		var buf bytes.Buffer
+		core.ZLog = zerolog.New(&buf)
+		core.Conf.Set(core.JoinKey(core.StateWord, "version"), recorded)
+		AutoCheckUpdate()
+		if got := strings.Contains(buf.String(), `"level":"warn"`); got != warned {
+			t.Errorf("written by %q: warned %v, want %v\n%s", recorded, got, warned, buf.String())
+		}
+	}
+}

@@ -2,6 +2,7 @@ package core
 
 import (
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -20,7 +21,8 @@ func NetworkFolderKind(path string) string {
 
 // mountFileSystem is the type of the mount, of the table mounts (lines of
 // /proc/self/mounts: device, mount point, type, ...), that holds path: the
-// one with the longest mount point path lies in. "" when none does.
+// one with the longest mount point path lies in, and of several on one point
+// the last, which covers the others. "" when none does.
 func mountFileSystem(mounts, path string) string {
 	best, fsType := -1, ""
 	for _, line := range strings.Split(mounts, "\n") {
@@ -29,7 +31,7 @@ func mountFileSystem(mounts, path string) string {
 			continue
 		}
 		point := unescapeMountField(fields[1])
-		if !PathWithin(path, point) || len(point) <= best {
+		if !PathWithin(path, point) || len(point) < best {
 			continue
 		}
 		best, fsType = len(point), fields[2]
@@ -37,8 +39,12 @@ func mountFileSystem(mounts, path string) string {
 	return fsType
 }
 
-// PathWithin: path is dir or lies below it (both clean and absolute).
+// PathWithin: path is dir or lies below it (both clean and absolute). On
+// Windows upper and lower case are the same.
 func PathWithin(path, dir string) bool {
+	if runtime.GOOS == "windows" {
+		path, dir = strings.ToLower(path), strings.ToLower(dir)
+	}
 	if path == dir || dir == "/" {
 		return true
 	}

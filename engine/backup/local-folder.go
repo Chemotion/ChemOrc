@@ -201,7 +201,7 @@ func checkLocalFolder(givenName, kind, path string) (change LocalFolderChange, m
 		return change, "", core.ToError("could not tell what the %s in %s take: %w", kinds, change.From, err)
 	}
 	if entries, errRead := os.ReadDir(change.From); errRead == nil {
-		change.Entries = len(entries)
+		change.Entries = len(slices.DeleteFunc(entries, isLostAndFound))
 	}
 	change.Size = core.HumanBytes(change.Bytes)
 	change.Network = core.NetworkFolderKind(change.To)
@@ -344,7 +344,7 @@ func destinationProblem(name, kind, from, to string) error {
 	var collide, foreign []string
 	for _, e := range entries {
 		n := e.Name()
-		if n == "lost+found" || n == core.BackupFolderCheckFile {
+		if n == core.LostAndFoundFolder || n == core.BackupFolderCheckFile {
 			continue
 		}
 		if moving[n] {
@@ -445,7 +445,7 @@ func tryLocalFolder(dir, network string) (made string, err error) {
 		return made, core.ToError("you cannot remove files in %s: %w", dir, err)
 	}
 	script := core.ToSprintf("touch /check/%s && rm /check/%s", core.BackupFolderCheckFile, core.BackupFolderCheckFile)
-	if err := core.CallVirtualizer([]string{"run", "--rm", "-v", dir + ":/check", core.ImageBusybox, "sh", "-c", script}); err != nil {
+	if err := core.CallVirtualizer(core.HelperRun("-v", dir+":/check", core.ImageBusybox, "sh", "-c", script)); err != nil {
 		_ = os.Remove(probe)
 		core.LogDecision("", "backup folder check").Str("choice", "refuse").Str("folder", dir).Str("network", network).Err(err).
 			Msg("A container cannot write to the folder.")
@@ -492,7 +492,7 @@ func moveFolderEntries(from, to string) (back func() error, err error) {
 	if err != nil {
 		return back, err
 	}
-	for _, e := range entries {
+	for _, e := range slices.DeleteFunc(entries, isLostAndFound) {
 		if err := core.Interrupted(); err != nil {
 			return back, err
 		}
@@ -537,11 +537,18 @@ func rewriteOrcCompose(givenName, name string) error {
 	return compose.WriteOverrideCompose(givenName, map[string]string{"name": name, "accessAddress": inst.AccessAddress})
 }
 
+// isLostAndFound: the folder of a disk mounted there belongs to the disk, not
+// to the backups; it is neither counted (only root may read it) nor moved.
+func isLostAndFound(e fs.DirEntry) bool { return e.IsDir() && e.Name() == core.LostAndFoundFolder }
+
 // folderBytes is what the files in dir take (links not followed); 0 for a
 // folder that doesn't exist.
 func folderBytes(dir string) (uint64, error) {
 	var total uint64
-	err := filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if d != nil && isLostAndFound(d) && filepath.Dir(path) == filepath.Clean(dir) {
+			return filepath.SkipDir
+		}
 		if err != nil {
 			if os.IsNotExist(err) {
 				return nil

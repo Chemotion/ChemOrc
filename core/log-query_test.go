@@ -167,3 +167,18 @@ func TestParseLogSinceRefusesAbsurdDays(t *testing.T) {
 		}
 	}
 }
+
+// An empty or damaged oldest file of the full log hides no warning.
+func TestReadLogPassesOverAPartWithoutLines(t *testing.T) {
+	dir := queryFixture(t)
+	if err := os.WriteFile(filepath.Join(dir, LogFilename+".1.gz"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	if err := ReadLog(LogFilter{}, func(e LogEntry) error { got = append(got, e.Message); return nil }); err != nil {
+		t.Logf("the damaged part: %v", err)
+	}
+	if text := strings.Join(got, "|"); !strings.HasPrefix(text, "ancient error") || !strings.Contains(text, "new error") {
+		t.Errorf("got %s", text)
+	}
+}

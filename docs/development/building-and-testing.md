@@ -39,6 +39,11 @@ builds one asset per entry in `core.ReleaseAssets` (OS/arch to file name), which
 `system maintain update` downloads. A test (`TestReleaseAssetsMatchReleaseWorkflow`) fails if
 the workflow and that table drift apart, so change both together.
 
+`chemOrc.exe` carries the details Windows shows of a program (publisher, product, version).
+`.github/scripts/windows-details.sh make <version>` writes them from `winres/winres.json` into a
+`.syso` file, which `go build` includes for Windows only, and `check` reads them back from the
+built file. It runs go-winres in a fixed version; chemOrc itself doesn't depend on it.
+
 A tag with a hyphen (`3.0.0-rc.1`) is published as a pre-release: GitHub doesn't make it the
 latest release, so no installation is offered it. Every release, a pre-release too, reaches `main` through
 a pull request, and its merge commit is tagged; only for a full release does the workflow regenerate the command
