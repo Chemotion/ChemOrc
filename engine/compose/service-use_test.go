@@ -32,11 +32,11 @@ func statusOf(t *testing.T, instName, service string) ServiceStatus {
 // A service from another server has no container here, off takes the address
 // from the ELN, and on brings the same address back.
 func TestServiceFromAnotherServer(t *testing.T) {
-	const address = "https://spectra.example.org/api"
+	const address = "https://spectra.example.org/api/"
 	for _, c := range []struct{ service, file, address, written string }{
 		{"spectra", "config/spectra.yml", address, address},
-		{"pdftext", sdsFile, "http://nas:8080", "http://nas:8080"},
-		{"ketchersvc", "config/ketcher_service.yml", "https://k.example.org", "https://k.example.org/render"},
+		{"pdftext", sdsFile, "http://nas:8080", "http://nas:8080/"},
+		{"ketchersvc", "config/ketcher_service.yml", "https://k.example.org", "https://k.example.org/render/"},
 	} {
 		t.Run(c.service, func(t *testing.T) {
 			instName, internal := elnLinkInstance(t)
@@ -182,6 +182,31 @@ func TestTheCompanionFollows(t *testing.T) {
 	}
 }
 
+// Every address ends in "/", Ketcher's in "/render/".
+func TestServiceAddressForm(t *testing.T) {
+	for _, c := range []struct{ service, address, want string }{
+		{"converter", "https://c.example.org", "https://c.example.org/"},
+		{"converter", " https://c.example.org/ ", "https://c.example.org/"},
+		{"indigo_service", "http://i.example.org:8080/a%2Fb", "http://i.example.org:8080/a%2Fb/"},
+		{"spectra", "https://s.example.org/api", "https://s.example.org/api/"},
+		{"pdftext", "https://p.example.org", "https://p.example.org/"},
+		{"ketchersvc", "https://k.example.org", "https://k.example.org/render/"},
+		{"ketchersvc", "https://k.example.org/", "https://k.example.org/render/"},
+		{"ketchersvc", "https://k.example.org/render", "https://k.example.org/render/"},
+		{"ketchersvc", "https://k.example.org/render/", "https://k.example.org/render/"},
+		{"ketchersvc", "https://k.example.org/tools", "https://k.example.org/tools/render/"},
+		{"ketchersvc", "https://k.example.org/prerender", "https://k.example.org/prerender/render/"},
+		{"converter", "c.example.org", ""},
+		{"converter", "c.example.org:4000/", ""},
+		{"ketchersvc", "k.example.org/render", ""},
+	} {
+		got, err := ServiceAddressForm(c.service, c.address)
+		if got != c.want || (err == nil) != (c.want != "") {
+			t.Errorf("%s %q: %q, %v; want %q", c.service, c.address, got, err, c.want)
+		}
+	}
+}
+
 func TestAddressesThatCantBe(t *testing.T) {
 	instName, internal := elnLinkInstance(t)
 	for _, address := range []string{"", "spectra.example.org", "ftp://x.org", "https://u:secret@x.org", "https://x.org/?a=1", "https://x.org/?", "https://x.org:70000", "http://localhost:4000", "http://127.0.0.1:4000", "http://spectra.:4000/", "http://spectra:4000/", "http://" + internal + "-spectra-1:4000"} {
@@ -251,9 +276,15 @@ func TestProbeService(t *testing.T) {
 		"certificate":       {"spectra", "https://s", "", "\n000", exit(60), CheckFails, "certificate"},
 		"no eln to ask it":  {"spectra", "http://s", "", "", exit(1), CheckUnknown, ""},
 		"no line end":       {"spectra", "http://s", "", "200", nil, CheckUnknown, ""},
-		"a file by hand":    {"spectra", "file:///etc/passwd", "", "pong\n200", nil, CheckUnknown, "full web address"},
-		"an option by hand": {"spectra", "-o/shared/x", "", "pong\n200", nil, CheckUnknown, "full web address"},
-		"no address at all": {"msconvert", "http://m", "", "", nil, CheckUnknown, ""},
+		"a file by hand":    {"spectra", "file:///etc/passwd", "", "pong\n200", nil, CheckFails, "has to start with"},
+		"an option by hand": {"spectra", "-o/shared/x", "", "pong\n200", nil, CheckFails, "has to start with"},
+		// as the ELN has it, not as it would be right
+		"no start":           {"converter", "c.example.org/", "", `{"status":1}` + "\n200", nil, CheckFails, "has to start with"},
+		"no end, converter":  {"converter", "https://c.example.org", "", `{"status":1}` + "\n200", nil, CheckFails, "has to end in"},
+		"no end, indigo":     {"indigo_service", "http://i", "", `{"Indigo":{}}` + "\n200", nil, CheckFails, "has to end in"},
+		"this computer":      {"converter", "http://127.0.0.1:3000", "", `{"status":1}` + "\n200", nil, CheckUnknown, "can't be checked"},
+		"no page of ketcher": {"ketchersvc", "https://k.example.org/", "https://k.example.org/", "\n404", nil, CheckAnswers, "HTTP 404"},
+		"no address at all":  {"msconvert", "http://m", "", "", nil, CheckUnknown, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			asked := ""

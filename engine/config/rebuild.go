@@ -2,7 +2,6 @@ package config
 
 import (
 	"errors"
-	"os"
 
 	"github.com/Chemotion/chemOrc/core"
 	"github.com/rs/zerolog"
@@ -31,7 +30,7 @@ func RebuildPulledInConfigs(givenName string, own OwnEdits) (rebuilt []string, e
 		if errPath != nil {
 			return rebuilt, errPath
 		}
-		if _, errStat := os.Stat(p); errStat != nil {
+		if !hasPulledIn(givenName, p) {
 			continue
 		}
 		var recs []string

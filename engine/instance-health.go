@@ -24,6 +24,8 @@ type InstanceHealth struct {
 	Services int `json:"services"`
 	// Jobs is nil when they could not be read, or the instance is off.
 	Jobs *JobQueue `json:"jobs,omitempty"`
+	// Users is nil when they could not be counted, or the instance is off.
+	Users *UserCounts `json:"users,omitempty"`
 	// Problems are the findings, the most telling first.
 	Problems []HealthProblem `json:"problems"`
 }
@@ -51,6 +53,14 @@ type JobQueue struct {
 	Failing      []JobInfo `json:"failing,omitempty"`
 }
 
+// UserCounts are the people and admins of an instance, without the deleted
+// ones: how many there are, and how many signed in within the last Months.
+type UserCounts struct {
+	Active int `json:"active"`
+	Total  int `json:"total"`
+	Months int `json:"months"`
+}
+
 // JobInfo is one background job.
 type JobInfo struct {
 	Name     string `json:"name"`
@@ -76,6 +86,12 @@ SELECT json_build_object(
  FROM (SELECT * FROM j WHERE attempts > 0 AND locked_at IS NULL ORDER BY attempts DESC LIMIT %[2]d) f))`,
 	int(core.JobRunLimit.Seconds()), core.JobsListed)
 
+// usersQuery counts the same users as telemetryUsersScript, without starting
+// Rails: a page may ask it of every instance each minute.
+var usersQuery = core.ToSprintf(`SELECT json_build_object('total', count(*), 'active', count(*) FILTER (
+WHERE greatest(current_sign_in_at, last_sign_in_at) > (now() at time zone 'utc') - interval '%[1]d months'), 'months', %[1]d)
+FROM users WHERE deleted_at IS NULL AND type IN ('Person', 'Admin')`, core.ActiveUserMonths)
+
 // quotedText and mailAddress are the parts of an error message that can name
 // a person: the value a program complains about, and an address.
 var (
@@ -92,19 +108,33 @@ func jobErrorText(text string) string {
 
 // readJobQueue asks the instance's database for the state of the jobs.
 func readJobQueue(givenName string) (*JobQueue, error) {
-	out, err := core.ExecCommandDir(instanceComposeDir(givenName), nil, core.Virtualizer, "compose", "exec", "-T", core.ServiceDB,
-		"psql", "-X", "-U", "postgres", "-d", core.ElnDatabaseName, "-v", "ON_ERROR_STOP=1", "-tA", "-c", jobsQuery)
-	if err != nil {
-		return nil, core.ToError("could not read the background jobs of %s: %w", givenName, err)
-	}
 	var q JobQueue
-	if err := json.Unmarshal([]byte(strings.TrimSpace(string(out))), &q); err != nil {
-		return nil, core.ToError("could not understand the background jobs of %s: %w", givenName, err)
+	if err := askDatabase(givenName, jobsQuery, &q); err != nil {
+		return nil, core.ToError("could not read the background jobs of %s: %w", givenName, err)
 	}
 	for i := range q.Failing {
 		q.Failing[i].Error = jobErrorText(q.Failing[i].Error)
 	}
 	return &q, nil
+}
+
+// readUserCounts asks the instance's database how many users there are.
+func readUserCounts(givenName string) (*UserCounts, error) {
+	var u UserCounts
+	if err := askDatabase(givenName, usersQuery, &u); err != nil {
+		return nil, core.ToError("could not count the users of %s: %w", givenName, err)
+	}
+	return &u, nil
+}
+
+// askDatabase runs a query that only reads and answers with one JSON object.
+func askDatabase(givenName, query string, into any) error {
+	out, err := core.ExecCommandDir(instanceComposeDir(givenName), nil, core.Virtualizer, "compose", "exec", "-T", core.ServiceDB,
+		"psql", "-X", "-U", "postgres", "-d", core.ElnDatabaseName, "-v", "ON_ERROR_STOP=1", "-tA", "-c", query)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal([]byte(strings.TrimSpace(string(out))), into)
 }
 
 // instanceComposeDir is the folder of the instance's compose files.
@@ -316,8 +346,8 @@ func sameDisk(a, b uint64) bool {
 	return max(a, b)-min(a, b) < apart
 }
 
-// ReadInstanceHealth looks at the containers, the background jobs and the
-// disk of the instance. It only reads.
+// ReadInstanceHealth looks at the containers, the background jobs, the disk
+// and the number of users of the instance. It only reads.
 func ReadInstanceHealth(givenName string) (InstanceHealth, error) {
 	h := InstanceHealth{Problems: []HealthProblem{}}
 	if core.DryRun() {
@@ -373,10 +403,19 @@ func ReadInstanceHealth(givenName string) (InstanceHealth, error) {
 			h.Problems = append(h.Problems, HealthProblem{Text: "The background jobs could not be read. While the ELN starts for the first time, or migrates its database, this is normal"})
 		} else {
 			h.Problems = append(h.Problems, jobProblems(h.Jobs)...)
+			// no problem of its own: the ELN runs without this count
+			if h.Users, err = readUserCounts(givenName); err != nil {
+				core.LogDebugErr(err, "No user counts of %s", givenName)
+			}
 		}
 	}
 	h.Problems = append(h.Problems, diskProblems(givenName, dbRuns)...)
 	return h, nil
+}
+
+// Summary is the counts in a few words.
+func (u *UserCounts) Summary() string {
+	return core.ToSprintf("%d of %d active (signed in within the last %d months)", u.Active, u.Total, u.Months)
 }
 
 // Summary is the queue in a few words.

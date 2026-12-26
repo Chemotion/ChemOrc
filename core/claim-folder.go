@@ -4,6 +4,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 )
 
 // ClaimFolder makes dir, and everything in it, the current user's when it
@@ -55,6 +56,48 @@ func ClaimFolderTree(dir string) error {
 	}
 	_, err := claimFolder(dir, true)
 	return err
+}
+
+// claimFilesAtOnce is how many files one container of ClaimFilesErr is given.
+const claimFilesAtOnce = 500
+
+// ClaimFilesErr makes the files names in dir the current user's where they
+// belong to someone else: chemCLI's backups are root's, also in a folder that
+// is the user's. Only regular files, never what a link points to, and nothing
+// else in dir is touched; dir is a folder itself, not a link to one. It says
+// which files it handed over; the error is logged. It does nothing in a dry
+// run and on Windows.
+func ClaimFilesErr(dir string, names []string) (claimed []string, err error) {
+	if DryRun() || os.Getuid() < 0 || !isRealFolder(dir) {
+		return nil, nil
+	}
+	for _, name := range names {
+		path := filepath.Join(dir, name)
+		if info, errStat := os.Lstat(path); errStat != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		if owned, errOwner := OwnedByCurrentUser(path); errOwner == nil && !owned {
+			claimed = append(claimed, name)
+		}
+	}
+	if len(claimed) == 0 {
+		return nil, nil
+	}
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		abs = dir
+	}
+	// the names are the script's arguments, some at a time: a command line has a limit
+	script := ToSprintf(`cd /claim && for f in "$@"; do if [ -f "$f" ] && [ ! -L "$f" ]; then chown -h %d:%d -- "$f" || exit 1; fi; done`, os.Getuid(), os.Getgid())
+	for some := range slices.Chunk(claimed, claimFilesAtOnce) {
+		args := append([]string{"-v", abs + ":/claim", ImageBusybox, "sh", "-c", script, "sh"}, some...)
+		if out, err := ExecCommand(nil, Virtualizer, HelperRun(args...)...); err != nil {
+			LogWarn(err, "Could not make %d files in %s the current user's: %s", len(claimed), abs, LastLines(out, 3))
+			return nil, ToError("could not make the files in %s yours: %w", abs, err)
+		}
+	}
+	LogDecision("", "file owner").Str("folder", abs).Strs("files", claimed).Str("choice", "current user").Msg("Handed files of another user to the current user.")
+	return claimed, nil
 }
 
 // ClaimFolderContents hands everything in dir to the current user when

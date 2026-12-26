@@ -11,6 +11,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -65,6 +66,9 @@ type ChemCLIInstance struct {
 	Hand              []string
 	Shadows           []string
 	NotCarried        []string
+	// RefusedAddresses are the addresses of services in its ELN files that
+	// chemOrc would not take (serviceAddresses).
+	RefusedAddresses []string
 	// BackupFolder is the folder outside the instance's folder that its
 	// files mounted at /backup by hand, or the target of its shared/backup
 	// when that is a link: it becomes the folder of its snapshots (the
@@ -189,6 +193,7 @@ func PreviewChemCLITakeover() (ChemCLIPreview, error) {
 				problems = append(problems, core.ToSprintf("cannot sort the compose files of %s by origin: %v", givenName, err))
 			}
 		}
+		in.RefusedAddresses = serviceAddresses(in, false)
 		p.Problems = append(p.Problems, problems...)
 		p.OwnedByOthers = append(p.OwnedByOthers, foldersOwnedByOthers(dir)...)
 		p.Instances = append(p.Instances, in)
@@ -199,6 +204,9 @@ func PreviewChemCLITakeover() (ChemCLIPreview, error) {
 	}
 	if core.ExistingFile(core.WorkPath(core.DefaultConfigFilepath)) {
 		p.Problems = append(p.Problems, core.ToSprintf("%s already exists", core.DefaultConfigFilepath))
+	}
+	if _, _, err := core.ReadInstallationFile(core.InstallationFilePath()); err != nil && !errors.Is(err, os.ErrNotExist) {
+		p.Problems = append(p.Problems, core.ToSprintf("the copy of this installation's key can't be used (%v): make it readable, or move the file away to get a new key", err))
 	}
 	p.Leftovers = chemCLILeftovers(p.Instances)
 	p.FreeBytes, p.FreeErr = core.FreeSpace(core.WorkDir)
@@ -936,6 +944,31 @@ func TakeOverChemCLI(p ChemCLIPreview) (ChemCLITakeover, error) {
 		}
 		claimed = append(claimed, folder)
 	}
+	// chemCLI's backups are root's, also in a folder that is the user's: they
+	// are moved and made private below, which only their owner can do
+	for _, in := range p.Instances {
+		groups, keys, err := chemCLIBackupGroups(chemCLIBackupSources(in))
+		if err != nil {
+			return fail(takeoverStepClaim, core.ToError("%s: reading its backups: %w", in.GivenName, err))
+		}
+		files := map[string][]string{} // folder -> its backup files
+		for _, key := range keys {
+			for name := range groups[key].files {
+				files[groups[key].from] = append(files[groups[key].from], name)
+			}
+		}
+		for _, folder := range slices.Sorted(maps.Keys(files)) {
+			slices.Sort(files[folder])
+			// the folder may be a mount's path that is a link: the files are where it leads
+			mine, err := core.ClaimFilesErr(core.ResolvedPath(folder), files[folder])
+			if err != nil {
+				return fail(takeoverStepClaim, core.ToError("%w; make them yours by hand (sudo chown -R %d:%d %s) and start %s again", err, os.Getuid(), os.Getgid(), folder, core.NameCLI))
+			}
+			if len(mine) > 0 {
+				claimed = append(claimed, "the backups in "+folder)
+			}
+		}
+	}
 	if err := takeoverFault(takeoverStepClaim); err != nil {
 		return fail(takeoverStepClaim, err)
 	}
@@ -952,6 +985,7 @@ func TakeOverChemCLI(p ChemCLIPreview) (ChemCLITakeover, error) {
 		if err := tx.writeInstance(in); err != nil {
 			return fail(takeoverStepWrite, core.ToError("%s: %w", in.GivenName, err))
 		}
+		serviceAddresses(in, true)
 		moved, err := tx.moveBackups(in)
 		if err != nil {
 			return fail(takeoverStepWrite, core.ToError("%s: moving its backups: %w", in.GivenName, err))
@@ -977,17 +1011,24 @@ func TakeOverChemCLI(p ChemCLIPreview) (ChemCLITakeover, error) {
 		return fail(takeoverStepConfig, core.ToError("%s already exists", core.DefaultConfigFilepath))
 	}
 	// The installation's identity key, in chem_orc.yml and its copy in the
-	// work folder (engine/installation-check.go), as a first run makes it.
-	seed, _, err := core.NewInstallationKey()
-	if err != nil {
+	// work folder (engine/installation-check.go), as a first run makes it. A
+	// folder that was taken over before and went back to chemCLI still has
+	// the copy: it is the same installation, and keeps its key.
+	seed, _, err := core.ReadInstallationFile(core.InstallationFilePath())
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fail(takeoverStepConfig, err)
 	}
-	keyCopy, err := core.InstallationFileContent(seed)
 	if err != nil {
-		return fail(takeoverStepConfig, err)
-	}
-	if err := tx.create(core.InstallationFilePath(), keyCopy, core.PrivateFileMode); err != nil {
-		return fail(takeoverStepConfig, err)
+		var keyCopy []byte
+		if seed, _, err = core.NewInstallationKey(); err == nil {
+			keyCopy, err = core.InstallationFileContent(seed)
+		}
+		if err != nil {
+			return fail(takeoverStepConfig, err)
+		}
+		if err := tx.create(core.InstallationFilePath(), keyCopy, core.PrivateFileMode); err != nil {
+			return fail(takeoverStepConfig, err)
+		}
 	}
 	tx.created(configPath)
 	if err := writeTakenOverConfig(oldConf, p.Instances, configPath, seed); err != nil {

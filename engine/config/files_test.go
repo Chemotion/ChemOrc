@@ -2,6 +2,7 @@ package config
 
 import (
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -291,10 +292,10 @@ func TestDroppedFiles_AreRefused(t *testing.T) {
 	}
 }
 
-// The editable files are those of the services with an ELN config file, and
-// .env: a new row of ServiceElnLinks with a file shows up here.
+// The editable files are those of the services with an ELN config file, then
+// .env and the welcome message: a new row of ServiceElnLinks with a file shows up here.
 func TestEditableSetIsTheServiceFilesAndEnv(t *testing.T) {
-	want := append(ServiceElnLinkFiles(), ".env")
+	want := append(ServiceElnLinkFiles(), ".env", "welcome-message.md")
 	got := AllowedConfigNames()
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Errorf("editable = %v, want %v", got, want)
@@ -421,5 +422,145 @@ func TestWritePulledInKeepsTheFileOwnerOnly(t *testing.T) {
 		if info.Mode().Perm() != 0o600 {
 			t.Errorf("a rewritten %s: mode %v, want 0600", name, info.Mode().Perm())
 		}
+	}
+}
+
+// The welcome message is kept under public/, goes into a running ELN at once,
+// and is no file for the key editor.
+func TestWelcomeMessage(t *testing.T) {
+	coretest.SpectraConfigTestFixture(t, "alpha", "alpha-123", "")
+	img := stubImage(t, map[string]string{"welcome-message.md": ""})
+	status := core.StatusExited
+	origExec := core.ExecCommandDir
+	t.Cleanup(func() { core.ExecCommandDir = origExec })
+	core.ExecCommandDir = func(string, io.Reader, string, ...string) ([]byte, error) { return []byte(status), nil }
+	const name, text = "welcome-message.md", "# Hello\n\nWelcome, *all*.\n"
+
+	if got := AppPath(name); got != "/chemotion/app/public/welcome-message.md" {
+		t.Errorf("path in the ELN = %s", got)
+	}
+	if err := WriteInstanceConfig("alpha", name, text); err != nil {
+		t.Fatal(err)
+	}
+	if got := pulledIn(t, "alpha-123", "public/"+name); got != text {
+		t.Errorf("kept %q", got)
+	}
+	if len(img.restores) != 0 {
+		t.Errorf("a stopped ELN was written to: %+v", img.restores)
+	}
+	status = core.StatusUp
+	if err := WriteInstanceConfig("alpha", name, text); err != nil {
+		t.Fatal(err)
+	}
+	if len(img.restores) != 1 || img.restores[0] != (restoreCall{name, text, true}) {
+		t.Errorf("a running ELN got %+v", img.restores)
+	}
+	if got, source, err := GetConfigBase("alpha", name); err != nil || got != text || source != SourcePulledIn {
+		t.Errorf("read = %q %q %v", got, source, err)
+	}
+	for _, bad := range []string{"", " \n", "a\xff", "a\x00b", strings.Repeat("a", core.WelcomeMessageMaxBytes+1)} {
+		if err := WriteInstanceConfig("alpha", name, bad); !errors.Is(err, ErrBadWelcomeMessage) {
+			t.Errorf("%q: err = %v", bad, err)
+		}
+	}
+	if rebuilt, err := RebuildPulledInConfigs("alpha", nil); err != nil || len(rebuilt) != 0 || pulledIn(t, "alpha-123", "public/"+name) != text {
+		t.Errorf("an upgrade changed the message: %v %v", rebuilt, err)
+	}
+	if _, ok := ConfigKindForFilename(name); ok {
+		t.Error("the message is offered to the key editor")
+	}
+	if err := DeleteInstanceConfig("alpha", name); err != nil {
+		t.Fatal(err)
+	}
+	if last := img.restores[len(img.restores)-1]; last != (restoreCall{name, "", true}) {
+		t.Errorf("removing left %+v", last)
+	}
+	configs, err := ListInstanceConfigs("alpha")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if last := configs[len(configs)-1]; last.Name != name || last.Exists || last.Kind != "" || last.Note != core.WelcomeMessageNote {
+		t.Errorf("listed as %+v", last)
+	}
+
+	// saved, but the running ELN could not be written to: the error says both
+	AppFileRestorer = func(string, string, string, bool) error { return errors.New("volume busy") }
+	if err := WriteInstanceConfig("alpha", name, text); err == nil || !strings.Contains(err.Error(), "is saved") || pulledIn(t, "alpha-123", "public/"+name) != text {
+		t.Errorf("err = %v", err)
+	}
+}
+
+// The ELN's container may write to the folder of the pulled-in files: a link
+// it puts there leads chemOrc to no other file, to read, write or remove.
+func TestPulledInLinksAreNotFollowed(t *testing.T) {
+	coretest.SpectraConfigTestFixture(t, "alpha", "alpha-123", "")
+	img := stubImage(t, map[string]string{"welcome-message.md": ""})
+	const name = "welcome-message.md"
+	outside := t.TempDir()
+	secret := filepath.Join(outside, name)
+	if err := os.WriteFile(secret, []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	public := core.WorkPath(core.InstancesWord, "alpha-123", core.PullinFolder, "public")
+	check := func(what string) {
+		t.Helper()
+		if got, _, err := GetConfigBase("alpha", name); err == nil || got != "" {
+			t.Errorf("%s: read %q, %v", what, got, err)
+		}
+		if got, err := GetInstanceConfig("alpha", name); err == nil || got != "" {
+			t.Errorf("%s: read %q, %v", what, got, err)
+		}
+		if err := WriteInstanceConfig("alpha", name, "new"); err == nil {
+			t.Errorf("%s: written", what)
+		}
+	}
+	if err := os.MkdirAll(filepath.Dir(public), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, public); err != nil {
+		t.Skip("no links here:", err)
+	}
+	check("linked folder")
+	if err := DeleteInstanceConfig("alpha", name); err == nil {
+		t.Error("removed through a linked folder")
+	}
+	if len(img.restores) != 0 {
+		t.Errorf("the ELN's copy was changed all the same: %+v", img.restores)
+	}
+	// whether there is a file outside is not told
+	if err := os.Remove(secret); err != nil {
+		t.Fatal(err)
+	}
+	if !hasPulledIn("alpha", filepath.Join(public, name)) {
+		t.Error("a linked folder counts only when the file outside exists")
+	}
+	if err := os.WriteFile(secret, []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(os.Remove(public), os.Mkdir(public, 0o755), os.Symlink(secret, filepath.Join(public, name))); err != nil {
+		t.Fatal(err)
+	}
+	check("linked file")
+	if err := DeleteInstanceConfig("alpha", name); err != nil { // the link goes, not the file
+		t.Error(err)
+	}
+	if b, err := os.ReadFile(secret); err != nil || string(b) != "secret" {
+		t.Errorf("the file outside: %q %v", b, err)
+	}
+}
+
+// What is written can be read again: both have the same limit.
+func TestPulledInSizeLimit(t *testing.T) {
+	coretest.SpectraConfigTestFixture(t, "alpha", "alpha-123", "")
+	stubImage(t, map[string]string{})
+	if err := WriteInstanceConfig("alpha", ".env", strings.Repeat("a", core.GivenFileMaxBytes+1)); err == nil {
+		t.Error("a file too large to read was written")
+	}
+	text := strings.Repeat("a", core.GivenFileMaxBytes)
+	if err := WriteInstanceConfig("alpha", ".env", text); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := GetInstanceConfig("alpha", ".env"); err != nil || got != text {
+		t.Errorf("read %d bytes, %v", len(got), err)
 	}
 }

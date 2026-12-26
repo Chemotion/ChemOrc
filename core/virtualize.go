@@ -372,7 +372,7 @@ var CallVirtualizerDir = func(dir string, args []string) error {
 	stdoutWriter, stderrWriter = io.MultiWriter(stdoutWriter, tail, &progressLines{}), io.MultiWriter(stderrWriter, tail, &progressLines{})
 	commandExec.Stdin, commandExec.Stdout, commandExec.Stderr = stdin, stdoutWriter, stderrWriter
 	commandExec.Dir = dir
-	output := tail.Bytes
+	output := func() []byte { return terminalText(tail.Bytes()) }
 	finish := func() {}
 	if instWriter == nil && drawsProgress(args) {
 		drawn := io.MultiWriter(os.Stdout, tail)

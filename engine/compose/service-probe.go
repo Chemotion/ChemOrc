@@ -41,8 +41,9 @@ func elnRuns(givenName string) bool {
 // ProbeService asks the server at address whether it is the service, and
 // works, in the way that service answers (its row's Probe): some have a page
 // for it, others have to do a small piece of work. It is asked from the eln
-// container, whose network and trusted certificates count. It changes
-// nothing, and sends no data of the ELN.
+// container, whose network and trusted certificates count, at the address as
+// it is: one the ELN can't use as it stands fails, though completed it would
+// work. It changes nothing, and sends no data of the ELN.
 func ProbeService(givenName, service, address string) ServiceCheck {
 	link, ok := core.ServiceElnLinkFor(service)
 	if !ok || link.Key == "" {
@@ -52,11 +53,18 @@ func ProbeService(givenName, service, address string) ServiceCheck {
 		return ServiceCheck{CheckUnknown, "it can only be checked while the ELN runs"}
 	}
 	// the address may come from a file edited by hand
-	target, err := CheckedServiceAddress(givenName, service, address)
-	if err != nil {
+	address = strings.TrimSpace(address)
+	lower := strings.ToLower(address)
+	if !strings.HasPrefix(lower, "http://") && !strings.HasPrefix(lower, "https://") {
+		return ServiceCheck{CheckFails, "its address has to start with http:// or https://"}
+	}
+	if _, err := CheckedServiceAddress(givenName, service, address); err != nil {
 		return ServiceCheck{CheckUnknown, "it can't be checked: " + err.Error()}
 	}
-	address = target
+	if link.NeedsSlash && !strings.HasSuffix(address, "/") {
+		return ServiceCheck{CheckFails, `its address has to end in "/"`}
+	}
+	target := address
 	if link.Probe.Path != "" {
 		target = strings.TrimSuffix(address, "/") + link.Probe.Path
 	}

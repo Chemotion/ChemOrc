@@ -430,7 +430,9 @@ func TestInstanceStartWaitsForAPreparingELN(t *testing.T) {
 	}
 	InstancePing = func(string) string { return "200 OK" }
 
-	phases = 5
+	// the start's own watcher takes phases too, as many as it has time for:
+	// there are more than it can take before the wait begins
+	phases = 200
 	if err := InstanceStart("inst1"); err != nil || ups != 2 || phases != 0 {
 		t.Errorf("unhealthy while preparing: err %v, %d ups, %d phases left", err, ups, phases)
 	}
@@ -448,9 +450,9 @@ func TestInstanceStartWaitsForAPreparingELN(t *testing.T) {
 	}
 
 	// another reason is not waited for
-	ups, phases, output = 0, 5, "port is already allocated"
-	if err := InstanceStart("inst1"); err == nil || phases != 5 {
-		t.Errorf("another failure: err %v, %d phases left", err, phases)
+	ups, phases, output = 0, 2000, "port is already allocated"
+	if err := InstanceStart("inst1"); err == nil || ups != 1 || phases == 0 {
+		t.Errorf("another failure: err %v, %d ups, %d phases left", err, ups, phases)
 	}
 }
 

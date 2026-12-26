@@ -97,10 +97,14 @@ func TestReadInstanceHealth(t *testing.T) {
 		return []byte(inspect), nil
 	}
 	freeKB, asked := "900000000", 0
+	users, usersErr := `{"total" : 12, "active" : 5, "months" : 6}`+"\n", error(nil)
 	core.ExecCommandDir = func(_ string, _ io.Reader, _ string, args ...string) ([]byte, error) {
 		asked++
 		if strings.Contains(strings.Join(args, " "), " df ") {
 			return []byte("Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/sda 1000000000 1 " + freeKB + " 1% /var/lib/postgresql/data\n"), nil
+		}
+		if args[len(args)-1] == usersQuery {
+			return []byte(users), usersErr
 		}
 		return []byte(`{"waiting":0,"waitingSeconds":0,"running":1,"lost":[],"failingCount":0,"failing":[]}`), nil
 	}
@@ -116,6 +120,15 @@ func TestReadInstanceHealth(t *testing.T) {
 	if err != nil || !h.Up || h.Running != 3 || h.Services != 3 || len(h.Problems) != 0 || h.Jobs == nil || h.Jobs.Running != 1 {
 		t.Errorf("all well: %+v, %v", h, err)
 	}
+	if h.Users == nil || h.Users.Summary() != "5 of 12 active (signed in within the last 6 months)" {
+		t.Errorf("users: %+v", h.Users)
+	}
+
+	// users that can't be counted are left out, and are no problem
+	users, usersErr = "", errors.New("no such table")
+	if h, err = ReadInstanceHealth("testinst"); err != nil || h.Users != nil || h.Jobs == nil || len(h.Problems) != 0 {
+		t.Errorf("users unread: %+v, %v", h, err)
+	}
 
 	inspect, freeKB = rows("exited"), "2097152"
 	h, err = ReadInstanceHealth("testinst")
@@ -128,7 +141,7 @@ func TestReadInstanceHealth(t *testing.T) {
 	// an instance that is off: nothing runs in it
 	inspect, asked = strings.ReplaceAll(rows("exited"), "running", "exited"), 0
 	h, err = ReadInstanceHealth("testinst")
-	if err != nil || h.Up || h.Jobs != nil || len(h.Problems) != 0 || asked != 0 {
+	if err != nil || h.Up || h.Jobs != nil || h.Users != nil || len(h.Problems) != 0 || asked != 0 {
 		t.Errorf("off: %+v, %v, %d commands in it", h, err, asked)
 	}
 }
