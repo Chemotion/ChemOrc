@@ -27,6 +27,7 @@ var statusInstanceRootCmd = &cobra.Command{
 				for _, instance := range allIns {
 					core.ZBoth.Info().Msgf("The status of %s is: %s.", instance, core.InstanceStatus(instance))
 					reportHealth(instance)
+					reportOptionalServices(instance)
 					reportBackupFreshness(instance)
 					reportPatchFeed(instance)
 				}
@@ -44,6 +45,7 @@ var statusInstanceRootCmd = &cobra.Command{
 			core.ZBoth.Warn().Msgf("Privileges: unreadable (%s).", err)
 		}
 		reportHealth(core.CurrentInstance)
+		reportOptionalServices(core.CurrentInstance)
 		reportBackupFreshness(core.CurrentInstance)
 		reportGitHubReach()
 		reportPatchFeed(core.CurrentInstance)
@@ -61,7 +63,7 @@ var statusInstanceRootCmd = &cobra.Command{
 }
 
 // reportHealth says whether every service of givenName runs and what its
-// background jobs do, and warns of each problem found.
+// background jobs do, how many users it has, and warns of each problem found.
 func reportHealth(givenName string) {
 	if core.DryRun() {
 		return
@@ -77,9 +79,22 @@ func reportHealth(givenName string) {
 	if health.Jobs != nil {
 		core.ZBoth.Info().Msgf("Background jobs: %s.", health.Jobs.Summary())
 	}
+	if health.Users != nil {
+		core.ZBoth.Info().Msgf("Users: %s.", health.Users.Summary())
+	}
 	for _, p := range health.Problems {
 		core.ZBoth.Warn().Msgf("%s.", p.Text)
 	}
+}
+
+// reportOptionalServices says how many of the optional services are on.
+func reportOptionalServices(givenName string) {
+	services, err := engine.ServiceSources(givenName)
+	if err != nil {
+		core.ZBoth.Warn().Msgf("Optional services: unreadable (%s).", err)
+		return
+	}
+	core.ZBoth.Info().Msgf("Optional services: %s.", engine.ServiceSourcesText(services))
 }
 
 // reportBackupFreshness says how old the newest full snapshot and archive

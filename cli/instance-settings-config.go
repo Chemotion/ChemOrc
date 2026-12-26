@@ -28,7 +28,7 @@ var configListCmd = &cobra.Command{
 	Short:       "List the ELN config files chemOrc edits and whether the instance has its own copy",
 	Long: "List the ELN config files chemOrc edits. A file the instance has a copy of (in shared/pullin) " +
 		"replaces the eln image's own file at every start; the others are the image's. " +
-		"Each file is edited key by key with `config set --key --value`.",
+		"Each file is edited key by key with `config set --key --value`, except " + core.WelcomeMessageFile + ", the text on the ELN's start page, which is one text.",
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		instanceName, err := targetInstance(cmd)
@@ -45,6 +45,14 @@ var configListCmd = &cobra.Command{
 			if c.Exists {
 				status = "the instance's copy (replaces the image's file)"
 			}
+			if c.Name == core.WelcomeMessageFile {
+				status = "no text of its own"
+				if c.Exists {
+					status = "the instance has a text"
+				}
+				consolef("  - %s: %s; edited as a whole\n", c.Name, status)
+				continue
+			}
 			consolef("  - %s: %s; edited key by key\n", c.Name, status)
 		}
 		return nil
@@ -56,7 +64,8 @@ var configViewCmd = &cobra.Command{
 	Annotations: traits(readOnly),
 	Short:       "View an ELN config file: the settings the ELN reads",
 	Long: "View an ELN config file: the settings the ELN reads from it (shared with production laid over it). " +
-		"With --sections the two sections are shown apart, and a shared key that production overrides is marked.",
+		"With --sections the two sections are shown apart, and a shared key that production overrides is marked. " +
+		"For " + core.WelcomeMessageFile + " it shows the text.",
 	Args: cobra.MaximumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		instanceName, err := targetInstance(cmd)
@@ -77,6 +86,9 @@ var configViewCmd = &cobra.Command{
 		if err := config.CheckEditable(filename); err != nil {
 			return toError("%w", err)
 		}
+		if filename == core.WelcomeMessageFile {
+			return viewWelcomeMessage(cmd, instanceName)
+		}
 		kind, ok := config.ConfigKindForFilename(filename)
 		if !ok {
 			return toError("%s is not a file the config commands edit", filename)
@@ -94,7 +106,7 @@ var configViewCmd = &cobra.Command{
 		}
 		consolef("--- Settings the ELN reads from %s ---\n", filename)
 		for _, line := range flattenStructuredConfig(cfg) {
-			consoleln(line)
+			consoleln(core.SafeForTerminal(line))
 		}
 		consolef("---------------------\n")
 		return nil
@@ -137,7 +149,7 @@ func printSection(m map[string]any, overridden map[string]bool) {
 	}
 	slices.Sort(lines)
 	for _, line := range lines {
-		consoleln(line)
+		consoleln(core.SafeForTerminal(line))
 	}
 }
 
@@ -213,10 +225,12 @@ func offerConfigRestart(instanceName string, wasRunning, changed bool) error {
 
 var configSetCmd = &cobra.Command{
 	Use:   "set [filename]",
-	Short: "Set one key of an ELN config file, starting from the instance's copy or the image's file",
+	Short: "Set one key of an ELN config file, or the welcome message",
 	Long: "Set one key of an ELN config file, starting from the instance's copy or the image's file. " +
 		"For .env, without --key, chemOrc asks about the ELN's settings (accounts, e-mail and others) group by group, " +
-		"explains each one and saves the answers together; a password you leave empty stays as it is.",
+		"explains each one and saves the answers together; a password you leave empty stays as it is. " +
+		"For " + core.WelcomeMessageFile + ", the text (Markdown) on the ELN's start page, give a file with --file, or write it in the editor that opens; " +
+		"a running ELN shows it at once.",
 	Args: cobra.MaximumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		instanceName, err := targetInstance(cmd)
@@ -236,6 +250,12 @@ var configSetCmd = &cobra.Command{
 
 		if err := config.CheckEditable(filename); err != nil {
 			return toError("%w", err)
+		}
+		if filename == core.WelcomeMessageFile {
+			return setWelcomeMessage(cmd, instanceName)
+		}
+		if flagChanged(cmd, flagMessageFile) {
+			return toError("--%s is for %s only; %s is edited key by key", flagMessageFile, core.WelcomeMessageFile, filename)
 		}
 		kind, ok := config.ConfigKindForFilename(filename)
 		if !ok {
@@ -309,7 +329,7 @@ var configDeleteCmd = &cobra.Command{
 	Long: "Give an instance the eln image's own config file back: chemOrc writes the image's file into the app volume " +
 		"(the copy the ELN reads) and removes the instance's copy in shared/pullin. " +
 		"It accepts only the names `instance settings config list` shows: config/<file>.yml (e.g. config/spectra.yml) " +
-		"or .env; any other path is refused. With --key, only that key of a file edited key by key gets the value the " +
+		"or .env; any other path is refused. For " + core.WelcomeMessageFile + " it removes the text from the start page, without a restart. With --key, only that key of a file edited key by key gets the value the " +
 		"image's file has (or goes, when the image's file doesn't have it); the rest of the file stays.",
 	Args: cobra.MaximumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -341,6 +361,9 @@ var configDeleteCmd = &cobra.Command{
 		// refuse an unknown or non-editable name before asking to confirm
 		if err := config.CheckEditable(filename); err != nil {
 			return toError("cannot delete %s: %w", filename, err)
+		}
+		if filename == core.WelcomeMessageFile {
+			return deleteWelcomeMessage(cmd, instanceName)
 		}
 
 		if flagChanged(cmd, "section") && !flagChanged(cmd, "key") {
@@ -402,6 +425,7 @@ func init() {
 	configSetCmd.Flags().String("key", "", "Dotted config key to set, for files edited key by key (e.g. chemspectra.url; write a dot inside a key part as \\., a number picks a list entry)")
 	configSetCmd.Flags().String("value", "", "Value to set --key to; text starting with [ or { is YAML (a list or a mapping)")
 	configSetCmd.Flags().String("section", "", configSectionHelp)
+	configSetCmd.Flags().String(flagMessageFile, "", "File with the text for "+core.WelcomeMessageFile+" (Markdown)")
 	configDeleteCmd.Flags().StringP("name", "n", "", "Name of the instance")
 	configDeleteCmd.Flags().String("key", "", "Dotted config key to give the image's value back, leaving the rest of the file intact (files edited key by key only)")
 	configDeleteCmd.Flags().String("section", "", configSectionHelp)

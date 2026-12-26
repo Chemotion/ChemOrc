@@ -354,14 +354,34 @@ func TestTakeoverDryRun(t *testing.T) {
 	before := ct.snapshot(t)
 	prompter = &recordingPrompter{asked: new([]string)}
 	var err error
-	captureOutput(func() {
+	output := captureOutput(func() {
 		rootCmd.SetArgs([]string{"--dry-run", "system", "instances"})
 		err = Execute()
 	})
-	if err == nil || !strings.Contains(err.Error(), "a dry run doesn't take this chemCLI folder over") {
-		t.Fatalf("err = %v", err)
+	if err != nil || !strings.Contains(output, "The dry run found nothing that stops the takeover, and changed nothing.") || strings.Contains(output, "failed") {
+		t.Fatalf("err = %v\n%s", err, output)
 	}
 	ct.unchanged(t, before)
+}
+
+// A dry run that finds a problem fails with it.
+func TestTakeoverDryRunWithAProblem(t *testing.T) {
+	newChemCLITest(t)
+	prompter = &recordingPrompter{asked: new([]string)}
+	names, err := filepath.Glob(filepath.Join(core.WorkDir, core.InstancesWord, "*", core.ChemCLIComposeFilename))
+	if err != nil || len(names) == 0 {
+		t.Fatal(names, err)
+	}
+	if err := os.Remove(names[0]); err != nil {
+		t.Fatal(err)
+	}
+	output := captureOutput(func() {
+		rootCmd.SetArgs([]string{"--dry-run", "system", "instances"})
+		err = Execute()
+	})
+	if err == nil || !strings.Contains(err.Error(), "can't be taken over until these are fixed") || strings.Contains(output, "nothing that stops") {
+		t.Fatalf("err = %v\n%s", err, output)
+	}
 }
 
 // The first run in an empty folder points to the takeover; a chemOrc
