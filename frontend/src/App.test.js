@@ -951,7 +951,7 @@ describe('App Dashboard', () => {
     expect(screen.queryByText('compose.yml')).not.toBeInTheDocument();
 
     // Click on folder 'instances' to expand it
-    const instancesFolderBtn = screen.getByRole('button', { name: /instances/i });
+    const instancesFolderBtn = screen.getByRole('button', { name: /\binstances\b/ });
     await fireEvent.click(instancesFolderBtn);
 
     // instances/two-0f6e68e1 should now be visible
@@ -1009,7 +1009,7 @@ describe('App Dashboard', () => {
 
     await waitFor(() => expect(screen.getByText('chem_orc.log')).toBeInTheDocument());
 
-    await fireEvent.click(screen.getByRole('button', { name: /instances/i }));
+    await fireEvent.click(screen.getByRole('button', { name: /\binstances\b/ }));
     await waitFor(() => expect(screen.getByText('two-0f6e68e1')).toBeInTheDocument());
     await fireEvent.click(screen.getByRole('button', { name: /two-0f6e68e1/i }));
     await waitFor(() => expect(screen.getByText('compose.yml')).toBeInTheDocument());
@@ -1809,6 +1809,7 @@ describe('App Dashboard', () => {
       'Logs',
       'Consoles',
       'Help',
+      'All Instances',
       'Workspace File Explorer',
       'Plugins',
       'Isolated Installations (Beta)',

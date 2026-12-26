@@ -3,6 +3,7 @@
   // is in lib/state/dialogs.svelte.js; what is typed into those that act on an
   // instance in instance-forms.svelte.js.
   import ConfigEditorModal from "./modals/ConfigEditorModal.svelte";
+  import WelcomeMessageModal from "./modals/WelcomeMessageModal.svelte";
   import PatchModal from "./modals/PatchModal.svelte";
   import WorkspaceFileModal from "./modals/WorkspaceFileModal.svelte";
   import NewInstanceModal from "./modals/NewInstanceModal.svelte";
@@ -124,6 +125,19 @@
   onSaveStructuredKey={(key) => areas.saveKey(key)}
   onEnvSaved={(saved) => areas.envSaved(saved)}
   onDeleteStructuredKey={(key) => areas.deleteKey(key)}
+/>
+
+<WelcomeMessageModal
+  show={dialogs.open.welcomeMessage}
+  instanceName={selected.name}
+  file={areas.welcomeFile}
+  onclose={() => (dialogs.open.welcomeMessage = false)}
+  onhold={(held) => (dialogs.held.welcomeMessage = held)}
+  onfailed={() => areas.read.configs(selected.name)}
+  onsaved={(message) => {
+    feedback.notify.setSuccess(message);
+    areas.read.configs(selected.name);
+  }}
 />
 
 <!-- Patches (the image's chemotion patch command) -->

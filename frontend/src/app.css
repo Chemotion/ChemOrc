@@ -378,6 +378,18 @@ input[type="radio"]:hover:not(:disabled) {
   text-transform: uppercase;
   letter-spacing: 0.08em;
 }
+/* the pages, the tools and the host details: they scroll when the screen is too short for them */
+.rail-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  display: flex;
+  flex-direction: column;
+}
+.rail-scroll > * {
+  flex: none;
+}
 .rail-nav {
   display: flex;
   flex-direction: column;
@@ -462,9 +474,17 @@ a.rail-item {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.rail-foot {
+/* the host details and the version, at the bottom when there is room */
+.rail-host {
   margin-top: auto;
   padding: 16px 20px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.rail-foot {
+  flex: none;
+  padding: 6px 20px 0;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -543,6 +563,9 @@ a.rail-item {
   min-height: 0;
 }
 @media (max-width: 760px) {
+  .rail-scroll {
+    display: contents;
+  }
   .app-shell {
     grid-template-columns: 1fr;
     height: auto;
@@ -591,6 +614,7 @@ a.rail-item {
   .rail-item.active {
     border-bottom-color: var(--dc-accent);
   }
+  .rail-host,
   .rail-foot {
     display: none;
   }
@@ -1090,6 +1114,44 @@ input:disabled + .slider {
   overflow: hidden;
   text-overflow: ellipsis;
   min-width: 0;
+}
+
+/* a short screen: the rail closes up before it has to scroll. After the
+   rules it changes, which would win otherwise. */
+@media (min-width: 761px) and (max-height: 900px) {
+  .rail {
+    padding: 12px 0 8px;
+  }
+  .rail-brand {
+    padding-bottom: 10px;
+  }
+  .rail-nav,
+  .rail-group,
+  .rail-tools {
+    gap: 0;
+  }
+  .rail-item {
+    padding-top: 6px;
+    padding-bottom: 6px;
+  }
+  .rail-divider {
+    margin: 6px 20px;
+  }
+  .rail-tools {
+    margin-top: 8px;
+  }
+  .rail-host {
+    padding-top: 10px;
+    gap: 4px;
+  }
+  .rail-diag {
+    gap: 1px;
+    padding-bottom: 6px;
+    margin-bottom: 2px;
+  }
+  .rail-foot {
+    border-top: 1px solid var(--dc-line);
+  }
 }
 
 /* Button Styles */

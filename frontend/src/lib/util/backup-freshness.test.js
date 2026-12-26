@@ -10,7 +10,7 @@ describe('backup freshness', () => {
   it('words the backend\'s freshness like the CLI', () => {
     expect(describeFreshness(null)).toBeNull();
     expect(describeFreshness({ snapshot: '2026-12-05T02:00:00Z', snapshotAge: '3 days', archive: null, archiveAge: '', scheduled: false, limit: '7 days', stale: false })).toEqual({
-      snapshot: '3 days old', archive: 'none', limit: 'overdue after 7 days, no schedule', stale: false, warning: ''
+      snapshot: '3 days old', archive: 'none', limit: 'overdue after 7 days, no schedule', stale: false, snapshotStale: false, archiveStale: false, warning: ''
     });
     const stale = describeFreshness({ snapshot: '2026-12-05T02:00:00Z', snapshotAge: '3 days', archive: null, archiveAge: '', scheduled: true, limit: 'full snapshot 2 days', stale: true, warning: 'main: newest full snapshot 3 days old, scheduled every 1 day' });
     expect(stale.limit).toBe('overdue after full snapshot 2 days');
@@ -38,5 +38,13 @@ describe('backup freshness', () => {
       expect(await screen.findByText(/Newest full snapshot: 1 hour old/)).toBeTruthy();
       expect(screen.queryByText(/overdue:/)).toBeNull();
     });
+  });
+
+  it('marks the kind that is overdue; without a schedule both are', () => {
+    const marks = (f) => { const d = describeFreshness({ limit: 'x', stale: true, ...f }); return [d.snapshotStale, d.archiveStale]; };
+    expect(marks({ scheduled: true, snapshotOverdue: true })).toEqual([true, false]);
+    expect(marks({ scheduled: true, archiveOverdue: true })).toEqual([false, true]);
+    expect(marks({ scheduled: false })).toEqual([true, true]);
+    expect(marks({ scheduled: false, stale: false })).toEqual([false, false]);
   });
 });

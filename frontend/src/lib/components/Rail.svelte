@@ -32,6 +32,8 @@
     </div>
     <InstanceSwitcher {instances} {selectedInstance} onSelect={onSelectInstance} onNew={onNewInstance} />
   </div>
+  <!-- what scrolls on a short screen; the brand and the last row stay -->
+  <div class="rail-scroll">
   <nav class="rail-nav" aria-label="Main">
     <!-- the pages of the selected instance, under its name -->
     <div class="rail-group" role="group" aria-labelledby="rail-instance">
@@ -93,6 +95,12 @@
       {/if}
       <button
         class="rail-item"
+        class:active={currentPage === 'overview'}
+        aria-current={currentPage === 'overview' ? 'page' : undefined}
+        onclick={() => navigateTo('overview')}>All Instances</button
+      >
+      <button
+        class="rail-item"
         class:active={currentPage === 'workspace'}
         aria-current={currentPage === 'workspace' ? 'page' : undefined}
         onclick={() => navigateTo('workspace')}>Workspace File Explorer</button
@@ -118,7 +126,7 @@
     </div>
   </nav>
   <RailTools settings={settingsState} />
-  <div class="rail-foot">
+  <div class="rail-host">
     {#if !systemInfo}
       <div class="rail-diag" data-testid="host-info-state">
         {#if systemInfoError}
@@ -165,6 +173,9 @@
       <span class="rail-meta">v{systemInfo.cliVersion}</span>
     {/if}
     <ChemOrcUpdate update={chemOrcUpdate} />
+  </div>
+  </div>
+  <div class="rail-foot">
     <div class="rail-bottom-row">
       <div class="theme-seg" role="group" aria-label="Color theme">
         <button

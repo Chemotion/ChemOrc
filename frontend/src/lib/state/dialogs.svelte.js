@@ -16,6 +16,7 @@ const BELOW_WORKSPACE_FILE = [
   "configDelete",
   "patch",
   "configEditor",
+  "welcomeMessage",
   "resetTwoFactor",
   "deleteUser",
   "removeInstance",
@@ -27,15 +28,19 @@ const ALL = ["commandLog", "newInstance", ...ABOVE_WORKSPACE_FILE, ...BELOW_WORK
 export function createDialogs({ isLoading, workspace, recoverSite }) {
   const open = $state(Object.fromEntries(ALL.map((name) => [name, false])));
 
-  const own = (name) => ({ open: open[name], closable: true, close: () => (open[name] = false) });
+  // held.<name>: true while closing that dialog would lose what was typed
+  const held = $state({});
+
+  const own = (name) => ({ open: open[name], closable: !held[name], close: () => (open[name] = false) });
 
   return {
     // open.<name>: true while that dialog is shown
     open,
+    held,
     // closeTop closes the topmost open dialog, the way its close button would.
     // A dialog that can't be closed right now (its close button is hidden or
     // disabled: the command log and the new-instance form while their command
-    // runs, the workspace file while it is being edited) stays open, and so
+    // runs, the workspace file while it is being edited, one that is held) stays open, and so
     // does everything below it.
     closeTop() {
       const topmostFirst = [
