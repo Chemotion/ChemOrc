@@ -8,6 +8,9 @@ Let the ELN get a service from another server: give the web address the ELN shal
 for it. The service then has no container in this instance. `here` brings the
 container back.
 
+The address starts with http:// or https://. chemOrc adds a "/" at its end if there is none, and
+"render/" for ketchersvc, and shows the address it saved.
+
 chemOrc asks the server first whether it is that service and works; the ELN must run for
 that. The files the service works on leave this computer, so use a server you trust. A
 service of another ELN release may not fit this one. Settings of the converter that belong

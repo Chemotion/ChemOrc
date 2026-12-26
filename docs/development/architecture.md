@@ -237,7 +237,7 @@ where it's actually touched (`SafeViper`).
   YAML keys are case-preserving but the schema is written lowercase) by
   `core.ValidateConfig`, called from `InitConf` for any file already at version
   `3.0`.
-- **The chemCLI 0.2 takeover** (`engine/takeover/chemcli.go`, `engine/takeover/chemcli-classify.go`,
+- **The chemCLI 0.2 takeover** (`engine/takeover/chemcli.go`, `engine/takeover/chemcli-classify.go`, `engine/takeover/chemcli-addresses.go`,
   `cli/takeover-chemcli.go`; deprecated, see "Removing the chemCLI takeover") is the only
   way into chemOrc from another tool. `core.InitConf` only *detects* a chemCLI 0.2 folder
   (`chem_cli.yml`, no `chem_orc.yml`) and sets `core.PendingMigration`; it does not

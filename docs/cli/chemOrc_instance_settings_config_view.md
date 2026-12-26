@@ -4,7 +4,7 @@ View an ELN config file: the settings the ELN reads
 
 ### Synopsis
 
-View an ELN config file: the settings the ELN reads from it (shared with production laid over it). With --sections the two sections are shown apart, and a shared key that production overrides is marked.
+View an ELN config file: the settings the ELN reads from it (shared with production laid over it). With --sections the two sections are shown apart, and a shared key that production overrides is marked. For welcome-message.md it shows the text.
 
 ```
 chemOrc instance settings config view [filename] [flags]

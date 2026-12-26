@@ -30,7 +30,7 @@ chemOrc instance settings config [flags]
 * [chemOrc instance settings](chemOrc_instance_settings.md)	 - Change the instance's configuration files, services, address, privileges, backup places and ELN patches
 * [chemOrc instance settings config delete](chemOrc_instance_settings_config_delete.md)	 - Give an instance the eln image's own config file back
 * [chemOrc instance settings config list](chemOrc_instance_settings_config_list.md)	 - List the ELN config files chemOrc edits and whether the instance has its own copy
-* [chemOrc instance settings config set](chemOrc_instance_settings_config_set.md)	 - Set one key of an ELN config file, starting from the instance's copy or the image's file
+* [chemOrc instance settings config set](chemOrc_instance_settings_config_set.md)	 - Set one key of an ELN config file, or the welcome message
 * [chemOrc instance settings config test-mail](chemOrc_instance_settings_config_test-mail.md)	 - Send a test e-mail with the instance's saved mail settings
 * [chemOrc instance settings config view](chemOrc_instance_settings_config_view.md)	 - View an ELN config file: the settings the ELN reads
 

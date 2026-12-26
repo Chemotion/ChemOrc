@@ -135,6 +135,7 @@ keeps all backups of the last 7 days, at most 2 per week up to 30 days, and one 
 say:
 
 - the newest restorable snapshot and the newest archive;
+- when that snapshot failed its verification, also the newest one that did not;
 - a full snapshot that is not at its remote place yet: it is the only copy, and the list warns that sending
   has been failing. When the remote place can't be read, every full snapshot that may not be there stays.
 
@@ -483,7 +484,8 @@ days), or, without any snapshot or archive schedule, when the newest backup of e
 kind is older than 7 days. Every interactive run then says so in one line, naming the
 instances; quiet runs and scheduled jobs don't. This catches what the memory of failed
 jobs can't: a schedule that never runs (cron off, the crontab lost with a machine) or no
-schedule at all. A retired instance is never overdue.
+schedule at all. A retired instance is never overdue, and can't be given a schedule. The *All Instances* page
+shows the ages for every instance and marks what is overdue.
 
 ## What is in a snapshot, and where it is
 

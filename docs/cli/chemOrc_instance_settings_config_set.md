@@ -1,10 +1,10 @@
 ## chemOrc instance settings config set
 
-Set one key of an ELN config file, starting from the instance's copy or the image's file
+Set one key of an ELN config file, or the welcome message
 
 ### Synopsis
 
-Set one key of an ELN config file, starting from the instance's copy or the image's file. For .env, without --key, chemOrc asks about the ELN's settings (accounts, e-mail and others) group by group, explains each one and saves the answers together; a password you leave empty stays as it is.
+Set one key of an ELN config file, starting from the instance's copy or the image's file. For .env, without --key, chemOrc asks about the ELN's settings (accounts, e-mail and others) group by group, explains each one and saves the answers together; a password you leave empty stays as it is. For welcome-message.md, the text (Markdown) on the ELN's start page, give a file with --file, or write it in the editor that opens; a running ELN shows it at once.
 
 ```
 chemOrc instance settings config set [filename] [flags]
@@ -13,6 +13,7 @@ chemOrc instance settings config set [filename] [flags]
 ### Options
 
 ```
+      --file string         File with the text for welcome-message.md (Markdown)
   -h, --help[=true|false]   help for set
       --key string          Dotted config key to set, for files edited key by key (e.g. chemspectra.url; write a dot inside a key part as \., a number picks a list entry)
   -n, --name string         Name of the instance

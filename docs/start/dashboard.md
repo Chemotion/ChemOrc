@@ -38,8 +38,8 @@ is 🔃, which lists the instances to switch to, and **New instance**.
 - **Instance**: the selected instance. At the top its status, how many optional services
   are on (a click opens the Services page), how many of its containers run and how old its newest backups are (**Open Backups**
   leads to them); then **Operations**, one list of what you can do to the instance: start, stop
-  and restart, ping, upgrade, patches, the address, the settings file `.env`, duplicate and restore from
-  backup. Each entry has a one-line description and an (i) that explains when to use it, what happens,
+  and restart, ping, upgrade, patches, the address, the settings file `.env`, the
+  [welcome message](../instance/eln-settings.md#welcome-message), duplicate and restore from backup. Each entry has a one-line description and an (i) that explains when to use it, what happens,
   what is kept and how to undo it (on hover, or on keyboard focus).
   Where removed instances left logins behind, **Installation — applies to all instances** lists
   them. Below that is **Advanced**: the rarely used settings
@@ -69,9 +69,15 @@ is 🔃, which lists the instances to switch to, and **New instance**.
   applied, so they cannot hide the lines; **Clear** brings them back. Without lines it says
   "No lines for this reference in chemOrc's log. Older log files may have been removed."
 - **Consoles**: a shell, a Rails console and `psql` in the running instance. They keep running
-  while you look at other tabs.
+  while you look at other tabs. When the connection to one ends, **Reconnect** starts a new one.
 - **Help**: links to Getting Started, to the documentation of chemOrc and of the Chemotion ELN and to the
   [Chemotion helpdesk](https://chemotion.net/helpdesk), and the **Support Bundle**.
+- **All Instances**: every instance in one table: its status, address and ELN version, how many of its containers
+  run, its active users (signed in within the last six months, of all users), its optional services and the age of its newest full snapshot and archive. What is wrong with an instance
+  stands below its row, and **Only what needs attention** hides the others. A click on
+  a column's heading sorts by it, a second click turns the order round. A click on an instance, its services
+  or its backups switches to it and opens that page. The page reads
+  everything again each minute; the health of the instances comes in a few at a time.
 - **Workspace File Explorer**: chemOrc's working folder; view and edit files, upload into and
   download from an instance's folder. chemOrc's own backup credentials (`chem_orc.credentials`,
   a snapshot's `.secrets.env`, an exported backup key) are listed with a lock: opening one shows the

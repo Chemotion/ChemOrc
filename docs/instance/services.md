@@ -48,8 +48,10 @@ Restart the instance afterwards: the ELN reads the addresses of its services whe
   and `ketchersvc` gets a tiny molecule to draw. The question comes from the ELN's own container, because the
   ELN has to reach the server; so the instance has to run. You can use an address that didn't answer, after
   a question.
-- **Give the address alone**, for example `https://spectra.example.org`; chemOrc adds what the ELN needs
-  behind it (`/render` for `ketchersvc`). An address with a user name or a password in it is refused.
+- **The address starts with `http://` or `https://`**, for example `https://spectra.example.org`. chemOrc adds
+  a `/` at its end if there is none, and `render/` for `ketchersvc`, whose address ends in `/render/`. What it
+  shows afterwards is the address it saved. An address with a user name or a password in it is refused.
+  One you wrote into the settings file yourself loses them when you switch the service off, and chemOrc says so.
 - **Your files go to that server.** The ELN sends it what the service works on: spectra, structures or safety
   data sheets. Use a server you trust, over `https`.
 - **The converter's profiles don't move with it.** The converter turns a file into a spectrum only if a profile
@@ -57,7 +59,8 @@ Restart the instance afterwards: the ELN reads the addresses of its services whe
   the instance's folder, in `services/converter/profiles`, and in every full snapshot. They stay there while the ELN uses
   another server, but only the profiles on that server count then.
 - `instance check status` and the *Health* line of the Instance page ask these servers too, and say when one
-  doesn't work.
+  doesn't work. They use the address exactly as the ELN has it: one you wrote into the settings file yourself
+  without its `https://` or its last `/` is reported, not completed.
 - **An address you wrote into the settings file yourself** is seen as well. If the instance's own container
   still runs beside it, for nothing, the Services page says so and offers **Stop the Container**, and `services
   list` names the command. chemOrc doesn't stop it by itself.
