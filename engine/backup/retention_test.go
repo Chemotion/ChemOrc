@@ -122,6 +122,30 @@ func TestMarkRetentionKeepsTheNewestRestorableSet(t *testing.T) {
 	}
 }
 
+// A damaged newest set doesn't cost the last sound one: both stay, and what
+// is older than the sound one still goes.
+func TestMarkRetentionKeepsTheNewestSoundSetBesideADamagedOne(t *testing.T) {
+	now, none := retentionNow, Retention{}
+	b := sets(now, []float64{1, 2, 32, 63})
+	b[0].Verified, b[1].Verified = &VerifyResult{OK: false}, &VerifyResult{OK: false}
+	markRetention(b, now, none)
+	for i, want := range []bool{true, false, true, false} {
+		if b[i].Keep != want {
+			t.Errorf("set %d: keep %v, want %v (%s)", i, b[i].Keep, want, b[i].Reason)
+		}
+	}
+	if !strings.Contains(b[2].Reason, "without known damage") {
+		t.Errorf("reason of the sound set: %s", b[2].Reason)
+	}
+
+	b = sets(now, []float64{1, 32})
+	b[0].Verified = &VerifyResult{OK: true}
+	markRetention(b, now, none)
+	if !b[0].Keep || b[1].Keep {
+		t.Errorf("sound newest set: keep %v and %v, want only the newest", b[0].Keep, b[1].Keep)
+	}
+}
+
 func TestRetentionOfDefaultsAndRecord(t *testing.T) {
 	file := retentionConf(t)
 	if got := RetentionOf("inst1"); got != DefaultRetention() {

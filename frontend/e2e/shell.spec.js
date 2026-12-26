@@ -61,6 +61,7 @@ test.describe("rail", () => {
       "Isolated Installations (Beta)": page.getByTestId("airgap-state"),
       Advanced: page.getByTestId("telemetry-card"),
       Help: page.getByTestId("support-bundle-panel"),
+      "All Instances": page.getByTestId("overview-sums"),
       "Workspace File Explorer": page.getByText("chem_orc.log").first()
     };
     for (const [name, marker] of Object.entries(pages)) {
@@ -506,5 +507,30 @@ for (const [label, width] of [["Help", 700], ["Isolated Installations (Beta)", 7
       expect(box.x + box.width).toBeLessThanOrEqual(width);
       expect(box.y + box.height).toBeLessThanOrEqual(600);
     }
+  });
+}
+
+// On a short screen the pages and the host details scroll between the brand and
+// the last row: every page can be reached, most of the height is for them, and
+// the log-out button never leaves the screen.
+for (const height of [1000, 768, 600, 400, 260]) {
+  test(`the rail fits a window ${height} px high`, async ({ app }) => {
+    const { page } = app;
+    await page.setViewportSize({ width: 1280, height });
+    await app.open();
+    const nav = page.getByRole("navigation", { name: "Main" });
+    await expect(page.getByRole("button", { name: "Log Out" })).toBeInViewport({ ratio: 1 });
+    const scrolls = await page.locator(".rail-scroll").evaluate((e) => e.scrollHeight > e.clientHeight);
+    expect(scrolls).toBe(height < 768);
+    const share = await page.locator(".rail-scroll").evaluate((e) => e.clientHeight / window.innerHeight);
+    expect(share).toBeGreaterThan(0.5);
+    expect(await page.locator(".rail").evaluate((e) => e.scrollHeight <= e.clientHeight)).toBe(true);
+    if (process.env.RAIL_SHOTS) await page.screenshot({ path: `${process.env.RAIL_SHOTS}/rail-${height}.png` });
+    await nav.getByRole("button", { name: "Advanced", exact: true }).click();
+    await expect(page.getByTestId("telemetry-card")).toBeVisible();
+    await expect(nav.getByRole("button", { name: "Advanced", exact: true })).toBeInViewport({ ratio: 1 });
+    const disk = page.locator(".rail-diag-row", { hasText: "Disk" });
+    await disk.scrollIntoViewIfNeeded();
+    await expect(disk).toBeInViewport({ ratio: 1 });
   });
 }

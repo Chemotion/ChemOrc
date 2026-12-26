@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -114,5 +115,49 @@ func TestClaimFolderTreeNotThroughALink(t *testing.T) {
 	}
 	if err := ClaimFolderTree(real); err != nil || len(calls) != 1 || !strings.Contains(calls[0], "chmod u+rwx") {
 		t.Errorf("ClaimFolderTree of a folder: %v, %q", err, calls)
+	}
+}
+
+// TestClaimFilesErr: only regular files of another user are handed over, as
+// arguments and some at a time; never through a link to the folder.
+func TestClaimFilesErr(t *testing.T) {
+	dir := t.TempDir()
+	folder := filepath.Join(dir, "backup")
+	if err := os.Mkdir(folder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	names := []string{"it's mine", "gone", "link", "sub"}
+	for i := range claimFilesAtOnce {
+		names = append(names, ToSprintf("backup-%d.sql.gz", i))
+	}
+	for _, name := range append([]string{"it's mine", "other"}, names[4:]...) {
+		if err := os.WriteFile(filepath.Join(folder, name), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := errors.Join(os.Symlink("other", filepath.Join(folder, "link")), os.Mkdir(filepath.Join(folder, "sub"), 0o755), os.Symlink(folder, filepath.Join(dir, "to-it"))); err != nil {
+		t.Fatal(err)
+	}
+	origExec, origOwned := ExecCommand, OwnedByCurrentUser
+	t.Cleanup(func() { ExecCommand, OwnedByCurrentUser = origExec, origOwned })
+	OwnedByCurrentUser = func(string) (bool, error) { return false, nil }
+	var given []string
+	calls := 0
+	ExecCommand = func(_ io.Reader, _ string, args ...string) ([]byte, error) {
+		calls++
+		at := slices.Index(args, "-c")
+		if !slices.Contains(args, folder+":/claim") || at < 0 || strings.Contains(args[at+1], "mine") {
+			t.Fatalf("ran %.300q", args)
+		}
+		given = append(given, args[at+3:]...)
+		return nil, nil
+	}
+	if claimed, err := ClaimFilesErr(filepath.Join(dir, "to-it"), names); err != nil || len(claimed) > 0 || calls > 0 {
+		t.Errorf("through a link: %d files, %d containers, %v", len(claimed), calls, err)
+	}
+	claimed, err := ClaimFilesErr(folder, names)
+	want := append([]string{"it's mine"}, names[4:]...)
+	if err != nil || calls != 2 || !slices.Equal(claimed, want) || !slices.Equal(given, want) {
+		t.Errorf("%d containers, %d files claimed, %d given, want %d; %v", calls, len(claimed), len(given), len(want), err)
 	}
 }

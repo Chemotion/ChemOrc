@@ -4,7 +4,7 @@ Every feature is reachable from the command line, the dashboard and the HTTP API
 entry below says why one side doesn't have it. The CLI is the reference: its commands are
 what the pages for users and `docs/cli` describe; the API routes (`api/api.go`) are what the
 dashboard calls (`frontend/src`). The Dashboard column names the rail tab (Instance, Backups, Services, Users,
-Logs, Consoles, Help, Workspace File Explorer, Plugins, Isolated Installations, Advanced) and the block on it; "Backups" is
+Logs, Consoles, Help, All Instances, Workspace File Explorer, Plugins, Isolated Installations, Advanced) and the block on it; "Backups" is
 the Backups tab. A dash means "not there, on purpose" (the reason follows
 the table row) and **gap** means "missing, to be built". When you add a command, a route or
 a dashboard control, add or change its row here; `TestParityMatrixNamesEveryCommand` fails
@@ -25,6 +25,7 @@ Routes are `/api/...`; `:i` is `instances/:name`.
 | Compose sources for create and upgrade | the menu of `instance new fresh`, `instance upgrade` | `GET /system/compose-sources` (`for`, `instance`) | New instance and Upgrade, *Compose file* |
 | Start, stop, restart | `on`, `off`, `restart` (`--force-retired`) | `POST :i/start`, `stop`, `restart` (a start that waits long for the ELN adds `logsHint` to `GET /operations/current`) | Instance, Operations, *Power* (the waiting screen links to the ELN's log) |
 | Status, ping, statistics | `instance check status` | `GET :i`, `:i/ping` | Instance, header; Operations, *Ping* |
+| Every instance at a glance: status, health, active users, optional services, backups | `instance check status --all` | `GET /system/overview`, `GET :i/health` | All Instances |
 | Services, background jobs, disk space | `instance check status` | `GET :i/health` | Instance, header, *Health* |
 | Remove an instance | `instance maintain remove` (`--force`, `--with-backups`; refuses the selected instance) | `DELETE :i` (`force`, `withBackups`; the selected one may go: the first instance that is not retired, by name, is selected afterwards; the only instance is refused) | Instance, *Danger zone*, *Remove instance* |
 | Reset ELN's code (reset app volume) | `instance maintain reset` | `POST :i/reset` | Instance, *Danger zone*, *Reset ELN's code (reset app volume)* |
@@ -76,6 +77,7 @@ The key export is CLI-only: the key never travels over HTTP.
 | Privileges | `instance settings privileges ...` (`minimal`, `standard`) | `GET`, `POST :i/privileges` | Instance, *Advanced*, *Minimal privileges* |
 | Networks | `instance settings networks ...` (`shared`, `per-link`) | `GET`, `POST :i/networks` | Instance, *Advanced*, *Per-link networks* |
 | ELN config files | `instance settings config ...` (`list`, `view`, `set`, `test-mail`, `delete`) | `:i/configs`, `:i/configs/file`, `:i/config/:kind` (POST takes an optional `section`, DELETE an optional `?section=`), `:i/config/:kind/sections` (`{"shared", "production"}`), `:i/config/:kind/image-keys` (the keys the image's file has, in all and per section: Reset or Clear) | Services, *Edit Settings File*; `.env`: Instance, *Settings File (.env)* |
+| Welcome message on the ELN's start page | `instance settings config` (`view`, `set --file`, `delete`) with `welcome-message.md` | `GET`, `POST`, `DELETE :i/configs/file?filename=welcome-message.md` (`live` in the answer: no restart needed) | Instance, *Welcome Message* |
 | Settings of the ELN's `.env` (accounts, e-mail, appearance, jobs) | `instance settings config set .env` (questions by group; with `--key` a warning when the ELN would not understand the value) | `GET`, `POST :i/env-settings` (`values`; the answer has the settings, `changed` and `wasRunning`) | Instance, *Settings File (.env)*, Edit, the form above *Other variables* |
 | Test e-mail | `instance settings config test-mail --to`; the questions' *Send a test e-mail* (with the unsaved answers) | `POST :i/env-settings/test-mail` (`to`, `values`) | the E-mail group of that form, *Send a test e-mail* |
 | Patches | `instance settings patch ...` (`list`, `add`, `available`, `revert`, `reset`; `--restart`) | `:i/patches`, `patches/add`, `available`, `feed`, `revert`, `reset`, `restart` | Instance, Operations, *Patches* |

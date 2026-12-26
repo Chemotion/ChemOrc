@@ -48,7 +48,8 @@ func takeOverChemCLI() (takenOver, error) {
 		return result, toError("this chemCLI folder can't be taken over until these are fixed: %s", strings.Join(preview.Problems, "; "))
 	}
 	if core.DryRun() {
-		return result, toError("a dry run doesn't take this chemCLI folder over; nothing was changed")
+		core.ZBoth.Info().Msgf("The dry run found nothing that stops the takeover, and changed nothing. Run `%s` here without --dry-run to take the folder over.", core.CommandForCLI)
+		return result, errUserExit // a clean end: the command waits for the takeover
 	}
 	ok, err := prompter.Confirm(toSprintf("Take this chemCLI folder over with %s now?", core.NameCLI), true)
 	if err != nil {
@@ -211,6 +212,9 @@ func showTakeoverPreview(p takeover.ChemCLIPreview) {
 		}
 		for _, shadow := range in.Shadows {
 			core.ZBoth.Warn().Msgf("  %s sets over %s: %s.", core.AdminComposeFilename, core.NameCLI, shadow)
+		}
+		for _, refused := range in.RefusedAddresses {
+			core.ZBoth.Warn().Msgf("  An address of a service needs your correction, in %s. It stays as it is; correct it with `%s instance settings services address` after the takeover.", refused, core.CommandForCLI)
 		}
 		if len(in.NotCarried) > 0 {
 			core.ZBoth.Warn().Msgf("  Not carried over: %s.", strings.Join(in.NotCarried, "; "))

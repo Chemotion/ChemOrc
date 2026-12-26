@@ -51,7 +51,7 @@ var telemetryVersionPattern = regexp.MustCompile(`^[0-9A-Za-z.+-]{1,32}$`)
 
 // TelemetryInstance is one instance in a report: its ELN version and, only
 // for a running instance, the number of users who signed in within
-// TelemetryActiveMonths months and the number of its users all told (both
+// ActiveUserMonths months and the number of its users all told (both
 // null otherwise), and its address as the
 // administrator configured it: scheme, host and port, no path, query or
 // credentials ("" when it can't be read). Whether the address is reachable
@@ -278,11 +278,11 @@ func TelemetryInstallID() string { return core.InstallationID() }
 func telemetryUsersScript() string {
 	return core.ToSprintf("u = User.where(deleted_at: nil, type: %%w[Person Admin]); "+
 		"puts \"#{u.where('current_sign_in_at > :t OR last_sign_in_at > :t', t: %d.months.ago).count} #{u.count}\"",
-		core.TelemetryActiveMonths)
+		core.ActiveUserMonths)
 }
 
 // telemetryUserCounts counts, in a running instance, the users who signed
-// in within TelemetryActiveMonths months and the people and admins it has
+// in within ActiveUserMonths months and the people and admins it has
 // all told (deleted users not counted); both nil when it can't be told. A
 // seam for tests.
 var telemetryUserCounts = func(name string) (active, total *int) {
@@ -631,7 +631,7 @@ func sendTelemetryWithdrawal() bool {
 // TelemetryExplained says what the monthly report holds, before anything is
 // asked.
 var TelemetryExplained = core.ToSprintf("%s can report, once a month, how many instances you run, their ELN versions, each instance's address, "+
-	"how many users each has and how many were active in the last %d months. No instance names, computer names, user names or e-mail addresses are sent.", core.NameCLI, core.TelemetryActiveMonths)
+	"how many users each has and how many were active in the last %d months. No instance names, computer names, user names or e-mail addresses are sent.", core.NameCLI, core.ActiveUserMonths)
 
 // TelemetryConsentDue reports whether the user should be asked: telemetry is
 // off, the installation isn't air-gapped, and they were never asked or

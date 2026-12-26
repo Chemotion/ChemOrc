@@ -2,6 +2,7 @@
 
 ```bash
 ./chemOrc instance check status                 # the status, then whether the instance answers a ping, then container resource usage
+./chemOrc instance check status --all           # the state, health, optional services and backups of every instance
 ./chemOrc instance check logs                  # tail service logs (--follow, --service, --since, ...)
 ./chemOrc instance maintain console shell        # interactive shell in the eln container (also: bash, sh)
 ./chemOrc instance maintain console rails        # Rails console (also: railsc, ruby)
@@ -20,6 +21,10 @@ top of the dashboard's Instance page:
   The last error is shown without names and addresses. The full text is in the worker's log
   (`instance check logs --service worker`).
 - **Disk space**: less than 10 GiB left for the database or the instances' folder.
+
+It says too how many of the instance's users are active (signed in within the last six months), how many of the
+optional services are on, and how many of them come from another server. For
+several instances, the dashboard's *All Instances* page shows all this in one table.
 
 ## When something goes wrong
 

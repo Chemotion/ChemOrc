@@ -287,6 +287,7 @@ func TestHistoryAllowlist(t *testing.T) {
 		"instances/alpha-x1/shared/pullin/datacollectors.yml",
 		"instances/alpha-x1/shared/pullin/config/spectra.yml",
 		"instances/alpha-x1/shared/pullin/.env",
+		"instances/alpha-x1/shared/pullin/public/welcome-message.md",
 		"proxy/compose.yml",
 		"proxy/nginx.conf",
 		"proxy/traefik_dynamic/dynamic.yml",

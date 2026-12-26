@@ -1275,7 +1275,6 @@ const (
 	ExitCodeSignalBase          = 128                         // an interrupted run exits with this plus the signal's number
 	ExitCodeCancelled           = ExitCodeSignalBase + 2      // the user cancelled a prompt or a download: as after Ctrl-C (SIGINT)
 	TelemetryNonceBytes         = 16
-	TelemetryActiveMonths       = 6 // "active" = signed in within this many months
 	TelemetryFailureNotice      = 3 // consecutive failures after which the next interactive command says so
 	TelemetryUnknownVersion     = "unknown"
 	TelemetryMaxAnswerBytes     = 4096
@@ -1713,6 +1712,7 @@ var (
 		InstancesWord + "/*/shared/pullin/*.yml",
 		InstancesWord + "/*/shared/pullin/config/*.yml", // the pulled-in copies chemOrc keeps (AllowedConfigs)
 		InstancesWord + "/*/shared/pullin/.env",
+		InstancesWord + "/*/" + PullinFolder + "/" + WelcomeMessagePath,
 		// and every companion's files (Companion.FilePatterns; HistoryPatterns)
 	}
 	// HistoryNeverTrack wins over the allowlist (matched against the file
@@ -1952,10 +1952,13 @@ type ServiceElnLink struct {
 	File     string
 	Key      string
 	OffValue string
-	// AddressPath is what the address of another server needs as its path,
-	// as the ELN appends to it: a "/" at its end, or the whole path when the
-	// ELN appends nothing. "" leaves the address as it is given.
-	AddressPath string
+	// AddressEnd is what the address of another server ends in, besides the
+	// "/" every such address ends in: the page the ELN asks, where the ELN
+	// appends none itself. "" for none.
+	AddressEnd string
+	// NeedsSlash: the ELN puts the page it asks right behind the address, so
+	// one without a "/" at its end can't work. For the others it adds the "/".
+	NeedsSlash bool
 	// OldKeys are former keys of the address the ELN still reads.
 	OldKeys  []string
 	Fallback bool
@@ -1997,17 +2000,17 @@ var ServiceElnLinks = []ServiceElnLink{
 	{Service: "msconvert", Purpose: "Converts raw mass-spectrometry files for the spectra viewer",
 		Stops: "raw MS files can no longer be converted for spectra"},
 	{Service: "converter", Purpose: "Converts uploaded files to other formats", File: "config/converter.yml", Key: "url", OffValue: ConfigNoValue,
-		AddressPath: "/",
-		Stops:       "file conversion stops working",
-		Probe:       ServiceProbe{Path: "/", Contains: `"status"`}},
+		NeedsSlash: true,
+		Stops:      "file conversion stops working",
+		Probe:      ServiceProbe{Path: "/", Contains: `"status"`}},
 	{Service: "ketchersvc", Purpose: "Draws structures with the Ketcher editor", File: "config/ketcher_service.yml", Key: "url", OffValue: ConfigNoValue,
-		AddressPath: "/render",
-		Stops:       "structure rendering with Ketcher stops working (Indigo and OpenBabel draw the images)",
-		Probe:       ServiceProbe{Body: probeMolecule, Contains: "<svg"}},
+		AddressEnd: "render",
+		Stops:      "structure rendering with Ketcher stops working (Indigo and OpenBabel draw the images)",
+		Probe:      ServiceProbe{Body: probeMolecule, Contains: "<svg"}},
 	{Service: "indigo_service", Purpose: "Draws and searches structures with Indigo", File: "config/indigo_service.yml", Key: "indigo_service_url", OffValue: ConfigNoValue,
-		AddressPath: "/",
-		Stops:       "structure rendering with Indigo stops working (OpenBabel draws the images)",
-		Probe:       ServiceProbe{Path: "/v2/indigo/info", Contains: `"Indigo"`}},
+		NeedsSlash: true,
+		Stops:      "structure rendering with Indigo stops working (OpenBabel draws the images)",
+		Probe:      ServiceProbe{Path: "/v2/indigo/info", Contains: `"Indigo"`}},
 	{Service: "pdftext", Purpose: "Reads the text of safety data sheets (PDF)", File: "config/sds_text_service.yml", Key: "url", OffValue: "", Fallback: true,
 		Stops: "nothing stops working: the ELN reads safety data sheets with Ghostscript in its own container instead",
 		Probe: ServiceProbe{Path: "/health", Contains: "ok"}},
@@ -2025,6 +2028,17 @@ var ServicePurposes = map[string]string{
 // EnvFilePurpose is one line on what the instance's .env, the editable file
 // that belongs to no service, holds.
 const EnvFilePurpose = "Environment settings of the ELN, such as e-mail delivery"
+
+// The ELN's welcome message: the name the config commands and the API know it
+// by, its path in the ELN's app folder, what it is, and who gets to see it.
+const (
+	WelcomeMessageFile    = "welcome-message.md"
+	WelcomeMessagePath    = "public/" + WelcomeMessageFile
+	WelcomeMessagePurpose = "Text on the ELN's start page, written in Markdown"
+	// WelcomeMessageMaxBytes is far more than a start page or a mail holds.
+	WelcomeMessageMaxBytes = 64 << 10
+	WelcomeMessageNote     = "Anyone who can open the start page sees this text. New users also get it by e-mail."
+)
 
 // NoNetworkServices get no network at all in per-link mode
 // (`network_mode: none`): dbupgrade upgrades the database files in its own
@@ -2263,6 +2277,12 @@ const (
 // WorkspaceFileMaxBytes is the largest file the dashboard's file view shows
 // and edits; a larger one is downloaded.
 const WorkspaceFileMaxBytes = 8 << 20
+
+// ActiveUserMonths: an active user signed in within this many months.
+const ActiveUserMonths = 6
+
+// OverviewAtOnce is how many instances the overview of all looks at at a time.
+const OverviewAtOnce = 4
 
 // GivenFileMaxBytes is the largest credentials or key file chemOrc reads from
 // a path the user gives.

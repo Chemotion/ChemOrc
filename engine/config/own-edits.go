@@ -43,7 +43,7 @@ func ReadOwnEdits(givenName string) OwnEdits {
 		if err != nil {
 			continue // RebuildPulledInConfigs says so
 		}
-		content, err := os.ReadFile(path)
+		content, err := readPulledIn(givenName, path)
 		if os.IsNotExist(err) {
 			continue
 		}

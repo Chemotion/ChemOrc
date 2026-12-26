@@ -11,18 +11,21 @@ minutes, and the ELN keeps running without it. [The dashboard](dashboard.md) des
 
 | Page | What you do there |
 | --- | --- |
-| **Instance** | See how the ELN is doing. Start, stop, upgrade, patch, duplicate, restore or remove it; change its address and its settings file. |
+| **Instance** | See how the ELN is doing. Start, stop, upgrade, patch, duplicate, restore or remove it; change its address, its settings file and its welcome message. |
 | **Backups** | Take snapshots and archives, schedule them, keep them on another computer or in a bucket, encrypt them, restore them. |
 | **Services** | Switch optional services on and off, get them from another server, and change their versions and settings files. |
 | **Users** | Create, edit, unlock and delete users, and secure the ELN's default admin account. |
 | **Logs**, **Consoles** | Read the logs, live. Open a shell, the Rails console or `psql` in the instance. |
 | **Help** | Find the documentation and the helpdesk, and make a support bundle. |
+| **All Instances** | See the state, services and backups of every instance in one table. |
 | **Workspace File Explorer** | Look at and edit the files in chemOrc's folder. |
 | **Plugins** | Set up the reverse proxy with HTTPS and sign-in, the dashboards for logs, visitors and the load of the computer, and alerts when a scheduled job fails. |
 | **Isolated Installations (Beta)** | Carry the images to a computer without internet access. |
 | **Advanced** | The history of chemOrc's files, the cleanup, the outgoing addresses and telemetry. |
 
 ![Plugins: reverse proxy, System Dashboard, log viewer, Network Dashboard and alerts](../images/dashboard-plugins.png)
+
+![All Instances: one row for each instance, with what is wrong below it](../images/all-instances.png)
 
 For a server without a screen, see [Remote access to the dashboard](remote-access.md).
 

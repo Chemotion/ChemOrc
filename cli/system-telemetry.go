@@ -19,7 +19,7 @@ var telemetryRootCmd = &cobra.Command{
 	Args:        cobra.NoArgs,
 	Short:       "Report, with your consent, how many instances run and which versions (off by default)",
 	Long: "With your consent " + core.NameCLI + " reports once a month how many instances it manages, their ELN versions, " +
-		"each instance's address and how many users signed in within " + fmt.Sprint(core.TelemetryActiveMonths) + " months in each running instance. " +
+		"each instance's address and how many users signed in within " + fmt.Sprint(core.ActiveUserMonths) + " months in each running instance. " +
 		"No instance names, computer names, user names or e-mail addresses are sent. `preview` shows exactly what would be sent. " +
 		"An air-gapped installation never sends. See " + core.TelemetryPrivacyURL + ".",
 	RunE: func(cmd *cobra.Command, _ []string) error {

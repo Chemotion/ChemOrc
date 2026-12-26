@@ -58,7 +58,7 @@ instance settings backups snapshots test [archive-password-file,location,name,st
 instance settings config [name]
 instance settings config delete [key,name,section]
 instance settings config list [name]
-instance settings config set [key,name,section,value]
+instance settings config set [file,key,name,section,value]
 instance settings config test-mail [name,to]
 instance settings config view [name,sections]
 instance settings networks []

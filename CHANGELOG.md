@@ -68,6 +68,8 @@ command and flag.
   warns you when it starts. Prefer `gui connect`.
 - **A short onboarding before the first instance**, in the dashboard and on the command line, offers
   the optional parts of chemOrc, each with what it does and what it costs. You can skip every step.
+- **One page for all instances** (*All Instances*): the state, containers, active users, optional services and backups
+  of every instance in one table that sorts by any column, with what is wrong below its row. On the command line `instance check status --all` says the same.
 - **It shows what a long action is doing**, runs one change at a time, and asks you to type the
   instance's name before it deletes something.
 - **The dashboard's REST API** is open to your own tools, with the same sign-in.
@@ -94,7 +96,8 @@ command and flag.
   (`instance new duplicate local`, `instance new duplicate remote`).
 - **Services can be turned off** when you don't need them, and one service can move to another version
   and back without an ELN upgrade (`instance settings services`). The ELN can also get a service from another
-  server, which chemOrc asks first whether it works (`instance settings services address`). On the dashboard's
+  server, which chemOrc asks first whether it works (`instance settings services address`). It gives these
+  addresses the form the ELN needs, also those it takes over from chemCLI. On the dashboard's
   Services page you make several of these changes first and then apply all of them together with one restart,
   or discard them. When an image of your ELN release
   turns out to be broken, an update of chemOrc replaces it.
@@ -104,6 +107,8 @@ command and flag.
 - **Set up the ELN's accounts, e-mail and other main settings in plain words** (the form of the
   `.env` in the dashboard, or the questions of `instance settings config set .env`), and **send a test
   e-mail** to see that the mail server accepts the ELN's e-mails (`instance settings config test-mail`).
+- **Write the welcome message on the ELN's start page** in the dashboard, with a preview, or with
+  `instance settings config set welcome-message.md`. A running ELN shows it at once.
 - **Patches for the ELN code** without waiting for a new image (`instance settings patch`): from the
   Chemotion team's list, which chemOrc checks once a day, or your own. Nothing is applied unless you
   ask for it, and a snapshot is taken first. A missing critical patch is announced until you apply it.

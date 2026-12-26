@@ -38,7 +38,7 @@ func TestInstanceConfigsCore(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListInstanceConfigs failed: %v", err)
 	}
-	if want := len(ServiceElnLinkFiles()) + 1; len(configs) != want {
+	if want := len(ServiceElnLinkFiles()) + len(ownerlessFiles); len(configs) != want {
 		t.Errorf("Expected %d editable config files, got %d", want, len(configs))
 	}
 	for _, c := range configs {

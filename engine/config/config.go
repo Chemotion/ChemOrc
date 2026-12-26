@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/Chemotion/chemOrc/core"
 )
@@ -22,14 +23,27 @@ import (
 var DefaultConfigsFS fs.FS
 
 // configFile is one file of the ELN's app folder that chemOrc edits. Name is
-// its path in the app folder (and under PullinFolder); Kind is set for the
+// its path in the app folder (and under PullinFolder), unless Path gives
+// another one; Kind is set for the
 // files edited key by key (structured), "" for a file chemOrc keeps without
 // editing it that way; ColonKeys is true for files whose keys are Ruby symbols (":url:"), the
-// default for a new key in an empty section.
+// default for a new key in an empty section. Live is true for a file the ELN
+// reads each time it uses it, not only when it starts: a change of it goes
+// into a running ELN at once.
 type configFile struct {
 	Name      string
+	Path      string
 	Kind      string
 	ColonKeys bool
+	Live      bool
+}
+
+// inApp is the file's path in the app folder.
+func (f configFile) inApp() string {
+	if f.Path != "" {
+		return f.Path
+	}
+	return f.Name
 }
 
 // configFiles lists the files, in the order `config list` shows them.
@@ -53,22 +67,26 @@ var configFiles = []configFile{
 	{Name: "config/database.yml", Kind: "database"},
 	{Name: "config/converter.yml", Kind: "converter", ColonKeys: true},
 	{Name: ".env", Kind: "env"},
+	{Name: core.WelcomeMessageFile, Path: core.WelcomeMessagePath, Live: true},
 }
 
-// envFile is the instance's .env, the one editable file that no service owns.
+// envFile is the instance's .env, which no service owns.
 const envFile = ".env"
+
+// ownerlessFiles are the editable files that no service owns.
+var ownerlessFiles = []string{envFile, core.WelcomeMessageFile}
 
 // ErrNotEditable is what the user-facing config commands answer for a file
 // chemOrc keeps but does not offer for editing.
 var ErrNotEditable = errors.New("not an editable config file")
 
 // Editable says whether the file is offered for editing: the files of the
-// optional services that have an ELN config file (core.ServiceElnLinks)
-// and .env. The other files stay in the table because chemOrc itself still
+// optional services that have an ELN config file (core.ServiceElnLinks),
+// .env and the welcome message. The other files stay in the table because chemOrc itself still
 // handles them (a copy an instance has is kept mounted and rebuilt on an
 // upgrade, backed up and taken over).
 func (f configFile) Editable() bool {
-	if f.Name == envFile {
+	if slices.Contains(ownerlessFiles, f.Name) {
 		return true
 	}
 	for _, l := range core.ServiceElnLinks {
@@ -80,10 +98,10 @@ func (f configFile) Editable() bool {
 }
 
 // editableFiles are the editable files of the table, in ServiceElnLinks
-// order, then .env.
+// order, then those no service owns.
 func editableFiles() []configFile {
 	var out []configFile
-	for _, name := range append(ServiceElnLinkFiles(), envFile) {
+	for _, name := range append(ServiceElnLinkFiles(), ownerlessFiles...) {
 		if f, ok := fileByName(name); ok {
 			out = append(out, f)
 		}
@@ -147,7 +165,7 @@ const envKind = "env"
 var AllowedConfigs = func() map[string]string {
 	m := make(map[string]string, len(configFiles))
 	for _, f := range configFiles {
-		m[f.Name] = core.PullinFolder + "/" + f.Name
+		m[f.Name] = core.PullinFolder + "/" + f.inApp()
 	}
 	return m
 }()
@@ -210,7 +228,8 @@ func GetEmbeddedFile(path string) ([]byte, error) {
 
 // ConfigFileInfo is one config file of an instance: Exists tells whether
 // the instance has a pulled-in copy (which replaces the image's own file);
-// Kind is the structured kind the file is edited by.
+// Kind is the structured kind the file is edited by ("" for the welcome
+// message, which is edited as a whole).
 type ConfigFileInfo struct {
 	Name   string `json:"name"`
 	Kind   string `json:"kind"`
@@ -218,6 +237,8 @@ type ConfigFileInfo struct {
 	// Purpose describes a file no service owns; a service's file goes by
 	// the service's purpose.
 	Purpose string `json:"purpose,omitempty"`
+	// Note is what to know before editing the file.
+	Note string `json:"note,omitempty"`
 }
 
 // AllowedConfigNames lists the names of the editable config files, in
@@ -256,10 +277,12 @@ func ListInstanceConfigs(givenName string) ([]ConfigFileInfo, error) {
 		if err != nil {
 			continue
 		}
-		_, statErr := os.Stat(p)
-		info := ConfigFileInfo{Name: f.Name, Kind: f.Kind, Exists: statErr == nil}
-		if f.Name == envFile {
+		info := ConfigFileInfo{Name: f.Name, Kind: f.Kind, Exists: hasPulledIn(givenName, p)}
+		switch f.Name {
+		case envFile:
 			info.Purpose = core.EnvFilePurpose
+		case core.WelcomeMessageFile:
+			info.Purpose, info.Note = core.WelcomeMessagePurpose, core.WelcomeMessageNote
 		}
 		configs = append(configs, info)
 	}
@@ -276,7 +299,7 @@ func GetInstanceConfig(givenName string, filename string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	content, err := os.ReadFile(path)
+	content, err := readPulledIn(givenName, path)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return "", nil
@@ -304,7 +327,7 @@ func GetConfigBase(givenName, filename string) (content, source string, err erro
 	if err != nil {
 		return "", "", err
 	}
-	if b, errRead := os.ReadFile(p); errRead == nil {
+	if b, errRead := readPulledIn(givenName, p); errRead == nil {
 		return string(b), SourcePulledIn, nil
 	} else if !os.IsNotExist(errRead) {
 		return "", "", errRead
@@ -323,20 +346,68 @@ func GetConfigBase(givenName, filename string) (content, source string, err erro
 	return content, SourceImage, nil
 }
 
-// WriteInstanceConfig writes the content of an allowed configuration file.
+// ErrBadWelcomeMessage is what a text that can't be the welcome message gives.
+var ErrBadWelcomeMessage = errors.New("not usable as the welcome message")
+
+// CheckWelcomeMessage is nil for a text the ELN can show.
+func CheckWelcomeMessage(content string) error {
+	switch {
+	case strings.TrimSpace(content) == "":
+		return fmt.Errorf("%w: the text is empty (to have no message, remove it)", ErrBadWelcomeMessage)
+	case len(content) > core.WelcomeMessageMaxBytes:
+		return fmt.Errorf("%w: it is larger than %d KiB", ErrBadWelcomeMessage, core.WelcomeMessageMaxBytes>>10)
+	case !utf8.ValidString(content) || strings.ContainsRune(content, 0):
+		return fmt.Errorf("%w: it is not plain text in UTF-8", ErrBadWelcomeMessage)
+	}
+	return nil
+}
+
+// IsLive says whether the ELN reads the file each time it uses it: a change
+// needs no restart.
+func IsLive(filename string) bool {
+	f, ok := fileByName(filename)
+	return ok && f.Live
+}
+
+// WriteInstanceConfig writes the content of an allowed configuration file. A
+// live file goes into the app volume of a running instance too; a stopped one
+// gets it from the pulled-in copy when it starts.
 func WriteInstanceConfig(givenName string, filename string, content string) (err error) {
 	if err := CheckEditable(filename); err != nil {
 		return err
 	}
+	if filename == core.WelcomeMessageFile {
+		if err := CheckWelcomeMessage(content); err != nil {
+			return err
+		}
+	}
 	done := core.ActionStart("config write", givenName)
 	defer func() { done(err, recover()) }()
-	return writePulledIn(givenName, filename, content)
+	if err := writePulledIn(givenName, filename, content); err != nil || core.DryRun() || !IsLive(filename) {
+		return err
+	}
+	running := core.InstanceStatus(givenName) == core.StatusUp
+	core.LogDecision(givenName, "live file").Str("file", filename).Int("bytes", len(content)).Bool("into_running_eln", running).
+		Msg("Saved a file the ELN reads each time it uses it")
+	if !running {
+		return nil
+	}
+	if AppFileRestorer == nil {
+		return errors.New("writing the app volume's files is not available")
+	}
+	if err := AppFileRestorer(givenName, filename, content, true); err != nil {
+		return core.ToError("%s is saved, but could not be put into the running ELN, which has it after its next restart: %w", filename, err)
+	}
+	return nil
 }
 
 func writePulledIn(givenName, filename, content string) error {
 	path, err := GetConfigPath(givenName, filename)
 	if err != nil {
 		return err
+	}
+	if len(content) > core.GivenFileMaxBytes {
+		return core.ToError("%s would be larger than %d KiB, more than %s reads", filename, core.GivenFileMaxBytes>>10, core.NameCLI)
 	}
 	if core.DryRun() {
 		core.LogInfo("[DRY-RUN] Would write %s for instance %s (%d bytes)", filename, givenName, len(content))
@@ -345,15 +416,55 @@ func writePulledIn(givenName, filename, content string) error {
 	return putPulledIn(givenName, path, []byte(content))
 }
 
-// putPulledIn writes the pulled-in file at path. The folder is the ELN
-// container's too, so a link in it is refused rather than followed.
-func putPulledIn(givenName, path string, content []byte) error {
+// refuseLinksTo is an error when path, or a folder on its way in the
+// instance's folder, is a link.
+func refuseLinksTo(givenName, path string) error {
 	root := core.WorkPath(core.InstancesWord, core.InternalNameOrEmpty(givenName))
 	rel, err := filepath.Rel(root, path)
 	if err != nil {
 		return err
 	}
-	if err := core.RefuseLinks(root, rel); err != nil {
+	return core.RefuseLinks(root, rel)
+}
+
+// hasPulledIn: there is something at path, the place of a pulled-in file. A
+// link there, or on the way, counts and is not followed: reading it says why
+// it can't be used.
+func hasPulledIn(givenName, path string) bool {
+	if refuseLinksTo(givenName, path) != nil {
+		return true
+	}
+	_, err := os.Lstat(path)
+	return err == nil
+}
+
+// readPulledIn reads the pulled-in file at path. The ELN's container may have
+// put anything there: a link could show a file of this user, a pipe would
+// never end, a huge file would fill the memory. A missing file gives an error
+// for os.IsNotExist.
+func readPulledIn(givenName, path string) ([]byte, error) {
+	if err := refuseLinksTo(givenName, path); err != nil {
+		return nil, err
+	}
+	return core.ReadGivenFile(path)
+}
+
+// removePulledIn removes the pulled-in file at path, or a link in its place,
+// but follows no link to its folder. A missing file is no error.
+func removePulledIn(givenName, path string) error {
+	if err := refuseLinksTo(givenName, filepath.Dir(path)); err != nil {
+		return err
+	}
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return nil
+}
+
+// putPulledIn writes the pulled-in file at path. The folder is the ELN
+// container's too, so a link in it is refused rather than followed.
+func putPulledIn(givenName, path string, content []byte) error {
+	if err := refuseLinksTo(givenName, path); err != nil {
 		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
@@ -380,6 +491,9 @@ func DeleteInstanceConfig(givenName string, filename string) (err error) {
 	if err != nil {
 		return err
 	}
+	if err := refuseLinksTo(givenName, filepath.Dir(path)); err != nil {
+		return err // before the ELN's copy is changed
+	}
 	if core.DryRun() {
 		core.LogInfo("[DRY-RUN] Would restore the eln image's own %s for instance %s and delete its pulled-in copy", filename, givenName)
 		return nil
@@ -394,8 +508,8 @@ func DeleteInstanceConfig(givenName string, filename string) (err error) {
 	if err := AppFileRestorer(givenName, filename, content, found); err != nil {
 		return core.ToError("could not restore the eln image's own %s in the app volume; the pulled-in copy was left in place: %w", filename, err)
 	}
-	_, statErr := os.Stat(path)
-	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+	hadCopy := hasPulledIn(givenName, path)
+	if err := removePulledIn(givenName, path); err != nil {
 		return err
 	}
 	appCopy := "restored from the image"
@@ -403,7 +517,7 @@ func DeleteInstanceConfig(givenName string, filename string) (err error) {
 		appCopy = "removed (the image has no such file)"
 	}
 	core.LogDecision(givenName, "config restored").Str("file", filename).
-		Bool("pulled_in_removed", statErr == nil).Str("app_copy", appCopy).
+		Bool("pulled_in_removed", hadCopy).Str("app_copy", appCopy).
 		Msg("Gave the instance the eln image's own config file back")
 	if f, ok := fileByName(filename); ok && f.Kind != "" {
 		key := recordKey(givenName, f.Kind)
@@ -489,7 +603,7 @@ func SnapshotEdit(givenName, kind, filename string) (undo func()) {
 	var content []byte
 	var errRead error
 	if errPath == nil {
-		content, errRead = os.ReadFile(path)
+		content, errRead = readPulledIn(givenName, path)
 	}
 	return func() {
 		if len(records) > 0 {
@@ -504,10 +618,7 @@ func SnapshotEdit(givenName, kind, filename string) (undo func()) {
 		if errRead == nil {
 			err = putPulledIn(givenName, path, content)
 		} else if os.IsNotExist(errRead) {
-			err = os.Remove(path)
-			if os.IsNotExist(err) {
-				err = nil
-			}
+			err = removePulledIn(givenName, path)
 		}
 		if err != nil {
 			core.LogWarn(err, "Could not put %s back after the change could not be recorded", filename)
@@ -527,25 +638,32 @@ func PulledInValues(givenName, kind string, dottedKeys ...string) (values []stri
 	if err != nil {
 		return nil, false, err
 	}
-	raw, err := os.ReadFile(path)
+	raw, err := readPulledIn(givenName, path)
 	if os.IsNotExist(err) {
 		return make([]string, len(dottedKeys)), false, nil
 	}
 	if err != nil {
 		return nil, false, err
 	}
-	doc, err := parseYAMLDocument(string(raw))
+	values, err = valuesOf(f.Name, string(raw), dottedKeys)
+	return values, true, err
+}
+
+// valuesOf are the values of a YAML file's text as the ELN reads them, "" for
+// a key without one.
+func valuesOf(name, raw string, dottedKeys []string) (values []string, err error) {
+	doc, err := parseYAMLDocument(raw)
 	if err != nil {
-		return nil, true, parseError(f.Name, SourcePulledIn, err)
+		return nil, parseError(name, SourcePulledIn, err)
 	}
 	settings, err := effectiveYAML(doc)
 	if err != nil {
-		return nil, true, err
+		return nil, err
 	}
 	for _, key := range dottedKeys {
 		segs, err := keySegments(key)
 		if err != nil {
-			return nil, true, err
+			return nil, err
 		}
 		var at any = settings
 		for _, seg := range segs {
@@ -554,11 +672,45 @@ func PulledInValues(givenName, kind string, dottedKeys ...string) (values []stri
 		}
 		text, err := valueText(at)
 		if err != nil {
-			return nil, true, err
+			return nil, err
 		}
 		values = append(values, text)
 	}
-	return values, true, nil
+	return values, nil
+}
+
+// ReplacedValue is the text of a YAML file of the ELN with another value for a
+// key that has one: change gets the value as the ELN reads it and returns the
+// new one. replaced is false, and the text the same, without a value or with
+// one that stays. Nothing is written or recorded.
+func ReplacedValue(name, raw, dottedKey string, change func(value string) (string, error)) (content string, replaced bool, err error) {
+	f, err := editableByName(name)
+	if err != nil {
+		return raw, false, err
+	}
+	values, err := valuesOf(name, raw, []string{dottedKey})
+	if err != nil || values[0] == "" {
+		return raw, false, err
+	}
+	value, err := change(values[0])
+	if err != nil || value == values[0] {
+		return raw, false, err
+	}
+	segs, err := keySegments(dottedKey)
+	if err != nil {
+		return raw, false, err
+	}
+	doc, err := parseYAMLDocument(raw)
+	if err != nil {
+		return raw, false, err
+	}
+	if _, err = setYAMLKey(doc, segs, value, f.ColonKeys, ""); err != nil {
+		return raw, false, err
+	}
+	if content, err = renderYAMLDocument(doc); err != nil {
+		return raw, false, err
+	}
+	return content, true, nil
 }
 
 // recordSet records a set: it replaces what was recorded for the key, for
@@ -773,7 +925,7 @@ func DeleteStructuredConfigKey(givenName, kind, dottedKey, section string) (chan
 	if err != nil {
 		return false, err
 	}
-	if _, statErr := os.Stat(p); statErr != nil {
+	if !hasPulledIn(givenName, p) {
 		undo := SnapshotEdit(givenName, kind, f.Name)
 		recordDelete(givenName, kind, key, section, false)
 		core.LogDecision(givenName, "config delete key").Str("file", f.Name).Str("key", key).
@@ -854,6 +1006,9 @@ func checkSectionFor(kind, section string) error {
 
 // AppPath is where a config file lives in the eln container.
 func AppPath(name string) string {
+	if f, ok := fileByName(name); ok {
+		name = f.inApp()
+	}
 	return path.Join(core.ElnAppDir, name)
 }
 

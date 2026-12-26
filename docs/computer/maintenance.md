@@ -148,7 +148,7 @@ snapshot (within ELN 4; there is no rollback to ELN 3 with chemOrc).
 
 - **What is kept**: `chem_orc.yml`; each instance's `compose.yml`, `compose.orc.yml`, `compose.override.yml`,
   the `old.*.compose.yml` copies an upgrade leaves, and the files in
-  `shared/pullin/` that `instance settings config` edits (`*.yml`, `config/*.yml`, `.env`); the proxy's
+  `shared/pullin/` that `instance settings config` edits (`*.yml`, `config/*.yml`, `.env`, `public/welcome-message.md`); the proxy's
   `compose.yml`, `*.conf` and Traefik's dynamic configuration; Dozzle's `compose.yml`.
   Nothing else: never backups, logs, parcels, restic repositories, lock files, or TLS
   keys and certificates (`*.key`, `*.pem`, `acme.json`). A file larger than 1 MiB is

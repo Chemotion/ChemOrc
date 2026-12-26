@@ -6,7 +6,7 @@ import { createAddressController } from "../util/address.js";
 import { createHealthController } from "../util/health.js";
 import { createNetworksController } from "./networks.js";
 import { createPrivilegesController } from "./privileges.js";
-import { ENV_FILE, configKindForFilename, createServicesConfigsController } from "./services-configs.js";
+import { ENV_FILE, WELCOME_FILE, configKindForFilename, createServicesConfigsController } from "./services-configs.js";
 
 const NO_ROUTING = { routed: false, noProxy: false };
 
@@ -90,6 +90,9 @@ export function createInstanceAreas({ notify, dialogs, getSelectedInstance }) {
     get envFile() {
       return configs.find((c) => c.name === ENV_FILE) ?? null;
     },
+    get welcomeFile() {
+      return configs.find((c) => c.name === WELCOME_FILE) ?? null;
+    },
     get fileRevision() {
       return fileRevision;
     },
@@ -163,6 +166,7 @@ export function createInstanceAreas({ notify, dialogs, getSelectedInstance }) {
       routing = NO_ROUTING;
       fetches = {};
       dialogs.open.configEditor = false;
+      dialogs.open.welcomeMessage = false;
     },
     // reset: the session ended; the file of the editor may hold passwords
     reset() {

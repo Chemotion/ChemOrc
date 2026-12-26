@@ -37,6 +37,30 @@ background. chemOrc asks for them in plain words, so you don't have to know the 
 ./chemOrc -q instance settings config set .env --key SMTP_PORT --value 587
 ```
 
+## Welcome message
+
+The ELN shows a text of yours on its start page, written in Markdown.
+**Anyone who can open the start page sees it, and new users also get it by e-mail.**
+
+- **In the dashboard**: Instance page, *Welcome Message*, **Edit**. The preview beside the text shows the
+  common Markdown (headings, lists, links, bold and italic, quotes, code); pictures are only named there.
+
+![The welcome message with its preview](../images/welcome-message.png)
+
+- **On the command line**: give a file, or leave `--file` out to write the text in your editor.
+
+```bash
+./chemOrc instance settings config set welcome-message.md --file message.md
+./chemOrc instance settings config set welcome-message.md          # opens the editor
+./chemOrc instance settings config view welcome-message.md
+./chemOrc instance settings config delete welcome-message.md       # no message any more
+```
+
+A running ELN shows a change at once, without a restart. chemOrc keeps the text in
+`shared/pullin/public/welcome-message.md` of the instance's folder, so it stays through restarts and
+upgrades; a text that is already there is the one you edit. The text can have up to 64 KiB. HTML in it
+stays plain text on the start page, but the ELN passes it on in the e-mail, so write Markdown only.
+
 ## ELN configuration files (`instance settings config`)
 
 The ELN reads its settings from files in its app folder (`config/*.yml`, `.env`). An instance can
@@ -54,7 +78,7 @@ changes only the key you set. Everything else stays: other sections (`shared:`, 
 | `config/converter.yml` | key by key | the file conversion settings; a list such as `ext` is given as `[.aif, .cif]` |
 
 Only the files of the optional services (spectra, converter, ketchersvc, indigo_service, pdftext)
-and `.env` are edited this way. Every other file of the ELN's app folder (`datacollectors.yml`,
+and `.env` are edited this way; the [welcome message](#welcome-message) is edited as one text. Every other file of the ELN's app folder (`datacollectors.yml`,
 `storage.yml`, `database.yml`, ...) is refused here; edit it with the dashboard's Workspace file
 explorer or `chemOrc system maintain files`. A copy of such a file an instance already has (from an
 earlier edit or a chemCLI 0.2 takeover) stays mounted and is rebuilt on an upgrade.

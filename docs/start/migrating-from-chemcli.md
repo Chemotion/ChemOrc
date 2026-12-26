@@ -27,7 +27,8 @@ so you can go back.
    runs, the free disk space, folders that belong to another user (root, made by Docker for chemCLI)
    and chemCLI's leftovers. For each instance it shows where its compose files go, what you added by
    hand that will be kept and win over chemOrc's own values (a variable such as `PUBLIC_URL`, a label,
-   a pinned image), and anything it cannot carry over.
+   a pinned image), and anything it cannot carry over. To see only this preview, start
+   `./chemOrc --dry-run`.
 5. **Let it stop the instances.** Every instance must be off. If one runs, chemOrc offers to stop them
    all with chemCLI's own compose files (`docker compose down`, up to 2 minutes each). The data in the
    volumes stays. If you say no, nothing changes.
@@ -42,8 +43,10 @@ so you can go back.
    in the [changelog](https://github.com/Chemotion/ChemOrc/blob/main/CHANGELOG.md). Scripts and
    cron jobs that call chemCLI are not changed by the takeover: change them to call chemOrc with the
    new command names, as `chemCLI.old` can no longer be run.
-9. **Take a snapshot soon.** A chemCLI backup lacks the key of the ELN's two-factor sign-in, a
-   chemOrc snapshot has it. See [Backups](../instance/backups.md).
+9. **Look at all instances at once.** The dashboard's *All Instances* page, or `instance check status --all`, shows
+   which run, which services they use and what is wrong. An ELN needs some minutes after its start.
+10. **Take a snapshot soon.** A chemCLI backup lacks the key of the ELN's two-factor sign-in, a
+   chemOrc snapshot has it. *Snapshot All Instances* on the Backups page takes one of each. See [Backups](../instance/backups.md).
 
 ![The dashboard after the takeover, with the list of the instances taken over](../images/takeover-instances.png)
 
@@ -74,12 +77,17 @@ so you can go back.
   extra networks or variables, or another restart policy. A top-level `networks: !override` becomes plain
   keys when that changes nothing; otherwise the preview warns about it. What the three files are for is in
   [Compose files of an instance](concepts.md#compose-files-of-an-instance).
+- **Addresses of services on another server**, in the ELN's files in `shared/pullin/config`, get the form chemOrc
+  gives them everywhere: a missing `/` at the end is added (`render/` for Ketcher) and logged. One without
+  `http://` or `https://` stays as it is: the ELN can't use it, and the preview names it so that you can
+  [correct it](../instance/services.md#a-service-from-another-server).
 - **More compose files.** Files that the instance's `.env` adds to `COMPOSE_FILE` after chemCLI's two are
   not carried over: chemCLI's own commands never used them. The preview and the report name them; they stay
   where they are and are in the archive. If you want their settings, copy them into
   `compose.override.yml` and restart the instance. A `COMPOSE_FILE` that doesn't start with chemCLI's two
   files, or a `.env` that is a symbolic link, stops the takeover until you change it.
-- **The backups** in `shared/backup` become snapshots in the instance's `backup` folder. If the instance
+- **The backups** in `shared/backup` become snapshots in the instance's `backup` folder. chemCLI often left them to
+  root; they are handed to you, so that only you can read them. If the instance
   mounted another folder at `/backup`, or `shared/backup` is a link (to a NAS, say), that folder becomes the
   [folder of its snapshots](../instance/backups.md#choosing-the-folder-on-this-computer): the backups stay
   there, nothing is copied to this computer's disk, and the mount is not carried into
@@ -91,7 +99,7 @@ Stop the instances (`./chemOrc off -i <name>`). Delete `chem_orc.yml` and, in ea
 `compose.yml`, `compose.orc.yml`, `compose.override.yml` and `.env`. Unpack the archive in the folder
 (`tar -xzf migration-from-chemCLI-<YYYYMMDD-HHMMSS>.tar.gz`) and use chemCLI 0.2.33: some older 0.2 releases
 no longer start. An instance that chemOrc upgraded in the meantime keeps its newer database, so go back
-only with an ELN version that chemCLI knows.
+only with an ELN version that chemCLI knows. You can move to chemOrc again later in the same way.
 
 > ### On the command line
 >

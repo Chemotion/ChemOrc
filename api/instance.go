@@ -76,6 +76,11 @@ func handleGetInstance(c *marten.Ctx) error {
 	if err := instanceValidate(name); err != nil {
 		return c.BadRequest(err.Error())
 	}
+	return c.OK(instanceSummary(name))
+}
+
+// instanceSummary is an instance at a glance.
+func instanceSummary(name string) marten.M {
 	// upgradeRequired: why the instance must be upgraded before anything
 	// but upgrade, off, backups and remove works on it (ELN below
 	// core.MinimumELNVersion); "" otherwise.
@@ -83,7 +88,7 @@ func handleGetInstance(c *marten.Ctx) error {
 	if err := core.RefuseBelowMinimumELN(name); err != nil {
 		upgradeRequired = err.Error()
 	}
-	return c.OK(marten.M{
+	return marten.M{
 		"name":            name,
 		"status":          core.InstanceStatus(name),
 		"elnVersion":      core.GetELNVersion(name),
@@ -96,7 +101,7 @@ func handleGetInstance(c *marten.Ctx) error {
 		// what the last check of the ELN patch feed offered, and how many
 		// local patches the instance has, as `instance check status` says
 		"patchFeed": patchFeedStatus(name),
-	})
+	}
 }
 
 func handleGetSelectedInstance(c *marten.Ctx) error {

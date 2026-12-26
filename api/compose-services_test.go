@@ -149,8 +149,8 @@ func TestToggleOfAServiceThatGoesWithAnotherIsRefused(t *testing.T) {
 	}
 }
 
-// The one file of the list that no service owns says what it holds.
-func TestConfigListDescribesTheEnvFile(t *testing.T) {
+// The files of the list that no service owns say what they hold.
+func TestConfigListDescribesTheOwnerlessFiles(t *testing.T) {
 	teardown := apiTestSetup(t)
 	defer teardown()
 	server := servicesAPIFixture(t)
@@ -162,10 +162,7 @@ func TestConfigListDescribesTheEnvFile(t *testing.T) {
 		t.Fatalf("files %v err %v: %s", files, err, rec.Body)
 	}
 	for _, f := range files {
-		want := ""
-		if f.Name == core.InstanceEnvFilename {
-			want = core.EnvFilePurpose
-		}
+		want := map[string]string{core.InstanceEnvFilename: core.EnvFilePurpose, core.WelcomeMessageFile: core.WelcomeMessagePurpose}[f.Name]
 		if f.Purpose != want {
 			t.Errorf("%s: purpose %q, want %q", f.Name, f.Purpose, want)
 		}

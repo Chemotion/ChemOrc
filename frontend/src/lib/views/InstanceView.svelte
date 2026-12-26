@@ -27,6 +27,7 @@
   let {
     services = [], // GET .../services
     envFile = null, // the .env among GET .../configs, null until read
+    welcomeFile = null, // the welcome message among them, null until read
     // the fetch state ({loading, error}) per area: services, configs,
     // privileges, networks, address, status
     fetches = {},
@@ -57,6 +58,7 @@
     onSetProxyRouting,
     onOpenConfigEditor,
     onConfirmDeleteConfig,
+    onEditWelcomeMessage,
     onOpenDuplicateModal,
     onOpenRollbackModal,
     onOpenUpgradeModal,
@@ -361,6 +363,23 @@
                 onclick={() => onConfirmDeleteConfig?.(envFile.name)}>Restore</button
               >
             {/if}
+          </OpEntry>
+
+          <OpEntry
+            title="Welcome Message"
+            description={welcomeFile?.purpose || "Text on the ELN's start page."}
+            info="Opens an editor with a preview. A running ELN shows a change at once, without a restart, and the text stays through restarts and upgrades."
+          >
+            {#if welcomeFile}
+              <span class="status-tag">{welcomeFile.exists ? "Set" : "None"}</span>
+            {/if}
+            <button
+              class="btn btn-sm btn-neutral"
+              aria-label="Edit the welcome message"
+              title="Edit the welcome message"
+              disabled={locked || $loading || !welcomeFile}
+              onclick={() => onEditWelcomeMessage?.()}>Edit</button
+            >
           </OpEntry>
 
           <OpEntry

@@ -155,7 +155,7 @@ var dryRunSweepTable = map[string]dryRunSweepCase{
 	"instance settings privileges minimal":       {},
 	"instance settings privileges standard":      {},
 	"instance settings services":                 {},
-	"instance settings services address":         {args: []string{"ketchersvc", "https://ketcher.example.org"}, say: []string{"[DRY-RUN] Would let the ELN of testinst get ketchersvc from https://ketcher.example.org/render"}},
+	"instance settings services address":         {args: []string{"ketchersvc", "https://ketcher.example.org"}, say: []string{"[DRY-RUN] Would let the ELN of testinst get ketchersvc from https://ketcher.example.org/render/"}},
 	"instance settings services disable":         {args: []string{"ketchersvc"}, say: []string{"[DRY-RUN] Would mark service ketchersvc disabled"}},
 	"instance settings services enable":          {args: []string{"ketchersvc"}, say: []string{"[DRY-RUN] Would mark service ketchersvc enabled"}},
 	"instance settings services list":            {},

@@ -85,6 +85,17 @@ You can act on a non-selected instance for one command without switching, using
 ./chemOrc instance check status -i staging
 ```
 
+**All of them at a glance:** the dashboard's *All Instances* page has one row for each instance, with its state,
+containers, active users (signed in within the last six months), optional services and newest backups. A click on a
+column's heading sorts by it. What is wrong stands below the row, and **Only what needs
+attention** hides the others. A click opens the instance, its services or its backups.
+
+![All Instances: one row for each instance, with what is wrong below it](../images/all-instances.png)
+
+```bash
+./chemOrc instance check status --all
+```
+
 ## The address of an instance
 
 To change the address an instance is reached at, run `./chemOrc instance settings address https://eln.example.org`: it saves the address in `chem_orc.yml` and in the instance's `PUBLIC_URL`, and asks whether to restart a running instance (`--restart` does so without asking). Without the address on the command line it asks for it: the answer starts as `https://`, which you may delete, and an entry that is no address (no `http://` or `https://`, no host name, a bad port) is refused with the reason and asked again; `instance new fresh` asks for its web address the same way. The dashboard has the same under **Address** on the instance's page (an address field and **Change**); it offers the restart too.

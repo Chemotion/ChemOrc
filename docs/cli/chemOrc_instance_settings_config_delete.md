@@ -4,7 +4,7 @@ Give an instance the eln image's own config file back
 
 ### Synopsis
 
-Give an instance the eln image's own config file back: chemOrc writes the image's file into the app volume (the copy the ELN reads) and removes the instance's copy in shared/pullin. It accepts only the names `instance settings config list` shows: config/<file>.yml (e.g. config/spectra.yml) or .env; any other path is refused. With --key, only that key of a file edited key by key gets the value the image's file has (or goes, when the image's file doesn't have it); the rest of the file stays.
+Give an instance the eln image's own config file back: chemOrc writes the image's file into the app volume (the copy the ELN reads) and removes the instance's copy in shared/pullin. It accepts only the names `instance settings config list` shows: config/<file>.yml (e.g. config/spectra.yml) or .env; any other path is refused. For welcome-message.md it removes the text from the start page, without a restart. With --key, only that key of a file edited key by key gets the value the image's file has (or goes, when the image's file doesn't have it); the rest of the file stays.
 
 ```
 chemOrc instance settings config delete [filename] [flags]

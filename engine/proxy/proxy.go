@@ -1321,11 +1321,11 @@ func warnEnvPublicURLConflicts() {
 		return
 	}
 	for _, inst := range sortedInstances(instances) {
-		raw, err := os.ReadFile(core.WorkPath(core.InstancesWord, inst.Instance.Name, config.AllowedConfigs[".env"]))
+		raw, err := config.GetInstanceConfig(inst.Name, ".env")
 		if err != nil {
 			continue
 		}
-		userURL := envFilePublicURL(string(raw))
+		userURL := envFilePublicURL(raw)
 		ours := inst.PublicURL()
 		if userURL == "" || strings.TrimRight(userURL, "/") == strings.TrimRight(ours, "/") {
 			continue

@@ -236,19 +236,20 @@ func TestConfigSetOffersRestartOnlyWhenRunningAndChanged(t *testing.T) {
 	}
 }
 
-// Every file is edited key by key: there is no way to give it as raw text.
+// The settings files are edited key by key: there is no way to give one as raw
+// text (--file is the welcome message's).
 func TestConfigSetHasNoRawTextFlags(t *testing.T) {
 	teardown := testSetup(t)
 	defer teardown()
 
-	for _, flag := range []string{"--content", "--file"} {
+	for flag, want := range map[string]string{"--content": "unknown flag", "--file": "edited key by key"} {
 		var err error
 		captureOutput(func() {
 			rootCmd.SetArgs([]string{"instance", "settings", "config", "set", "config/converter.yml", flag, "x"})
 			err = rootCmd.Execute()
 		})
-		if err == nil || !strings.Contains(err.Error(), "unknown flag") {
-			t.Errorf("%s: err = %v, want an unknown flag", flag, err)
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: err = %v, want %q", flag, err, want)
 		}
 		resetCommandFlagsRecursively(rootCmd)
 	}

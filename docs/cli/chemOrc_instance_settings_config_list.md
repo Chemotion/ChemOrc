@@ -4,7 +4,7 @@ List the ELN config files chemOrc edits and whether the instance has its own cop
 
 ### Synopsis
 
-List the ELN config files chemOrc edits. A file the instance has a copy of (in shared/pullin) replaces the eln image's own file at every start; the others are the image's. Each file is edited key by key with `config set --key --value`.
+List the ELN config files chemOrc edits. A file the instance has a copy of (in shared/pullin) replaces the eln image's own file at every start; the others are the image's. Each file is edited key by key with `config set --key --value`, except welcome-message.md, the text on the ELN's start page, which is one text.
 
 ```
 chemOrc instance settings config list [flags]

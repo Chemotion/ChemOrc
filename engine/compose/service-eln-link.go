@@ -56,6 +56,16 @@ func serviceUse(givenName, service string, container bool) ServiceUse {
 	return ServiceUse{Source: core.ServiceElsewhere, Address: address}
 }
 
+// AddressInUse is the address of a service as the ELN's own file has it, ""
+// for none.
+func AddressInUse(givenName, service string) string {
+	address, _, err := elnAddress(givenName, service)
+	if err != nil {
+		core.LogDebugErr(err, "Could not read the address of %s in the ELN's file of %s", service, givenName)
+	}
+	return address
+}
+
 // elnAddress is the address of a service in the instance's own copy of the
 // ELN's file; own is false without such a copy, or without a row that says
 // where it is.
@@ -104,9 +114,25 @@ func isLoopback(host string) bool {
 	return strings.EqualFold(strings.TrimSuffix(host, "."), "localhost") || ip != nil && (ip.IsLoopback() || ip.IsUnspecified())
 }
 
-// CheckedServiceAddress is the address of another server as the ELN needs it
-// for a service (its row's AddressPath), or why it can't be one.
+// CheckedServiceAddress is the address of another server as the ELN of an
+// instance is given it (ServiceAddressForm), or why it can't be one.
 func CheckedServiceAddress(givenName, service, address string) (string, error) {
+	address, err := ServiceAddressForm(service, address)
+	if err != nil {
+		return "", err
+	}
+	if isOwnAddress(givenName, service, address) {
+		return "", core.ToError("%s is the container of this instance, not another server", address)
+	}
+	return address, nil
+}
+
+// ServiceAddressForm is an address in the form the ELN needs, or why it can't
+// be one. It starts with http:// or https:// and ends in "/": the ELN puts
+// the page it asks right behind it. Where the ELN puts none (the row's
+// AddressEnd) the address ends in that page. A missing end is added, a missing
+// start is refused.
+func ServiceAddressForm(service, address string) (string, error) {
 	link, ok := core.ServiceElnLinkFor(service)
 	if !ok || link.Key == "" {
 		return "", core.ToError("the ELN takes no address for %s", service)
@@ -114,7 +140,7 @@ func CheckedServiceAddress(givenName, service, address string) (string, error) {
 	u, err := url.Parse(strings.TrimSpace(address))
 	switch {
 	case err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "":
-		return "", core.ToError("the address of %s must be a full web address, like https://%s.example.org", service, strings.ReplaceAll(service, "_", "-"))
+		return "", core.ToError("the address of %s must be a full web address that starts with http:// or https://, like https://%s.example.org", service, strings.ReplaceAll(service, "_", "-"))
 	case u.User != nil:
 		return "", core.ToError("the address of %s must not hold a user name or password", service)
 	case u.RawQuery != "" || u.ForceQuery || u.Fragment != "":
@@ -123,16 +149,15 @@ func CheckedServiceAddress(givenName, service, address string) (string, error) {
 		return "", core.ToError("the address of %s has a port that is no number between 1 and %d", service, core.MaxPort)
 	case isLoopback(u.Hostname()):
 		return "", core.ToError("%s would be the container of the ELN itself: give the name or address other computers reach that server at", u.Hostname())
-	case isOwnAddress(givenName, service, u.String()):
-		return "", core.ToError("%s is the container of this instance, not another server", u.String())
 	}
-	if (u.Path == "" || u.Path == "/") && link.AddressPath != "" {
-		u.Path = link.AddressPath
+	form := u.String()
+	if !strings.HasSuffix(form, "/") {
+		form += "/"
 	}
-	if link.AddressPath == "/" && !strings.HasSuffix(u.Path, "/") {
-		u.Path += "/"
+	if link.AddressEnd != "" && !strings.HasSuffix(form, "/"+link.AddressEnd+"/") {
+		form += link.AddressEnd + "/"
 	}
-	return u.String(), nil
+	return form, nil
 }
 
 // syncElnFile tells the ELN where it gets a service, in the file and key of

@@ -60,7 +60,7 @@ func handleGetServiceLogs(c *marten.Ctx) error {
 
 	return c.OK(marten.M{
 		"service": service,
-		"logs":    logs,
+		"logs":    core.TerminalText(logs),
 	})
 }
 

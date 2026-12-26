@@ -25,8 +25,10 @@ export function configKindForFilename(configs, filename) {
   return (cfg && cfg.kind) || null;
 }
 
-// The editable file that belongs to no service.
+// The editable files that belong to no service. The welcome message is one
+// text, not edited key by key.
 export const ENV_FILE = ".env";
+export const WELCOME_FILE = "welcome-message.md";
 
 import { createAreaFetcher } from "./load-state.svelte.js";
 import { apiFetch, getJSON, instancePath, sendJSON } from "./api.js";

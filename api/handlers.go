@@ -57,6 +57,7 @@ func instanceUpValidate(input string) error {
 type flushingWriter struct {
 	writer  io.Writer
 	flusher http.Flusher
+	text    core.TerminalTextWriter // colours and the like are for a terminal
 	mu      sync.Mutex
 	gone    bool // the client went away (a reload, a closed tab)
 }
@@ -71,7 +72,8 @@ func (fw *flushingWriter) Write(p []byte) (int, error) {
 	if fw.gone {
 		return len(p), nil
 	}
-	if _, err := fw.writer.Write(p); err != nil {
+	fw.text.W = fw.writer
+	if _, err := fw.text.Write(p); err != nil {
 		fw.gone = true
 		core.ZLog.Info().Err(err).Msg("The dashboard stopped reading an operation's output (page reloaded or closed); the operation goes on, its output is in the log")
 		return len(p), nil

@@ -4,7 +4,9 @@
 // the limit and the warning); this only words it.
 
 // describeFreshness turns the backend's backupFreshness into
-// { snapshot, archive, limit, stale, warning }, or null without one.
+// { snapshot, archive, limit, stale, snapshotStale, archiveStale, warning }, or
+// null without one. With a schedule each kind is overdue by itself; without
+// one the newer of both is, so both are.
 export function describeFreshness(f) {
   if (!f) return null;
   const age = (at, words) => (at ? `${words} old` : "none");
@@ -16,6 +18,8 @@ export function describeFreshness(f) {
     archive: age(f.archive, f.archiveAge),
     limit,
     stale: !!f.stale,
+    snapshotStale: !!f.stale && (!f.scheduled || !!f.snapshotOverdue),
+    archiveStale: !!f.stale && (!f.scheduled || !!f.archiveOverdue),
     warning: f.stale ? `Backups are overdue: ${f.warning}.` : ""
   };
 }

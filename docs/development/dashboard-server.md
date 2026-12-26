@@ -359,7 +359,7 @@ and is tied to it by `aria-describedby`), `BackupsPage` (the Backups tab, around
 `BackupsView`, whose parts are in `components/backups/`: the status cards, *Back up now*, the list with
 one row per backup, and the folded settings; `lib/util/backup-join.js` joins the lists of the two places
 and `lib/util/backup-status.js` words the cards and summaries), `ServicesPage` (around `ServicesPanel`), `HelpView` (the links and
-`SupportBundlePanel`), `UsersView`, `LogsView` (`ServiceLogs` and
+`SupportBundlePanel`), `OverviewView` (all instances, see below), `UsersView`, `LogsView` (`ServiceLogs` and
 `ChemOrcLog`), `TerminalView`/`TerminalConsole` (the xterm-based PTY console over the
 WebSocket endpoint, kept mounted so consoles survive tab switches), `WorkspaceExplorer`/
 `WorkspaceFileModal`, `PluginsView` (proxy, Dozzle), `AirgapView` (`ParcelRequestCard`, `ParcelPanel`) and `AdvancedView`
@@ -370,6 +370,18 @@ whenever the session is invalid, unreachable for 5 minutes, or after logout — 
 `api`-side session design in section 6). Each is a fairly conventional Svelte
 component taking props/callbacks from `App.svelte`; the domain-module split above is
 where the actual state/fetch logic lives, not in these files.
+
+**All Instances** reads in two steps. `GET /api/system/overview` (`api/overview.go`) gives every instance at once, sorted by
+name: what `GET /api/instances/:name` says, its public address and where its optional services come from
+(`engine.ServiceSources`, files only). It looks at `core.OverviewAtOnce` instances at a time, and one that can't be read
+stays in the list. The health asks containers and other servers and is slow, so `lib/state/overview.svelte.js` fetches
+`GET /api/instances/:name/health` afterwards, four at a time, for the running instances that need no upgrade. It reads again
+each minute while the page is open, not while an operation runs, and forgets everything at the log-out.
+`lib/util/overview.js` words the rows with the helpers of the Instance page's header, and sorts them. The active users
+are part of the health: one query to the database, because starting Rails in every instance each minute would be too much.
+
+**The side bar on a short screen.** Only the brand and the last row (theme, Log Out) are fixed. The pages, the tools and
+the host details are in `.rail-scroll` (`app.css`), which closes up below 900 px and scrolls when that is not enough.
 
 Around the pages, `App.svelte` places `Rail`, `Notices` (the messages above the page),
 `BlockingOverlays` (the screens that cover it while chemOrc is updated, the server does not

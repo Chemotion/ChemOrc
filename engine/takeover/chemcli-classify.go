@@ -1131,7 +1131,7 @@ func chemOrcSetsEnv(service string) map[string]bool {
 func adminShadows(admin *yaml.Node) (shadows []string) {
 	for i := 0; i+1 < len(admin.Content); i += 2 {
 		if key, tag := admin.Content[i].Value, customTag(admin.Content[i+1]); topLevelSections[key] && tag != "" {
-			shadows = append(shadows, core.ToSprintf("%s (%s: it replaces the %s of %s and %s; take the tag away before you route this instance through %s's Traefik proxy)", key, tag, key, core.ComposeFilename, core.OrcComposeFilename, core.NameCLI))
+			shadows = append(shadows, core.ToSprintf("%s (%s: it replaces the %s of %s and %s)", key, tag, key, core.ComposeFilename, core.OrcComposeFilename))
 		}
 	}
 	services := core.FindMapValue(admin, "services")

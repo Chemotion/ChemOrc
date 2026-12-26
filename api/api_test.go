@@ -813,10 +813,32 @@ services:
 		{"ketchersvc/check", `{"address":"ftp://k.example.org"}`, http.StatusBadRequest, "full web address"},
 		{"eln/check", `{"address":"https://k.example.org"}`, http.StatusBadRequest, "takes no address"},
 		// the address as the ELN needs it; nothing runs here that could ask it
-		{"ketchersvc/check", `{"address":"https://k.example.org"}`, http.StatusOK, `"address":"https://k.example.org/render"`},
+		{"ketchersvc/check", `{"address":"https://k.example.org"}`, http.StatusOK, `"address":"https://k.example.org/render/"`},
 	} {
 		if rec := post(c.path, c.body); rec.Code != c.status || !strings.Contains(rec.Body.String(), c.answer) {
 			t.Errorf("%s %s: %d %s", c.path, c.body, rec.Code, rec.Body.String())
+		}
+	}
+}
+
+// An address in use is checked as the ELN has it, not completed.
+func TestServiceCheckOfTheAddressInUse(t *testing.T) {
+	defer apiTestSetup(t)()
+	path := core.JoinPath(core.WorkDir, core.InstancesWord, "testinst-12345", config.AllowedConfigs["config/converter.yml"])
+	if err := core.MkdirAllDefault(filepath.Dir(path)); err != nil {
+		t.Fatal(err)
+	}
+	if err := core.WriteFileDefault(path, []byte("production:\n  :url: https://c.example.org\n")); err != nil {
+		t.Fatal(err)
+	}
+	server := NewServer()
+	for address, want := range map[string]string{"https://c.example.org": "https://c.example.org", "https://d.example.org": "https://d.example.org/"} {
+		req := httptest.NewRequest("POST", "/api/instances/testinst/services/converter/check", strings.NewReader(`{"address":"`+address+`"}`))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		server.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"address":"`+want+`"`) {
+			t.Errorf("%s: %d %s", address, rec.Code, rec.Body.String())
 		}
 	}
 }

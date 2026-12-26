@@ -27,6 +27,8 @@
   import Rail from "./lib/components/Rail.svelte";
   import AdvancedView from "./lib/views/AdvancedView.svelte";
   import { asking } from "./lib/state/ask.svelte.js";
+  import OverviewView from "./lib/views/OverviewView.svelte";
+  import { createOverview } from "./lib/state/overview.svelte.js";
   import AirgapView from "./lib/views/AirgapView.svelte";
   import {
     apiToken as storeApiToken,
@@ -206,6 +208,7 @@
     adminFollowUp.reset();
     host.reset();
     logsPage.reset();
+    overview.reset();
     operations.reset();
     feedback.clear();
     startPageChosen = false;
@@ -390,6 +393,16 @@
     onSwitched: logsPage.followSelected // the Logs page too shows the new one
   });
 
+  // every instance at a glance (the All Instances page, which starts and stops it)
+  const overview = createOverview({ isPaused: () => connectionState !== "connected" || operations.running });
+
+  // openInstance switches to an instance and opens one of its pages
+  function openInstance(name, page) {
+    leaving(async () => {
+      if (name === selected.name || (await selected.select(name))) openPage(page);
+    });
+  }
+
   // Polling intervals
   let statusPollInterval;
   let polling = false; // a slow answer isn't asked for again meanwhile
@@ -566,6 +579,8 @@
       if (currentPage === "instance") {
         systemToolsState.fetchKeptLogins();
       }
+      // the All Instances page stays open behind the login: it reads again
+      if (currentPage === "overview") overview.read();
       settingsState.fetchTools(); // the sidebar's Tools
       // Load host info
       await host.fetchInfo();
@@ -709,6 +724,7 @@
       <InstanceView
         services={areas.services}
         envFile={areas.envFile}
+        welcomeFile={areas.welcomeFile}
         fetches={areas.fetches}
         onretry={(area) => readAgain(area)}
         privileges={areas.privileges}
@@ -728,6 +744,7 @@
         onSetAddress={(address) => areas.setAddress(address)}
         onSetProxyRouting={(routed) => areas.setProxyRouting(routed)}
         onOpenConfigEditor={({ name, kind }) => areas.openFile(name, kind)}
+        onEditWelcomeMessage={() => (dialogs.open.welcomeMessage = true)}
         onConfirmDeleteConfig={(name) => areas.servicesConfigs.confirmDeleteConfig(name)}
         onOpenDuplicateModal={forms.openDuplicate}
         onOpenRollbackModal={() => forms.openRestoreWizard()}
@@ -774,6 +791,8 @@
         bind:reference={logsPage.reference}
         onNewInstance={() => (dialogs.open.newInstance = true)}
       />
+    {:else if currentPage === 'overview'}
+      <OverviewView {overview} onOpen={openInstance} onNewInstance={() => (dialogs.open.newInstance = true)} />
     {:else if currentPage === 'workspace'}
       <WorkspaceExplorer
         workspaceFiles={$storeWorkspaceFiles}

@@ -608,6 +608,90 @@ func TestTakeOverChemCLIFailureAtEachStep(t *testing.T) {
 	}
 }
 
+// chemCLI's backups are root's even in a folder that is the user's: they are
+// made the user's before they are moved, and nothing else in the folder is. A
+// failure of that leaves the folder as it was.
+func TestTakeOverChemCLIBackupsOfRoot(t *testing.T) {
+	for _, chownErr := range []error{nil, coretest.ErrStubFailed} {
+		dir := takeoverFolder(t)
+		stubChemCLIDocker(t)
+		fixedTakeoverClock(t)
+		folder := filepath.Join(dir, core.InstancesWord, fixtureMain, "shared", "backup")
+		calls := foreignBackup(t, dir, chownErr)
+		claimed := false
+		core.OwnedByCurrentUser = func(path string) (bool, error) {
+			return claimed || path == folder || filepath.Dir(path) != folder, nil
+		}
+		exec := core.ExecCommand
+		core.ExecCommand = func(stdin io.Reader, name string, args ...string) ([]byte, error) {
+			out, err := exec(stdin, name, args...)
+			claimed = claimed || err == nil && args[0] == "run"
+			return out, err
+		}
+		before := coretest.SnapshotTree(t, dir)
+		_, err := takeOverFixture(t)
+		if len(*calls) != 1 || !strings.Contains((*calls)[0], folder+":/claim") || !strings.Contains((*calls)[0], "backup.data.tar.gz") || strings.Contains((*calls)[0], "-R") {
+			t.Errorf("claims = %q", *calls)
+		}
+		if chownErr == nil {
+			if err != nil || !claimed {
+				t.Errorf("claimed %v, err = %v", claimed, err)
+			}
+			continue
+		}
+		if err == nil || !strings.Contains(err.Error(), "sudo chown") || !strings.Contains(err.Error(), "nothing was changed") {
+			t.Errorf("err = %v", err)
+		}
+		sameTree(t, before, coretest.SnapshotTree(t, dir))
+	}
+}
+
+// A folder that was taken over, went back to chemCLI and is taken over again
+// still has the copy of its key: it keeps it.
+func TestTakeOverChemCLIAgainKeepsTheKey(t *testing.T) {
+	takeoverFolder(t)
+	stubChemCLIDocker(t)
+	fixedTakeoverClock(t)
+	key, id, err := core.NewInstallationKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := core.WriteInstallationFile(core.InstallationFilePath(), key, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := takeOverFixture(t); err != nil {
+		t.Fatal(err)
+	}
+	conf, err := os.ReadFile(core.WorkPath(core.DefaultConfigFilepath))
+	if err != nil || !strings.Contains(string(conf), key.Seed) {
+		t.Errorf("chem_orc.yml doesn't hold the key kept (%v)", err)
+	}
+	if _, got, err := core.ReadInstallationFile(core.InstallationFilePath()); err != nil || got != id {
+		t.Errorf("the copy's id = %q, %v; want %q", got, err, id)
+	}
+}
+
+// A damaged copy of the key is a problem the preview names, before anything
+// is stopped; the takeover itself doesn't replace it either.
+func TestTakeOverChemCLIDamagedKey(t *testing.T) {
+	dir := takeoverFolder(t)
+	stubChemCLIDocker(t)
+	fixedTakeoverClock(t)
+	if err := os.WriteFile(core.InstallationFilePath(), []byte("not a key"), core.PrivateFileMode); err != nil {
+		t.Fatal(err)
+	}
+	before := coretest.SnapshotTree(t, dir)
+	p, err := PreviewChemCLITakeover()
+	if err != nil || len(p.Problems) != 1 || !strings.Contains(p.Problems[0], "installation's key") {
+		t.Fatalf("problems = %q, %v", p.Problems, err)
+	}
+	p.Problems = nil
+	if _, err := TakeOverChemCLI(p); err == nil || strings.Contains(err.Error(), "exists") || !strings.Contains(err.Error(), "nothing was changed") {
+		t.Errorf("err = %v", err)
+	}
+	sameTree(t, before, coretest.SnapshotTree(t, dir))
+}
+
 // A chemCLI 0.2 folder whose shared/backup is on another disk (a mount point,
 // or a link to a NAS) is taken over as well: its backups are copied into the
 // backup folder; and a failure after the move puts everything back.

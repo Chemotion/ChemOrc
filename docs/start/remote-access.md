@@ -21,6 +21,9 @@ tunnel**: no port is opened to the network, and the connection is encrypted by S
 4. **Ctrl-C** on your computer closes the tunnel only. The server keeps running, for the next time. Stop
    it with **Logout** in the dashboard, or with Ctrl-C where it runs.
 
+**`gui headless` ends with its terminal.** When you close the SSH session you started it in, the dashboard stops.
+To leave it running, start it inside `tmux` or `screen`. `gui connect` ends with its terminal too, and closes the tunnel.
+
 A lost connection is repaired by itself: `gui connect` says "Connection lost; reconnecting..." and tries
 again with growing pauses, on the same local port, so your browser session goes on.
 

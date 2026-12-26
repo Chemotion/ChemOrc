@@ -530,7 +530,8 @@ export async function mockApi(page, state) {
     if (path === "/api/instances/testinst/configs") {
       return json([
         { name: "config/spectra.yml", kind: "spectra", exists: true, template: "production:\n  # spectra\n" },
-        { name: ".env", kind: "env", exists: false, purpose: "Environment settings of the ELN" }
+        { name: ".env", kind: "env", exists: false, purpose: "Environment settings of the ELN" },
+        { name: "welcome-message.md", kind: "", exists: true, purpose: "Text on the ELN's start page, written in Markdown", note: "Anyone who can open the start page sees this text. New users also get it by e-mail." }
       ]);
     }
     if (path === "/api/instances/testinst/address") {
@@ -546,8 +547,11 @@ export async function mockApi(page, state) {
       state.noProxy = !body.routed;
       return json({ address: state.address, routed: body.routed, noProxy: state.noProxy, changed, restartNeeded: changed && state.instanceStatus === "Up", message: "Saved." });
     }
+    if (path === "/api/system/overview") {
+      return json([{ name: "testinst", status: state.instanceStatus, elnVersion: "4.0.2", address: state.address, services: [{ name: "spectra", source: state.spectraEnabled ? "here" : "off" }] }]);
+    }
     if (path === "/api/instances/testinst/health") {
-      return json(state.health || { up: true, running: 9, services: 9, jobs: { waiting: 0, running: 0, failingCount: 0 }, problems: [] });
+      return json(state.health || { up: true, running: 9, services: 9, jobs: { waiting: 0, running: 0, failingCount: 0 }, users: { active: 5, total: 12, months: 6 }, problems: [] });
     }
     if (path === "/api/instances/testinst/privileges") {
       if (method === "POST") {

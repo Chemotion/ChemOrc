@@ -216,6 +216,15 @@ describe('where a service comes from', () => {
     expect(sent('/source').at(-1)).toEqual({ source: 'here', address: '' });
   });
 
+  it('shows the address that was saved, not the typed one', async () => {
+    answer = { ...answer, address: `${FAR}/` };
+    await open();
+    await typeServer(FAR);
+    await waitFor(() => expect(sent('/source')).toEqual([{ source: 'elsewhere', address: `${FAR}/` }]));
+    await waitFor(() => expect(screen.getByLabelText('Address of spectra')).toHaveValue(`${FAR}/`));
+    expect(screen.getByRole('button', { name: 'Check' })).toBeInTheDocument();
+  });
+
   it('asks before it uses a server that does not answer as the service does', async () => {
     answer = { address: FAR, state: 'fails', text: 'it refuses the connection' };
     await open();

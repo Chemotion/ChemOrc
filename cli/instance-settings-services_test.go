@@ -228,7 +228,7 @@ func TestServicesAddress(t *testing.T) {
 		}
 		return compose.ServiceStatus{}
 	}
-	const address = "https://ketcher.example.org/render"
+	const address = "https://ketcher.example.org/render/"
 	for _, step := range []struct {
 		args    []string
 		source  string

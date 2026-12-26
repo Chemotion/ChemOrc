@@ -395,7 +395,7 @@ func GetEnvValues(givenName string) (map[string]string, error) {
 // none. Unlike GetEnvValues it never looks into the image, which can take long.
 func OwnEnvValues(givenName string) (map[string]string, bool) {
 	path, err := GetConfigPath(givenName, envFile)
-	if err != nil || !core.ExistingFile(path) {
+	if err != nil || !hasPulledIn(givenName, path) {
 		return nil, false
 	}
 	values, err := GetEnvValues(givenName)

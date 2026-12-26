@@ -287,7 +287,9 @@ func UnsentStamps(sets []SnapshotInfo) []string {
 
 // markRetention marks, in backups (newest first), which sets the retention r
 // keeps at now, and why. The newest full (restorable) set is always kept,
-// whatever r says, so a prune never leaves an instance without one.
+// whatever r says, so a prune never leaves an instance without one. When that
+// one failed its last verification, the newest full set that did not is kept
+// as well: the damaged one may not be restorable.
 // Full sets share the weekly and monthly places among themselves, and the
 // other sets (database-only dumps) theirs: a dump never takes the place of
 // a full set.
@@ -349,12 +351,23 @@ func markRetention(backups []SnapshotInfo, now time.Time, r Retention) {
 			}
 		}
 	}
+	newestSeen := false
 	for idx := range backups {
-		if b := &backups[idx]; b.Full {
-			if !b.Keep {
-				b.Keep = true
+		b := &backups[idx]
+		if !b.Full {
+			continue
+		}
+		damaged := b.Verified != nil && !b.Verified.OK
+		if !b.Keep && (!newestSeen || !damaged) {
+			b.Keep = true
+			if newestSeen {
+				b.Reason = "Newest snapshot without known damage (always kept); " + b.Reason
+			} else {
 				b.Reason = "Newest restorable snapshot (always kept); " + b.Reason
 			}
+		}
+		newestSeen = true
+		if !damaged {
 			break
 		}
 	}

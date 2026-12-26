@@ -96,7 +96,7 @@ var periodWords = []string{"disabled", "hourly", "daily", "weekly", "monthly"}
 var fileFlags = []string{
 	flagKeyFile, flagOutput, flagScan, flagCredentialsFile, flagStorageLoginsFile, flagStorageKeyFile, flagArchivePasswordFile, flagAdminPasswordFile, flagFolderPath,
 	"db", "data", "folder", "settings", "secrets", "from", "out", "output", "request", flagSave, flagSecretFile,
-	flagSSLCert, flagSSLKey, flagSSLChain, "password-file", "url-file",
+	flagSSLCert, flagSSLKey, flagSSLChain, "password-file", "url-file", flagMessageFile,
 }
 
 // flagSuggestion is what Tab offers as the value of a flag of the command at
