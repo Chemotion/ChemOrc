@@ -535,6 +535,8 @@ func registerSystemRoutes(api *marten.Group) {
 	api.GET("/system/info", handleGetSystemInfo)
 	// GET /api/system/chemorc-update -> is a newer chemOrc released
 	api.GET("/system/chemorc-update", handleChemOrcUpdateCheck)
+	// GET /api/system/overview -> every instance at a glance: status, address, optional services, backups, patches
+	api.GET("/system/overview", handleGetOverview)
 	// POST /api/system/chemorc-update -> replace chemOrc with it, restart
 	api.POST("/system/chemorc-update", handleChemOrcUpdate)
 
@@ -944,7 +946,7 @@ func registerBackupRoutes(api *marten.Group) {
 
 // registerConfigRoutes registers the routes of an instance's configuration files and settings.
 func registerConfigRoutes(api *marten.Group) {
-	// GET /api/instances/:name/configs -> list the editable configuration files (the files of the optional services, and .env) and their status
+	// GET /api/instances/:name/configs -> list the editable configuration files (the files of the optional services, .env and the welcome message) and their status
 	api.GET("/instances/:name/configs", handleListConfigs)
 
 	// GET /api/instances/:name/configs/file -> get content of a configuration file

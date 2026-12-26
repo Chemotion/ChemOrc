@@ -5,6 +5,7 @@ import (
 	"maps"
 	"net/http"
 	"slices"
+	"strings"
 	"sync"
 
 	"github.com/Chemotion/chemOrc/core"
@@ -163,8 +164,8 @@ func handleServiceSources(c *marten.Ctx) error {
 }
 
 // handleServiceCheck asks a server whether it is the service, before or after
-// the ELN is given its address: {address}. The answer has the address as the
-// ELN would get it.
+// the ELN is given its address: {address}. The answer has the address that was
+// asked: the one in use as it is, a new one as the ELN would get it.
 func handleServiceCheck(c *marten.Ctx) error {
 	name := c.Param("name")
 	if err := instanceValidate(name); err != nil {
@@ -176,9 +177,12 @@ func handleServiceCheck(c *marten.Ctx) error {
 	if err := c.Bind(&req); err != nil {
 		return c.BadRequest("invalid request body: " + err.Error())
 	}
-	address, err := compose.CheckedServiceAddress(name, c.Param("service"), req.Address)
-	if err != nil {
-		return c.BadRequest(err.Error())
+	address := strings.TrimSpace(req.Address)
+	if address == "" || address != compose.AddressInUse(name, c.Param("service")) {
+		var err error
+		if address, err = compose.CheckedServiceAddress(name, c.Param("service"), address); err != nil {
+			return c.BadRequest(err.Error())
+		}
 	}
 	check := compose.ProbeService(name, c.Param("service"), address)
 	return c.OK(marten.M{"address": address, "state": check.State, "text": check.Text})

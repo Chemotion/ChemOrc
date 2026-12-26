@@ -30,7 +30,7 @@ type SetStructuredConfigRequest struct {
 // for editing) or config.ErrBadSection, surfaced by the config functions of engine/config/config.go
 // — used to turn an unrecognized kind or file into a 400 instead of a 500.
 func isUnknownConfigKindErr(err error) bool {
-	return err != nil && (errors.Is(err, config.ErrNotEditable) || errors.Is(err, config.ErrBadSection) || strings.Contains(err.Error(), "unknown config kind"))
+	return err != nil && (errors.Is(err, config.ErrNotEditable) || errors.Is(err, config.ErrBadSection) || errors.Is(err, config.ErrBadWelcomeMessage) || strings.Contains(err.Error(), "unknown config kind"))
 }
 
 func handleListConfigs(c *marten.Ctx) error {
@@ -93,6 +93,7 @@ func handleSaveConfig(c *marten.Ctx) error {
 		"message":    "Configuration saved successfully",
 		"changed":    true,
 		"wasRunning": wasRunning,
+		"live":       config.IsLive(filename), // in use already: no restart needed
 	})
 }
 
@@ -117,6 +118,7 @@ func handleDeleteConfig(c *marten.Ctx) error {
 		"message":    "The image's own " + filename + " is back",
 		"changed":    true,
 		"wasRunning": wasRunning,
+		"live":       config.IsLive(filename),
 	})
 }
 

@@ -81,8 +81,6 @@ var feDynamicCalls = map[string]feDynamic{
 
 // feAPIOnly are the routes the dashboard does not call, and why they exist.
 var feAPIOnly = map[string]string{
-	"GET /api/instances/:name/configs/file":              "reads a whole configuration file by name for scripts; the dashboard edits one setting at a time through config/:kind",
-	"POST /api/instances/:name/configs/file":             "saves a whole configuration file by name for scripts; the dashboard edits one setting at a time through config/:kind",
 	"POST /api/auth/login-code":                          "`gui connect` gets the one-time code it starts the browser with; the page itself is signed in by then",
 	"GET /api/system/credentials":                        "the dashboard reads the same in GET /api/system/info, which it polls",
 	"POST /api/instances/:name/services/:service/toggle": "turns a service over without a word on where it comes from, for scripts; the dashboard says it with .../source",

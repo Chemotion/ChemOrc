@@ -201,3 +201,41 @@ func TestStructuredConfigAPI(t *testing.T) {
 		t.Errorf("Expected converter.yml raw content to round-trip, got %q", getRes["content"])
 	}
 }
+
+// The welcome message goes through the whole-file routes: a running ELN gets
+// it at once ("live"), and a text it can't show is refused.
+func TestWelcomeMessageAPI(t *testing.T) {
+	defer apiTestSetup(t)()
+	server := NewServer()
+	apiTestRunningState = true
+	call := func(method, body string) (int, map[string]any) {
+		t.Helper()
+		req := httptest.NewRequest(method, "/api/instances/testinst/configs/file?filename="+core.WelcomeMessageFile, bytes.NewReader([]byte(body)))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		server.ServeHTTP(rec, req)
+		var answer map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &answer); err != nil {
+			t.Fatalf("%s: %v: %s", method, err, rec.Body)
+		}
+		return rec.Code, answer
+	}
+	if code, answer := call("POST", `{"content":"# Hello"}`); code != http.StatusOK || answer["live"] != true {
+		t.Errorf("save: %d %v", code, answer)
+	}
+	if len(apiTestRestored) != 1 || apiTestRestored[0] != core.WelcomeMessageFile {
+		t.Errorf("the running ELN got %v", apiTestRestored)
+	}
+	if code, answer := call("GET", ""); code != http.StatusOK || answer["content"] != "# Hello" {
+		t.Errorf("read: %d %v", code, answer)
+	}
+	if code, answer := call("POST", `{"content":" "}`); code != http.StatusBadRequest {
+		t.Errorf("an empty text: %d %v", code, answer)
+	}
+	if code, answer := call("DELETE", ""); code != http.StatusOK || answer["live"] != true {
+		t.Errorf("remove: %d %v", code, answer)
+	}
+	if _, answer := call("GET", ""); answer["content"] != "" {
+		t.Errorf("after removing: %v", answer)
+	}
+}
