@@ -70,6 +70,6 @@ var updateSelfAdvancedRootCmd = &cobra.Command{
 }
 
 func init() {
-	updateSelfAdvancedRootCmd.Flags().Bool("force", false, toSprintf("NOW DEPRECATED Force update the %s.", core.NameCLI))
+	updateSelfAdvancedRootCmd.Flags().Bool("force", false, "Deprecated, does nothing: use --quiet instead.")
 	updateSelfAdvancedRootCmd.Flags().Bool("disable-autocheck", false, toSprintf("Disable auto-check of latest version for %s.", core.NameCLI))
 }

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"fmt"
 	"net"
 	"net/http"
 	"os"
@@ -106,5 +107,118 @@ func TestGuiConnectMakesNoInstallationKey(t *testing.T) {
 	}
 	if core.ExistingFile(core.InstallationFilePath()) {
 		t.Errorf("gui connect made %s", core.InstallationFilePath())
+	}
+}
+
+// TestGuiConnectResolvesRemoteSessionAndTunnels exercises `gui connect` end
+// to end: it requires the server as a positional argument, and its SSH calls
+// go through the mockable sshTunnelCommand var. The local port defaults to the
+// resolved remote GUI port.
+func TestGuiConnectResolvesRemoteSessionAndTunnels(t *testing.T) {
+	opened := stubOpenBrowser(t)
+	teardown := testSetup(t)
+	defer teardown()
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("failed to allocate a free port for the test: %v", err)
+	}
+	freePort := ln.Addr().(*net.TCPAddr).Port
+	ln.Close()
+
+	origCmd := sshTunnelCommand
+	defer func() { sshTunnelCommand = origCmd }()
+
+	var sawTunnelArgs []string
+	arm, stop := interruptAfter(1200 * time.Millisecond)
+	defer stop()
+	sshTunnelCommand = func(name string, arg ...string) *exec.Cmd {
+		argsStr := strings.Join(arg, " ")
+		if strings.Contains(argsStr, "-N") && strings.Contains(argsStr, "-L") {
+			sawTunnelArgs = arg
+			arm()
+			return exec.Command("sleep", "30")
+		}
+		// The remote session-info lookup (~/.chemorc_state's gui_state section).
+		return exec.Command("echo", fmt.Sprintf("gui_state:\n    port: %d\n    token: faketoken", freePort))
+	}
+
+	output := captureOutput(func() {
+		rootCmd.SetArgs([]string{"--quiet", "gui", "connect", "fakehost"})
+		if err := rootCmd.Execute(); err != nil {
+			t.Fatalf("gui connect failed: %v", err)
+		}
+	})
+
+	if want := fmt.Sprintf("http://127.0.0.1:%d/?token=code-for-faketoken", freePort); !opened.contains(want) {
+		t.Errorf("expected the local port to default to the resolved remote GUI port %d, output was:\n%s", freePort, output)
+	}
+	found := false
+	prefix := fmt.Sprintf("127.0.0.1:%d:127.0.0.1:%d", freePort, freePort)
+	for _, a := range sawTunnelArgs {
+		if strings.HasPrefix(a, prefix) {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("expected local==remote port %d in the tunnel args, got: %v", freePort, sawTunnelArgs)
+	}
+}
+
+// TestGuiConnectSkipsSSHResolutionWhenAllFlagsGiven covers the "all flags
+// given" branch (cli/gui-connect.go): when --remote-gui-port and --token
+// are both explicitly provided, the SSH-based session-info lookup (`cat
+// ~/.chemorc_state`) must be skipped entirely — only the tunnel's own SSH
+// call should happen. Previously only the opposite (SSH-resolution) branch
+// was tested (TestGuiConnectResolvesRemoteSessionAndTunnels, above). A real
+// Execute() of `gui connect` lets Cobra merge a parent's PersistentFlags into
+// the command's LocalFlags() cache for the rest of the test binary's run;
+// TestCommandTreeSnapshot (tree_test.go, which runs after this file) passes
+// with that cache in place.
+func TestGuiConnectSkipsSSHResolutionWhenAllFlagsGiven(t *testing.T) {
+	opened := stubOpenBrowser(t)
+	teardown := testSetup(t)
+	defer teardown()
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("failed to allocate a free port for the test: %v", err)
+	}
+	freePort := ln.Addr().(*net.TCPAddr).Port
+	ln.Close()
+
+	origCmd := sshTunnelCommand
+	defer func() { sshTunnelCommand = origCmd }()
+
+	resolutionCallSeen := false
+	arm, stop := interruptAfter(1200 * time.Millisecond)
+	defer stop()
+	sshTunnelCommand = func(name string, arg ...string) *exec.Cmd {
+		argsStr := strings.Join(arg, " ")
+		if strings.Contains(argsStr, "-N") && strings.Contains(argsStr, "-L") {
+			// The tunnel's own SSH call - expected, let it run briefly then exit.
+			arm()
+			return exec.Command("sleep", "30")
+		}
+		// Anything else here means the SSH-based session resolution ran,
+		// which it must not when --remote-gui-port/--token are both given.
+		resolutionCallSeen = true
+		return exec.Command("echo", "should not have been called")
+	}
+
+	output := captureOutput(func() {
+		rootCmd.SetArgs([]string{"--quiet", "gui", "connect", "fakehost",
+			"--remote-gui-port", fmt.Sprintf("%d", freePort), "--token", "faketoken",
+			"--local-port", fmt.Sprintf("%d", freePort)})
+		if err := rootCmd.Execute(); err != nil {
+			t.Fatalf("gui connect failed: %v", err)
+		}
+	})
+
+	if resolutionCallSeen {
+		t.Errorf("expected the SSH-based session resolution to be skipped when --remote-gui-port/--token are both given")
+	}
+	if want := fmt.Sprintf("http://127.0.0.1:%d/?token=code-for-faketoken", freePort); !opened.contains(want) {
+		t.Errorf("expected the explicitly-given port/token to be used, output was:\n%s", output)
 	}
 }

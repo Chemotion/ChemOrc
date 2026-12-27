@@ -296,7 +296,12 @@ has commands of its own (` + "`system plugins sign-in shibboleth`" + `).`,
 		// Shibboleth has commands of its own: here it stays as it is.
 		shibboleth := proxyType == "apache" && stored.Shibboleth && !core.Airgapped()
 
-		if err := proxy.ConfigureProxyAt(dashboardPort, proxyType, httpPort, httpsPort, sslType, sslEmail, shibboleth, stored.IdpMetadata, stored.ShibbolethKeyBits, stored.ShibbolethContact, certificate); err != nil {
+		want := proxy.ProxySettings{
+			Type: proxyType, HTTPPort: httpPort, HTTPSPort: httpsPort, DashboardPort: dashboardPort,
+			SSL: sslType, SSLEmail: sslEmail,
+			Shibboleth: shibboleth, IdpMetadata: stored.IdpMetadata, ShibbolethKeyBits: stored.ShibbolethKeyBits, ShibbolethContact: stored.ShibbolethContact,
+		}
+		if err := proxy.ConfigureProxy(want, certificate); err != nil {
 			return toError("failed to configure reverse proxy: %w", err)
 		}
 		core.ShowDone("Successfully configured %s reverse proxy! Use start to run it.", "", proxyType)
@@ -305,10 +310,8 @@ has commands of its own (` + "`system plugins sign-in shibboleth`" + `).`,
 		if proxied := proxy.ProxiedInstances(); len(proxied) > 0 && !core.DryRun() {
 			core.ZBoth.Info().Msgf("The public address (PUBLIC_URL) of %s now is the proxy's; restart running ones (`%s restart -i <name>`) to apply it.", strings.Join(proxied, ", "), core.NameCLI)
 		}
-		// Mirrors system plugins dozzle configure's restart-offer: a running proxy
-		// won't pick up the new config until its container is recreated, so
-		// reconfiguring it silently (leaving stale containers running) was a
-		// real asymmetry with Dozzle's equivalent command.
+		// A running proxy takes the new configuration only when its container is
+		// made again, so a restart is offered.
 		// A Shibboleth configure always rebuilds the image (with the latest
 		// Debian updates), which only a recreated container runs; a new certificate is read at
 		// the start.

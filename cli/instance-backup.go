@@ -238,8 +238,7 @@ var backupsListCmd = &cobra.Command{
 	},
 }
 
-// backupsPruneCmd applies the retention rules (it was `instance backup list`; the
-// schedule has its own subcommand).
+// backupsPruneCmd applies the retention rules.
 var backupsPruneCmd = &cobra.Command{
 	Use:         "prune",
 	Annotations: traits(backupJob, belowMinimum),
@@ -598,8 +597,11 @@ var backupsScheduleCmd = &cobra.Command{
 				}
 				for _, job := range jobs {
 					if strings.HasPrefix(choice, job.name+":") {
-						period, err := prompter.Select(toSprintf("Periodicity for %s:", job.name),
-							[]string{"disabled", "hourly", "daily", "weekly", "monthly"})
+						periods := []string{"disabled", "hourly", "daily", "weekly", "monthly"}
+						if all && !core.AllInstancesUpkeep {
+							periods = periods[:1] // it can only be turned off
+						}
+						period, err := prompter.Select(toSprintf("Periodicity for %s:", job.name), periods)
 						if err != nil {
 							return err
 						}

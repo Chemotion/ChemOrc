@@ -119,3 +119,18 @@ func TestAdvancedUninstallExitChoice(t *testing.T) {
 		t.Errorf("expected instances to remain untouched after choosing exit")
 	}
 }
+
+func TestAdvancedUninstall(t *testing.T) {
+	teardown := testSetup(t)
+	defer teardown()
+	pretendTerminal(t)
+
+	output := captureOutput(func() {
+		rootCmd.SetArgs([]string{"system", "maintain", "uninstall"})
+		_ = rootCmd.Execute()
+	})
+
+	if !strings.Contains(output, "Uninstall operates in debug mode") {
+		t.Errorf("uninstall failed, output: %s", output)
+	}
+}

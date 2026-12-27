@@ -17,8 +17,8 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// resolveConnectServer resolves the single required positional argument all
-// "connect" commands take: a remote hostname has no logical default, so it's
+// resolveConnectServer resolves the single required positional argument of
+// `gui connect` and `instance new duplicate remote`: a remote hostname has no logical default, so it's
 // the one value that stays positional (per the flags-and-prompts convention
 // used elsewhere) rather than becoming a flag — prompted with a blank
 // suggestion when interactive and omitted, required in quiet mode.
@@ -111,7 +111,7 @@ func resolveOptionalStringFlag(cmd *cobra.Command, flag, msg, def string) (strin
 // resolveOptionalIntFlag is resolveOptionalStringFlag for int-valued flags
 // that have a logical default port/interval — same shape, port-range
 // validated via portNumberValidate (not portValidate: these name remote
-// ports, or local ports that pickLocalPort can already fall back away from,
+// ports, or local ports that `gui connect` falls back away from itself,
 // so a "must be free right now" check doesn't apply).
 func resolveOptionalIntFlag(cmd *cobra.Command, flag string, current int, msg string, def int) (int, error) {
 	if flagChanged(cmd, flag) {
@@ -237,8 +237,8 @@ func scpRemotePath(p string) string {
 }
 
 // runSSHExec runs a single non-interactive command on host over SSH and
-// returns its stdout. Shared by resolveRemotePort and instance duplicate's
-// remote restore step - the caller is responsible for shell-quoting anything
+// returns its stdout. Used by the steps of `instance new
+// duplicate remote` - the caller is responsible for shell-quoting anything
 // interpolated into remoteCommand.
 func runSSHExec(host, sshUser, sshPort, remoteCommand string) ([]byte, error) {
 	if err := checkSSHTarget(host, sshUser, sshPort); err != nil {

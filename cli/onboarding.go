@@ -55,7 +55,7 @@ type firstInstance struct {
 // without downloading its images: that is done once the other questions are
 // answered (setUpFirstInstance). Declining the first question makes none.
 func createFirstInstance() (firstInstance, error) {
-	details := map[string]string{}
+	details := &engine.NewInstance{}
 	create, err := processInstanceCreateCmd(newInstanceRootCmd, details)
 	if err != nil || !create {
 		return firstInstance{}, err
@@ -68,11 +68,11 @@ func createFirstInstance() (firstInstance, error) {
 	if err != nil {
 		return firstInstance{}, err
 	}
-	details[engine.DetailDeferSetup] = "true"
+	details.DeferSetup = true
 	if err := engine.InstanceCreate(details); err != nil {
 		return firstInstance{}, toError("failed to create instance: %w", err)
 	}
-	return firstInstance{name: details["givenName"], address: details["accessAddress"], start: start, admin: admin}, nil
+	return firstInstance{name: details.GivenName, address: details.AccessAddress, start: start, admin: admin}, nil
 }
 
 // setUpFirstInstance downloads the images of the instance (Docker shows its

@@ -110,8 +110,8 @@ func init() {
 	connectGuiCmd.Flags().StringVar(&clientSSHPort, "ssh-port", "22", "Remote SSH port (default 22)")
 	connectGuiCmd.Flags().IntVar(&clientLocalPort, "local-port", 0, "Local port to run the client GUI proxy on (defaults to the remote GUI port)")
 	connectGuiCmd.Flags().StringVar(&clientSSHUser, "ssh-user", "", "Remote SSH username (optional)")
-	connectGuiCmd.Flags().StringVar(&clientSSHToken, "token", "", "One-time connection token (optional, resolved via remote chem_orc.yml if empty)")
-	connectGuiCmd.Flags().IntVar(&connectRemoteGuiPort, "remote-gui-port", 0, "Loopback port the GUI server is listening on on remote server (optional, resolved via remote chem_orc.yml if empty)")
+	connectGuiCmd.Flags().StringVar(&clientSSHToken, "token", "", "One-time connection token (optional, read from the server via SSH if empty)")
+	connectGuiCmd.Flags().IntVar(&connectRemoteGuiPort, "remote-gui-port", 0, "Loopback port the GUI server listens on at the remote server (optional, read from the server via SSH if empty)")
 }
 
 // checkGUIPort refuses a port the dashboard can't be reached at again: 0 is

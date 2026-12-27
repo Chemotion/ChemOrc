@@ -350,13 +350,13 @@ func sayChecking() {
 // password it is asked for (interactively), once.
 func checkLocation(cmd *cobra.Command, name, kind string, l backup.RemotePlace, password string) (backup.PlaceCheck, string, error) {
 	sayChecking()
-	res, err := backup.CheckLocation(name, kind, l, password)
+	res, err := backup.CheckPlace(name, kind, l, password)
 	if errors.Is(err, backup.ErrArchivePassword) && password == "" && !quietMode() && !flagChanged(cmd, flagArchivePasswordFile) {
 		core.ZBoth.Info().Msg(err.Error())
 		if password, err = hiddenInput("Password of the archives there:"); err != nil {
 			return res, "", err
 		}
-		res, err = backup.CheckLocation(name, kind, l, password)
+		res, err = backup.CheckPlace(name, kind, l, password)
 	}
 	return res, password, err
 }
@@ -530,7 +530,7 @@ func runPlaceSet(cmd *cobra.Command, kind string) error {
 	if err != nil || !proceed {
 		return err
 	}
-	check, err := backup.SetLocation(name, kind, l, password, takeOver)
+	check, err := backup.SetPlace(name, kind, l, password, takeOver)
 	if err != nil {
 		return toError("could not set the %s location: %w", kind, err)
 	}
@@ -672,7 +672,7 @@ func runPlaceLocal(cmd *cobra.Command, kind string) error {
 			return nil
 		}
 	}
-	keptKey, err := backup.RemoveLocationKeeping(name, kind)
+	keptKey, err := backup.RemovePlace(name, kind)
 	if err != nil {
 		return toError("could not keep the %s on this computer only: %w", kinds, err)
 	}

@@ -1,14 +1,18 @@
 package cli
 
 import (
+	"compress/gzip"
 	"errors"
+	"os"
 	"os/exec"
 	"reflect"
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Chemotion/chemOrc/core"
+	"github.com/Chemotion/chemOrc/core/coretest"
 )
 
 func TestDuplicateLocalExcludesExternalWhenDeclined(t *testing.T) {
@@ -273,5 +277,71 @@ func TestSCPArgsBracketsAnIPv6Host(t *testing.T) {
 		if last := got[len(got)-1]; last != tc.want {
 			t.Errorf("scpArgs(%q, %q) target %q, want %q", tc.host, tc.user, last, tc.want)
 		}
+	}
+}
+
+func TestInstanceDuplicateCLI(t *testing.T) {
+	teardown := testSetup(t)
+	defer teardown()
+
+	sourceInternal := "testinst-12345"
+
+	// Create source instance directory and compose file
+	srcDir := core.JoinPath(core.WorkDir, core.InstancesWord, sourceInternal)
+	if err := core.MkdirAllDefault(srcDir); err != nil {
+		t.Fatalf("failed to create source dir: %v", err)
+	}
+	if err := core.WriteFileDefault(core.JoinPath(srcDir, core.ComposeFilename), []byte("services:\n  eln:\n    image: eln-test:4.0\n    ports:\n      - \"4000:4000\"\n")); err != nil {
+		t.Fatalf("failed to write source compose file: %v", err)
+	}
+	if err := core.WriteFileDefault(core.JoinPath(srcDir, core.OrcComposeFilename), []byte("services:\n  eln:\n    environment:\n      - PUBLIC_URL=http://localhost:4000\n")); err != nil {
+		t.Fatalf("failed to write source cli compose: %v", err)
+	}
+
+	// Create a mock backup for the source instance
+	backupDir := core.JoinPath(core.WorkDir, core.InstancesWord, sourceInternal, core.InstanceBackupFolder)
+	if err := core.MkdirAllDefault(backupDir); err != nil {
+		t.Fatalf("failed to create backup dir: %v", err)
+	}
+
+	now := time.Now()
+	stamp := now.Format(core.FileStampLayout)
+	dbFile := toSprintf("%s-%s.sql.gz", sourceInternal, stamp)
+	dataFile := toSprintf("%s-%s.data.tar.gz", sourceInternal, stamp)
+
+	fDb, err := os.Create(core.JoinPath(backupDir, dbFile))
+	if err != nil {
+		t.Fatalf("failed to create mock db backup file: %v", err)
+	}
+	gwDb := gzip.NewWriter(fDb)
+	_, _ = gwDb.Write([]byte("-- " + core.PgDumpHeader + "\nSELECT 1;\n-- " + core.PgDumpTrailer + "\n"))
+	_ = gwDb.Close()
+	_ = fDb.Close()
+	if err := core.WriteFileDefault(core.JoinPath(backupDir, dataFile), []byte("mock data")); err != nil {
+		t.Fatalf("failed to write mock data backup: %v", err)
+	}
+	coretest.WriteFullSetParts(t, core.JoinPath(backupDir, strings.TrimSuffix(dataFile, core.SnapshotDataSuffix)))
+
+	// Capture execution of CLI command
+	output := captureOutput(func() {
+		rootCmd.SetArgs([]string{"instance", "new", "duplicate", "local", "--name", "dupinst"})
+		_ = rootCmd.Execute()
+	})
+
+	if !strings.Contains(output, "Restoration completed successfully") {
+		t.Errorf("duplicate command failed, output: %s", output)
+	}
+
+	// Verify duplicate configurations exist in Conf
+	dupName := core.Conf.GetString(core.JoinKey(core.InstancesWord, "dupinst", "name"))
+	if dupName == "" {
+		t.Fatalf("expected dupinst to be configured in Conf")
+	}
+
+	// Verify duplicate compose file exists
+	dupDir := core.JoinPath(core.WorkDir, core.InstancesWord, dupName)
+	exists, _ := core.PathExists(core.JoinPath(dupDir, core.ComposeFilename))
+	if !exists {
+		t.Errorf("expected duplicate compose file to exist at %s", core.JoinPath(dupDir, core.ComposeFilename))
 	}
 }

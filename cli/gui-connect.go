@@ -73,7 +73,7 @@ or agent login. Ctrl-C ends the connection; the headless server keeps running.`,
 
 		sshHostAlias := clientServerHost
 
-		// Resolve port and token (from CLI flags or from remote chem_orc.yml config file via SSH)
+		// Resolve port and token (from the flags, else from the server's state file via SSH)
 		var remoteGuiPort int
 		var apiToken string
 
@@ -83,10 +83,8 @@ or agent login. Ctrl-C ends the connection; the headless server keeps running.`,
 		} else {
 			// Fixed, portable command: `gui headless` writes its session into
 			// the shared ~/.chemorc_state file's gui_state section (same YAML
-			// shape as chem_orc.yml's gui_state block). No process discovery
-			// (the old pgrep/pwdx approach matched
-			// any process containing "headless" and was Linux-only); fall back
-			// to chem_orc.yml in the SSH login directory for older servers.
+			// shape as chem_orc.yml's gui_state block); older servers have it in
+			// chem_orc.yml in the SSH login directory.
 			cmdStr := `cat "$HOME/` + core.GUIStateFilename + `" 2>/dev/null || cat chem_orc.yml`
 			core.ZBoth.Info().Msg("Resolving remote headless session info via SSH...")
 			sshCmd := sshTunnelCommand("ssh", append(sshArgs(sshHostAlias, clientSSHUser, clientSSHPort), cmdStr)...)

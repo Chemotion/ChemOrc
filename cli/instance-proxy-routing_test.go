@@ -59,7 +59,7 @@ func TestFreshAsksAboutTheProxyOnlyWhenItCouldRoute(t *testing.T) {
 	origLookup := core.LookupHost
 	core.LookupHost = func(string) ([]string, error) { return []string{"192.0.2.1"}, nil }
 	t.Cleanup(func() { core.LookupHost = origLookup })
-	if err := proxy.ConfigureProxy("nginx", 80, 443, "none", "", false, "", 0); err != nil {
+	if err := proxy.ConfigureProxy(proxy.ProxySettings{Type: "nginx", HTTPPort: 80, HTTPSPort: 443, SSL: "none"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	p.asked = nil
@@ -113,7 +113,7 @@ func TestFreshNoProxyFollowsItsValue(t *testing.T) {
 			origLookup, orig := core.LookupHost, prompter
 			t.Cleanup(func() { core.LookupHost, prompter = origLookup, orig })
 			core.LookupHost = func(string) ([]string, error) { return []string{"192.0.2.1"}, nil }
-			if err := proxy.ConfigureProxy("nginx", 80, 443, "none", "", false, "", 0); err != nil {
+			if err := proxy.ConfigureProxy(proxy.ProxySettings{Type: "nginx", HTTPPort: 80, HTTPSPort: 443, SSL: "none"}, nil); err != nil {
 				t.Fatal(err)
 			}
 			p := &routingPrompter{routed: wantOut} // asked, it would give the other result

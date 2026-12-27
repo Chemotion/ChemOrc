@@ -184,3 +184,64 @@ func TestUserFailureKeepsTheAddressOutOfTheLog(t *testing.T) {
 		t.Errorf("log line: %s", text)
 	}
 }
+
+func TestUserCommands(t *testing.T) {
+	teardown := testSetup(t)
+	defer teardown()
+
+	testRunningState = true // Simulate running instance
+
+	// user list
+	outList := captureOutput(func() {
+		rootCmd.SetArgs([]string{"instance", "users", "list"})
+		_ = rootCmd.Execute()
+	})
+	if !strings.Contains(outList, "test@example.com") {
+		t.Errorf("user list failed, output: %s", outList)
+	}
+
+	// user create
+	outCreate := captureOutput(func() {
+		rootCmd.SetArgs([]string{"instance", "users", "create", "--email", "test@example.com", "--firstname", "fn", "--lastname", "ln", "--abbreviation", "ab"})
+		_ = rootCmd.Execute()
+	})
+	if !strings.Contains(outCreate, "User created successfully") {
+		t.Errorf("user create failed, output: %s", outCreate)
+	}
+
+	// user describe
+	outDescribe := captureOutput(func() {
+		rootCmd.SetArgs([]string{"instance", "users", "describe", "--email", "test@example.com"})
+		_ = rootCmd.Execute()
+	})
+	if !strings.Contains(outDescribe, "firstname") && !strings.Contains(outDescribe, "lastname") {
+		t.Errorf("user describe failed, output: %s", outDescribe)
+	}
+
+	// user update
+	outUpdate := captureOutput(func() {
+		rootCmd.SetArgs([]string{"instance", "users", "update", "--email", "test@example.com", "--firstname", "newname"})
+		_ = rootCmd.Execute()
+	})
+	if !strings.Contains(outUpdate, "Firstname changed successfully") {
+		t.Errorf("user update failed, output: %s", outUpdate)
+	}
+
+	// user unlock
+	outUnlock := captureOutput(func() {
+		rootCmd.SetArgs([]string{"instance", "users", "unlock", "--email", "test@example.com"})
+		_ = rootCmd.Execute()
+	})
+	if !strings.Contains(outUnlock, "unlocked successfully") && !strings.Contains(outUnlock, "unlocked state") {
+		t.Errorf("user unlock failed, output: %s", outUnlock)
+	}
+
+	// user delete
+	outDelete := captureOutput(func() {
+		rootCmd.SetArgs([]string{"instance", "users", "delete", "--email", "test@example.com"})
+		_ = rootCmd.Execute()
+	})
+	if !strings.Contains(outDelete, "deleted successfully") {
+		t.Errorf("user delete failed, output: %s", outDelete)
+	}
+}

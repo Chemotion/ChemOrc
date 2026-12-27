@@ -201,17 +201,7 @@ var backupEncryptionKeyExportCmd = &cobra.Command{
 
 // writeKeyCopy writes an exported key to path, a new file, read-only.
 func writeKeyCopy(path string, content []byte) error {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, core.PrivateFileMode)
-	if err != nil {
-		return err
-	}
-	if _, err := f.Write(content); err != nil {
-		_ = f.Close()
-		_ = os.Remove(path)
-		return err
-	}
-	if err := f.Close(); err != nil {
-		_ = os.Remove(path)
+	if err := core.WriteNewFile(path, content, core.PrivateFileMode); err != nil {
 		return err
 	}
 	return os.Chmod(path, core.BackupKeyFileMode)

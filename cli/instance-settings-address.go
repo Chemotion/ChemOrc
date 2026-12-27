@@ -21,6 +21,38 @@ const (
 // setProxyRouting is engine.InstanceSetProxyRouting; tests replace it.
 var setProxyRouting = engine.InstanceSetProxyRouting
 
+// offerRestartFor recreates a running instance's containers after a change of
+// its networks or privileges (change), so that its services do what the change
+// is for (effect, such as "join their networks"): with --restart, or when the
+// user agrees. Quiet mode without --restart leaves it running and logs how.
+func offerRestartFor(cmd *cobra.Command, instanceName, effect, change string) error {
+	status := core.InstanceStatus(instanceName)
+	if core.ElementInSlice(status, &[]string{core.StatusExited, core.StatusCreated}) != -1 {
+		core.ZBoth.Info().Msgf("%s is not running: its services %s at its next start.", instanceName, effect)
+		return nil
+	}
+	restart, _ := cmd.Flags().GetBool("restart")
+	decided := "flag"
+	if !cmd.Flags().Changed("restart") {
+		decided = "asked"
+		if quietMode() {
+			decided = "quiet default"
+		} else {
+			var err error
+			if restart, err = prompter.Confirm("Restart "+instanceName+" now, so that its services "+effect+"?", true); err != nil {
+				return err
+			}
+		}
+	}
+	core.ZLog.Info().Str("instance", instanceName).Str("decision", "restart after "+change+" change").Bool("choice", restart).Str("reason", decided).
+		Msgf("restart of %s after the %s change: %t", instanceName, change, restart)
+	if !restart {
+		core.ZBoth.Info().Msgf("Restart needed: the services of %s %s after `%s restart -i %s`.", instanceName, effect, core.CommandForCLI, instanceName)
+		return nil
+	}
+	return restartInstance(instanceName)
+}
+
 // restartInstance is engine.InstanceRestart; tests replace it.
 var restartInstance = engine.InstanceRestart
 

@@ -300,6 +300,7 @@ func TestShibbolethIdpOfTheProxy(t *testing.T) {
 		{[]string{"--contact=support@example.org", "--key-bits=4096"}, "support@example.org", 4096},
 		{nil, "support@example.org", 4096},
 		{[]string{"--contact="}, "", 4096},
+		{[]string{"--contact=support@example.org"}, "support@example.org", 4096},
 	} {
 		if _, err := shibRun(t, append([]string{"idp", idp, "--quiet"}, step.args...)...); err != nil {
 			t.Fatal(err)
@@ -311,8 +312,8 @@ func TestShibbolethIdpOfTheProxy(t *testing.T) {
 	if _, err := runEncCLI(t, "--quiet", "system", "plugins", "proxy", "configure", "--http-port=8080"); err != nil {
 		t.Fatal(err)
 	}
-	if s := stored(); !s.Shibboleth || s.HTTPPort != 8080 {
-		t.Errorf("configuring the ports took Shibboleth off: %+v", s)
+	if s := stored(); !s.Shibboleth || s.HTTPPort != 8080 || s.ShibbolethContact != "support@example.org" || s.ShibbolethKeyBits != 4096 {
+		t.Errorf("configuring the ports changed Shibboleth's settings: %+v", s)
 	}
 	if _, err := shibRun(t, "idp", "--off", "--quiet"); err != nil {
 		t.Fatal(err)

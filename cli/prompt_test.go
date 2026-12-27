@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"net"
 	"os"
 	"path/filepath"
@@ -112,5 +113,24 @@ func TestNewPathValidate(t *testing.T) {
 		if newPathValidate(bad) == nil {
 			t.Errorf("%q was taken", bad)
 		}
+	}
+}
+
+// Without a terminal (cron, scripts, a dashboard under nohup or systemd) the
+// spinner can't start; the action must still run. Failing at once
+// with "could not open TTY" without running the ping would make `chemOrc -q on`
+// report a timeout for an instance that had come up.
+func TestRunWithSpinnerRunsActionWithoutTerminal(t *testing.T) {
+	orig := stdioIsTerminal
+	t.Cleanup(func() { stdioIsTerminal = orig })
+	stdioIsTerminal = func() bool { return false }
+
+	ran := false
+	err := runWithSpinner(" Pinging instance called x.", func(context.Context) error {
+		ran = true
+		return nil
+	}, t.Context())
+	if err != nil || !ran {
+		t.Fatalf("action ran=%v err=%v, want it run without error", ran, err)
 	}
 }

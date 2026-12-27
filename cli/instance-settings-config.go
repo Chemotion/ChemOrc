@@ -205,8 +205,7 @@ func flattenStructuredPairs(m map[string]any) map[string]string {
 	return lines
 }
 
-// offerConfigRestart mirrors cli/system-plugins-dozzle.go's dozzleConfigureCmd
-// restart-after-configure precedent: only offer a restart when the instance
+// offerConfigRestart works as configureWebTool does: only offer a restart when the instance
 // was running before the change AND the change actually altered the
 // rendered file's content. Auto-confirmed in --quiet mode via resolveConfirm.
 func offerConfigRestart(instanceName string, wasRunning, changed bool) error {

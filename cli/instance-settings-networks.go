@@ -77,38 +77,7 @@ func setNetworks(cmd *cobra.Command, mode string) error {
 	if core.DryRun() {
 		return nil
 	}
-	return offerRestartAfterNetworks(cmd, instanceName)
-}
-
-// offerRestartAfterNetworks recreates a running instance's containers, so
-// that they join their new networks: with --restart, or when the user
-// agrees. Quiet mode without --restart leaves it running and logs how.
-func offerRestartAfterNetworks(cmd *cobra.Command, instanceName string) error {
-	status := core.InstanceStatus(instanceName)
-	if core.ElementInSlice(status, &[]string{core.StatusExited, core.StatusCreated}) != -1 {
-		core.ZBoth.Info().Msgf("%s is not running: its services join their networks at its next start.", instanceName)
-		return nil
-	}
-	restart, _ := cmd.Flags().GetBool("restart")
-	decided := "flag"
-	if !cmd.Flags().Changed("restart") {
-		decided = "asked"
-		if quietMode() {
-			decided = "quiet default"
-		} else {
-			var err error
-			if restart, err = prompter.Confirm("Restart "+instanceName+" now, so that its services join their networks?", true); err != nil {
-				return err
-			}
-		}
-	}
-	core.ZLog.Info().Str("instance", instanceName).Str("decision", "restart after networks").Bool("choice", restart).Str("reason", decided).
-		Msgf("restart of %s after the networks change: %t", instanceName, restart)
-	if !restart {
-		core.ZBoth.Info().Msgf("Restart needed: the services of %s join their networks after `%s restart -i %s`.", instanceName, core.CommandForCLI, instanceName)
-		return nil
-	}
-	return restartInstance(instanceName)
+	return offerRestartFor(cmd, instanceName, "join their networks", "networks")
 }
 
 func init() {

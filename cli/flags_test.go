@@ -27,7 +27,7 @@ func archiveTestDump() []byte {
 var cliFakeContainerClock atomic.Int64
 
 // cliFakeSnapshotContainers stands in for the containers a snapshot runs
-// (the same fake as engine's fakeSnapshotContainers) and reports whether args
+// (the same fake as coretest.FakeSnapshotContainers) and reports whether args
 // was one of them: `eln chemotion backup` writes backup-<stamp> files
 // to <instance>/shared/backup, the busybox external tar writes its archive
 // to the /out mount. instanceDir is used when the call has no dir.

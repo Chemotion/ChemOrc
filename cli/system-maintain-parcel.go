@@ -176,13 +176,12 @@ var parcelImportCmd = &cobra.Command{
 			return toError("cannot use parcel file %q: %w", parcelPath, err)
 		}
 
-		details := make(map[string]string)
-		details["accessAddress"] = core.AddressDefault
+		details := &engine.NewInstance{AccessAddress: core.AddressDefault}
 
 		if flagChanged(cmd, "name") {
-			details["givenName"] = flagVal(cmd, "name")
-			if err := newInstanceValidate(details["givenName"]); err != nil {
-				return toError("cannot create instance named %q: %w", details["givenName"], err)
+			details.GivenName = flagVal(cmd, "name")
+			if err := newInstanceValidate(details.GivenName); err != nil {
+				return toError("cannot create instance named %q: %w", details.GivenName, err)
 			}
 		} else if quietMode() {
 			return toError("instance name must be provided via --name in quiet mode")
@@ -191,13 +190,13 @@ var parcelImportCmd = &cobra.Command{
 			if err != nil {
 				return err
 			}
-			details["givenName"] = name
+			details.GivenName = name
 		}
 
 		if flagChanged(cmd, "address") {
-			details["accessAddress"] = flagVal(cmd, "address")
-			if err := addressValidate(details["accessAddress"]); err != nil {
-				return toError("cannot accept the address %q: %w", details["accessAddress"], err)
+			details.AccessAddress = flagVal(cmd, "address")
+			if err := addressValidate(details.AccessAddress); err != nil {
+				return toError("cannot accept the address %q: %w", details.AccessAddress, err)
 			}
 		} else if !quietMode() {
 			wantAddr, err := prompter.Confirm("Will this instance have its own web-address?", true)
@@ -209,16 +208,16 @@ var parcelImportCmd = &cobra.Command{
 				if err != nil {
 					return err
 				}
-				details["accessAddress"] = addr
+				details.AccessAddress = addr
 			}
 		}
 
-		details["name"] = toSprintf("%s-%s", details["givenName"], core.GetNewUniqueID())
+		details.Name = toSprintf("%s-%s", details.GivenName, core.GetNewUniqueID())
 
 		if err := engine.ImportParcel(parcelPath, details); err != nil {
 			return toError("failed to import parcel: %w", err)
 		}
-		core.ShowDone("Successfully created a new instance from parcel. Once switched on, it can be found at: %s", "", details["accessAddress"])
+		core.ShowDone("Successfully created a new instance from parcel. Once switched on, it can be found at: %s", "", details.AccessAddress)
 		return nil
 	},
 }
