@@ -87,14 +87,14 @@ func TestDockerIntegration_InstanceLifecycle(t *testing.T) {
 	}
 
 	givenName := "integtest"
-	details := map[string]string{
-		"givenName":     givenName,
-		"name":          givenName + "-" + core.GetNewUniqueID(),
-		"accessAddress": "http://localhost",
-		"use":           "../payload/compose.yml",
+	details := &NewInstance{
+		GivenName:     givenName,
+		Name:          givenName + "-" + core.GetNewUniqueID(),
+		AccessAddress: "http://localhost",
+		Use:           "../payload/compose.yml",
 	}
 
-	t.Logf("creating throwaway instance %q from ../payload/compose.yml", details["name"])
+	t.Logf("creating throwaway instance %q from ../payload/compose.yml", details.Name)
 	if err := InstanceCreate(details); err != nil {
 		t.Fatalf("InstanceCreate failed: %v", err)
 	}
@@ -105,7 +105,7 @@ func TestDockerIntegration_InstanceLifecycle(t *testing.T) {
 	t.Cleanup(func() {
 		t.Logf("removing throwaway instance %q", givenName)
 		if err := InstanceRemove(givenName, true); err != nil {
-			t.Errorf("cleanup: InstanceRemove failed, you may need to clean up manually (docker compose -p %s down --volumes): %v", details["name"], err)
+			t.Errorf("cleanup: InstanceRemove failed, you may need to clean up manually (docker compose -p %s down --volumes): %v", details.Name, err)
 		}
 	})
 

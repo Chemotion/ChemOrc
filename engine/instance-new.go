@@ -34,16 +34,17 @@ func GetFreshPort() (port uint64) {
 }
 
 // checkNewInstancePort refuses a port a new instance is asked for when
-// another instance of this installation has it or something listens on it.
-// An instance that replaces another (DetailKeepsPort) may take over the
+// another instance of this installation has it, a web tool or the reverse
+// proxy is set to it, or something listens on it.
+// An instance that replaces another (KeepsPort) may take over the
 // port of the one it replaces: that one is off by then, or retired.
-func checkNewInstancePort(details map[string]string, port uint64) error {
-	if details[DetailKeepsPort] == "true" {
+func checkNewInstancePort(details *NewInstance, port uint64) error {
+	if details.KeepsPort {
 		return nil
 	}
 	if insts, err := core.GetInstances(); err == nil {
 		for other, inst := range insts {
-			if inst.Port == port && other != details["givenName"] {
+			if inst.Port == port && other != details.GivenName {
 				return core.ToError("port %d is taken by the instance %s of this work folder", port, other)
 			}
 		}
@@ -67,16 +68,17 @@ func toolOrProxyOwner(port int) string {
 }
 
 // CheckNewInstancePort says why a new instance can't take the host port: it
-// is another instance's of this installation, or something listens on it.
+// is another instance's of this installation, a web tool's or the reverse
+// proxy's, or something listens on it.
 func CheckNewInstancePort(port uint64) error {
-	return checkNewInstancePort(map[string]string{}, port)
+	return checkNewInstancePort(&NewInstance{}, port)
 }
 
 // InstanceCreate runs creation of a new instance
-func InstanceCreate(details map[string]string) (err error) {
-	done := core.ActionStart("instance new", details["name"])
+func InstanceCreate(details *NewInstance) (err error) {
+	done := core.ActionStart("instance new", details.Name)
 	defer func() { done(err, recover()) }()
-	defer core.HoldInterrupt("creation of " + details["givenName"])(&err)
+	defer core.HoldInterrupt("creation of " + details.GivenName)(&err)
 	if err := checkNewNames(details); err != nil {
 		return err
 	}
@@ -84,19 +86,19 @@ func InstanceCreate(details map[string]string) (err error) {
 	if err != nil {
 		return err
 	}
-	if warning := core.PlainHTTPWarningFor(details["accessAddress"]); warning != "" {
+	if warning := core.PlainHTTPWarningFor(details.AccessAddress); warning != "" {
 		core.LogWarn(nil, "%s", warning)
 	}
-	core.LogDecision(details["givenName"], "compose source").Str("choice", ComposeSourceKindOf(details["use"])).
-		Str("to", ComposeTargetVersion(details["use"])).Str("compose", details["use"]).Str("reason", composeSourceReason(details["use"])).
+	core.LogDecision(details.GivenName, "compose source").Str("choice", ComposeSourceKindOf(details.Use)).
+		Str("to", ComposeTargetVersion(details.Use)).Str("compose", details.Use).Str("reason", composeSourceReason(details.Use)).
 		Msg("Compose file of the new instance")
 	if core.DryRun() {
 		// Nothing below is safe to simulate: it downloads or copies the compose
 		// file, creates the instance folder and writes chem_orc.yml.
-		core.LogInfo("[DRY-RUN] would create instance %s (%s) at %s on port %s from %s", details["givenName"], details["name"], details["accessAddress"], details["port"], details["use"])
+		core.LogInfo("[DRY-RUN] would create instance %s (%s) at %s on port %d from %s", details.GivenName, details.Name, details.AccessAddress, details.Port, details.Use)
 		return nil
 	}
-	composeFile, err := fetchComposeFile(details["use"])
+	composeFile, err := fetchComposeFile(details.Use)
 	if err != nil {
 		return err
 	}
@@ -109,17 +111,17 @@ func InstanceCreate(details map[string]string) (err error) {
 	// unrelated WriteConfig would otherwise persist a half-created instance.
 	created, selectedBefore := false, core.CurrentInstance
 	composeReached := false
-	creatingDone := core.MarkInstanceCreating(details["givenName"])
-	core.ZLog.Debug().Str("instance", details["givenName"]).Msg("The instance is marked as being created: lists and switches leave it out until it is made")
+	creatingDone := core.MarkInstanceCreating(details.GivenName)
+	core.ZLog.Debug().Str("instance", details.GivenName).Msg("The instance is marked as being created: lists and switches leave it out until it is made")
 	defer func() {
 		creatingDone()
 		if !created {
-			forgetInstance(details["givenName"])
+			forgetInstance(details.GivenName)
 			core.SetCurrentInstance(selectedBefore)
-			removeFailedInstanceFolder(details["name"], composeReached)
+			removeFailedInstanceFolder(details.Name, composeReached)
 		}
 	}()
-	core.LogInfo("Creating a new instance of %s called %s.", core.NameCLI, details["name"])
+	core.LogInfo("Creating a new instance of %s called %s.", core.NameCLI, details.Name)
 	composeFile, err = makeInstanceFolder(details, composeFile)
 	if err != nil {
 		return err
@@ -127,15 +129,15 @@ func InstanceCreate(details map[string]string) (err error) {
 	if err := configureNewInstance(details); err != nil {
 		return err
 	}
-	if details[DetailDeferSetup] == "true" {
+	if details.DeferSetup {
 		// The caller downloads the images and makes the containers
 		// meanwhile or later (InstanceSetup); starting the instance does
 		// both too.
-		core.LogDecision(details["givenName"], "images").Str("choice", "later").Msg("The images of the new instance are downloaded after it is created")
+		core.LogDecision(details.GivenName, "images").Str("choice", "later").Msg("The images of the new instance are downloaded after it is created")
 	} else {
 		// The images first: cancelled here, nothing of the instance exists yet.
-		instanceDir := core.WorkPath(core.InstancesWord, details["name"])
-		if err := downloadInstanceImages(details["givenName"], instanceDir); err != nil {
+		instanceDir := core.WorkPath(core.InstancesWord, details.Name)
+		if err := downloadInstanceImages(details.GivenName, instanceDir); err != nil {
 			return err
 		}
 		composeReached = true
@@ -143,21 +145,21 @@ func InstanceCreate(details map[string]string) (err error) {
 			return err
 		}
 	}
-	firstRun, unselect := selectIfNoneIs(details["givenName"])
+	firstRun, unselect := selectIfNoneIs(details.GivenName)
 	defer func() {
 		if !created {
 			unselect()
 		}
 	}()
-	recordImage(details["givenName"], composeFile)
+	recordImage(details.GivenName, composeFile)
 	if err := core.WriteConfig(firstRun); err != nil {
 		return core.ToError("Failed to write config file: %w", err)
 	}
 	created = true
-	if details[DetailDeferSetup] != "true" {
+	if !details.DeferSetup {
 		// Writes chem_orc.yml, so only once that has the finished instance;
 		// its ELN reads the files when it starts.
-		compose.SyncElnFiles(details["givenName"])
+		compose.SyncElnFiles(details.GivenName)
 	}
 	// The first instance makes this an installation: from now on the daily
 	// check of its identity key runs (uninstall removes it again).
@@ -167,7 +169,7 @@ func InstanceCreate(details map[string]string) (err error) {
 
 // checkNewNames refuses a work folder Docker Compose can't work in, and a
 // folder name or a given name an instance can't have.
-func checkNewNames(details map[string]string) error {
+func checkNewNames(details *NewInstance) error {
 	// Docker Compose reads the path of a compose file as an address, where
 	// "%" starts a code of two digits: in such a folder every command fails
 	if dir, err := filepath.Abs(core.WorkDir); err == nil {
@@ -176,66 +178,62 @@ func checkNewNames(details map[string]string) error {
 		}
 	}
 	// the folder name becomes a path, and a failed creation removes it
-	if err := core.NamePartValidate(details["name"]); err != nil {
+	if err := core.NamePartValidate(details.Name); err != nil {
 		return core.ToError("the instance's folder name: %w", err)
 	}
-	if details[DetailKeepsName] != "true" {
-		return core.RefuseReservedName(details["givenName"], "instance new")
+	if !details.KeepsName {
+		return core.RefuseReservedName(details.GivenName, "instance new")
 	}
 	return nil
 }
 
 // assignPort decides the host port of a new instance, before any file or
 // container is made: the one its address names, else the one of the instance
-// it replaces, else a fresh one. It completes details (protocol, address,
-// port, and the port of an address at localhost). kept says that it is the
-// port of the replaced instance.
-func assignPort(details map[string]string) (port uint64, kept bool, err error) {
-	pro, add, port := core.SplitAddress(details["accessAddress"])
-	details["protocol"], details["address"] = pro, add
-	keptPort := uint64(0)
-	if kept := details[DetailKeptPort]; kept != "" {
-		keptPort, _ = strconv.ParseUint(kept, 10, 16)
-	}
+// it replaces, else a fresh one. It completes details (the port, and the port
+// of an address at localhost). kept says that it is the port of the replaced
+// instance.
+func assignPort(details *NewInstance) (port uint64, kept bool, err error) {
+	_, address, port := core.SplitAddress(details.AccessAddress)
 	if port == 0 {
-		if keptPort != 0 {
-			port = keptPort
+		if details.KeptPort != 0 {
+			port = details.KeptPort
 		} else {
 			port = GetFreshPort()
 		}
 		if port == 0 {
 			return 0, false, core.ToError("no free port was found for the new instance; give its address with a port")
 		}
-		if details["address"] == "localhost" {
-			details["accessAddress"] += core.ToSprintf(":%d", port)
+		if address == "localhost" {
+			details.AccessAddress += core.ToSprintf(":%d", port)
 		}
 	} else {
 		if err := checkNewInstancePort(details, port); err != nil {
 			return 0, false, err
 		}
-		if details["address"] == "localhost" {
+		if address == "localhost" {
 			core.LogWarn(nil, "You suggested a port while running on localhost. We strongly recommend that you use the default schema i.e. do not assign a specific port.")
 		}
 	}
-	details["port"] = strconv.FormatUint(port, 10)
-	return port, keptPort != 0 && keptPort == port, nil
+	details.Port = port
+	return port, details.KeptPort != 0 && details.KeptPort == port, nil
 }
 
 // prepareNewCompose refuses a fetched compose file with an ELN below
 // MinimumELNVersion, warns of one newer than chemOrc ships, and publishes it at the port of details: kept, as the
 // replaced instance was, bind address included. A failure removes the file.
-func prepareNewCompose(details map[string]string, composeFile string, kept bool) error {
+func prepareNewCompose(details *NewInstance, composeFile string, kept bool) error {
 	if prepared, errRead := core.ReadYAML(composeFile); errRead == nil {
 		image := prepared.GetString(core.JoinKey("services", core.PrimaryService, "image"))
 		if err := core.RefuseImageBelowMinimum(image, "create an instance with"); err != nil {
 			os.Remove(composeFile)
 			return err
 		}
-		core.WarnNewerELN(details["givenName"], image)
+		core.WarnNewerELN(details.GivenName, image)
 	}
-	err := core.ChangeExposedPort(composeFile, details["port"])
+	port := strconv.FormatUint(details.Port, 10)
+	err := core.ChangeExposedPort(composeFile, port)
 	if kept {
-		err = core.CarryOverExposure(composeFile, details[DetailKeptBind], details["port"])
+		err = core.CarryOverExposure(composeFile, details.KeptBind, port)
 	}
 	if err != nil {
 		os.Remove(composeFile)
@@ -246,15 +244,14 @@ func prepareNewCompose(details map[string]string, composeFile string, kept bool)
 
 // registerNewInstance puts the new instance into the configuration in
 // memory; forgetInstance takes it out again.
-func registerNewInstance(details map[string]string, port uint64) {
-	core.Conf.Set(core.JoinKey(core.InstancesWord, details["givenName"], "port"), port)
-	for _, key := range []string{"name", "accessAddress"} {
-		core.Conf.Set(core.JoinKey(core.InstancesWord, details["givenName"], key), details[key])
-	}
-	if details[DetailNoProxy] == "true" {
+func registerNewInstance(details *NewInstance, port uint64) {
+	core.Conf.Set(core.JoinKey(core.InstancesWord, details.GivenName, "port"), port)
+	core.Conf.Set(core.JoinKey(core.InstancesWord, details.GivenName, "name"), details.Name)
+	core.Conf.Set(core.JoinKey(core.InstancesWord, details.GivenName, "accessAddress"), details.AccessAddress)
+	if details.NoProxy != nil && *details.NoProxy {
 		// before compose.orc.yml is written: its PUBLIC_URL follows it
-		core.Conf.Set(core.JoinKey(core.InstancesWord, details["givenName"], core.NoProxyKey), true)
-		core.LogDecision(details["givenName"], "proxy routing").Str("choice", "own port").
+		core.Conf.Set(core.JoinKey(core.InstancesWord, details.GivenName, core.NoProxyKey), true)
+		core.LogDecision(details.GivenName, "proxy routing").Str("choice", "own port").
 			Msg("The new instance is kept out of chemOrc's reverse proxy: it is reached at its own port")
 	}
 }
@@ -263,27 +260,27 @@ func registerNewInstance(details map[string]string, port uint64) {
 // folders, and moves the prepared compose file and the admin's one into it. It
 // returns where the compose file is now. When it can't be moved it is removed;
 // removeFailedInstanceFolder takes the folder away again.
-func makeInstanceFolder(details map[string]string, composeFile string) (composeInInstance string, err error) {
-	if err := core.MkdirAllDefault(core.WorkPath(core.InstancesWord, details["name"])); err != nil {
+func makeInstanceFolder(details *NewInstance, composeFile string) (composeInInstance string, err error) {
+	if err := core.MkdirAllDefault(core.WorkPath(core.InstancesWord, details.Name)); err != nil {
 		os.Remove(composeFile)
 		return "", core.ToError("Unable to create folder to store instances of %s: %w", core.NameProject, err)
 	}
-	composeInInstance = core.WorkPath(core.InstancesWord, details["name"], core.ComposeFilename)
+	composeInInstance = core.WorkPath(core.InstancesWord, details.Name, core.ComposeFilename)
 	if errRename := core.RenamePath(composeFile, composeInInstance); errRename != nil {
 		os.Remove(composeFile)
-		return "", core.ToError("Failed to move the prepared compose file into instance folder %s: %w", details["name"], errRename)
+		return "", core.ToError("Failed to move the prepared compose file into instance folder %s: %w", details.Name, errRename)
 	}
 	// The admin's file copied from the instance this one is made from
 	// (prepareCopiedCompose); else EnsureComposeLayout makes an empty one.
-	if admin := details[DetailAdminCompose]; admin != "" {
-		dest := core.WorkPath(core.InstancesWord, details["name"], core.AdminComposeFilename)
+	if admin := details.AdminCompose; admin != "" {
+		dest := core.WorkPath(core.InstancesWord, details.Name, core.AdminComposeFilename)
 		if errCopy := core.CopyFileMode(admin, dest, core.PrivateFileMode); errCopy != nil {
-			return "", core.ToError("Failed to put the copied %s into instance folder %s: %w", core.AdminComposeFilename, details["name"], errCopy)
+			return "", core.ToError("Failed to put the copied %s into instance folder %s: %w", core.AdminComposeFilename, details.Name, errCopy)
 		}
 	}
 	// Create host directories before starting containers to prevent Docker daemon from creating them as root-owned
 	for _, folder := range core.InstanceHostFolders {
-		if errMk := os.MkdirAll(core.WorkPath(core.InstancesWord, details["name"], folder), 0755); errMk != nil {
+		if errMk := os.MkdirAll(core.WorkPath(core.InstancesWord, details.Name, folder), 0755); errMk != nil {
 			return "", core.ToError("Unable to create host folder %s for new instance: %w", folder, errMk)
 		}
 	}
@@ -293,21 +290,21 @@ func makeInstanceFolder(details map[string]string, composeFile string) (composeI
 // configureNewInstance sets the service model of a new instance, writes its
 // compose.orc.yml, and refuses the instance when it would share a volume with
 // another one. Docker has made nothing of it yet.
-func configureNewInstance(details map[string]string) error {
+func configureNewInstance(details *NewInstance) error {
 	// The service model: every service of compose.yml on, except what the
-	// instance this one is made from had (DetailServiceModel).
+	// instance this one is made from had (ServiceModel).
 	if err := setInitialServiceModels(details); err != nil {
 		return err
 	}
-	if err := compose.WriteOverrideCompose(details["givenName"], details); err != nil {
+	if err := compose.WriteOverrideCompose(details.GivenName, details.orcInput()); err != nil {
 		return core.ToError("Failed to write the extended compose file to its respective folder: %w", err)
 	}
 	core.LogInfo("Written compose files %s and %s in the above steps.", core.ComposeFilename, core.OrcComposeFilename)
 	// Before Compose makes anything: a copied admin file may claim what
 	// another instance claims (CheckClashes); a shared named volume
 	// refuses, as a restore would write into the other's data.
-	if err := compose.CheckClashes(details["givenName"]); err != nil {
-		return core.ToError("Refusing to create %s: %w", details["givenName"], err)
+	if err := compose.CheckClashes(details.GivenName); err != nil {
+		return core.ToError("Refusing to create %s: %w", details.GivenName, err)
 	}
 	return nil
 }
@@ -378,14 +375,14 @@ func removeFailedInstanceFolder(name string, composeReached bool) {
 
 // setInitialServiceModels puts the service model of a new instance into
 // Conf (compose.InitialServiceModels): its compose.yml is in its folder.
-func setInitialServiceModels(details map[string]string) error {
-	givenName := details["givenName"]
-	doc, err := core.ReadYamlNode(core.WorkPath(core.InstancesWord, details["name"], core.ComposeFilename))
+func setInitialServiceModels(details *NewInstance) error {
+	givenName := details.GivenName
+	doc, err := core.ReadYamlNode(core.WorkPath(core.InstancesWord, details.Name, core.ComposeFilename))
 	if err != nil {
 		return core.ToError("cannot read the services of %s: %w", givenName, err)
 	}
 	var carried map[string]core.ServiceModel
-	if raw := details[DetailServiceModel]; raw != "" {
+	if raw := details.ServiceModel; raw != "" {
 		if err := json.Unmarshal([]byte(raw), &carried); err != nil {
 			return core.ToError("unreadable service model to carry over: %w", err)
 		}
@@ -394,13 +391,13 @@ func setInitialServiceModels(details map[string]string) error {
 		core.SetServiceModel(givenName, service, m)
 	}
 	// per-link networks carry over like the services (shared is the default)
-	if details[DetailNetworks] == core.NetworksPerLink {
+	if details.Networks == core.NetworksPerLink {
 		core.SetInstanceNetworks(givenName, core.NetworksPerLink)
 		core.LogDecision(givenName, "networks").Str("choice", core.NetworksPerLink).Str("reason", "the instance it is made from").
 			Msgf("%s has per-link networks, as the instance it is made from", givenName)
 	}
 	// and so do minimal privileges (standard is the default)
-	if details[DetailPrivileges] == core.PrivilegesMinimal {
+	if details.Privileges == core.PrivilegesMinimal {
 		core.SetInstancePrivileges(givenName, core.PrivilegesMinimal)
 		core.LogDecision(givenName, "privileges").Str("choice", core.PrivilegesMinimal).Str("reason", "the instance it is made from").
 			Msgf("%s has minimal privileges, as the instance it is made from", givenName)

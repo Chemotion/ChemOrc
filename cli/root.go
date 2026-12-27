@@ -367,7 +367,7 @@ func cronJobEnded(cmd *cobra.Command, err error, started time.Time) {
 	event := core.ZLog.Info().Str("job", job).Str("instance", instance).Int64("duration_ms", time.Since(started).Milliseconds()).Str("ref", ref)
 	if err != nil {
 		event.Str("result", "failed").Err(err).Msgf("Scheduled job failed: %s", job)
-		failure, errRecord := core.RecordedCronFailure(job, instance, ref, err)
+		failure, errRecord := core.RecordCronFailure(job, instance, ref, err)
 		if errRecord != nil {
 			core.ZLog.Warn().Err(errRecord).Msgf("Could not remember the failure in %s", core.CronFailuresFilename)
 		}

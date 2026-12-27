@@ -2,6 +2,10 @@ package cli
 
 import (
 	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -167,5 +171,106 @@ func TestAdvancedUpdateQuietUpToDateDownloadsNothing(t *testing.T) {
 	rootCmd.SetArgs([]string{"--quiet", "system", "maintain", "update"})
 	if err := rootCmd.Execute(); err != nil {
 		t.Errorf("quiet update when up to date: %v", err)
+	}
+}
+
+func TestAdvancedUpdate(t *testing.T) {
+	teardown := testSetup(t)
+	defer teardown()
+
+	output := captureOutput(func() {
+		rootCmd.SetArgs([]string{"system", "maintain", "update", "--disable-autocheck"})
+		_ = rootCmd.Execute()
+	})
+
+	if strings.Contains(output, "panic") {
+		t.Errorf("update --disable-autocheck failed: %s", output)
+	}
+}
+
+func TestReleaseCLIBuild(t *testing.T) {
+	// Paths relative to cli/ directory
+	repoRoot := ".."
+
+	// 1. Copy payload files to root (simulating workflow cp commands)
+	filesToCopy := []struct {
+		src string
+		dst string
+	}{
+		{filepath.Join(repoRoot, "payload", "compose.yml"), filepath.Join(repoRoot, "compose.yml")},
+	}
+
+	for _, f := range filesToCopy {
+		data, err := os.ReadFile(f.src)
+		if err != nil {
+			t.Fatalf("Failed to read source file %s: %v", f.src, err)
+		}
+		// Write to destination
+		err = os.WriteFile(f.dst, data, 0644)
+		if err != nil {
+			t.Fatalf("Failed to write destination file %s: %v", f.dst, err)
+		}
+		// Register cleanup to remove the copied file
+		t.Cleanup(func() {
+			_ = os.Remove(f.dst)
+		})
+	}
+
+	// 2. Run go mod verify
+	verifyCmd := exec.Command("go", "mod", "verify")
+	verifyCmd.Dir = repoRoot
+	if output, err := verifyCmd.CombinedOutput(); err != nil {
+		t.Fatalf("go mod verify failed: %v\nOutput:\n%s", err, string(output))
+	}
+
+	// 3. Compile for each platform using the build commands from release-cli.yml
+	tempDir := t.TempDir()
+
+	builds := []struct {
+		goos   string
+		goarch string
+		output string
+	}{
+		{"linux", "amd64", "chemOrc"},
+		{"darwin", "arm64", "chemOrc.arm.osx"},
+		{"darwin", "amd64", "chemOrc.amd.osx"},
+		{"windows", "amd64", "chemOrc.exe"},
+	}
+
+	for _, b := range builds {
+		t.Run(b.goos+"-"+b.goarch, func(t *testing.T) {
+			outputPath := filepath.Join(tempDir, b.output)
+			cmd := exec.Command("go", "build", "-trimpath",
+				`-ldflags=-s -w -X github.com/Chemotion/chemOrc/core.VersionCLI=test-tag`,
+				"-o", outputPath, "../main.go")
+
+			// Set the environment variables
+			cmd.Env = append(os.Environ(),
+				"CGO_ENABLED=0",
+				"GOOS="+b.goos,
+				"GOARCH="+b.goarch,
+			)
+
+			output, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("Failed to build for %s/%s. Error: %v\nOutput:\n%s", b.goos, b.goarch, err, string(output))
+			}
+
+			// For the platform matching the test host, actually run the binary
+			// and confirm the ldflag really reached core.VersionCLI - a broken
+			// symbol path (e.g. the wrong package) would otherwise only be
+			// caught by someone noticing every release reports the same
+			// version, which is exactly the bug this test exists to catch.
+			if b.goos == runtime.GOOS && b.goarch == runtime.GOARCH {
+				verCmd := exec.Command(outputPath, "--version")
+				verOut, err := verCmd.CombinedOutput()
+				if err != nil {
+					t.Fatalf("Failed to run built binary --version: %v\nOutput:\n%s", err, string(verOut))
+				}
+				if !strings.Contains(string(verOut), "test-tag") {
+					t.Fatalf("--version output does not contain the ldflag-injected version %q; got:\n%s", "test-tag", string(verOut))
+				}
+			}
+		})
 	}
 }

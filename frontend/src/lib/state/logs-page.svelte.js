@@ -14,8 +14,10 @@ export function createLogsPage({ openPage }) {
   let reference = $state("");
 
   function openService(name) {
-    service = name || "all";
-    openPage();
+    // once the page is open, see openLinked
+    openPage(() => {
+      service = name || "all";
+    });
   }
 
   return {
@@ -41,8 +43,9 @@ export function createLogsPage({ openPage }) {
     },
     openService,
     openReference(ref) {
-      reference = ref;
-      openPage();
+      openPage(() => {
+        reference = ref;
+      });
     },
     // openLinked: target is {instance, service}, see logsTarget
     openLinked(target, selectedInstance) {

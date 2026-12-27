@@ -59,8 +59,7 @@ func networksInstance(t *testing.T, mode string, route *core.ProxyRoute) string 
 // writeNetworksOrc generates compose.orc.yml of "net" and returns it.
 func writeNetworksOrc(t *testing.T, dir string) []byte {
 	t.Helper()
-	details := map[string]string{"name": "net-1", "accessAddress": "http://localhost:4000",
-		"secret_key_base": "skb", "otp_secret_key": "otp", "converter_secret": "conv"}
+	details := OrcInput{Name: "net-1", AccessAddress: "http://localhost:4000", Keys: InstanceKeys{SecretKeyBase: "skb", OTPSecretKey: "otp", ConverterSecret: "conv"}}
 	if err := WriteOverrideCompose("net", details); err != nil {
 		t.Fatal(err)
 	}

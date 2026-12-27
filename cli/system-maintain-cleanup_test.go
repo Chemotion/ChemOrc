@@ -284,3 +284,29 @@ func TestCleanupOffersImagesFreedByRetiredInstances(t *testing.T) {
 		t.Errorf("picks: %q (events %v)", picks, r.events)
 	}
 }
+
+func TestAdvancedCleanupCLI(t *testing.T) {
+	teardown := testSetup(t)
+	defer teardown()
+
+	origExecCommandDir := core.ExecCommandDir
+	defer func() { core.ExecCommandDir = origExecCommandDir }()
+
+	core.ExecCommandDir = func(dir string, stdin io.Reader, name string, args ...string) ([]byte, error) {
+		command := strings.Join(args, " ")
+		if strings.Contains(command, "ps -a") && strings.Contains(command, "--filter") {
+			return []byte("c2\tstaleinst-eln\tstaleinst-123\t" + core.InstallationID() + "\n"), nil // this installation's
+		}
+		return origExecCommandDir(dir, stdin, name, args...)
+	}
+
+	// Capture execution of CLI command
+	output := captureOutput(func() {
+		rootCmd.SetArgs([]string{"system", "maintain", "cleanup"})
+		_ = rootCmd.Execute()
+	})
+
+	if !strings.Contains(output, "Found 2 stale Docker resource") || !strings.Contains(output, "Stale resources cleanup completed successfully") {
+		t.Errorf("cleanup command failed. Output was:\n%s", output)
+	}
+}

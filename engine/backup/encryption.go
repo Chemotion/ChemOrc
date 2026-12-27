@@ -362,7 +362,7 @@ func SetFileFor(file, suffix string) string {
 }
 
 // ManifestFor reads the manifest of the set of file; ok is false when the
-// set has none (a plain set, or one from before manifests).
+// set has none (a plain set).
 func ManifestFor(file string) (m SetManifest, ok bool) {
 	prefix, isSet := SetFilePrefix(file)
 	if !isSet {
@@ -698,7 +698,7 @@ func encryptSet(givenName string, set *SnapshotSet, prefix, version string, enc 
 		return err
 	}
 	dest := prefix + core.BackupManifestSuffix
-	if err := writeNewPrivateFile(dest, content); err != nil {
+	if err := core.WriteNewFile(dest, content, core.PrivateFileMode); err != nil {
 		timed(err)
 		return core.ToError("could not write the manifest %s: %w", dest, err)
 	}

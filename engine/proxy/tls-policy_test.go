@@ -107,14 +107,14 @@ func TestTraefikTLSPolicyGolden(t *testing.T) {
 	}
 	// Every HTTPS type reads the file: the options must reach all of them.
 	for _, sslType := range []string{"self-signed", "custom", "letsencrypt"} {
-		compose := GenerateTraefikCompose(80, 443, sslType, "")
+		compose := GenerateTraefikCompose(core.TraefikDashboardDefaultPort, 80, 443, sslType, "")
 		for _, line := range []string{`"--providers.file.directory=/etc/traefik"`, "./traefik_dynamic:/etc/traefik:ro"} {
 			if !strings.Contains(compose, line) {
 				t.Errorf("%s: no %s in\n%s", sslType, line, compose)
 			}
 		}
 	}
-	if compose := GenerateTraefikCompose(80, 443, "none", ""); strings.Contains(compose, "providers.file") {
+	if compose := GenerateTraefikCompose(core.TraefikDashboardDefaultPort, 80, 443, "none", ""); strings.Contains(compose, "providers.file") {
 		t.Errorf("none: a file provider without TLS:\n%s", compose)
 	}
 }

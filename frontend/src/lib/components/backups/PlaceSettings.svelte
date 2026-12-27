@@ -22,7 +22,7 @@
       </div>
       <h5>At a remote place</h5>
       <div id={kind + "-location-section"} class="kind">
-        {#if locked}<LockedNote />{:else}<BackupPlace location={backups.locations[kind]} idPrefix={kind + "-location"} />{/if}
+        {#if locked}<LockedNote />{:else}<BackupPlace controller={backups.places[kind]} idPrefix={kind + "-location"} />{/if}
         {#if kind === "snapshot" && places.snapshot.remote}
           <p class="note-text" id="snapshot-run-note">
             Each snapshot run sends the set it takes there{places.snapshot.local ? "" : " and removes it here"}, with any full set an earlier run could not send.

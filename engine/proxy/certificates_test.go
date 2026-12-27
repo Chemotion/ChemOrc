@@ -103,7 +103,7 @@ func TestProxyConfigureAndStartRenewTheSelfSignedCertificate(t *testing.T) {
 	}
 	cert, key := filepath.Join(sslDir, "cert.pem"), filepath.Join(sslDir, "key.pem")
 	writeCertEnding(t, cert, key, core.ProxyCertOrganization, time.Now().Add(5*24*time.Hour))
-	if err := ConfigureProxy("nginx", 80, 443, "self-signed", "", false, "", 0); err != nil {
+	if err := ConfigureProxy(ProxySettings{Type: "nginx", HTTPPort: 80, HTTPSPort: 443, SSL: "self-signed"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := certExpiry(t, cert); got.Before(time.Now().Add(300 * 24 * time.Hour)) {
@@ -142,7 +142,7 @@ func TestCertificateWarnings(t *testing.T) {
 	if w := CertificateWarnings(time.Now()); len(w) != 0 {
 		t.Fatalf("no proxy: %v", w)
 	}
-	if err := ConfigureProxy("nginx", 80, 443, "self-signed", "", false, "", 0); err != nil {
+	if err := ConfigureProxy(ProxySettings{Type: "nginx", HTTPPort: 80, HTTPSPort: 443, SSL: "self-signed"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if w := CertificateWarnings(time.Now()); len(w) != 0 {

@@ -68,30 +68,30 @@ var restoreInstanceRootCmd = &cobra.Command{
 			folder = p
 			core.ZBoth.Info().Msgf("Restoring the instance folder of the snapshot too (%s).", p)
 		}
-		details := make(map[string]string)
+		details := &engine.NewInstance{}
 		// The settings (services, networks, configuration keys): --settings,
 		// else the ones next to the dump (InstanceRestore looks for them).
 		if flagChanged(cmd, "settings") {
-			details[engine.DetailSettings] = flagVal(cmd, "settings")
-			if err := fileValidate(details[engine.DetailSettings]); err != nil {
-				return toError("cannot use settings file %q: %w", details[engine.DetailSettings], err)
+			details.SettingsFile = flagVal(cmd, "settings")
+			if err := fileValidate(details.SettingsFile); err != nil {
+				return toError("cannot use settings file %q: %w", details.SettingsFile, err)
 			}
 		}
 		// The keys of the dump: --secrets, else the .secrets.env next to the
 		// dump (InstanceRestore looks for it).
 		if flagChanged(cmd, "secrets") {
-			details["secrets"] = flagVal(cmd, "secrets")
-			if err := fileValidate(details["secrets"]); err != nil {
-				return toError("cannot use secrets file %q: %w", details["secrets"], err)
+			details.SecretsFile = flagVal(cmd, "secrets")
+			if err := fileValidate(details.SecretsFile); err != nil {
+				return toError("cannot use secrets file %q: %w", details.SecretsFile, err)
 			}
 		}
 		// The compose files of the snapshot set the dump belongs to: they
 		// bring its ELN release and the admin's file (no question then).
 		if archive := backup.ComposeArchiveForFile(db); archive != "" && core.ExistingFile(archive) {
-			details[engine.DetailComposeArchive] = archive
+			details.ComposeArchive = archive
 		}
 		// an encrypted set opens only with its key: asked for before anything else
-		if err := ensureSetKeys(cmd, db, data, folder, details[engine.DetailSettings], details["secrets"], details[engine.DetailComposeArchive],
+		if err := ensureSetKeys(cmd, db, data, folder, details.SettingsFile, details.SecretsFile, details.ComposeArchive,
 			backup.SetFileFor(db, core.SnapshotSettingsSuffix), backup.SetFileFor(db, core.SnapshotSecretsSuffix)); err != nil {
 			return err
 		}
@@ -111,7 +111,7 @@ var restoreInstanceRootCmd = &cobra.Command{
 		if err := engine.InstanceRestore(details, db, data, folder); err != nil {
 			return toError("restore failed: %w", err)
 		}
-		return offerStartAfterRestore(cmd, details["givenName"])
+		return offerStartAfterRestore(cmd, details.GivenName)
 	},
 }
 

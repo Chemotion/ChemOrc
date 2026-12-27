@@ -3,7 +3,7 @@ import { render, fireEvent, waitFor, within } from "@testing-library/svelte";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import BackupsView from "../views/BackupsView.svelte";
 import { createBackupsState } from "../state/backups.svelte.js";
-import { backendOf, createPlaceController, keyFileHint, requestBody, schemeOf, variableFields, newLocationState, clearSecrets } from "./backup-place.js";
+import { backendOf, createPlaceController, keyFileHint, requestBody, schemeOf, variableFields, newPlaceState, clearSecrets } from "./backup-place.js";
 import { selectedInstance } from "../state/app-state.js";
 import { ask } from "../state/ask.svelte.js";
 
@@ -46,7 +46,7 @@ describe("archive location helpers", () => {
   });
 
   it("sends only what was typed, and clears it", () => {
-    const state = newLocationState();
+    const state = newPlaceState();
     state.location = " s3:https://h/b ";
     state.variables = { AWS_ACCESS_KEY_ID: " id ", AWS_SECRET_ACCESS_KEY: "" };
     state.password = "pw";
@@ -76,7 +76,7 @@ describe("the place of the archives on the Backups page", () => {
       notify,
       getSelectedInstance: () => "inst",
       getCurrentPage: () => "backups",
-      onArchiveLocationChanged: async () => {
+      onArchivePlaceChanged: async () => {
         changed++;
       }
     });
@@ -107,7 +107,7 @@ describe("the place of the archives on the Backups page", () => {
   afterEach(() => (globalThis.fetch = orig));
 
   async function open(backups) {
-    await backups.archiveLocation.fetchPlace();
+    await backups.archivePlace.fetchPlace();
     await fireEvent.click(await section().findByRole("button", { name: /^(Change|Set a remote place)$/ }));
   }
 
@@ -115,7 +115,7 @@ describe("the place of the archives on the Backups page", () => {
     let resolve;
     globalThis.fetch = vi.fn(() => new Promise((r) => (resolve = r)));
     const backups = setup();
-    const p = backups.archiveLocation.fetchPlace();
+    const p = backups.archivePlace.fetchPlace();
     expect(await section().findByText("Loading…")).toBeInTheDocument();
     resolve(new Response(JSON.stringify(folderPlace({ folderArchives: true })), { status: 200 }));
     await p;
@@ -127,7 +127,7 @@ describe("the place of the archives on the Backups page", () => {
   it("offers to repair a stored place that can't be read", async () => {
     place = folderPlace({ problem: "the remote place of the archives can't be read: invalid JSON" });
     const backups = setup();
-    await backups.archiveLocation.fetchPlace();
+    await backups.archivePlace.fetchPlace();
     expect(await section().findByText("the remote place of the archives can't be read: invalid JSON")).toBeInTheDocument();
     expect(section().queryByText("No remote place: the archives are kept on this computer only.")).toBeNull();
     expect(section().getByRole("button", { name: "Change" })).toBeInTheDocument();
@@ -138,7 +138,7 @@ describe("the place of the archives on the Backups page", () => {
     let current = "a";
     let resolve;
     globalThis.fetch = vi.fn(() => new Promise((r) => (resolve = r)));
-    const state = newLocationState();
+    const state = newPlaceState();
     state.place = folderPlace();
     const notify = { setError: vi.fn(), setSuccess: vi.fn() };
     const c = createPlaceController({ getInstance: () => current, notify, state });
@@ -155,7 +155,7 @@ describe("the place of the archives on the Backups page", () => {
   it("says it failed, with the error, and tries again", async () => {
     respond = () => reply({ error: "no luck" }, 500);
     const backups = setup();
-    await backups.archiveLocation.fetchPlace();
+    await backups.archivePlace.fetchPlace();
     expect(await section().findByText(/The place of the archives could not be loaded\. no luck/)).toBeInTheDocument();
     respond = () => undefined;
     await fireEvent.click(section().getByRole("button", { name: "Try again" }));
@@ -242,7 +242,7 @@ describe("the place of the archives on the Backups page", () => {
     await fireEvent.input(section().getByLabelText("Password of the archives there"), { target: { value: "archive-pw" } });
     await fireEvent.click(section().getByRole("button", { name: "Save" }));
     expect(await section().findByText(/belong to other/)).toBeInTheDocument();
-    expect(backups.archiveLocation.state.place.location).toBe("");
+    expect(backups.archivePlace.state.place.location).toBe("");
     expect(changed).toBe(0);
 
     await fireEvent.click(section().getByRole("button", { name: "Use them as this instance's" }));
@@ -252,7 +252,7 @@ describe("the place of the archives on the Backups page", () => {
     // the list of archives was read again, the form is closed, nothing typed is left
     expect(listReads).toBe(1);
     expect(section().queryByLabelText("Location")).toBeNull();
-    const state = backups.archiveLocation.state;
+    const state = backups.archivePlace.state;
     expect(state.open).toBe(false);
     expect([state.password, state.keyFile, JSON.stringify(state.variables)]).toEqual(["", "", "{}"]);
     expect(await section().findByText(saved.location)).toBeInTheDocument();
@@ -263,7 +263,7 @@ describe("the place of the archives on the Backups page", () => {
     await open(backups);
     await fireEvent.input(section().getByLabelText("Password of the archives there"), { target: { value: "archive-pw" } });
     await fireEvent.click(section().getByRole("button", { name: "Close" }));
-    expect(backups.archiveLocation.state.password).toBe("");
+    expect(backups.archivePlace.state.password).toBe("");
     await fireEvent.click(section().getByRole("button", { name: "Set a remote place" }));
     expect(section().getByLabelText("Password of the archives there")).toHaveValue("");
   });
@@ -271,7 +271,7 @@ describe("the place of the archives on the Backups page", () => {
   it("goes back to the folder only after the confirmation", async () => {
     place = s3Place({ local: true });
     const backups = setup();
-    await backups.archiveLocation.fetchPlace();
+    await backups.archivePlace.fetchPlace();
     const button = await section().findByRole("button", { name: "Keep them in the instance's folder again" });
     ask.mockReset().mockResolvedValue(false);
     await fireEvent.click(button);
@@ -292,7 +292,7 @@ describe("the place of the archives on the Backups page", () => {
   it("asks with the server's words before leaving the only copies at the place", async () => {
     place = s3Place({ local: false });
     const backups = setup();
-    await backups.archiveLocation.fetchPlace();
+    await backups.archivePlace.fetchPlace();
     const button = await section().findByRole("button", { name: "Keep them in the instance's folder again" });
     const warning = "The archives of inst are kept only at s3:https://s3.example.org/bucket/eln: those are the only copies. Going back to this computer, chemOrc no longer lists or prunes them; the logins that reach them stay in chem_orc.credentials under a kept key, which `chemOrc system maintain credentials forget` drops once they are no longer needed.";
     respond = (method, suffix, body) => {
@@ -315,5 +315,28 @@ describe("the place of the archives on the Backups page", () => {
     expect(deletes.at(-1).query || "").toContain("leaveOnlyCopies=true");
     expect(ask).toHaveBeenCalledTimes(1);
     expect(notify.setSuccess.mock.calls.at(-1)[0]).toContain("inst-1.removed-20261222-100000");
+  });
+});
+
+describe("a request still under way when another instance is chosen", () => {
+  const orig = globalThis.fetch;
+  afterEach(() => (globalThis.fetch = orig));
+
+  it("neither ends nor marks the one of that instance", async () => {
+    let name = "one";
+    const ends = {};
+    globalThis.fetch = vi.fn((url) => new Promise((done, fail) => (ends[url.includes("/one/") ? "one" : "two"] = { done: () => done(new Response("{}")), fail })));
+    const state = newPlaceState();
+    const place = createPlaceController({ notify: { setError() {}, setSuccess() {}, setLoading() {} }, getInstance: () => name, state });
+    const first = place.test();
+    name = "two";
+    place.reset();
+    const second = place.test();
+    ends.one.fail(new Error("connection lost"));
+    await first;
+    expect([state.working, state.result]).toEqual([true, null]);
+    ends.two.done();
+    await second;
+    expect(state.working).toBe(false);
   });
 });

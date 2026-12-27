@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"os"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -250,5 +251,107 @@ func TestServicesAddress(t *testing.T) {
 		if err := runServices(t, args...); err == nil {
 			t.Errorf("%v was taken", args)
 		}
+	}
+}
+
+func TestInstanceServices(t *testing.T) {
+	teardown := testSetup(t)
+	defer teardown()
+
+	// Write mock compose files so that services list works
+	instDir := core.JoinPath(core.WorkDir, core.InstancesWord, "testinst-12345")
+	if err := core.MkdirAllDefault(instDir); err != nil {
+		t.Fatalf("failed to create temp instDir: %v", err)
+	}
+	mockCompose := []byte(`version: '3.9'
+services:
+  db:
+    image: postgres:15
+  eln:
+    image: complat/chemotion:eln-4.0.2
+  ketchersvc:
+    image: complat/chemotion:ketchersvc-4.0.2
+`)
+	if err := core.WriteFileDefault(core.JoinPath(instDir, core.ComposeFilename), mockCompose); err != nil {
+		t.Fatalf("failed to write compose.yml: %v", err)
+	}
+
+	// 1. List services
+	outList := captureOutput(func() {
+		rootCmd.SetArgs([]string{"instance", "settings", "services", "list", "--name", "testinst"})
+		_ = rootCmd.Execute()
+	})
+	if !strings.Contains(outList, "without it: "+core.ServiceStops("ketchersvc")) {
+		t.Errorf("list services should say what stops working, output: %s", outList)
+	}
+	if !strings.Contains(outList, "ketchersvc: on,") {
+		t.Errorf("list services failed, output: %s", outList)
+	}
+
+	// 2. Disable ketchersvc
+	outDisable := captureOutput(func() {
+		rootCmd.SetArgs([]string{"instance", "settings", "services", "disable", "ketchersvc", "--name", "testinst"})
+		_ = rootCmd.Execute()
+	})
+	if !strings.Contains(outDisable, "ketchersvc is off: "+core.ServiceStops("ketchersvc")) {
+		t.Errorf("disable should say what stops working, output: %s", outDisable)
+	}
+	if !strings.Contains(outDisable, "Service ketchersvc successfully disabled") {
+		t.Errorf("disable service failed, output: %s", outDisable)
+	}
+
+	// 3. Verify ketchersvc is disabled in the services list
+	outList2 := captureOutput(func() {
+		rootCmd.SetArgs([]string{"instance", "settings", "services", "list", "--name", "testinst"})
+		_ = rootCmd.Execute()
+	})
+	if !strings.Contains(outList2, "ketchersvc: off,") {
+		t.Errorf("verifying disabled service failed, output: %s", outList2)
+	}
+
+	// 4. Enable ketchersvc
+	outEnable := captureOutput(func() {
+		rootCmd.SetArgs([]string{"instance", "settings", "services", "enable", "ketchersvc", "--name", "testinst"})
+		_ = rootCmd.Execute()
+	})
+	if !strings.Contains(outEnable, "Service ketchersvc successfully enabled") {
+		t.Errorf("enable service failed, output: %s", outEnable)
+	}
+
+	// 5. Verify ketchersvc is enabled again
+	outList3 := captureOutput(func() {
+		rootCmd.SetArgs([]string{"instance", "settings", "services", "list", "--name", "testinst"})
+		_ = rootCmd.Execute()
+	})
+	if !strings.Contains(outList3, "ketchersvc: on,") {
+		t.Errorf("verifying enabled service failed, output: %s", outList3)
+	}
+}
+
+// Quiet mode prints nothing when a service goes off: the line about what
+// stops working goes to the log only.
+func TestInstanceServicesQuietIsSilent(t *testing.T) {
+	teardown := testSetup(t)
+	defer teardown()
+	instDir := core.JoinPath(core.WorkDir, core.InstancesWord, "testinst-12345")
+	if err := core.MkdirAllDefault(instDir); err != nil {
+		t.Fatal(err)
+	}
+	compose := "services:\n  db:\n    image: postgres:15\n  eln:\n    image: complat/chemotion:eln-4.0.2\n  ketchersvc:\n    image: complat/chemotion:ketchersvc-4.0.2\n"
+	if err := core.WriteFileDefault(core.JoinPath(instDir, core.ComposeFilename), []byte(compose)); err != nil {
+		t.Fatal(err)
+	}
+	// InitLog (run by captureOutput) reads quiet from os.Args
+	origArgs := os.Args
+	os.Args = append(append([]string{}, origArgs...), "--quiet")
+	defer func() { os.Args = origArgs; core.InitLog() }()
+	out := captureOutput(func() {
+		rootCmd.SetArgs([]string{"--quiet", "instance", "settings", "services", "disable", "ketchersvc", "--name", "testinst"})
+		if err := rootCmd.Execute(); err != nil {
+			t.Errorf("disable: %v", err)
+		}
+	})
+	if strings.TrimSpace(out) != "" {
+		t.Errorf("quiet mode printed: %q", out)
 	}
 }

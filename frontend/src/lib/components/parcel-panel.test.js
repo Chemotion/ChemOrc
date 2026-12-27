@@ -186,6 +186,7 @@ describe("parcel panel", () => {
     await fireEvent.click(again);
     await waitFor(() => expect(notify.setError).toHaveBeenLastCalledWith("this parcel is no longer kept here; build it again"));
     expect(downloads.length).toBe(2);
+    expect(screen.queryByTestId("parcel-download")).toBeNull(); // what is gone is not offered
   });
 
   it("offers no download after a failed build", async () => {

@@ -237,7 +237,12 @@ func handleConfigureProxy(c *marten.Ctx) error {
 	}
 	// Shibboleth has a guide of its own: here it stays as it is.
 	shibboleth := req.ProxyType == "apache" && before.Shibboleth && !core.Airgapped()
-	if err := proxy.ConfigureProxyAt(req.DashboardPort, req.ProxyType, req.HTTPPort, req.HTTPSPort, sslType, req.SSLEmail, shibboleth, before.IdpMetadata, before.ShibbolethKeyBits, before.ShibbolethContact, certificate); err != nil {
+	want := proxy.ProxySettings{
+		Type: req.ProxyType, HTTPPort: req.HTTPPort, HTTPSPort: req.HTTPSPort, DashboardPort: req.DashboardPort,
+		SSL: sslType, SSLEmail: req.SSLEmail,
+		Shibboleth: shibboleth, IdpMetadata: before.IdpMetadata, ShibbolethKeyBits: before.ShibbolethKeyBits, ShibbolethContact: before.ShibbolethContact,
+	}
+	if err := proxy.ConfigureProxy(want, certificate); err != nil {
 		return c.ServerError(err.Error())
 	}
 	// A running proxy is started again: its container keeps the old settings

@@ -99,9 +99,10 @@ func dozzleLogService(workDir string) string {
 // ConfigureDozzle configures the Dozzle log viewer service. Rather than
 // building the compose YAML from scratch in Go, it starts from the plain,
 // checked-in default at payload/compose/dozzle.yml (embedded into the binary
-// via main.go's go:embed, exposed here as DefaultConfigsFS) and patches only
-// the two things that can actually differ from the default: the port mapping
-// and whether the chemOrc-scope environment block is present.
+// via main.go's go:embed, exposed here as DefaultConfigsFS) and patches
+// into it the port, the image, the path it is served at and whether it shows
+// chemOrc's containers only, and adds the installation's labels and the
+// container that shows chemOrc's own log.
 func ConfigureDozzle(port int, scopeChemOrc bool) (err error) {
 	done := core.ActionStart("dozzle configure", "")
 	defer func() { done(err, recover()) }()

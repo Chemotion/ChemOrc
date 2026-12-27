@@ -133,7 +133,7 @@ func ListCleanupResources() (stale, foreign []StaleResource, err error) {
 // core.ComponentLabel whose companion is no longer configured, or that
 // its StaleContainer hook calls leftovers. Only containers are checked: the component-labeled
 // non-container resources today are the instances' networks with the proxy
-// (named from ProxyProjectName), created by ConfigureProxy (proxy.go), and they are deliberately left alone here -
+// (named from ProxyProjectName), created by proxy.ConfigureProxy, and they are deliberately left alone here -
 // `docker network rm` already refuses to remove a network still attached to
 // a container, so there's no safety benefit to duplicating that check, and a
 // dangling empty network is harmless.

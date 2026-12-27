@@ -119,7 +119,7 @@ func TestApacheDefaultVirtualHostsAnswerWithPage(t *testing.T) {
 func TestTraefikCatchAllServesDefaultPage(t *testing.T) {
 	stateTestSetup(t)
 	for _, ssl := range []string{"none", "self-signed", "letsencrypt"} {
-		compose := GenerateTraefikCompose(80, 443, ssl, "a@example.org")
+		compose := GenerateTraefikCompose(core.TraefikDashboardDefaultPort, 80, 443, ssl, "a@example.org")
 		for _, want := range []string{"  proxy-pages:\n", "traefik.http.routers.chemorc-default.rule=PathPrefix(`/`)",
 			"traefik.http.routers.chemorc-default.priority=1", "traefik.http.routers.chemorc-default.service=chemorc-pages"} {
 			if !strings.Contains(compose, want) {
@@ -148,7 +148,7 @@ func TestTraefikCatchAllServesDefaultPage(t *testing.T) {
 		t.Errorf("the pages server's default server doesn't serve the page:\n%s", conf)
 	}
 	emptyWorkFolder(t)
-	if compose := GenerateTraefikCompose(80, 443, "none", ""); !strings.Contains(compose, "chemorc-default.rule") {
+	if compose := GenerateTraefikCompose(core.TraefikDashboardDefaultPort, 80, 443, "none", ""); !strings.Contains(compose, "chemorc-default.rule") {
 		t.Error("without instances Traefik must still catch every address")
 	}
 }

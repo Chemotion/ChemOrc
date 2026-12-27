@@ -161,7 +161,7 @@ func TestTraefikDashboardPort(t *testing.T) {
 		DefaultPort: core.TraefikDashboardDefaultPort,
 		PortPattern: regexp.MustCompile(`"127\.0\.0\.1:(\d+):80"`),
 	})
-	if err := ConfigureProxy("traefik", 80, 443, core.SSLNone, "", false, "", 0); err != nil {
+	if err := ConfigureProxy(ProxySettings{Type: "traefik", HTTPPort: 80, HTTPSPort: 443, SSL: core.SSLNone}, nil); err != nil {
 		t.Fatal(err)
 	}
 	port := TraefikDashboardPort()
@@ -176,16 +176,16 @@ func TestTraefikDashboardPort(t *testing.T) {
 		t.Errorf("a tool was offered the dashboard's port %d (%v)", free, err)
 	}
 	// configuring again keeps it; asking for another one moves it
-	if err := ConfigureProxy("traefik", 80, 443, core.SSLNone, "", false, "", 0); err != nil || TraefikDashboardPort() != port {
+	if err := ConfigureProxy(ProxySettings{Type: "traefik", HTTPPort: 80, HTTPSPort: 443, SSL: core.SSLNone}, nil); err != nil || TraefikDashboardPort() != port {
 		t.Errorf("kept %d, want %d (%v)", TraefikDashboardPort(), port, err)
 	}
 	moveTo := coretest.FreePorts(t, 1)[0]
-	if err := ConfigureProxyAt(moveTo, "traefik", 80, 443, core.SSLNone, "", false, "", 0, "", nil); err != nil || TraefikDashboardPort() != moveTo {
+	if err := ConfigureProxy(ProxySettings{DashboardPort: moveTo, Type: "traefik", HTTPPort: 80, HTTPSPort: 443, SSL: core.SSLNone}, nil); err != nil || TraefikDashboardPort() != moveTo {
 		t.Errorf("moved to %d, want %d (%v)", TraefikDashboardPort(), moveTo, err)
 	}
 	// nginx has none
 	forgetProxySettings(t) // a switch of the type goes through removing the proxy
-	if err := ConfigureProxy("nginx", 80, 443, core.SSLNone, "", false, "", 0); err != nil {
+	if err := ConfigureProxy(ProxySettings{Type: "nginx", HTTPPort: 80, HTTPSPort: 443, SSL: core.SSLNone}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if settings, _ := ReadProxySettings(); settings.DashboardPort != 0 {

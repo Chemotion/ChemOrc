@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"compress/gzip"
+	"os"
 	"strings"
 	"testing"
 
@@ -277,5 +278,35 @@ func TestRestoreFromAnArchiveHere(t *testing.T) {
 	}
 	if _, err := runRestore(t, "--quiet", "abcd1234", "--take-name", "--move-backups"); err == nil || !strings.Contains(err.Error(), "could not be listed") || *got != nil {
 		t.Errorf("archives that can't be read: %v", err)
+	}
+}
+
+func TestInstanceRestore(t *testing.T) {
+	teardown := testSetup(t)
+	defer teardown()
+
+	// Create mock files for validation
+	dbFile := core.JoinPath(core.WorkDir, "mock.sql.gz")
+	fDb, _ := os.Create(dbFile)
+	gwDb := gzip.NewWriter(fDb)
+	_, _ = gwDb.Write([]byte("-- " + core.PgDumpHeader + "\nSELECT 1;\n-- " + core.PgDumpTrailer + "\n"))
+	_ = gwDb.Close()
+	_ = fDb.Close()
+	dataFile := core.JoinPath(core.WorkDir, "mock.tar.gz")
+	_ = core.WriteFileDefault(dataFile, []byte("data content"))
+
+	// Create symlinks
+	symlinkDB := "symlink.sql.gz"
+	_ = os.Symlink(dbFile, symlinkDB)
+	symlinkData := "symlink.tar.gz"
+	_ = os.Symlink(dataFile, symlinkData)
+
+	output := captureOutput(func() {
+		rootCmd.SetArgs([]string{"instance", "new", "from-backup", "--db", symlinkDB, "--data", symlinkData, "--name", "restoredinst", "--address", "http://localhost:4001"})
+		_ = rootCmd.Execute()
+	})
+
+	if !strings.Contains(output, "Restoration completed successfully") {
+		t.Errorf("restore failed, output: %s", output)
 	}
 }

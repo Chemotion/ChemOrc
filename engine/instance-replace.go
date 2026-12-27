@@ -287,11 +287,11 @@ func carryBackupFolders(oldInternal, newInternal string) (giveBack func() error,
 		if folders[core.BackupKindSnapshot] == "" {
 			return true, nil
 		}
-		given, internal := newGiven, newInternal
+		given := newGiven
 		if to == oldKey {
-			given, internal = oldGiven, oldInternal
+			given = oldGiven
 		}
-		return true, rewriteBackupMount(given, internal)
+		return true, compose.RewriteOrcFile(given)
 	}
 	giveBackRecorded := func() error { _, err := record(newKey, oldKey); return err }
 	if written, err := record(oldKey, newKey); err != nil {
@@ -308,19 +308,6 @@ func carryBackupFolders(oldInternal, newInternal string) (giveBack func() error,
 	core.LogDecision(newGiven, "backup folders").Str("choice", "carried").Str("from", oldGiven).Str("snapshots", folders[core.BackupKindSnapshot]).Str("archives", folders[core.BackupKindArchive]).
 		Msgf("%s takes over the folders chosen for the backups of %s.", newGiven, oldGiven)
 	return giveBackRecorded, nil
-}
-
-// rewriteBackupMount writes compose.orc.yml of an instance again, so it
-// mounts its snapshot folder (an instance without compose files has none).
-func rewriteBackupMount(givenName, internal string) error {
-	if !core.ExistingFile(core.WorkPath(core.InstancesWord, internal, core.ComposeFilename)) {
-		return nil
-	}
-	inst, err := core.GetInstance(givenName)
-	if err != nil {
-		return err
-	}
-	return compose.WriteOverrideCompose(givenName, map[string]string{"name": internal, "accessAddress": inst.AccessAddress})
 }
 
 // portingNames are the names of the containers and volumes of the instance
@@ -506,7 +493,7 @@ func InstanceReplace(givenName string, opts ReplaceOptions) (res ReplaceResult, 
 	if err := replaceStart(newGiven); err != nil {
 		return res, core.ToError("the new instance %s did not start: %w", newGiven, err)
 	}
-	decide("start").Str("choice", "healthy").Msgf("%s runs at %s.", newGiven, details["accessAddress"])
+	decide("start").Str("choice", "healthy").Msgf("%s runs at %s.", newGiven, details.AccessAddress)
 
 	finishReplace(&res, opts.RemoveRetired)
 	return res, nil
@@ -556,31 +543,31 @@ func finishReplace(res *ReplaceResult, removeRetired bool) {
 // with the proxy routing, backup encryption and retention the old one has
 // now; details are those it
 // was built with. backupsStuck tells its undo step to keep its backups.
-func buildReplacement(undo *undoStack, res ReplaceResult, address string, set backup.SnapshotSet, chosen backup.SnapshotInfo, takeName bool, backupsStuck *bool) (details map[string]string, err error) {
+func buildReplacement(undo *undoStack, res ReplaceResult, address string, set backup.SnapshotSet, chosen backup.SnapshotInfo, takeName bool, backupsStuck *bool) (details *NewInstance, err error) {
 	givenName, newGiven, retiredName := res.OldName, res.NewName, res.RetiredName
 	oldInternal, newInternal := res.Internal.Old, res.Internal.New
-	details = map[string]string{
-		"givenName":          newGiven,
-		"name":               newInternal,
-		"accessAddress":      address,
-		DetailComposeArchive: set.Compose,
-		DetailCopiedFrom:     retiredName,
-		"secrets":            set.Secrets,
-		DetailSettings:       set.Settings,
+	details = &NewInstance{
+		GivenName:      newGiven,
+		Name:           newInternal,
+		AccessAddress:  address,
+		ComposeArchive: set.Compose,
+		CopiedFrom:     retiredName,
+		SecretsFile:    set.Secrets,
+		SettingsFile:   set.Settings,
+		KeepsPort:      true,
 	}
-	details[DetailKeepsPort] = "true"
 	// the routing the instance has now, not the one of the set, and before
 	// compose.orc.yml and the proxy's routes are written
 	noProxy := core.InstanceNoProxy(retiredName)
-	details[DetailNoProxy] = strconv.FormatBool(noProxy)
+	details.NoProxy = &noProxy
 	core.LogDecision(givenName, "proxy routing").Str("choice", map[bool]string{true: "own port", false: "routed"}[noProxy]).Str("reason", "the instance it replaces has it now").
 		Msgf("%s keeps the proxy routing %s had (kept out of the reverse proxy: %v).", newGiven, givenName, noProxy)
 	keepPublishedPort(details, address, oldInternal)
 	if takeName {
-		details[DetailKeepsName] = "true" // not a new name, even a reserved one
+		details.KeepsName = true // not a new name, even a reserved one
 	}
 	if chosen.ELNVersion != "" && chosen.ELNVersion != "unknown" {
-		details[DetailELNVersion] = chosen.ELNVersion
+		details.ELNVersion = chosen.ELNVersion
 	}
 	if err := InstanceRestore(details, set.DB, set.Data, set.Folder); err != nil {
 		return details, core.ToError("could not build the new instance: %w", err)
@@ -631,7 +618,7 @@ func buildReplacement(undo *undoStack, res ReplaceResult, address string, set ba
 	if err := carryRetention(retiredName, newGiven); err != nil {
 		return details, err
 	}
-	core.LogDecision(givenName, "build").Str("choice", newInternal).Msgf("Built %s from snapshot %s at %s.", newGiven, chosen.TimestampStr, details["accessAddress"])
+	core.LogDecision(givenName, "build").Str("choice", newInternal).Msgf("Built %s from snapshot %s at %s.", newGiven, chosen.TimestampStr, details.AccessAddress)
 	return details, nil
 }
 
@@ -805,18 +792,19 @@ func carryBackupsToNew(undo *undoStack, givenName, oldInternal, newInternal stri
 // reverse proxy or firewall rule of the administrator's own may point at
 // it). When the compose file can't be read, the new instance gets a fresh
 // port, as it would without this.
-func keepPublishedPort(details map[string]string, address, oldInternal string) {
+func keepPublishedPort(details *NewInstance, address, oldInternal string) {
 	if _, _, port := core.SplitAddress(address); port != 0 {
 		return // the address carries it
 	}
 	file := core.WorkPath(core.InstancesWord, oldInternal, core.ComposeFilename)
 	bind, host, set, err := core.PublishedExposure(file)
-	if _, errPort := strconv.ParseUint(host, 10, 16); err != nil || !set || errPort != nil {
-		core.LogDecision(details["givenName"], "port").Str("choice", "fresh").Str("reason", "the published port of the old instance could not be read").
+	port, errPort := strconv.ParseUint(host, 10, 16)
+	if err != nil || !set || errPort != nil {
+		core.LogDecision(details.GivenName, "port").Str("choice", "fresh").Str("reason", "the published port of the old instance could not be read").
 			Msg("The new instance gets a fresh port: the port the old instance publishes could not be read.")
 		return
 	}
-	details[DetailKeptPort], details[DetailKeptBind] = host, bind
-	core.LogDecision(details["givenName"], "port").Str("choice", host).Str("bind", bind).Str("reason", "the old instance published it and its address names no port").
+	details.KeptPort, details.KeptBind = port, bind
+	core.LogDecision(details.GivenName, "port").Str("choice", host).Str("bind", bind).Str("reason", "the old instance published it and its address names no port").
 		Msgf("The new instance publishes port %s, as the old one did.", host)
 }

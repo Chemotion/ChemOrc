@@ -23,36 +23,24 @@ func ReadYamlNode(filepath string) (*yaml.Node, error) {
 	return &doc, nil
 }
 
-// WriteYamlNode serializes a yaml.Node AST tree back to a file, which is
-// replaced whole and keeps its mode.
-func WriteYamlNode(path string, doc *yaml.Node) error {
-	content, err := encodeYamlNode(doc)
-	if err != nil {
-		return err
-	}
-	mode := os.FileMode(0644)
-	if old, err := os.Stat(path); err == nil {
-		mode = old.Mode().Perm()
-	}
-	return WriteFileAtomic(path, content, mode)
-}
-
-// WritePrivateYamlNode is WriteYamlNode for a file that holds secrets: it
-// is its owner's only (PrivateFileMode) from its first byte.
+// WritePrivateYamlNode writes a document to a file that holds secrets,
+// which is replaced whole: it is its owner's only (PrivateFileMode) from its
+// first byte.
 func WritePrivateYamlNode(path string, doc *yaml.Node) error {
-	content, err := encodeYamlNode(doc)
+	content, err := EncodeYaml(doc)
 	if err != nil {
 		return err
 	}
 	return WriteFileAtomic(path, content, PrivateFileMode)
 }
 
-// encodeYamlNode is the text of a document as chemOrc writes it.
-func encodeYamlNode(doc *yaml.Node) ([]byte, error) {
+// EncodeYaml is v, a document or a value, as chemOrc writes YAML: indented
+// by 2, like the ELN image's own files.
+func EncodeYaml(v any) ([]byte, error) {
 	var buf bytes.Buffer
 	enc := yaml.NewEncoder(&buf)
 	enc.SetIndent(2)
-	if err := enc.Encode(doc); err != nil {
+	if err := enc.Encode(v); err != nil {
 		return nil, err
 	}
 	if err := enc.Close(); err != nil {
@@ -161,14 +149,6 @@ func EvaluateYamlExpression(inputYaml string) (string, error) {
 	if err := yaml.Unmarshal([]byte(inputYaml), &doc); err != nil {
 		return "", err
 	}
-	var buf bytes.Buffer
-	enc := yaml.NewEncoder(&buf)
-	enc.SetIndent(2)
-	if err := enc.Encode(&doc); err != nil {
-		return "", err
-	}
-	if err := enc.Close(); err != nil {
-		return "", err
-	}
-	return buf.String(), nil
+	content, err := EncodeYaml(&doc)
+	return string(content), err
 }

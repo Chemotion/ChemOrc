@@ -43,7 +43,7 @@
           </div>
         {/if}
         <p class:warn-text={backups.encryption.enabled || backups.encryptionSwitchingOn} id="backup-key-loss-warning">{backups.encryption.warning}</p>
-        <p class="note-text">Copy the key with <code>chemorc instance backup encryption key export</code>; it is never sent to the browser.</p>
+        <p class="note-text">Copy the key with <code>chemOrc instance backup encryption key export</code>; it is never sent to the browser.</p>
         <div class="buttons">
           {#if backups.encryption.enabled}
             <button class="btn btn-apply" disabled={$loading} onclick={() => backups.setBackupEncryption(false)}>Turn off</button>

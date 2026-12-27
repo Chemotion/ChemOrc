@@ -39,7 +39,7 @@ func TestConfigureProxyTraefik(t *testing.T) {
 	writeProxyTestCompose(t, instDir)
 
 	// Configure Traefik
-	err := ConfigureProxy("traefik", 80, 443, "self-signed", "", false, "", 0)
+	err := ConfigureProxy(ProxySettings{Type: "traefik", HTTPPort: 80, HTTPSPort: 443, SSL: "self-signed"}, nil)
 	if err != nil {
 		t.Fatalf("ConfigureProxy failed: %v", err)
 	}
@@ -99,7 +99,7 @@ func TestConfigureProxyTraefikCustomSSL(t *testing.T) {
 	instDir := core.WorkPath(core.InstancesWord, "inst1-name")
 	_ = core.MkdirAllDefault(instDir)
 
-	if err := ConfigureProxy("traefik", 80, 443, "custom", "", false, "", 0); err != nil {
+	if err := ConfigureProxy(ProxySettings{Type: "traefik", HTTPPort: 80, HTTPSPort: 443, SSL: "custom"}, nil); err != nil {
 		t.Fatalf("ConfigureProxy with custom SSL failed: %v", err)
 	}
 
@@ -163,7 +163,7 @@ func readProxyTestOrc(t *testing.T, instDir string) string {
 // TestTraefikComposePublishing: the dashboard (no authentication) is only
 // published on the loopback address, and the https port only when SSL is on.
 func TestTraefikComposePublishing(t *testing.T) {
-	plain := GenerateTraefikCompose(8181, 443, "none", "")
+	plain := GenerateTraefikCompose(core.TraefikDashboardDefaultPort, 8181, 443, "none", "")
 	if !strings.Contains(plain, fmt.Sprintf("\"127.0.0.1:%d:%d\"", core.TraefikDashboardDefaultPort, core.TraefikInnerPort)) {
 		t.Errorf("dashboard should be published on 127.0.0.1 only, got:\n%s", plain)
 	}
@@ -178,7 +178,7 @@ func TestTraefikComposePublishing(t *testing.T) {
 		t.Errorf("Traefik should not route every instance over one network, got:\n%s", plain)
 	}
 
-	tls := GenerateTraefikCompose(80, 8443, "self-signed", "")
+	tls := GenerateTraefikCompose(core.TraefikDashboardDefaultPort, 80, 8443, "self-signed", "")
 	if !strings.Contains(tls, "\"8443:8443\"") || !strings.Contains(tls, "--entrypoints.websecure.address=:8443") {
 		t.Errorf("https port and entrypoint expected with SSL on, got:\n%s", tls)
 	}

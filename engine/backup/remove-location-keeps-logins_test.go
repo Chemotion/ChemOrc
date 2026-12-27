@@ -14,7 +14,7 @@ import (
 // nobody could reach it without them. The kept entry is listed and
 // forgotten like the ones a removal keeps; the instance's own entry keeps
 // its password and keys.
-func TestRemoveLocationKeepsTheLogins(t *testing.T) {
+func TestRemovePlaceKeepsTheLogins(t *testing.T) {
 	for _, kind := range []string{core.BackupKindSnapshot, core.BackupKindArchive} {
 		t.Run(kind, func(t *testing.T) {
 			resticTestSetup(t)
@@ -25,7 +25,7 @@ func TestRemoveLocationKeepsTheLogins(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
-			key, err := RemoveLocationKeeping("inst1", kind)
+			key, err := RemovePlace("inst1", kind)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -51,7 +51,7 @@ func TestRemoveLocationKeepsTheLogins(t *testing.T) {
 			if !strings.Contains(notice, key) || !strings.Contains(notice, "credentials forget "+key) {
 				t.Errorf("notice %q", notice)
 			}
-			if again, err := RemoveLocationKeeping("inst1", kind); err != nil || again != "" {
+			if again, err := RemovePlace("inst1", kind); err != nil || again != "" {
 				t.Errorf("without a place: %q, %v", again, err)
 			}
 		})
@@ -60,14 +60,14 @@ func TestRemoveLocationKeepsTheLogins(t *testing.T) {
 
 // Back on this computer, a snapshot no longer counts that is only at the
 // former place: the time of the newest one recorded for it goes.
-func TestRemoveLocationForgetsTheSnapshotStamp(t *testing.T) {
+func TestRemovePlaceForgetsTheSnapshotStamp(t *testing.T) {
 	resticTestSetup(t)
 	remotePlaceSetup(t, core.BackupKindSnapshot, s3Location())
 	writeSnapshotStamp("inst1-123", time.Now())
 	if newestFullSnapshot("inst1") == nil {
 		t.Fatal("no stamp written")
 	}
-	if _, err := RemoveLocationKeeping("inst1", core.BackupKindSnapshot); err != nil {
+	if _, err := RemovePlace("inst1", core.BackupKindSnapshot); err != nil {
 		t.Fatal(err)
 	}
 	if at := newestFullSnapshot("inst1"); at != nil {

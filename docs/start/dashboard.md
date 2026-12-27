@@ -21,7 +21,7 @@ dashboard is running — otherwise the dashboard would overwrite that change wit
 copy of the configuration. Likewise the dashboard won't start while such a command is
 still running, and it won't save `chem_orc.yml` from its system maintain files view; stop the
 dashboard and use `./chemOrc system maintain files edit chem_orc.yml` instead. Scheduled backups
-(`instance backup snapshot`, `instance backup archive`, `instance backup list`) are the exception: they run
+(`instance backup snapshot`, `instance backup archive`, `instance backup prune`) are the exception: they run
 alongside the dashboard, one operation at a time. The dashboard shuts itself down after
 5 idle minutes.
 

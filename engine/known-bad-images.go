@@ -51,8 +51,7 @@ func ApplyKnownBadImages() []KnownBadImages {
 		if len(bad) == 0 {
 			continue
 		}
-		details := map[string]string{"name": instances[givenName].Name, "accessAddress": instances[givenName].AccessAddress}
-		if err := compose.WriteOverrideCompose(givenName, details); err != nil {
+		if err := compose.RewriteOrcFile(givenName); err != nil {
 			core.LogWarn(err, "Could not replace the known-bad images of %s in %s", givenName, core.OrcComposeFilename)
 			continue
 		}

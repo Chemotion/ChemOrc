@@ -1,71 +1,24 @@
-// Backup Manager domain (snapshot list, restic archive list, cron schedule),
-// extracted out of App.svelte. Runes module — unlike session.js/
-// services-configs.js/instance-actions.js, this state is read only by
-// BackupsView (a runes CHILD component), never by App.svelte's own markup
-// directly, so it's safe to own as `$state` here (see the interop note in
-// session.js for why that distinction matters).
+// The Backups page: the snapshots and archives of the selected instance here and
+// at the remote places, and making, reading back and deleting them. The
+// schedule, the retention and the encryption are modules of their own, joined
+// here into the one object the page gets.
 import { get } from "svelte/store";
 import { ask } from "./ask.svelte.js";
 import { selectedInstanceUpgradeRequired } from "./app-state.js";
-import { createPlaceController, newLocationState } from "../util/backup-place.js";
+import { createPlaceController, newPlaceState } from "../util/backup-place.js";
 import { createLocalFolderController, newFolderState } from "../util/backup-folder.js";
 import { reportError, readJSON } from "../util/http-error.js";
+import { runRequest } from "../util/run-request.js";
+import { createBackupEncryption } from "./backup-encryption.svelte.js";
+import { createBackupRetention } from "./backup-retention.svelte.js";
+import { createBackupSchedule } from "./backup-schedule.svelte.js";
+import { joinState } from "./join-state.js";
 import { createLoad } from "./load-state.svelte.js";
-import { periodCron, periodLabel, periodNames, periodOf } from "../util/schedule-periods.js";
 import { apiFetch, getJSON, instancePath, sendJSON } from "./api.js";
 
-// The places of the backups, each with its own retention, are the keys of the
-// schedule answer's pruneJobs (the API's own list); the prune of a place not
-// read yet is none, and off.
-const LOCAL_SNAPSHOTS = "snapshot-local";
-const NO_PRUNE = { enabled: false, cron: "" };
-
-// why a half was not saved when the page shows the refusal itself
-const BUSY = "another operation is running. Try again when it is done.";
-
-export function createBackupsState({ notify, getSelectedInstance, getCurrentPage, onArchiveLocationChanged, onPlaceChanged }) {
+export function createBackupsState({ notify, getSelectedInstance, getCurrentPage, onArchivePlaceChanged, onPlaceChanged }) {
   let backupsList = $state([]);
   let archivesList = $state([]);
-  let backupScheduleSupported = $state(true);
-  let backupCronEnabled = $state(false);
-  let backupCronValue = $state("");
-  // the prune of each place: {enabled, cron}, and the period its
-  // select shows; pruneJobs is its key in the periods table, pruneDefaults
-  // the period it starts with (both from the API)
-  let prunes = $state({});
-  let prunePeriods = $state({});
-  let pruneJobs = $state({});
-  let pruneDefaults = $state({});
-  let archiveCronEnabled = $state(false);
-  let archiveCronValue = $state("");
-  // the schedule as last read, which the drafts above are compared with
-  let saved = $state(null);
-  // the archive switch turned the clean-up of the archives here on: that goes
-  // with the Save of the schedule, not only with the one of its own block
-  let coupledPrune = $state(false);
-  // asking and switching the encryption on, while the key-loss warning counts
-  let encryptionSwitchingOn = $state(false);
-  // job -> period -> cron expression, as the API sends it with a schedule
-  let schedulePeriods = $state({});
-  let backupPeriodicity = $state("daily");
-  let archivePeriodicity = $state("disabled");
-  // whether the scheduled snapshot reads itself through (--verify)
-  let snapshotVerify = $state(false);
-  // the "all instances" schedule (one crontab block for every instance but
-  // retired ones; set on the command line, shown with the instance's own)
-  let allSchedule = $state({ snapshotEnabled: false, archiveEnabled: false, prunes: {} });
-  // the instance's snapshot encryption (GET .../backups/encryption): enabled,
-  // keyId, keyStored, keyFile, algorithm, warning. The secret key never
-  // comes to the browser; exporting it is `instance backup encryption key
-  // export` on the CLI.
-  let encryption = $state(null);
-  // what a prune keeps (GET .../backups/retention): {keepDays, keepWeekly,
-  // keepMonthly}, the defaults, and up to which age the weekly
-  // rule applies; retentionDraft is the form's copy
-  // (by place: snapshot-local is the one the other places follow until they
-  // have their own)
-  let retentions = $state({});
-  let retentionDrafts = $state({});
   // what is at the remote place of each kind (GET .../backups?type=remote-…)
   let remoteLists = $state({ snapshot: [], archive: [] });
   let remoteLoaded = $state({ snapshot: false, archive: false });
@@ -79,38 +32,32 @@ export function createBackupsState({ notify, getSelectedInstance, getCurrentPage
   const snapshotsLoad = createLoad();
   const archivesLoad = createLoad();
   const verificationLoad = createLoad();
-  const scheduleLoad = createLoad();
-  // one per place, made when the place is first asked for
-  const retentionLoads = { [LOCAL_SNAPSHOTS]: createLoad() };
-  const retentionLoad = (place) => (retentionLoads[place] ||= createLoad());
   const remoteLoads = { snapshot: createLoad(), archive: createLoad() };
-  const encryptionLoad = createLoad();
-  const allScheduleLoad = createLoad();
   // where the instance's archives are kept (see backup-place.js); after
   // a change the archive list and the freshness line are read again
-  const archiveLocationState = $state(newLocationState());
-  const archiveLocation = createPlaceController({
+  const archivePlaceState = $state(newPlaceState());
+  const archivePlace = createPlaceController({
     notify,
     getInstance: getSelectedInstance,
-    state: archiveLocationState,
+    state: archivePlaceState,
     afterChange: async () => {
       await fetchBackupsList({ keepMessages: true });
       await afterPlaceChange("archive");
-      if (onArchiveLocationChanged) await onArchiveLocationChanged();
+      if (onArchivePlaceChanged) await onArchivePlaceChanged();
     }
   });
   // where the instance's snapshots are kept besides this computer
-  const snapshotLocationState = $state(newLocationState("snapshot"));
-  const snapshotLocation = createPlaceController({
+  const snapshotPlaceState = $state(newPlaceState("snapshot"));
+  const snapshotPlace = createPlaceController({
     notify,
     getInstance: getSelectedInstance,
-    state: snapshotLocationState,
+    state: snapshotPlaceState,
     afterChange: async () => {
       await fetchBackupsList({ keepMessages: true });
       await afterPlaceChange("snapshot");
     }
   });
-  const locations = { snapshot: snapshotLocation, archive: archiveLocation };
+  const places = { snapshot: snapshotPlace, archive: archivePlace };
   // the folder on this computer of each kind (see backup-folder.js); after
   // a move the lists are read again
   const snapshotFolderState = $state(newFolderState("snapshot"));
@@ -124,6 +71,65 @@ export function createBackupsState({ notify, getSelectedInstance, getCurrentPage
       createLocalFolderController({ notify, getInstance: getSelectedInstance, state, afterChange: () => fetchBackupsList({ keepMessages: true }) })
     ])
   );
+
+  let snapshotsLoaded = $state(false);
+  let archivesLoaded = $state(false);
+
+  // hasRemote: the kind has a remote place (as last read).
+  const hasRemote = (kind) => !!(places[kind].state.place && places[kind].state.place.location);
+  // keptHere: the kind is kept on this computer (no remote place, or both).
+  const keptHere = (kind) => !hasRemote(kind) || !!places[kind].state.place.local;
+  // listsRemote: the page shows what is at the remote place of the kind. The
+  // archives there are listed only beside the ones here: kept only there, the
+  // archives list of the backups call is that same listing.
+  const listsRemote = (kind) => hasRemote(kind) && (kind !== "archive" || keptHere("archive"));
+
+  // An instance below the ELN version chemOrc manages refuses (412) to tell
+  // its remote places and its encryption, so they are not asked for.
+  const locked = () => !!get(selectedInstanceUpgradeRequired);
+
+  // placesInUse: the places whose backups exist, as last read: this
+  // computer for a kind kept here, the remote place when there is one.
+  function placesInUse() {
+    const out = ["snapshot-local"];
+    if (keptHere("archive")) out.push("archive-local");
+    if (hasRemote("snapshot")) out.push("snapshot-remote");
+    if (hasRemote("archive")) out.push("archive-remote");
+    return out;
+  }
+
+  // refreshLists reads the lists here, then those at the remote places. The
+  // messages go, unless they are to stay.
+  async function refreshLists(options) {
+    await fetchBackupsList(options);
+    await refreshRemoteLists();
+  }
+
+  const schedule = createBackupSchedule({ notify, getSelectedInstance, keptHere, placesInUse, refreshLists });
+  const retention = createBackupRetention({ notify, getSelectedInstance, schedule, placesInUse, refreshLists });
+  const encryption = createBackupEncryption({ notify, getSelectedInstance, locked });
+  const { fetchBackupSchedule, fetchAllInstancesSchedule } = schedule.view;
+  const { fetchPlaceRetentions } = retention;
+
+  // Called when another instance is selected: what was read for the former one
+  // goes, and its answers still on their way are dropped. The all-instances
+  // schedule is the system's, not the instance's, and stays.
+  function resetForInstanceSwitch() {
+    for (const l of [snapshotsLoad, archivesLoad, verificationLoad, ...Object.values(remoteLoads)]) l.reset();
+    for (const part of [schedule, retention, encryption]) part.reset();
+    backupsList = [];
+    archivesList = [];
+    snapshotsLoaded = false;
+    archivesLoaded = false;
+    refreshRun++;
+    refreshing = false;
+    remoteLists = { snapshot: [], archive: [] };
+    remoteLoaded = { snapshot: false, archive: false };
+    archiveVerification = null;
+    archivePlace.reset();
+    snapshotPlace.reset();
+    for (const f of Object.values(folders)) f.reset();
+  }
 
   // after a place changed: the schedule (its jobs follow the places), the
   // list there, and the retention of the places in use are read again. The
@@ -153,7 +159,7 @@ export function createBackupsState({ notify, getSelectedInstance, getCurrentPage
     refreshing = true;
     try {
       const lists = fetchBackupsList();
-      await Promise.all(locked() ? [] : [snapshotLocation.fetchPlace(), archiveLocation.fetchPlace()]);
+      await Promise.all(locked() ? [] : [snapshotPlace.fetchPlace(), archivePlace.fetchPlace()]);
       if (run !== refreshRun || getSelectedInstance() !== name) return;
       await Promise.all([
         lists,
@@ -161,50 +167,12 @@ export function createBackupsState({ notify, getSelectedInstance, getCurrentPage
         fetchBackupSchedule({ keepDrafts: true }),
         fetchAllInstancesSchedule(),
         // the instance's status, which says whether a backup is overdue
-        onArchiveLocationChanged && onArchiveLocationChanged()
+        onArchivePlaceChanged && onArchivePlaceChanged()
       ]);
     } finally {
       if (run === refreshRun) refreshing = false;
     }
   }
-  let snapshotsLoaded = $state(false);
-  let archivesLoaded = $state(false);
-  let scheduleLoaded = $state(false);
-  let allScheduleLoaded = $state(false);
-
-  // Called when the session ends: the all-instances answers are the
-  // system's, not the instance's, and go with the login.
-  function resetForLogout() {
-    allScheduleLoad.reset();
-    allSchedule = { snapshotEnabled: false, archiveEnabled: false, prunes: {} };
-    allScheduleLoaded = false;
-  }
-
-  // Called when another instance is selected: what was read for the former one
-  // goes, and its answers still on their way are dropped. The all-instances
-  // schedule is the system's, not the instance's, and stays.
-  function resetForInstanceSwitch() {
-    for (const l of [snapshotsLoad, archivesLoad, verificationLoad, scheduleLoad, encryptionLoad, ...Object.values(retentionLoads), ...Object.values(remoteLoads)]) l.reset();
-    backupsList = [];
-    archivesList = [];
-    snapshotsLoaded = false;
-    archivesLoaded = false;
-    scheduleLoaded = false;
-    refreshRun++;
-    refreshing = false;
-    saved = null;
-    coupledPrune = false;
-    encryption = null;
-    retentions = {};
-    retentionDrafts = {};
-    remoteLists = { snapshot: [], archive: [] };
-    remoteLoaded = { snapshot: false, archive: false };
-    archiveVerification = null;
-    archiveLocation.reset();
-    snapshotLocation.reset();
-    for (const f of Object.values(folders)) f.reset();
-  }
-
   function fetchArchiveVerification() {
     const name = getSelectedInstance();
     if (!name) return Promise.resolve(false);
@@ -221,10 +189,7 @@ export function createBackupsState({ notify, getSelectedInstance, getCurrentPage
   async function verifyBackup(target) {
     const name = getSelectedInstance();
     if (!name) return;
-    notify.setLoading(true);
-    notify.setError("");
-    notify.setSuccess("");
-    try {
+    await runRequest(notify, async () => {
       const res = await sendJSON(instancePath(name, "backups", "verify"), "POST", { target });
       const data = await readJSON(res);
       if (res.ok) {
@@ -240,11 +205,7 @@ export function createBackupsState({ notify, getSelectedInstance, getCurrentPage
       } else {
         reportError(res, data, notify.setError, "Failed to verify the backup");
       }
-    } catch (e) {
-      notify.setError("Request failed: " + e.message);
-    } finally {
-      notify.setLoading(false);
-    }
+    }, "Request failed: ");
   }
 
   // fetchBackupsList reads the snapshots and the archives on this computer
@@ -290,24 +251,11 @@ export function createBackupsState({ notify, getSelectedInstance, getCurrentPage
     }
   }
 
-  // hasRemote: the kind has a remote place (as last read).
-  const hasRemote = (kind) => !!(locations[kind].state.place && locations[kind].state.place.location);
-  // keptHere: the kind is kept on this computer (no remote place, or both).
-  const keptHere = (kind) => !hasRemote(kind) || !!locations[kind].state.place.local;
-  // listsRemote: the page shows what is at the remote place of the kind. The
-  // archives there are listed only beside the ones here: kept only there, the
-  // archives list of the backups call is that same listing.
-  const listsRemote = (kind) => hasRemote(kind) && (kind !== "archive" || keptHere("archive"));
-
-  // An instance below the ELN version chemOrc manages refuses (412) to tell
-  // its remote places and its encryption, so they are not asked for.
-  const locked = () => !!get(selectedInstanceUpgradeRequired);
-
   // fetchPlaces reads where both kinds are kept, then what is at their
   // remote places and the retention of the places in use.
   async function fetchPlaces() {
-    const places = locked() ? [] : [snapshotLocation.fetchPlace(), archiveLocation.fetchPlace()];
-    await Promise.all([...places, folders.snapshot.fetchFolder(), folders.archive.fetchFolder()]);
+    const reads = locked() ? [] : [snapshotPlace.fetchPlace(), archivePlace.fetchPlace()];
+    await Promise.all([...reads, folders.snapshot.fetchFolder(), folders.archive.fetchFolder()]);
     for (const kind of ["snapshot", "archive"]) {
       fetchRemoteList(kind, { keepMessages: true });
     }
@@ -346,10 +294,7 @@ export function createBackupsState({ notify, getSelectedInstance, getCurrentPage
     const going = remoteLists[kind].filter((b) => !b.keep).length;
     const question = `Delete ${oldOnes(going, kind)} at the remote place? They cannot be restored from there afterwards.`;
     if (!(await ask(question, { action: "Delete", role: "delete", title: "Delete Old Backups There" }))) return null;
-    notify.setLoading(true);
-    notify.setError("");
-    notify.setSuccess("");
-    try {
+    const deleted = await runRequest(notify, async () => {
       const res = await apiFetch(`${instancePath(name, "backups", "prune")}?type=remote-${kind}`, { method: "POST" });
       const data = await readJSON(res);
       if (res.ok) {
@@ -360,21 +305,14 @@ export function createBackupsState({ notify, getSelectedInstance, getCurrentPage
         return message;
       }
       reportError(res, data, notify.setError, `Failed to delete the old ${kind}s at the remote place`);
-    } catch (e) {
-      notify.setError("Request failed: " + e.message);
-    } finally {
-      notify.setLoading(false);
-    }
-    return false;
+    }, "Request failed: ");
+    return deleted ?? false;
   }
 
   async function executeBackupInstance() {
     const name = getSelectedInstance();
     if (!name) return;
-    notify.setLoading(true);
-    notify.setError("");
-    notify.setSuccess("");
-    try {
+    await runRequest(notify, async () => {
       const res = await sendJSON(instancePath(name, "backup"), "POST", { portion: "full" });
       const data = await readJSON(res);
       if (res.ok) {
@@ -387,11 +325,7 @@ export function createBackupsState({ notify, getSelectedInstance, getCurrentPage
       } else {
         reportError(res, data, notify.setError, "Failed to backup instance");
       }
-    } catch (e) {
-      notify.setError(e.message);
-    } finally {
-      notify.setLoading(false);
-    }
+    });
   }
 
   async function executePruneBackups() {
@@ -400,10 +334,7 @@ export function createBackupsState({ notify, getSelectedInstance, getCurrentPage
     const going = backupsList.filter((b) => !b.keep).length;
     const question = `Delete ${oldOnes(going, "snapshot")} on this computer? They cannot be restored from this computer afterwards.`;
     if (!(await ask(question, { action: "Delete", role: "delete", title: "Delete Old Snapshots" }))) return null;
-    notify.setLoading(true);
-    notify.setError("");
-    notify.setSuccess("");
-    try {
+    const deleted = await runRequest(notify, async () => {
       const res = await apiFetch(instancePath(name, "backups", "prune"), { method: "POST" });
       const data = await readJSON(res);
       if (res.ok) {
@@ -414,21 +345,14 @@ export function createBackupsState({ notify, getSelectedInstance, getCurrentPage
         return message;
       }
       reportError(res, data, notify.setError, "Failed to delete the old snapshots");
-    } catch (e) {
-      notify.setError("Request failed: " + e.message);
-    } finally {
-      notify.setLoading(false);
-    }
-    return false;
+    }, "Request failed: ");
+    return deleted ?? false;
   }
 
   async function executeBackupArchive() {
     const name = getSelectedInstance();
     if (!name) return;
-    notify.setLoading(true);
-    notify.setError("");
-    notify.setSuccess("");
-    try {
+    await runRequest(notify, async () => {
       const res = await sendJSON(instancePath(name, "backup"), "POST", { portion: "full", type: "archive" });
       const data = await readJSON(res);
       if (res.ok) {
@@ -439,25 +363,20 @@ export function createBackupsState({ notify, getSelectedInstance, getCurrentPage
       } else {
         reportError(res, data, notify.setError, "Failed to archive instance");
       }
-    } catch (e) {
-      notify.setError(e.message);
-    } finally {
-      notify.setLoading(false);
-    }
+    });
   }
 
   async function executePruneArchives() {
     const name = getSelectedInstance();
     if (!name) return null;
-    const where = keptHere("archive") ? "on this computer" : "at the remote place";
+    // kept only at the remote place, the list is of what is there
+    const here = keptHere("archive");
+    const where = here ? "on this computer" : "at the remote place";
     const going = archivesList.filter((a) => !a.keep).length;
     const question = `Delete ${oldOnes(going, "archive")} ${where}? They cannot be restored from there afterwards.`;
     if (!(await ask(question, { action: "Delete", role: "delete", title: "Delete Old Archives" }))) return null;
-    notify.setLoading(true);
-    notify.setError("");
-    notify.setSuccess("");
-    try {
-      const res = await apiFetch(`${instancePath(name, "backups", "prune")}?type=archive`, { method: "POST" });
+    const deleted = await runRequest(notify, async () => {
+      const res = await apiFetch(`${instancePath(name, "backups", "prune")}?type=${here ? "archive" : "remote-archive"}`, { method: "POST" });
       const data = await readJSON(res);
       if (res.ok) {
         const message = data.message || "Deleted the old archives.";
@@ -467,12 +386,8 @@ export function createBackupsState({ notify, getSelectedInstance, getCurrentPage
         return message;
       }
       reportError(res, data, notify.setError, "Failed to delete the old archives");
-    } catch (e) {
-      notify.setError("Request failed: " + e.message);
-    } finally {
-      notify.setLoading(false);
-    }
-    return false;
+    }, "Request failed: ");
+    return deleted ?? false;
   }
 
   const oldOnes = (n, kind) => (n === 1 ? `the 1 old ${kind}` : `the ${n} old ${kind}s`);
@@ -497,384 +412,9 @@ export function createBackupsState({ notify, getSelectedInstance, getCurrentPage
     if (messages.length > 1) notify.setSuccess(messages.join(" "));
   }
 
-  const getPeriodicityValue = (job, cron, enabled) => periodOf(schedulePeriods, job, cron, enabled);
-  const dailyCron = (job) => periodCron(schedulePeriods, job, "daily");
-  const periodLabelOf = (job, period) => periodLabel(schedulePeriods, job, period);
-  const periodNamesOf = (job) => periodNames(schedulePeriods, job);
-  // pruneJob is the key of the prune of place in the periods table;
-  // pruneStart the prune as it is turned on without a period of its own.
-  const pruneJob = (place) => pruneJobs[place] || "prune";
-  const pruneStart = (place) => ({ enabled: true, cron: periodCron(schedulePeriods, pruneJob(place), pruneDefaults[place]) });
-  // readPrunes takes the prunes of a schedule answer, and its tables.
-  function readPrunes(data) {
-    pruneJobs = data.pruneJobs || pruneJobs;
-    pruneDefaults = data.pruneDefaults || pruneDefaults;
-    const read = {};
-    for (const place of Object.keys(pruneJobs)) {
-      const p = (data.prunes && data.prunes[place]) || {};
-      read[place] = { enabled: !!p.enabled, cron: p.cron || pruneStart(place).cron };
-    }
-    return read;
-  }
-
-  // jobOf is what saving would keep of a job: its expression counts only
-  // while it is on.
-  const jobOf = (j) => !!(j && j.enabled) && j.cron;
-  const scheduleFields = (s) => JSON.stringify([s.snapshotEnabled && [s.snapshotCron, s.snapshotVerify], s.archiveEnabled && s.archiveCron]);
-  const draftFields = () => ({ snapshotEnabled: backupCronEnabled, snapshotCron: backupCronValue, snapshotVerify, archiveEnabled: archiveCronEnabled, archiveCron: archiveCronValue });
-  const scheduleDirty = () => scheduleLoaded && !!saved && scheduleFields(draftFields()) !== scheduleFields(saved);
-  const pruneDirty = (place) => scheduleLoaded && !!saved && !!prunes[place] && jobOf(prunes[place]) !== jobOf(saved.prunes[place]);
-
-  async function fetchBackupSchedule({ keepDrafts = false } = {}) {
-    const name = getSelectedInstance();
-    if (!name) return;
-    await scheduleLoad.load(
-      () => getJSON(instancePath(name, "backups", "schedule")),
-      (data) => {
-        const kept = keepDrafts ? drafts({ fields: true, places: Object.keys(prunes) }) : null;
-        scheduleLoaded = true;
-        backupScheduleSupported = data.supported;
-        backupCronEnabled = data.snapshotEnabled;
-        snapshotVerify = data.snapshotVerify || false;
-        schedulePeriods = data.periods || {};
-        backupCronValue = data.snapshotCron || dailyCron("snapshot");
-        prunes = readPrunes(data);
-        archiveCronEnabled = data.archiveEnabled || false;
-        archiveCronValue = data.archiveCron || dailyCron("archive");
-        backupPeriodicity = getPeriodicityValue("snapshot", backupCronValue, backupCronEnabled);
-        archivePeriodicity = getPeriodicityValue("archive", archiveCronValue, archiveCronEnabled);
-        prunePeriods = Object.fromEntries(Object.keys(pruneJobs).map((place) => [place, getPeriodicityValue(pruneJob(place), prunes[place].cron, prunes[place].enabled)]));
-        saved = { ...draftFields(), prunes: Object.fromEntries(Object.entries(prunes).map(([place, p]) => [place, { ...p }])) };
-        coupledPrune = false;
-        if (kept) reapply(kept);
-      }
-    );
-  }
-
-  // drafts are the changes not saved yet: the schedule's own controls (when
-  // asked for), and the clean-up of the places named. reapply puts them back
-  // over what was read again, so that saving one part keeps the others.
-  function drafts({ fields, places }) {
-    return {
-      fields: fields && scheduleDirty() ? { ...draftFields(), backupPeriodicity, archivePeriodicity, coupledPrune } : null,
-      prunes: places.filter(pruneDirty).map((place) => [place, { ...prunes[place] }, prunePeriods[place]])
-    };
-  }
-  function reapply(kept) {
-    if (kept.fields) {
-      ({ snapshotVerify, backupPeriodicity, archivePeriodicity, coupledPrune } = kept.fields);
-      backupCronEnabled = kept.fields.snapshotEnabled;
-      backupCronValue = kept.fields.snapshotCron;
-      archiveCronEnabled = kept.fields.archiveEnabled;
-      archiveCronValue = kept.fields.archiveCron;
-    }
-    for (const [place, job, period] of kept.prunes) {
-      prunes = { ...prunes, [place]: job };
-      prunePeriods = { ...prunePeriods, [place]: period };
-    }
-  }
-
-  // postSchedule sends a whole schedule of the instance; the answer's body is
-  // read by the caller.
-  const postSchedule = (name, schedule) =>
-    sendJSON(instancePath(name, "backups", "schedule"), "POST", {
-      supported: backupScheduleSupported,
-      snapshotEnabled: schedule.snapshotEnabled,
-      snapshotCron: schedule.snapshotCron,
-      snapshotVerify: schedule.snapshotEnabled && schedule.snapshotVerify,
-      prunes: schedule.prunes,
-      archiveEnabled: schedule.archiveEnabled,
-      archiveCron: schedule.archiveCron
-    });
-
-  async function fetchBackupRetention(place = LOCAL_SNAPSHOTS) {
-    const name = getSelectedInstance();
-    if (!name) return;
-    await retentionLoad(place).load(
-      () => getJSON(`${instancePath(name, "backups", "retention")}?place=${place}`),
-      (data) => {
-        retentions = { ...retentions, [place]: data };
-        retentionDrafts = { ...retentionDrafts, [place]: data ? { ...data.retention } : null };
-      }
-    );
-  }
-
-  // placesInUse: the places whose backups exist, as last read: this
-  // computer for a kind kept here, the remote place when there is one.
-  function placesInUse() {
-    const out = [LOCAL_SNAPSHOTS];
-    if (keptHere("archive")) out.push("archive-local");
-    if (hasRemote("snapshot")) out.push("snapshot-remote");
-    if (hasRemote("archive")) out.push("archive-remote");
-    return out;
-  }
-
-  // fetchPlaceRetentions reads the retention of the places in use but the
-  // snapshots on this computer (fetchBackupRetention reads that one).
-  function fetchPlaceRetentions() {
-    return Promise.all(placesInUse().filter((p) => p !== LOCAL_SNAPSHOTS).map((p) => fetchBackupRetention(p)));
-  }
-
-  function resetRetentionDraft(place = LOCAL_SNAPSHOTS) {
-    const r = retentions[place];
-    if (r) retentionDrafts = { ...retentionDrafts, [place]: { ...r.defaults } };
-  }
-
-  const numbersOf = (draft) => Object.fromEntries(Object.entries(draft || {}).map(([k, v]) => [k, Number(v)]));
-  function retentionDirty(place) {
-    const read = retentions[place];
-    const draft = retentionDrafts[place];
-    return !!read && !!draft && Object.entries(numbersOf(draft)).some(([k, v]) => v !== read.retention[k]);
-  }
-  const keptUnsaved = (place) => retentionDirty(place) || pruneDirty(place);
-
-  // saveKept saves how long one place keeps its backups: the numbers (the
-  // retention of the place) and when its clean-up runs (part of the schedule).
-  // Nothing else of the schedule changes: the rest is sent as it was last
-  // read. What did not change is not sent, but for the numbers when nothing
-  // did, which gives a place its own retention.
-  async function saveKept(place) {
-    const name = getSelectedInstance();
-    if (!name) return;
-    const draft = retentionDrafts[place];
-    const cleanUp = pruneDirty(place) ? { ...prunes[place] } : null;
-    const numbers = !!draft && (retentionDirty(place) || !cleanUp);
-    if (!numbers && !cleanUp) return;
-    notify.setLoading(true);
-    notify.setError("");
-    notify.setSuccess("");
-    // send one half; resolves true when it was saved, else the words of why
-    const attempt = async (send, fallback) => {
-      try {
-        const res = await send();
-        if (res.ok) return true;
-        let why = "";
-        reportError(res, await readJSON(res), (text) => (why = text), fallback);
-        return why;
-      } catch (e) {
-        return "Request failed: " + e.message;
-      }
-    };
-    try {
-      const numbersSaved = !numbers
-        ? null
-        : await attempt(
-            () =>
-              sendJSON(`${instancePath(name, "backups", "retention")}?place=${place}`, "POST", numbersOf(draft)),
-            "Failed to change how long the backups are kept"
-          );
-      const cleanUpSaved = !cleanUp
-        ? null
-        : await attempt(() => postSchedule(name, { ...saved, prunes: { ...saved.prunes, [place]: cleanUp } }), "Failed to change when the clean-up runs");
-      if (getSelectedInstance() !== name) return;
-      const failed = [numbersSaved, cleanUpSaved].filter((r) => typeof r === "string");
-      if (cleanUpSaved !== null) {
-        const others = placesInUse().filter((p) => p !== place);
-        const kept = drafts({ fields: true, places: cleanUpSaved === true ? others : [...others, place] });
-        await fetchBackupSchedule();
-        if (getSelectedInstance() !== name) return; // the drafts are of the former instance
-        reapply(kept);
-      }
-      if (numbersSaved === true) {
-        await fetchBackupRetention(place);
-        // the marks follow the new numbers; places without their own follow
-        // the snapshots' on this computer
-        if (place === LOCAL_SNAPSHOTS) await fetchPlaceRetentions();
-      }
-      if (numbersSaved === true || cleanUpSaved === true) {
-        await fetchBackupsList({ keepMessages: true });
-        await refreshRemoteLists();
-      }
-      if (!failed.length) {
-        notify.setSuccess("Saved how long backups are kept.");
-      } else if (numbersSaved === true) {
-        notify.setError(`The numbers were saved, but the clean-up time was not: ${failed[0] || BUSY}`);
-      } else if (cleanUpSaved === true) {
-        notify.setError(`The clean-up time was saved, but the numbers were not: ${failed[0] || BUSY}`);
-      } else if (failed[0]) {
-        notify.setError(failed.join(" "));
-      }
-    } finally {
-      notify.setLoading(false);
-    }
-  }
-
-  async function fetchBackupEncryption() {
-    const name = getSelectedInstance();
-    if (!name || locked()) return;
-    await encryptionLoad.load(
-      () => getJSON(instancePath(name, "backups", "encryption")),
-      (data) => {
-        encryption = data;
-      }
-    );
-  }
-
-  // setBackupEncryption switches the encryption of new snapshot sets on
-  // (keeping the instance's key, or making a new one with newKey) or off.
-  // Switching on needs the key-loss warning confirmed first.
-  async function setBackupEncryption(enabled, newKey = false) {
-    const name = getSelectedInstance();
-    if (!name) return;
-    encryptionSwitchingOn = enabled;
-    try {
-      await switchEncryption(name, enabled, newKey);
-    } finally {
-      encryptionSwitchingOn = false;
-    }
-  }
-
-  async function switchEncryption(name, enabled, newKey) {
-    if (enabled) {
-      const warning = (encryption && encryption.warning) || "";
-      const action = newKey ? "Make a new key and encrypt the new snapshots with it?" : "Encrypt the new snapshots?";
-      if (!(await ask(`${warning}\n\n${action}`, { action: "Encrypt", role: "start", title: "Encrypt New Snapshots" }))) return;
-    } else {
-      const question = "Stop encrypting new snapshots? The sets taken so far stay encrypted and still need their key.";
-      if (!(await ask(question, { action: "Stop Encrypting", role: "stop", title: "Stop Encrypting" }))) return;
-    }
-    notify.setLoading(true);
-    notify.setError("");
-    notify.setSuccess("");
-    try {
-      const res = await sendJSON(instancePath(name, "backups", "encryption"), "POST", { enabled, newKey, iUnderstandKeyLoss: enabled });
-      const data = await readJSON(res);
-      if (res.ok) {
-        encryption = data;
-        notify.setSuccess(enabled ? `New snapshots are encrypted (key ${data.keyId}).` : "New snapshots are no longer encrypted.");
-      } else {
-        reportError(res, data, notify.setError, "Failed to change the backup encryption");
-      }
-    } catch (e) {
-      notify.setError("Request failed: " + e.message);
-    } finally {
-      notify.setLoading(false);
-    }
-  }
-
-  // saveBackupSchedule saves the schedule's own controls. The clean-up times
-  // go as they were last read: each is saved in its own block (saveKept), but
-  // for the one the archive switch turned on.
-  async function saveBackupSchedule() {
-    const name = getSelectedInstance();
-    if (!name) return;
-    const coupled = coupledPrune && prunes["archive-local"] ? { "archive-local": prunes["archive-local"] } : {};
-    const schedule = { ...draftFields(), prunes: { ...(saved ? saved.prunes : prunes), ...coupled } };
-    const rest = placesInUse().filter((place) => !coupled[place]);
-    notify.setLoading(true);
-    notify.setError("");
-    notify.setSuccess("");
-    try {
-      const res = await postSchedule(name, schedule);
-      let data = null;
-      if (!res.ok) data = await readJSON(res);
-      if (getSelectedInstance() !== name) return;
-      const kept = drafts({ fields: false, places: res.ok ? rest : placesInUse() });
-      if (res.ok) {
-        notify.setSuccess("Backup schedule updated successfully.");
-      } else {
-        reportError(res, data, notify.setError, "Failed to update backup schedule");
-      }
-      await fetchBackupSchedule(); // on a refusal the controls go back to what the server has
-      if (getSelectedInstance() !== name) return; // the drafts are of the former instance
-      reapply(kept);
-    } catch (e) {
-      notify.setError("Request failed: " + e.message);
-      await fetchBackupSchedule();
-    } finally {
-      notify.setLoading(false);
-    }
-  }
-
-  // Like the other schedule controls, the archives' period is a draft until
-  // saveBackupSchedule: "disabled", a period, or "custom" keeping the
-  // expression.
-  function handleArchivePeriodicityChange(val) {
-    const wasOn = archiveCronEnabled;
-    archivePeriodicity = val;
-    archiveCronEnabled = val !== "disabled";
-    if (archiveCronEnabled) {
-      const cron = periodCron(schedulePeriods, "archive", val);
-      if (cron) archiveCronValue = cron;
-      // turned on, the archives here are cleaned up too, from their starting
-      // period on; another period leaves the clean-up as it is
-      if (!wasOn && keptHere("archive") && !prunes["archive-local"]?.enabled) {
-        prunes = { ...prunes, "archive-local": pruneStart("archive-local") };
-        prunePeriods = { ...prunePeriods, "archive-local": pruneDefaults["archive-local"] };
-        coupledPrune = true;
-      }
-    } else if (coupledPrune && saved) {
-      prunes = { ...prunes, "archive-local": { ...saved.prunes["archive-local"] } };
-      prunePeriods = { ...prunePeriods, "archive-local": getPeriodicityValue(pruneJob("archive-local"), prunes["archive-local"].cron, prunes["archive-local"].enabled) };
-      coupledPrune = false;
-    }
-  }
-
-  async function fetchAllInstancesSchedule() {
-    await allScheduleLoad.load(
-      () => getJSON("/api/system/backups/schedule"),
-      (data) => {
-        const { periods, pruneJobs: _jobs, pruneDefaults: _defaults, ...schedule } = data;
-        schedulePeriods = periods || schedulePeriods;
-        allSchedule = { ...schedule, prunes: readPrunes(data) };
-        allScheduleLoaded = true;
-      }
-    );
-  }
-
-  // runAllInstances takes a snapshot, or makes an archive, of every instance
-  // but retired ones, going on after a failure.
-  async function runAllInstances(what) {
-    notify.setLoading(true);
-    notify.setError("");
-    notify.setSuccess("");
-    try {
-      const res = await sendJSON("/api/system/backups/run", "POST", { job: what });
-      const data = await readJSON(res);
-      if (res.ok) {
-        // (refreshing the list first: it clears the messages)
-        await fetchBackupsList();
-        await refreshRemoteLists();
-        const failed = Object.keys(data.failed || {});
-        if (failed.length) {
-          notify.setError(`The ${what} failed for: ${failed.map((n) => `${n} (${data.failed[n]})`).join(", ")}`);
-        } else {
-          notify.setSuccess(`The ${what} is done for: ${(data.done || []).join(", ") || "no instance"}.`);
-        }
-      } else {
-        reportError(res, data, notify.setError, `Failed to run the ${what} for all instances`);
-      }
-    } catch (e) {
-      notify.setError(e.message);
-    } finally {
-      notify.setLoading(false);
-    }
-  }
-
-  function handleBackupPeriodicityChange(val) {
-    if (val === "disabled") {
-      backupCronEnabled = false;
-    } else {
-      backupCronEnabled = true;
-      const cron = periodCron(schedulePeriods, "snapshot", val);
-      if (cron) backupCronValue = cron;
-    }
-    backupPeriodicity = val;
-  }
-
-  // handlePruneChange sets the prune of place: "disabled", a period, or
-  // "custom" keeping the expression.
-  function handlePruneChange(place, val) {
-    const next = { ...prunes[place], enabled: val !== "disabled" };
-    const cron = next.enabled && val !== "custom" ? periodCron(schedulePeriods, pruneJob(place), val) : "";
-    if (cron) next.cron = cron;
-    prunes = { ...prunes, [place]: next };
-    prunePeriods = { ...prunePeriods, [place]: val };
-  }
-
-  return {
-    snapshotLocation,
-    locations,
+  return joinState(schedule.view, retention.view, encryption.view, {
+    snapshotPlace,
+    places,
     folders,
     hasRemote,
     keptHere,
@@ -883,10 +423,6 @@ export function createBackupsState({ notify, getSelectedInstance, getCurrentPage
     remoteLoaded: (kind) => remoteLoaded[kind],
     remoteLoading: (kind) => remoteLoads[kind].loading,
     remoteError: (kind) => remoteLoads[kind].error,
-    retentionOf: (place) => retentions[place] || null,
-    draftOf: (place) => retentionDrafts[place] || null,
-    retentionLoadingOf: (place) => retentionLoad(place).loading,
-    retentionErrorOf: (place) => retentionLoad(place).error,
     fetchPlaces,
     fetchRemoteList,
     listsRemote,
@@ -903,83 +439,7 @@ export function createBackupsState({ notify, getSelectedInstance, getCurrentPage
     get archivesList() {
       return archivesList;
     },
-    get scheduleUnsaved() {
-      return scheduleDirty() || (coupledPrune && pruneDirty("archive-local"));
-    },
-    // the schedule as last read, not the drafts; null before
-    get savedSchedule() {
-      return saved;
-    },
-    get coupledPrune() {
-      return coupledPrune && pruneDirty("archive-local");
-    },
-    keptUnsaved,
-    saveKept,
-    get encryptionSwitchingOn() {
-      return encryptionSwitchingOn;
-    },
-    get backupScheduleSupported() {
-      return backupScheduleSupported;
-    },
-    get backupCronEnabled() {
-      return backupCronEnabled;
-    },
-    set backupCronEnabled(v) {
-      backupCronEnabled = v;
-    },
-    get snapshotVerify() {
-      return snapshotVerify;
-    },
-    set snapshotVerify(v) {
-      snapshotVerify = v;
-    },
-    get backupCronValue() {
-      return backupCronValue;
-    },
-    set backupCronValue(v) {
-      backupCronValue = v;
-    },
-    pruneOf: (place) => prunes[place] || NO_PRUNE,
-    prunePeriodOf: (place) => prunePeriods[place] || "disabled",
-    setPruneCron: (place, cron) => (prunes = { ...prunes, [place]: { ...prunes[place], cron } }),
-    pruneJob,
-    get archiveCronEnabled() {
-      return archiveCronEnabled;
-    },
-    set archiveCronEnabled(v) {
-      archiveCronEnabled = v;
-    },
-    get archiveCronValue() {
-      return archiveCronValue;
-    },
-    set archiveCronValue(v) {
-      archiveCronValue = v;
-    },
-    get archivePeriodicity() {
-      return archivePeriodicity;
-    },
-    get periods() {
-      return schedulePeriods;
-    },
-    dailyCron,
-    periodLabel: periodLabelOf,
-    periodNames: periodNamesOf,
-    get backupPeriodicity() {
-      return backupPeriodicity;
-    },
-    get allSchedule() {
-      return allSchedule;
-    },
-    get encryption() {
-      return encryption;
-    },
-    archiveLocation,
-    get retention() {
-      return retentions[LOCAL_SNAPSHOTS] || null;
-    },
-    get retentionDraft() {
-      return retentionDrafts[LOCAL_SNAPSHOTS] || null;
-    },
+    archivePlace,
     get archiveVerification() {
       return archiveVerification;
     },
@@ -992,33 +452,13 @@ export function createBackupsState({ notify, getSelectedInstance, getCurrentPage
     get archivesLoaded() { return archivesLoaded; },
     get verificationLoading() { return verificationLoad.loading; },
     get verificationError() { return verificationLoad.error; },
-    get scheduleLoading() { return scheduleLoad.loading; },
-    get scheduleError() { return scheduleLoad.error; },
-    get scheduleLoaded() { return scheduleLoaded; },
-    get retentionLoading() { return retentionLoads[LOCAL_SNAPSHOTS].loading; },
-    get retentionError() { return retentionLoads[LOCAL_SNAPSHOTS].error; },
-    get encryptionLoading() { return encryptionLoad.loading; },
-    get encryptionError() { return encryptionLoad.error; },
-    get allScheduleLoaded() { return allScheduleLoaded; },
     resetForInstanceSwitch,
-    resetForLogout,
     fetchArchiveVerification,
     verifyBackup,
-    fetchBackupRetention,
-    resetRetentionDraft,
-    fetchBackupEncryption,
-    setBackupEncryption,
-    fetchAllInstancesSchedule,
-    runAllInstances,
     fetchBackupsList,
     executeBackupInstance,
     executePruneBackups,
     executeBackupArchive,
-    executePruneArchives,
-    fetchBackupSchedule,
-    saveBackupSchedule,
-    handleArchivePeriodicityChange,
-    handleBackupPeriodicityChange,
-    handlePruneChange
-  };
+    executePruneArchives
+  });
 }

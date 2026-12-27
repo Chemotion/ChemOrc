@@ -154,7 +154,7 @@ func DuplicateTestSetup(t *testing.T, srcGiven string) string {
 }
 
 // RestoreActiveTestDump is the shape of a plain-format pg_dump: header
-// comment first, completion comment last - what verifyPgDump looks for.
+// comment first, completion comment last - what VerifyPgDump looks for.
 const RestoreActiveTestDump = "--\n-- PostgreSQL database dump\n--\n\nSET statement_timeout = 0;\n" +
 	"CREATE TABLE public.samples (id integer);\n" +
 	"--\n-- PostgreSQL database dump complete\n--\n\n"

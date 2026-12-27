@@ -127,7 +127,7 @@ func TestInstanceSetAddressBehindProxy(t *testing.T) {
 	origLookup := core.LookupHost
 	core.LookupHost = func(string) ([]string, error) { return []string{"192.0.2.1"}, nil }
 	t.Cleanup(func() { core.LookupHost = origLookup })
-	if err := proxy.ConfigureProxy("nginx", 80, 443, "letsencrypt", "admin@example.org", false, "", 0); err != nil {
+	if err := proxy.ConfigureProxy(proxy.ProxySettings{Type: "nginx", HTTPPort: 80, HTTPSPort: 443, SSL: "letsencrypt", SSLEmail: "admin@example.org"}, nil); err != nil {
 		t.Fatalf("ConfigureProxy: %v", err)
 	}
 	_, publicURL, err := InstanceSetAddress("alpha", "http://eln.example.org:4000")

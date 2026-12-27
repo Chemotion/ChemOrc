@@ -275,3 +275,103 @@ func TestWorkspaceBinaryFilesAndDryRun(t *testing.T) {
 		t.Errorf("a dry run wrote %q", content)
 	}
 }
+
+func TestWorkspaceContainment(t *testing.T) {
+	teardown := apiTestSetup(t)
+	defer teardown()
+	t.Chdir(core.WorkDir)
+
+	server := NewServer()
+
+	// 1. Create instances/testinst directory
+	instDir := core.JoinPath(core.WorkDir, "instances", "testinst")
+	if err := core.MkdirAllDefault(instDir); err != nil {
+		t.Fatalf("failed to create inst dir: %v", err)
+	}
+
+	// Write a valid file inside instances/
+	validFile := core.JoinPath(instDir, "config.yml")
+	if err := core.WriteFileDefault(validFile, []byte("hello content")); err != nil {
+		t.Fatalf("failed to write test file: %v", err)
+	}
+
+	// 2. Test GET valid file -> Expect 200 OK
+	req := httptest.NewRequest("GET", "/api/workspace/file?path=instances/testinst/config.yml", nil)
+	rec := httptest.NewRecorder()
+	server.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Errorf("Expected status 200, got %d. Body: %s", rec.Code, rec.Body.String())
+	}
+
+	// 3. Test GET invalid path escaping via ".." -> Expect 400 Bad Request
+	req = httptest.NewRequest("GET", "/api/workspace/file?path=instances/testinst/../../../outside.txt", nil)
+	rec = httptest.NewRecorder()
+	server.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("Expected status 400, got %d", rec.Code)
+	}
+
+	// 4. Test GET file outside instances/ (unallowed) -> Expect 400 Bad Request
+	req = httptest.NewRequest("GET", "/api/workspace/file?path=go.mod", nil)
+	rec = httptest.NewRecorder()
+	server.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("Expected status 400, got %d", rec.Code)
+	}
+
+	// 5. Test SAVE valid file -> Expect 200 OK
+	saveBody := `{"content": "new hello content"}`
+	req = httptest.NewRequest("POST", "/api/workspace/file?path=instances/testinst/config.yml", strings.NewReader(saveBody))
+	req.Header.Set("Content-Type", "application/json")
+	rec = httptest.NewRecorder()
+	server.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Errorf("Expected status 200, got %d", rec.Code)
+	}
+
+	// Verify content was written
+	writtenContent, _ := os.ReadFile(validFile)
+	if string(writtenContent) != "new hello content" {
+		t.Errorf("Expected content 'new hello content', got %q", string(writtenContent))
+	}
+
+	// 6. Test symlink escape
+	outsideFile := core.JoinPath(core.WorkDir, "outside.txt")
+	_ = core.WriteFileDefault(outsideFile, []byte("secret stuff"))
+
+	symlinkPath := core.JoinPath(instDir, "escapelnk")
+	if err := os.Symlink(outsideFile, symlinkPath); err == nil {
+		defer os.Remove(symlinkPath)
+		// Try to GET via symlink path
+		req = httptest.NewRequest("GET", "/api/workspace/file?path=instances/testinst/escapelnk", nil)
+		rec = httptest.NewRecorder()
+		server.ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("Expected symlink access to be blocked (400 Bad Request), got %d", rec.Code)
+		}
+	}
+}
+
+// The dashboard writes its in-memory copy of chem_orc.yml back on every
+// change, so saving chem_orc.yml through the workspace view would be silently
+// undone; it's refused, other files still save.
+func TestWorkspaceRefusesToSaveConfigFile(t *testing.T) {
+	teardown := apiTestSetup(t)
+	defer teardown()
+	t.Chdir(core.WorkDir)
+	if err := os.WriteFile(core.DefaultConfigFilepath, []byte("version: \"3.0\"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	server := NewServer()
+
+	req := httptest.NewRequest("POST", "/api/workspace/file?path=chem_orc.yml", strings.NewReader(`{"content": "edited"}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	server.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "files edit chem_orc.yml") {
+		t.Errorf("saving chem_orc.yml: status %d body %s, want 403 pointing to the CLI", rec.Code, rec.Body.String())
+	}
+	if data, _ := os.ReadFile(core.DefaultConfigFilepath); string(data) != "version: \"3.0\"\n" {
+		t.Errorf("chem_orc.yml changed: %q", data)
+	}
+}

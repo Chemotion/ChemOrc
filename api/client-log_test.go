@@ -161,7 +161,7 @@ func TestClientLimiterCountsWhatItDrops(t *testing.T) {
 // into a 409.
 func TestClientReportIsNotGated(t *testing.T) {
 	server, _ := clientLogSetup(t)
-	release, ok := beginOperation("POST /api/instances/main/start")
+	release, ok := beginOperation("POST /api/instances/main/start", "POST /api/instances/main/start")
 	if !ok {
 		t.Fatal("could not start an operation")
 	}

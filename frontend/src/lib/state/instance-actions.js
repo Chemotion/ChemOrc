@@ -7,6 +7,7 @@
 // `callbacks` (instance status refresh, dashboard reload, user-list refresh).
 import { ask, askText } from "./ask.svelte.js";
 import { errorText, isBusyAnswer, reportError, reportHttpError, readJSON } from "../util/http-error.js";
+import { runRequest } from "../util/run-request.js";
 import { apiFetch, getJSON, instancePath, sendJSON } from "./api.js";
 
 // rollbackSnapshotLabel mirrors the CLI's snapshot choice
@@ -99,12 +100,9 @@ export function createInstanceActionsController({ notify, bindings, callbacks })
     const name = bindings.getSelectedInstance();
     if (!name) return false;
     let done = false;
-    notify.setLoading(true);
-    notify.setError("");
-    notify.setSuccess("");
-    bindings.setTerminalOutput([]);
-    bindings.setShowTerminalLogs(true);
-    try {
+    await runRequest(notify, async () => {
+      bindings.setTerminalOutput([]);
+      bindings.setShowTerminalLogs(true);
       let res = await apiFetch(instancePath(name, action), { method: "POST" });
       // A retired instance (one a restore replaced) is turned on only when
       // the user confirms it, after the backend's reason.
@@ -120,18 +118,18 @@ export function createInstanceActionsController({ notify, bindings, callbacks })
           bindings.setShowTerminalLogs(false);
           // the busy answer is shown by the page; any other 409 is an answer to show
           if (!isBusyAnswer(data)) notify.setError(errorText(data, `Failed to execute ${action}`));
-          return false;
+          return;
         }
         if (!(await ask(`${data.error} Turn it on anyway?`, { action: "Turn On", role: "start", title: "Turn On a Retired Instance" }))) {
           bindings.setShowTerminalLogs(false);
-          return false;
+          return;
         }
         res = await apiFetch(`${instancePath(name, action)}?forceRetired=true`, { method: "POST" });
       }
       if (!res.ok) {
         await reportHttpError(res, notify.setError, `Failed to execute ${action}`);
         bindings.setShowTerminalLogs(false);
-        return false;
+        return;
       }
       await readStreamResponse(res, async () => {
         done = true;
@@ -140,21 +138,14 @@ export function createInstanceActionsController({ notify, bindings, callbacks })
         // creation) is followed without holding up the page
         if ((action === "start" || action === "restart") && callbacks.afterStart) callbacks.afterStart(name);
       });
-    } catch (e) {
-      notify.setError(`Connection error during ${action}: ` + e.message);
-    } finally {
-      notify.setLoading(false);
-    }
+    }, `Connection error during ${action}: `);
     return done;
   }
 
   async function pingInstance() {
     const name = bindings.getSelectedInstance();
     if (!name) return;
-    notify.setLoading(true);
-    notify.setError("");
-    notify.setSuccess("");
-    try {
+    await runRequest(notify, async () => {
       const res = await apiFetch(instancePath(name, "ping"));
       const data = await readJSON(res);
       if (res.ok) {
@@ -162,22 +153,15 @@ export function createInstanceActionsController({ notify, bindings, callbacks })
       } else {
         reportError(res, data, notify.setError, "Server error", "Ping failed: ");
       }
-    } catch (e) {
-      notify.setError("Ping connection failed: " + e.message);
-    } finally {
-      notify.setLoading(false);
-    }
+    }, "Ping connection failed: ");
   }
 
   async function resetInstance() {
     const name = bindings.getSelectedInstance();
     bindings.setShowResetConfirmModal(false);
-    notify.setLoading(true);
-    notify.setError("");
-    notify.setSuccess("");
-    bindings.setTerminalOutput([]);
-    bindings.setShowTerminalLogs(true);
-    try {
+    await runRequest(notify, async () => {
+      bindings.setTerminalOutput([]);
+      bindings.setShowTerminalLogs(true);
       const res = await apiFetch(
         `${instancePath(name, "reset")}${bindings.getDestructiveDryRun() ? "?dry-run=true" : ""}`,
         { method: "POST" }
@@ -188,11 +172,7 @@ export function createInstanceActionsController({ notify, bindings, callbacks })
         return;
       }
       await readStreamResponse(res, afterInstanceStatusRefresh);
-    } catch (e) {
-      notify.setError("Reset connection failed: " + e.message);
-    } finally {
-      notify.setLoading(false);
-    }
+    }, "Reset connection failed: ");
   }
 
   // The instance is made and the request answers at once; its images are
@@ -202,15 +182,12 @@ export function createInstanceActionsController({ notify, bindings, callbacks })
   async function createInstance() {
     const form = bindings.getNewInstanceForm();
     if (!form.name.trim()) return;
-    notify.setLoading(true);
-    notify.setError("");
-    notify.setSuccess("");
-    // the compose file the picker resolved; "" lets the API use the built-in one
-    const useVal = form.use || "";
-    // the admin account goes with this request only: the form forgets it
-    // whatever the answer (its password is not kept in the dashboard)
-    const admin = bindings.takeNewInstanceAdmin ? bindings.takeNewInstanceAdmin() : null;
-    try {
+    await runRequest(notify, async () => {
+      // the compose file the picker resolved; "" lets the API use the built-in one
+      const useVal = form.use || "";
+      // the admin account goes with this request only: the form forgets it
+      // whatever the answer (its password is not kept in the dashboard)
+      const admin = bindings.takeNewInstanceAdmin ? bindings.takeNewInstanceAdmin() : null;
       const res = await sendJSON("/api/instances", "POST", {
         name: form.name,
         address: form.address,
@@ -236,23 +213,16 @@ export function createInstanceActionsController({ notify, bindings, callbacks })
       await callbacks.initDashboard();
       notify.setSuccess(data.message || "Instance created.");
       if (callbacks.watchSetup && data.name) await callbacks.watchSetup(data.name);
-    } catch (e) {
-      notify.setError("Creation request failed: " + e.message);
-    } finally {
-      notify.setLoading(false);
-    }
+    }, "Creation request failed: ");
   }
 
   async function removeInstance() {
     const name = bindings.getSelectedInstance();
     if (!name) return;
     bindings.setShowRemoveInstanceConfirmModal(false);
-    notify.setLoading(true);
-    notify.setError("");
-    notify.setSuccess("");
-    bindings.setTerminalOutput([]);
-    bindings.setShowTerminalLogs(true);
-    try {
+    await runRequest(notify, async () => {
+      bindings.setTerminalOutput([]);
+      bindings.setShowTerminalLogs(true);
       const params = new URLSearchParams();
       if (bindings.getRemoveForce()) params.set("force", "true");
       if (bindings.getDestructiveDryRun()) params.set("dry-run", "true");
@@ -274,19 +244,12 @@ export function createInstanceActionsController({ notify, bindings, callbacks })
         await callbacks.initDashboard();
         notify.setSuccess(message);
       });
-    } catch (e) {
-      notify.setError("Removal request failed: " + e.message);
-    } finally {
-      notify.setLoading(false);
-    }
+    }, "Removal request failed: ");
   }
 
   async function triggerPortionBackup(portion) {
     const name = bindings.getSelectedInstance();
-    notify.setLoading(true);
-    notify.setError("");
-    notify.setSuccess("");
-    try {
+    await runRequest(notify, async () => {
       const res = await sendJSON(instancePath(name, "backup"), "POST", { portion });
       const data = await readJSON(res);
       if (res.ok) {
@@ -296,11 +259,7 @@ export function createInstanceActionsController({ notify, bindings, callbacks })
       } else {
         reportError(res, data, notify.setError, "Failed to take the snapshot");
       }
-    } catch (e) {
-      notify.setError("Backup failed: " + e.message);
-    } finally {
-      notify.setLoading(false);
-    }
+    }, "Backup failed: ");
   }
 
   // postWithKeyFile posts a restore; when the server answers 422 with
@@ -326,10 +285,7 @@ export function createInstanceActionsController({ notify, bindings, callbacks })
 
   async function executeRestoreInstance() {
     const form = bindings.getRestoreInstanceForm();
-    notify.setLoading(true);
-    notify.setError("");
-    notify.setSuccess("");
-    try {
+    await runRequest(notify, async () => {
       const { res, data } = await postWithKeyFile("/api/instances/from-backup", form);
       if (res.ok) {
         bindings.setShowRestoreBackupModal(false);
@@ -339,20 +295,13 @@ export function createInstanceActionsController({ notify, bindings, callbacks })
       } else {
         reportError(res, data, notify.setError, "Failed to restore instance");
       }
-    } catch (e) {
-      notify.setError(e.message);
-    } finally {
-      notify.setLoading(false);
-    }
+    });
   }
 
   async function executeDuplicateInstance() {
     const name = bindings.getSelectedInstance();
     const duplicateName = bindings.getDuplicateName();
-    notify.setLoading(true);
-    notify.setError("");
-    notify.setSuccess("");
-    try {
+    await runRequest(notify, async () => {
       const { res, data } = await postWithKeyFile(instancePath(name, "duplicate"), { duplicateName });
       if (res.ok) {
         bindings.setShowDuplicateModal(false);
@@ -362,11 +311,7 @@ export function createInstanceActionsController({ notify, bindings, callbacks })
       } else {
         reportError(res, data, notify.setError, "Failed to duplicate instance");
       }
-    } catch (e) {
-      notify.setError(e.message);
-    } finally {
-      notify.setLoading(false);
-    }
+    });
   }
 
   // Lists the full snapshots a restore can use (newest first) and
@@ -407,10 +352,7 @@ export function createInstanceActionsController({ notify, bindings, callbacks })
   async function executeReplaceInstance() {
     const name = bindings.getSelectedInstance();
     const opts = bindings.getRestoreOptions();
-    notify.setLoading(true);
-    notify.setError("");
-    notify.setSuccess("");
-    try {
+    await runRequest(notify, async () => {
       const remoteStamp = opts.remote ? opts.remote.stamp || "" : "";
       const body = {
         stamp: opts.remote ? remoteStamp : opts.archiveId ? "" : bindings.getRollbackSnapshot(),
@@ -430,20 +372,13 @@ export function createInstanceActionsController({ notify, bindings, callbacks })
       } else {
         reportError(res, data, notify.setError, "The restore failed; everything was put back");
       }
-    } catch (e) {
-      notify.setError(e.message);
-    } finally {
-      notify.setLoading(false);
-    }
+    });
   }
 
   async function executeUpgradeInstance() {
     const name = bindings.getSelectedInstance();
     const form = bindings.getUpgradeForm();
-    notify.setLoading(true);
-    notify.setError("");
-    notify.setSuccess("");
-    try {
+    await runRequest(notify, async () => {
       const res = await sendJSON(instancePath(name, "upgrade"), "POST", form);
       const data = await readJSON(res);
       if (res.ok) {
@@ -456,11 +391,7 @@ export function createInstanceActionsController({ notify, bindings, callbacks })
       } else {
         reportError(res, data, notify.setError, "Failed to upgrade instance");
       }
-    } catch (e) {
-      notify.setError(e.message);
-    } finally {
-      notify.setLoading(false);
-    }
+    });
   }
 
   return {

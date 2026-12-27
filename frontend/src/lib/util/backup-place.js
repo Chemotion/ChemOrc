@@ -59,7 +59,7 @@ export function keyFileHint(place, scheme) {
 // KIND_WORDS: how the messages name each kind of backups.
 export const KIND_WORDS = { snapshot: "snapshots", archive: "archives" };
 
-export function newLocationState(kind = "archive") {
+export function newPlaceState(kind = "archive") {
   return {
     kind,
     place: null,
@@ -109,9 +109,23 @@ export function createPlaceController({ getInstance, notify, state, afterChange 
   const kinds = KIND_WORDS[kind];
   // GET and DELETE name the kind in the query; the archives are the default
   const query = kind === "archive" ? "" : `?kind=${kind}`;
+  let run = 0; // the newest request; an older one still under way ends nothing
+
+  // begin marks the form as working, and gives what ends that
+  // (with the page's overlay, where the request shows one)
+  function begin() {
+    const mine = ++run;
+    state.working = true;
+    return () => {
+      if (mine !== run) return;
+      state.working = false;
+      endPlaceWait();
+    };
+  }
 
   function reset() {
     placeLoad.reset();
+    run++;
     state.place = null;
     state.open = false;
     state.result = null;
@@ -172,7 +186,7 @@ export function createPlaceController({ getInstance, notify, state, afterChange 
   // post: one request of the form; resolves {res, data}, or null when the
   // request could not be made (the error is in the result).
   async function post(name, suffix, body) {
-    state.working = true;
+    const end = begin();
     // the page's overlay shows how long the place may take
     startPlaceWait(state.place && state.place.reachSeconds);
     try {
@@ -180,11 +194,10 @@ export function createPlaceController({ getInstance, notify, state, afterChange 
       const data = await readAnswer(res);
       return { res, data };
     } catch (e) {
-      state.result = { ok: false, text: "Request failed: " + e.message };
+      if (getInstance() === name) state.result = { ok: false, text: "Request failed: " + e.message };
       return null;
     } finally {
-      state.working = false;
-      endPlaceWait();
+      end();
     }
   }
 
@@ -265,15 +278,15 @@ export function createPlaceController({ getInstance, notify, state, afterChange 
       const data = await readAnswer(res);
       return { res, data };
     };
-    state.working = true;
+    let end = begin();
     notify.setError("");
     try {
       let { res, data } = await send(false);
       if (getInstance() !== name) return false;
       if (res.status === 409 && data && data.confirm === "leaveOnlyCopies") {
-        state.working = false;
-        if (!(await ask(`${data.error} Keep the ${kinds} in the instance's folder again?`, options))) return false;
-        state.working = true;
+        end();
+        if (!(await ask(`${data.error} Keep the ${kinds} in the instance's folder again?`, options)) || getInstance() !== name) return false;
+        end = begin();
         ({ res, data } = await send(true));
         if (getInstance() !== name) return false;
       }
@@ -290,7 +303,7 @@ export function createPlaceController({ getInstance, notify, state, afterChange 
       notify.setError("Request failed: " + e.message);
       return false;
     } finally {
-      state.working = false;
+      end();
     }
   }
 

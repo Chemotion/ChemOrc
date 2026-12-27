@@ -140,11 +140,11 @@ func TestInstanceCreate_ChangeExposedPortFailureRemovesComposeFile(t *testing.T)
 		t.Fatalf("failed to write malformed fixture compose file: %v", err)
 	}
 
-	details := map[string]string{
-		"givenName":     "badinst",
-		"name":          "badinst-abc12",
-		"accessAddress": "http://localhost",
-		"use":           badComposePath,
+	details := &NewInstance{
+		GivenName:     "badinst",
+		Name:          "badinst-abc12",
+		AccessAddress: "http://localhost",
+		Use:           badComposePath,
 	}
 
 	err := InstanceCreate(details)
@@ -157,7 +157,7 @@ func TestInstanceCreate_ChangeExposedPortFailureRemovesComposeFile(t *testing.T)
 	// (it was written directly under WorkDir before the rename step, then
 	// removed by the composeFile.Remove() cleanup at the ChangeExposedPort
 	// failure site).
-	instanceDir := core.JoinPath(workDir, core.InstancesWord, details["name"])
+	instanceDir := core.JoinPath(workDir, core.InstancesWord, details.Name)
 	if exists, _ := core.PathExists(instanceDir); exists {
 		t.Errorf("instance directory %s should not exist: ChangeExposedPort failed before MkdirAll", instanceDir)
 	}
@@ -217,11 +217,11 @@ func TestInstanceCreate_CallVirtualizerDirFailureRemovesInstanceDir(t *testing.T
 		t.Fatalf("failed to write fixture compose file: %v", err)
 	}
 
-	details := map[string]string{
-		"givenName":     "goodinst",
-		"name":          "goodinst-abc12",
-		"accessAddress": "http://localhost",
-		"use":           composePath,
+	details := &NewInstance{
+		GivenName:     "goodinst",
+		Name:          "goodinst-abc12",
+		AccessAddress: "http://localhost",
+		Use:           composePath,
 	}
 
 	err := InstanceCreate(details)
@@ -232,15 +232,15 @@ func TestInstanceCreate_CallVirtualizerDirFailureRemovesInstanceDir(t *testing.T
 		t.Fatalf("expected CallVirtualizerDir to have been invoked (ChangeExposedPort should have succeeded first)")
 	}
 
-	instanceDir := core.JoinPath(workDir, core.InstancesWord, details["name"])
+	instanceDir := core.JoinPath(workDir, core.InstancesWord, details.Name)
 	if exists, _ := core.PathExists(instanceDir); exists {
 		t.Errorf("the failed instance's directory %s was left behind", instanceDir)
 	}
 
 	// The in-memory config is rolled back as well: a half-created instance
 	// left there would be persisted by the next unrelated write.
-	if core.Conf.IsSet(core.JoinKey(core.InstancesWord, details["givenName"])) {
-		t.Errorf("expected instances.%s to be rolled back out of the in-memory config", details["givenName"])
+	if core.Conf.IsSet(core.JoinKey(core.InstancesWord, details.GivenName)) {
+		t.Errorf("expected instances.%s to be rolled back out of the in-memory config", details.GivenName)
 	}
 }
 
@@ -293,11 +293,11 @@ instances:
 		t.Fatal(err)
 	}
 
-	err := InstanceCreate(map[string]string{
-		"givenName":     "beta",
-		"name":          "beta-d4e5f6",
-		"accessAddress": "http://localhost",
-		"use":           compose,
+	err := InstanceCreate(&NewInstance{
+		GivenName:     "beta",
+		Name:          "beta-d4e5f6",
+		AccessAddress: "http://localhost",
+		Use:           compose,
 	})
 	if err == nil {
 		t.Fatal("InstanceCreate succeeded although compose up failed")
@@ -340,7 +340,7 @@ func TestInstanceCreateRefusesPortsInUse(t *testing.T) {
 	core.Conf.Set(core.JoinKey(core.InstancesWord, "alpha", "port"), 4711)
 
 	for port, want := range map[int]string{4711: "alpha", busy: "in use"} {
-		details := map[string]string{"givenName": "beta", "name": "beta-d4e5f6", "accessAddress": fmt.Sprintf("http://localhost:%d", port), "use": core.ComposeEmbedded}
+		details := &NewInstance{GivenName: "beta", Name: "beta-d4e5f6", AccessAddress: fmt.Sprintf("http://localhost:%d", port), Use: core.ComposeEmbedded}
 		err := InstanceCreate(details)
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("port %d: %v, want a refusal naming %q", port, err, want)
@@ -354,7 +354,7 @@ func TestInstanceCreateRefusesPortsInUse(t *testing.T) {
 	}
 
 	// the instance that replaces another takes its port: no refusal for it
-	details := map[string]string{"givenName": "beta", "name": "beta-d4e5f6", "accessAddress": "http://localhost:4711", "use": core.ComposeEmbedded, DetailKeepsPort: "true"}
+	details := &NewInstance{GivenName: "beta", Name: "beta-d4e5f6", AccessAddress: "http://localhost:4711", Use: core.ComposeEmbedded, KeepsPort: true}
 	if err := InstanceCreate(details); err != nil && (strings.Contains(err.Error(), "taken") || strings.Contains(err.Error(), "in use")) {
 		t.Errorf("the port of the replaced instance was refused: %v", err)
 	}

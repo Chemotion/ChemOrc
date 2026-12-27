@@ -133,7 +133,7 @@ var userActionCmds = []*cobra.Command{
 const flagNewEmail = core.NewEmailFlag
 
 // userInput is what the flags of a user subcommand give: userKey names an
-// existing user (--user, or --email as before); passwordGiven says that
+// existing user (--user or --email); passwordGiven says that
 // --password was used, passwordTyped that it carried a value (otherwise one
 // was made, which is shown once).
 type userInput struct {

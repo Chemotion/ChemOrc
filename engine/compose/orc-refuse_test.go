@@ -34,8 +34,7 @@ func TestOrcFileThatCannotBeUsedIsNeverReplaced(t *testing.T) {
 			path := filepath.Join(dir, core.OrcComposeFilename)
 			writeFixture(t, path, content)
 			buf, shown := coretest.CaptureLog(t)
-			err := WriteOverrideCompose("net", map[string]string{"name": "net-1",
-				"secret_key_base": "skb", "otp_secret_key": "otp", "converter_secret": "conv"})
+			err := WriteOverrideCompose("net", OrcInput{Name: "net-1", Keys: InstanceKeys{SecretKeyBase: "skb", OTPSecretKey: "otp", ConverterSecret: "conv"}})
 			if err == nil {
 				t.Fatal("no error")
 			}
@@ -69,7 +68,7 @@ func TestToggleServiceRefusesBeforeItActs(t *testing.T) {
 	writeFixture(t, path, brokenOrcs["not yaml"])
 	var calls []string
 	stubComposeRm(t, &calls)
-	if err := ConfigureService("net", "converter", false); err == nil || !strings.Contains(err.Error(), "nothing was changed") {
+	if _, err := ToggleService("net", "converter", false); err == nil || !strings.Contains(err.Error(), "nothing was changed") {
 		t.Fatalf("err = %v", err)
 	}
 	if len(calls) != 0 {

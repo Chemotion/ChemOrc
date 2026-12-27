@@ -2,8 +2,11 @@ package proxy
 
 import (
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"html"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -124,7 +127,7 @@ func generateShibbolethConfig(instances map[string]core.Instance, idpMetadata, i
 	}
 	// MetadataProvider takes either a remote `url` (fetched and cached to
 	// backingFilePath) or a local `path` (mounted in directly, see
-	// generateApacheCompose) — the shipped-in-container filename is always
+	// GenerateApacheCompose) — the shipped-in-container filename is always
 	// "idp-metadata.xml" either way, matching the compose mount target.
 	if strings.HasPrefix(idpMetadata, "http://") || strings.HasPrefix(idpMetadata, "https://") {
 		sb.WriteString(fmt.Sprintf("        <MetadataProvider type=\"XML\" url=%s backingFilePath=\"idp-metadata.xml\" reloadInterval=\"7200\"/>\n", xmlQuoted(idpMetadata)))
@@ -179,7 +182,7 @@ func generateShibbolethSupervisorConf() string {
 	return readEmbeddedProxyFile("payload/proxy/apache-shib/supervisord.conf")
 }
 
-// generateShibbolethAttributeMap is the attribute map chemOrc mounts over the
+// GenerateShibbolethAttributeMap is the attribute map chemOrc mounts over the
 // package's /etc/shibboleth/attribute-map.xml: Debian's default has mail,
 // givenName and sn commented out, which the ELN's Shibboleth sign-in needs.
 // Content lives at payload/proxy/apache-shib/attribute-map.xml.
@@ -193,4 +196,42 @@ func xmlQuoted(v string) string {
 	var b strings.Builder
 	_ = xml.EscapeText(&b, []byte(v))
 	return `"` + b.String() + `"`
+}
+
+// writeShibbolethFiles writes what chemOrc's own Apache needs for Shibboleth:
+// its image's build files, the SP's key (kept when there is one) and the SP's
+// configuration.
+func writeShibbolethFiles(proxyDir string, settings ProxySettings) error {
+	if strings.TrimSpace(settings.IdpMetadata) == "" {
+		return errors.New("the IdP's metadata (an https address or a file) is required when Shibboleth is on")
+	}
+	shibDir := filepath.Join(proxyDir, "apache-shib")
+	_ = os.MkdirAll(shibDir, 0755)
+	if err := os.WriteFile(filepath.Join(shibDir, "Dockerfile"), []byte(generateShibbolethDockerfile()), 0644); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(shibDir, "supervisord.conf"), []byte(generateShibbolethSupervisorConf()), 0644); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(proxyDir, "attribute-map.xml"), []byte(GenerateShibbolethAttributeMap()), 0644); err != nil {
+		return err
+	}
+	spCertPath := filepath.Join(proxyDir, "sp-cert.pem")
+	spKeyPath := filepath.Join(proxyDir, "sp-key.pem")
+	if _, err := os.Stat(spCertPath); os.IsNotExist(err) || !RsaCertificate(spCertPath) {
+		if err == nil {
+			core.LogInfo("The Shibboleth SP certificate is not RSA, which the SP needs to sign requests; making a new one: register the SP's new metadata (/Shibboleth.sso/Metadata) with the IdP")
+		} else {
+			core.LogInfo("Generating the Shibboleth SP certificate...")
+		}
+		if errCert := GenerateShibbolethSPCert(spCertPath, spKeyPath, settings.spKeyBits()); errCert != nil {
+			return fmt.Errorf("failed to generate Shibboleth SP certificate: %w", errCert)
+		}
+	}
+	instances, err := core.GetInstances()
+	if err != nil {
+		instances = map[string]core.Instance{}
+	}
+	shibConfContent := generateShibbolethConfig(instances, settings.IdpMetadata, settings.IdpEntityID, settings.ShibbolethContact, settings.SSL != core.SSLNone, false)
+	return os.WriteFile(filepath.Join(proxyDir, "shibboleth2.xml"), []byte(shibConfContent), 0644)
 }

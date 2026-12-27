@@ -21,7 +21,7 @@ test("dashboard loads and the Plugins page starts/stops the proxy", async ({ pag
   await expect(page.getByRole("button", { name: "Start Proxy" })).toBeVisible();
 });
 
-test("Services/Configs (extracted logic module) toggles a service and edits the structured spectra config", async ({ page }) => {
+test("Services/Configs toggles a service and edits the structured spectra config", async ({ page }) => {
   const state = defaultState();
   await mockApi(page, state);
   await page.goto("/");
@@ -192,7 +192,7 @@ test("logging out clears the users and the instance list, and the next login rea
   await expect(page.getByRole("button", { name: /user1@example\.com/ })).toBeVisible();
 });
 
-test("Instance lifecycle (extracted logic module): restarting an instance streams NDJSON progress to the terminal overlay and completes", async ({ page }) => {
+test("Instance lifecycle: restarting an instance streams NDJSON progress to the terminal overlay and completes", async ({ page }) => {
   const state = defaultState();
   await mockApi(page, state);
   await page.goto("/");

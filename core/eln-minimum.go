@@ -16,7 +16,7 @@ type belowMinimumError struct{ msg string }
 func (e belowMinimumError) Error() string        { return e.msg }
 func (e belowMinimumError) Is(target error) bool { return target == ErrELNBelowMinimum }
 
-// refuseImageBelowMinimum refuses to install image, the eln image of a
+// RefuseImageBelowMinimum refuses to install image, the eln image of a
 // compose file, when its ELN is older than MinimumELNVersion; action names
 // what was attempted ("create an instance with").
 func RefuseImageBelowMinimum(image, action string) error {

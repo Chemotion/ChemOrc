@@ -578,13 +578,13 @@ func TestResticBackup_FailsWhenResticBackupCommandFails(t *testing.T) {
 	}
 }
 
-// --- ResticRestore ---
+// --- restoring from an archive ---
 
 const resticTestSnapID = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 
-// resticRestoreFake plays Docker for ResticRestore: `restic snapshots`
+// resticRestoreFake plays Docker for a restore from an archive: `restic snapshots`
 // answers with one snapshot of the given paths; `restic restore` writes the
-// staged archive (unless failRestore); the swap helper runs resticSwapScript
+// staged archive (unless failRestore); the swap helper runs its script
 // for real with the host's sh, /w mapped to WorkDir and /vol to volDir; psql
 // fails when failDB. Every call's argv is recorded in order.
 type resticRestoreFake struct {

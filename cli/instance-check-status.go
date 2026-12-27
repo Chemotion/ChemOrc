@@ -14,7 +14,6 @@ import (
 
 // statusInstanceRootCmd is `instance check status`: the status of the
 // instance, whether it answers a ping (when it is up), and its statistics.
-// It replaces `stat` and `ping`.
 var statusInstanceRootCmd = &cobra.Command{
 	Use:         "status",
 	Annotations: traits(readOnly),

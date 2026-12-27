@@ -283,10 +283,9 @@ func (s BackupSchedule) jobs(args map[string][]string) []scheduleJob {
 }
 
 // ScheduledBackupArgs returns the chemOrc arguments each scheduled job runs,
-// keyed "snapshot", "archive" and "prune-<place>" (pruneArgsKey). They
-// were once written as `instance snapshot|backups|archive`, commands that
-// don't exist, so every scheduled job failed silently; the CLI tests resolve
-// these against the real command tree. cronCommand runs them with
+// keyed "snapshot", "archive" and "prune-<place>" (pruneArgsKey). The
+// CLI tests resolve them against the real command tree, since a scheduled job
+// fails without anyone seeing it. core.CronCommand runs them with
 // InvokedByEnv=IfaceCron, so their log lines carry iface "cron".
 func ScheduledBackupArgs(givenName string, verify bool) map[string][]string {
 	args := map[string][]string{

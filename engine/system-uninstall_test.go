@@ -63,6 +63,7 @@ func TestAdvancedUninstall_LeavesNothingOfChemOrcBehind(t *testing.T) {
 	id := core.InstallationID()
 	for _, f := range []string{"proxy/" + core.ComposeFilename, "dozzle/" + core.ComposeFilename, core.InstancesWord + "/x" + core.RemovedFolderInfix + "2026-12-07/" + core.InstanceBackupFolder + "/a.sql.gz", core.InstancesWord + "/leftover/compose.yml",
 		core.SidecarLockPath(core.DefaultConfigFilepath), core.ConfigLockFilename, core.OpsLockFilename, core.DefaultConfigFilepath + ".lock", "chem_orc.lock", "chem_orc.ops.lock", core.CronFailuresFilename, core.ImageRecordFilename,
+		core.ParcelDownloadPrefix + "1" + core.ParcelDownloadSuffix,
 		core.LogFolder + "/" + core.LogFilename, core.LogFolder + "/" + core.LogFilename + ".1.gz", core.LogFolder + "/" + core.LogWarnFilename, core.LogFolder + "/" + core.LogLockFilename} {
 		p := core.JoinPath(core.WorkDir, f)
 		_ = core.MkdirAllDefault(filepath.Dir(p))
@@ -100,7 +101,7 @@ func TestAdvancedUninstall_LeavesNothingOfChemOrcBehind(t *testing.T) {
 	if got := strings.Join(removed, "; "); got != "network rm net1; network rm net2" {
 		t.Errorf("networks removed: %s", got)
 	}
-	for _, f := range []string{"proxy", "dozzle", core.SidecarLockPath(core.DefaultConfigFilepath), core.ConfigLockFilename, core.OpsLockFilename, core.DefaultConfigFilepath + ".lock", "chem_orc.lock", "chem_orc.ops.lock", core.DefaultConfigFilepath, core.CronFailuresFilename, core.ImageRecordFilename, core.LogFolder} {
+	for _, f := range []string{"proxy", "dozzle", core.SidecarLockPath(core.DefaultConfigFilepath), core.ConfigLockFilename, core.OpsLockFilename, core.DefaultConfigFilepath + ".lock", "chem_orc.lock", "chem_orc.ops.lock", core.DefaultConfigFilepath, core.CronFailuresFilename, core.ImageRecordFilename, core.LogFolder, core.ParcelDownloadPrefix + "1" + core.ParcelDownloadSuffix} {
 		if exists, _ := core.PathExists(core.JoinPath(core.WorkDir, f)); exists {
 			t.Errorf("%s is left after the uninstall", f)
 		}

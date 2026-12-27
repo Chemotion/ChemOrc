@@ -9,8 +9,8 @@ import (
 )
 
 // The address the Shibboleth error pages name is the site's own: it is
-// written into shibboleth2.xml, kept by a later configure that doesn't name
-// it, and without one no address appears and the admin is told.
+// written into shibboleth2.xml, and without one no address appears and the
+// admin is told.
 func TestShibbolethContact(t *testing.T) {
 	stubNetworkDocker(t, nil)
 	t.Chdir(t.TempDir())
@@ -21,7 +21,7 @@ func TestShibbolethContact(t *testing.T) {
 	emptyProxyConf(t)
 	stubIdpMetadata(t, testIdpMetadata("https://idp.example.org/idp/shibboleth"))
 	configure := func(contact string) error {
-		return ConfigureProxyAt(0, "apache", 80, 443, core.SSLSelfSigned, "", true, "https://idp.example.org/metadata", 0, contact, nil)
+		return ConfigureProxy(ProxySettings{Type: "apache", HTTPPort: 80, HTTPSPort: 443, SSL: core.SSLSelfSigned, Shibboleth: true, IdpMetadata: "https://idp.example.org/metadata", ShibbolethContact: contact}, nil)
 	}
 	sp := func() string {
 		b, err := os.ReadFile(core.JoinPath(core.ProxyCompanion.Dir(), "shibboleth2.xml"))
@@ -40,12 +40,6 @@ func TestShibbolethContact(t *testing.T) {
 	}
 	if !strings.Contains(sp(), `<Errors supportContact="support@example.org"/>`) || noContact() {
 		t.Errorf("contact not applied (warned: %t):\n%s", noContact(), sp())
-	}
-	if err := ConfigureProxy("apache", 80, 443, core.SSLSelfSigned, "", true, "https://idp.example.org/metadata", 0); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(sp(), `supportContact="support@example.org"`) {
-		t.Error("a configure without a contact dropped the stored one")
 	}
 	if err := configure(`x"/><evil a="@example.org`); err == nil {
 		t.Error("a contact that is no email address was accepted")

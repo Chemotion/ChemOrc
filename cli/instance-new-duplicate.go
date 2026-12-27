@@ -45,10 +45,8 @@ var duplicateLocalCmd = &cobra.Command{
 
 // resolveIncludeExternal resolves whether to include the instance folder
 // (its configuration) in a duplicate: the --external flag if set,
-// otherwise an interactive confirm defaulting to yes (this is a full copy,
-// unlike `instance backup restore`'s overwrite-an-existing-instance flow, which
-// defaults the same question to no) - quiet mode with no flag falls back to
-// that same default.
+// otherwise an interactive confirm defaulting to yes (this is a full copy);
+// quiet mode with no flag takes that same default.
 func resolveIncludeExternal(cmd *cobra.Command) (bool, error) {
 	if flagChanged(cmd, "external") {
 		return core.ToBool(flagVal(cmd, "external")), nil

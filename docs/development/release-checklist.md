@@ -57,7 +57,7 @@ In this order.
 
 1. **Code freeze.** Nothing else merges. Finish (a) if an ELN release is part of it.
 2. **Tests.** `test -z "$(gofmt -l core engine cli api internal tools)" && go vet ./... && staticcheck ./... && go test -count=1 ./...`, and
-   in `frontend`: `npm ci && npx vite build && npm test -- --run`. CI runs the same (with `-race`,
+   in `frontend`: `npm ci && npx vite build && npm test -- --run`. CI runs the same without the gofmt check (with `-race`,
    staticcheck and govulncheck) on every push (`.github/workflows/test.yml`), and the release
    workflow runs it again before building.
 3. **Vulnerability checks** (part (c) below), with nothing open that matters.
@@ -102,7 +102,7 @@ In this order.
 ## (c) Regularly, between releases
 
 - **Go.** `govulncheck ./...` (install it with `go install golang.org/x/vuln/cmd/govulncheck@latest`;
-  CI runs it too through `golang/govulncheck-action`, on pushes only). Update the dependency or
+  CI runs it too through `golang/govulncheck-action`). Update the dependency or
   the Go toolchain it names.
 - **npm.** `npm audit` in `frontend`. Fix what ships in the dashboard; development-only
   dependencies matter less.

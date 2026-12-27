@@ -21,7 +21,8 @@ func TestRemoteSetsOfTakesOnlySetFiles(t *testing.T) {
 	good.Paths = append(good.Paths, core.RemoteSnapshotMount+"/../../etc/passwd", core.RemoteSnapshotMount+"/notes.txt", core.RemoteSnapshotMount+"/..")
 	badID := remoteSetAt("--help", "inst1-old", "20261130-020000", 0)
 	badInstance := remoteSetAt("cccc0003", "../inst1", "20261129-020000", 0)
-	sets := remoteSetsOf([]ResticSnapshotInfo{good, badID, badInstance})
+	badStamp := remoteSetAt("cccc0004", "inst1-old", "nightly", 0)
+	sets := remoteSetsOf([]ResticSnapshotInfo{good, badID, badInstance, badStamp})
 	if len(sets) != 1 || sets[0].ID != "cccc0001" {
 		t.Fatalf("sets: %+v", sets)
 	}

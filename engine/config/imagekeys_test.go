@@ -17,7 +17,8 @@ func TestImageStructuredKeys(t *testing.T) {
 		".env":               "A=1\nB='two'\n",
 	})
 
-	keys, err := ImageStructuredKeys("alpha", "spectra")
+	image, err := ImageStructuredKeys("alpha", "spectra")
+	keys := image.Keys
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -25,7 +26,8 @@ func TestImageStructuredKeys(t *testing.T) {
 		t.Errorf("spectra keys = %v, want %v", keys, want)
 	}
 
-	keys, err = ImageStructuredKeys("alpha", "env")
+	image, err = ImageStructuredKeys("alpha", "env")
+	keys = image.Keys
 	if err != nil || !slices.Equal(keys, []string{"A", "B"}) {
 		t.Errorf("env keys = %v (%v)", keys, err)
 	}
@@ -36,7 +38,8 @@ func TestImageStructuredKeys(t *testing.T) {
 func TestImageStructuredKeysMissingAndUnreadable(t *testing.T) {
 	coretest.SpectraConfigTestFixture(t, "alpha", "alpha-123", "")
 	stubImage(t, nil)
-	keys, err := ImageStructuredKeys("alpha", "spectra")
+	image, err := ImageStructuredKeys("alpha", "spectra")
+	keys := image.Keys
 	if err != nil || len(keys) != 0 {
 		t.Errorf("missing file: %v (%v)", keys, err)
 	}

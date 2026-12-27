@@ -126,7 +126,7 @@ func TestSetArchiveLocation(t *testing.T) {
 	f := &fakeStorage{}
 	f.install(t)
 
-	if res, err := CheckLocation("inst1", core.BackupKindArchive, s3Location(), ""); err != nil || res.Exists {
+	if res, err := CheckPlace("inst1", core.BackupKindArchive, s3Location(), ""); err != nil || res.Exists {
 		t.Fatalf("check: %+v, %v", res, err)
 	}
 	dir := core.InstanceArchiveDir("inst1-123")
@@ -134,7 +134,7 @@ func TestSetArchiveLocation(t *testing.T) {
 		t.Fatal("a check changed something")
 	}
 
-	res, err := SetLocation("inst1", core.BackupKindArchive, s3Location(), "", false)
+	res, err := SetPlace("inst1", core.BackupKindArchive, s3Location(), "", false)
 	if err != nil || res.Exists {
 		t.Fatalf("set: %+v, %v", res, err)
 	}
@@ -184,7 +184,7 @@ func TestSetArchiveLocation(t *testing.T) {
 
 	// back to the folder: what was stored for the storage goes, the
 	// password (it opens the archives there) stays
-	if err := RemoveLocation("inst1", core.BackupKindArchive); err != nil {
+	if _, err := RemovePlace("inst1", core.BackupKindArchive); err != nil {
 		t.Fatal(err)
 	}
 	if place, _ := PlaceOf("inst1", core.BackupKindArchive); place.Location != "" || ArchivePassword("inst1") != pass {
@@ -196,12 +196,12 @@ func TestSetArchiveLocation_StoredValuesStayOnTheirServer(t *testing.T) {
 	resticTestSetup(t)
 	f := &fakeStorage{}
 	f.install(t)
-	if _, err := SetLocation("inst1", core.BackupKindArchive, s3Location(), "", false); err != nil {
+	if _, err := SetPlace("inst1", core.BackupKindArchive, s3Location(), "", false); err != nil {
 		t.Fatal(err)
 	}
 	// the same server: an empty value is the stored one
 	l := RemotePlace{Location: "s3:https://s3.example.org/other/inst1", Variables: map[string]string{"AWS_ACCESS_KEY_ID": "new-id", "AWS_SECRET_ACCESS_KEY": ""}}
-	if _, err := CheckLocation("inst1", core.BackupKindArchive, l, ""); err != nil {
+	if _, err := CheckPlace("inst1", core.BackupKindArchive, l, ""); err != nil {
 		t.Fatal(err)
 	}
 	if got := f.env[len(f.env)-1]; got != "AWS_ACCESS_KEY_ID=new-id\nAWS_SECRET_ACCESS_KEY=my-secret\n" {
@@ -210,7 +210,7 @@ func TestSetArchiveLocation_StoredValuesStayOnTheirServer(t *testing.T) {
 	calls := len(f.calls)
 	for _, location := range []string{"s3:https://evil.example.org/bucket/inst1", "s3:http://s3.example.org/bucket/inst1"} {
 		l.Location = location
-		if _, err := CheckLocation("inst1", core.BackupKindArchive, l, ""); err == nil || !strings.Contains(err.Error(), "AWS_SECRET_ACCESS_KEY") {
+		if _, err := CheckPlace("inst1", core.BackupKindArchive, l, ""); err == nil || !strings.Contains(err.Error(), "AWS_SECRET_ACCESS_KEY") {
 			t.Errorf("%s: %v", location, err)
 		}
 	}
@@ -234,19 +234,19 @@ func TestSetArchiveLocation_Existing(t *testing.T) {
 	f := &fakeStorage{password: "theirs", snapshots: fmt.Sprintf(oneArchive, "old-11111111")}
 	f.install(t)
 
-	if _, err := SetLocation("inst1", core.BackupKindArchive, s3Location(), "", false); !errors.Is(err, ErrArchivePassword) || !strings.Contains(err.Error(), "Give their password") {
+	if _, err := SetPlace("inst1", core.BackupKindArchive, s3Location(), "", false); !errors.Is(err, ErrArchivePassword) || !strings.Contains(err.Error(), "Give their password") {
 		t.Errorf("without a password: %v", err)
 	}
-	if _, err := SetLocation("inst1", core.BackupKindArchive, s3Location(), "wrong", false); !errors.Is(err, ErrArchivePassword) || !strings.Contains(err.Error(), "does not open them") {
+	if _, err := SetPlace("inst1", core.BackupKindArchive, s3Location(), "wrong", false); !errors.Is(err, ErrArchivePassword) || !strings.Contains(err.Error(), "does not open them") {
 		t.Errorf("a wrong password: %v", err)
 	}
-	if _, err := SetLocation("inst1", core.BackupKindArchive, s3Location(), "theirs", false); !errors.Is(err, ErrArchivesOfOthers) {
+	if _, err := SetPlace("inst1", core.BackupKindArchive, s3Location(), "theirs", false); !errors.Is(err, ErrArchivesOfOthers) {
 		t.Errorf("another instance's archives: %v", err)
 	}
 	if ArchivePassword("inst1") != "" || resticRepoExists("inst1-123") {
 		t.Fatal("a refusal changed something")
 	}
-	res, err := SetLocation("inst1", core.BackupKindArchive, s3Location(), "theirs", true)
+	res, err := SetPlace("inst1", core.BackupKindArchive, s3Location(), "theirs", true)
 	if err != nil || !res.Exists || res.Archives != 1 || strings.Join(res.Others, ",") != "old-11111111" {
 		t.Fatalf("taking over: %+v, %v", res, err)
 	}
@@ -267,7 +267,7 @@ func TestSetArchiveLocation_Existing(t *testing.T) {
 			t.Error("the old host key is still known")
 		}
 	}()
-	if res, err := SetLocation("inst1", core.BackupKindArchive, s3Location(), "", false); err != nil || len(res.Others) != 0 {
+	if res, err := SetPlace("inst1", core.BackupKindArchive, s3Location(), "", false); err != nil || len(res.Others) != 0 {
 		t.Errorf("the same place again: %+v, %v", res, err)
 	}
 }
@@ -289,7 +289,7 @@ func TestSetArchiveLocation_KeepsTheKeyLearnedAtInit(t *testing.T) {
 		}
 	}}
 	f.install(t)
-	if res, err := SetLocation("inst1", core.BackupKindArchive, s3Location(), "new-password", false); err != nil || res.Exists {
+	if res, err := SetPlace("inst1", core.BackupKindArchive, s3Location(), "new-password", false); err != nil || res.Exists {
 		t.Fatalf("a new place: %+v, %v", res, err)
 	}
 	if got, err := os.ReadFile(known); err != nil || string(got) != "learned key" {
@@ -309,7 +309,7 @@ func TestSetArchiveLocation_AFailureKeepsTheKnownHostKey(t *testing.T) {
 	}
 	f := &fakeStorage{password: "theirs", snapshots: fmt.Sprintf(oneArchive, "old-11111111")}
 	f.install(t)
-	if _, err := SetLocation("inst1", core.BackupKindArchive, s3Location(), "wrong", false); err == nil {
+	if _, err := SetPlace("inst1", core.BackupKindArchive, s3Location(), "wrong", false); err == nil {
 		t.Fatal("a wrong password was taken")
 	}
 	if got, err := os.ReadFile(known); err != nil || string(got) != "old key" {
@@ -331,7 +331,7 @@ func TestSetArchiveLocation_KeepsThePasswordInUse(t *testing.T) {
 	if err := os.WriteFile(known, []byte("known key"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := SetLocation("inst1", core.BackupKindArchive, s3Location(), "theirs", true); err == nil || !strings.Contains(err.Error(), "another password") {
+	if _, err := SetPlace("inst1", core.BackupKindArchive, s3Location(), "theirs", true); err == nil || !strings.Contains(err.Error(), "another password") {
 		t.Errorf("got %v", err)
 	}
 	if !core.ExistingFile(known) {
@@ -347,12 +347,12 @@ func TestRemotePlace_OnePlacePerInstance(t *testing.T) {
 	core.Conf.Set(core.JoinKey(core.InstancesWord, "inst2", "name"), "inst2-456")
 	f := &fakeStorage{}
 	f.install(t)
-	if _, err := SetLocation("inst2", core.BackupKindArchive, s3Location(), "", false); err != nil {
+	if _, err := SetPlace("inst2", core.BackupKindArchive, s3Location(), "", false); err != nil {
 		t.Fatal(err)
 	}
 	l := s3Location()
 	l.Location += "/"
-	if _, err := SetLocation("inst1", core.BackupKindArchive, l, "", false); err == nil || !strings.Contains(err.Error(), "inst2 keeps its archives") {
+	if _, err := SetPlace("inst1", core.BackupKindArchive, l, "", false); err == nil || !strings.Contains(err.Error(), "inst2 keeps its archives") {
 		t.Errorf("got %v", err)
 	}
 }
@@ -364,7 +364,7 @@ func TestRemotePlace_Unreachable(t *testing.T) {
 		`{"message_type":"exit_error","code":1,"message":"Fatal: unable to open repository at sftp://u@h//x: unable to start the sftp session, error: EOF"}`}
 	f.install(t)
 	l := RemotePlace{Location: "sftp://u@h//x", KeyFile: "KEY\r\nEND\r\n"}
-	_, err := SetLocation("inst1", core.BackupKindArchive, l, "", false)
+	_, err := SetPlace("inst1", core.BackupKindArchive, l, "", false)
 	if err == nil || err.Error() != "sftp://u@h//x does not answer; check the address and the network (ssh: connect to host h port 22: Connection refused)" {
 		t.Errorf("got %v", err)
 	}
@@ -402,7 +402,7 @@ func TestRemotePlace_HostKeyChanged(t *testing.T) {
 	f := &fakeStorage{}
 	f.install(t)
 	l := RemotePlace{Location: "sftp://u@h//x", KeyFile: "KEY"}
-	if _, err := SetLocation("inst1", core.BackupKindArchive, l, "", false); err != nil {
+	if _, err := SetPlace("inst1", core.BackupKindArchive, l, "", false); err != nil {
 		t.Fatal(err)
 	}
 	f.fail = "subprocess ssh: WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!\n" +
@@ -422,7 +422,7 @@ func TestRemotePlace_HostKeyChangedBehindALostWarning(t *testing.T) {
 	f := &fakeStorage{}
 	f.install(t)
 	l := RemotePlace{Location: "sftp://u@h:2222//x", KeyFile: "KEY"}
-	if _, err := SetLocation("inst1", core.BackupKindArchive, l, "", false); err != nil {
+	if _, err := SetPlace("inst1", core.BackupKindArchive, l, "", false); err != nil {
 		t.Fatal(err)
 	}
 	f.fail = `{"message_type":"exit_error","code":1,"message":"Fatal: unable to open repository at sftp://u@h:2222//x: file already closed"}`
@@ -468,7 +468,7 @@ func TestRemotePlace_AirgappedAndUnreadable(t *testing.T) {
 		t.Error("the unreadable file was not reported")
 	}
 	core.Conf.Set(core.JoinKey(core.StateWord, "airgap"), true)
-	if _, err := SetLocation("inst1", core.BackupKindArchive, s3Location(), "", false); err == nil || !strings.Contains(err.Error(), "air-gapped") {
+	if _, err := SetPlace("inst1", core.BackupKindArchive, s3Location(), "", false); err == nil || !strings.Contains(err.Error(), "air-gapped") {
 		t.Errorf("got %v", err)
 	}
 	if len(f.calls) != 0 {
@@ -504,7 +504,7 @@ func TestRemotePlace_EchoedSecret(t *testing.T) {
 	resticTestSetup(t)
 	f := &fakeStorage{fail: "Fatal: bad signature for my-secret (my-id)"}
 	f.install(t)
-	_, err := CheckLocation("inst1", core.BackupKindArchive, s3Location(), "")
+	_, err := CheckPlace("inst1", core.BackupKindArchive, s3Location(), "")
 	if err == nil || strings.Contains(err.Error(), "my-secret") || !strings.Contains(err.Error(), "my-id") {
 		t.Errorf("got %v", err)
 	}
@@ -527,7 +527,7 @@ func TestRemotePlace_RefusedOrAbsent(t *testing.T) {
 			return []byte("Stat(<config/>) returned error, retrying after 5.1s: " + reason + "\n" +
 				`{"message_type":"exit_error","code":130,"message":"Fatal: unable to open config file: context canceled"}`), fmt.Errorf("exit status 130")
 		})
-		_, err := CheckLocation("inst1", core.BackupKindArchive, s3Location(), "")
+		_, err := CheckPlace("inst1", core.BackupKindArchive, s3Location(), "")
 		restore()
 		if err == nil || !strings.Contains(err.Error(), want) || calls != 1 {
 			t.Errorf("%d calls, %v; want %q", calls, err, want)
@@ -548,11 +548,11 @@ func TestRemotePlace_NoBucketYet(t *testing.T) {
 		return []byte("Stat(<config/>) returned error, retrying after 5.1s: Stat: The specified bucket does not exist.\n" +
 			`{"message_type":"exit_error","code":130,"message":"Fatal: unable to open config file: context canceled"}`), fmt.Errorf("exit status 130")
 	}))
-	res, err := CheckLocation("inst1", core.BackupKindArchive, s3Location(), "")
+	res, err := CheckPlace("inst1", core.BackupKindArchive, s3Location(), "")
 	if err != nil || res.Exists || !strings.Contains(res.Message, "bucket") {
 		t.Errorf("the check: %+v %v", res, err)
 	}
-	if _, err := SetLocation("inst1", core.BackupKindArchive, s3Location(), "", false); err != nil || inits != 1 {
+	if _, err := SetPlace("inst1", core.BackupKindArchive, s3Location(), "", false); err != nil || inits != 1 {
 		t.Errorf("setting it: %d inits, %v", inits, err)
 	}
 }
@@ -571,13 +571,13 @@ func s3SnapshotLocation() RemotePlace {
 
 // A remote place for snapshots: tried, made with the instance's password,
 // stored owner-only in the backup folder, shown without its values.
-func TestSetSnapshotLocation(t *testing.T) {
+func TestSetSnapshotPlace(t *testing.T) {
 	resticTestSetup(t)
 	f := &fakeStorage{}
 	f.install(t)
 	l := s3SnapshotLocation()
 	l.Local = true
-	if _, err := SetLocation("inst1", core.BackupKindSnapshot, l, "", false); err != nil {
+	if _, err := SetPlace("inst1", core.BackupKindSnapshot, l, "", false); err != nil {
 		t.Fatal(err)
 	}
 	pass := ArchivePassword("inst1")
@@ -606,7 +606,7 @@ func TestSetSnapshotLocation(t *testing.T) {
 		t.Errorf("the place's repository: %+v, %v", repo, err)
 	}
 
-	if err := RemoveLocation("inst1", core.BackupKindSnapshot); err != nil {
+	if _, err := RemovePlace("inst1", core.BackupKindSnapshot); err != nil {
 		t.Fatal(err)
 	}
 	if c, _ := core.ReadCredentials(); len(c.Of("inst1-123").Places) != 0 {
@@ -623,20 +623,20 @@ func TestPlaceIsNeverSharedByTheKinds(t *testing.T) {
 	resticTestSetup(t)
 	f := &fakeStorage{}
 	f.install(t)
-	if _, err := SetLocation("inst1", core.BackupKindArchive, s3Location(), "", false); err != nil {
+	if _, err := SetPlace("inst1", core.BackupKindArchive, s3Location(), "", false); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := SetLocation("inst1", core.BackupKindSnapshot, s3Location(), "", false); err == nil || !strings.Contains(err.Error(), "archives") {
+	if _, err := SetPlace("inst1", core.BackupKindSnapshot, s3Location(), "", false); err == nil || !strings.Contains(err.Error(), "archives") {
 		t.Errorf("the archive place was taken for the snapshots: %v", err)
 	}
 	// a repository of archives elsewhere
 	f.snapshots = `[{"id":"abcdef0123456789","time":"2026-01-02T10:00:00Z","paths":["/archive"],"hostname":"chemorc-inst1-123"}]`
-	if _, err := CheckLocation("inst1", core.BackupKindSnapshot, s3SnapshotLocation(), ""); err == nil || !strings.Contains(err.Error(), "archives") {
+	if _, err := CheckPlace("inst1", core.BackupKindSnapshot, s3SnapshotLocation(), ""); err == nil || !strings.Contains(err.Error(), "archives") {
 		t.Errorf("a repository of archives was taken for the snapshots: %v", err)
 	}
 	// a repository of snapshot sets for the archives
 	f.snapshots = `[{"id":"abcdef0123456789","time":"2026-01-02T10:00:00Z","paths":["/snapshot/x"],"hostname":"chemorc-inst1-123","tags":["chemorc-snapshot","20260102-100000"]}]`
-	if _, err := CheckLocation("inst1", core.BackupKindArchive, s3SnapshotLocation(), ""); err == nil || !strings.Contains(err.Error(), "snapshot") {
+	if _, err := CheckPlace("inst1", core.BackupKindArchive, s3SnapshotLocation(), ""); err == nil || !strings.Contains(err.Error(), "snapshot") {
 		t.Errorf("a repository of snapshot sets was taken for the archives: %v", err)
 	}
 }
@@ -651,7 +651,7 @@ func TestArchivesInBothPlaces(t *testing.T) {
 	f.password, f.snapshots = "test-password", "[]"
 	l := s3Location()
 	l.Local = true
-	if _, err := SetLocation("inst1", core.BackupKindArchive, l, "", false); err != nil {
+	if _, err := SetPlace("inst1", core.BackupKindArchive, l, "", false); err != nil {
 		t.Fatal(err)
 	}
 	repo, err := InstanceResticRepo("inst1")
@@ -731,13 +731,13 @@ func TestLocationErrorTellsATimeout(t *testing.T) {
 // Setting an SFTP place where a repository is already learns the server's
 // host key at once, as making one does: not only at the first backup. The
 // read takes no lock, so that another machine's prune does not stop it.
-func TestSetLocationLearnsTheHostKeyOfAnExistingRepository(t *testing.T) {
+func TestSetPlaceLearnsTheHostKeyOfAnExistingRepository(t *testing.T) {
 	resticTestSetup(t)
 	f := &fakeStorage{password: "test-password", snapshots: "[]"}
 	f.install(t)
 	coretest.SetArchivePassword(t, "inst1-123", "test-password")
 	l := RemotePlace{Location: "sftp://u@h//x", KeyFile: "KEY"}
-	res, err := SetLocation("inst1", core.BackupKindArchive, l, "", false)
+	res, err := SetPlace("inst1", core.BackupKindArchive, l, "", false)
 	if err != nil || !res.Exists {
 		t.Fatalf("%+v, %v", res, err)
 	}
@@ -788,7 +788,7 @@ func TestSFTPTarget(t *testing.T) {
 
 // Another remote place replaces the former one: what is there stays there, so
 // the logins that reach it are kept aside. The same place again keeps none.
-func TestSetLocationKeepsTheFormerLogins(t *testing.T) {
+func TestSetPlaceKeepsTheFormerLogins(t *testing.T) {
 	resticTestSetup(t)
 	f := &fakeStorage{}
 	f.install(t)
@@ -796,7 +796,7 @@ func TestSetLocationKeepsTheFormerLogins(t *testing.T) {
 	first.Local = true
 	set := func(l RemotePlace) PlaceCheck {
 		t.Helper()
-		check, err := SetLocation("inst1", core.BackupKindSnapshot, l, "", false)
+		check, err := SetPlace("inst1", core.BackupKindSnapshot, l, "", false)
 		if err != nil {
 			t.Fatal(err)
 		}

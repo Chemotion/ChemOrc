@@ -60,7 +60,7 @@ func TestWriteOverrideComposeSecrets(t *testing.T) {
 	if err := core.WriteFileDefault(core.JoinPath(dir, core.ComposeFilename), []byte(compose)); err != nil {
 		t.Fatal(err)
 	}
-	details := map[string]string{"name": "sec-123", "accessAddress": "http://localhost:4000"}
+	details := composepkg.OrcInput{Name: "sec-123", AccessAddress: "http://localhost:4000"}
 
 	if err := composepkg.WriteOverrideCompose("sec", details); err != nil {
 		t.Fatal(err)

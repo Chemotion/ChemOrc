@@ -182,3 +182,39 @@ func TestProxyPortValidateRefusesAnInstancePort(t *testing.T) {
 		t.Errorf("port %d of %s: %v", port, given, err)
 	}
 }
+
+func TestProxyCLI(t *testing.T) {
+	teardown := testSetup(t)
+	defer teardown()
+
+	selectOptCalls := 0
+	getStringCalls := 0
+	prompter = stubPrompter{
+		selectFn: func(opts []string) string {
+			selectOptCalls++
+			switch selectOptCalls {
+			case 1:
+				return "set up the reverse proxy with nginx" // outer "system plugins proxy" menu: none configured yet
+			default:
+				return "none - HTTP only" // --ssl-type prompt
+			}
+		},
+		stringFn: func() string {
+			getStringCalls++
+			if getStringCalls == 1 {
+				return "80"
+			}
+			return "443"
+		},
+		confirmFn: func() bool { return false },
+	}
+
+	output := captureOutput(func() {
+		rootCmd.SetArgs([]string{"system", "plugins", "proxy"})
+		_ = rootCmd.Execute()
+	})
+
+	if !strings.Contains(output, "Successfully configured nginx reverse proxy!") {
+		t.Errorf("proxy configure command failed. Output was:\n%s", output)
+	}
+}

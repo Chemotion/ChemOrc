@@ -87,38 +87,7 @@ func setPrivileges(cmd *cobra.Command, level string) error {
 	if !changed || core.DryRun() {
 		return nil
 	}
-	return offerRestartAfterPrivileges(cmd, instanceName)
-}
-
-// offerRestartAfterPrivileges recreates a running instance's containers,
-// so that they take the new privileges: with --restart, or when the user
-// agrees. Quiet mode without --restart leaves it running and logs how.
-func offerRestartAfterPrivileges(cmd *cobra.Command, instanceName string) error {
-	status := core.InstanceStatus(instanceName)
-	if core.ElementInSlice(status, &[]string{core.StatusExited, core.StatusCreated}) != -1 {
-		core.ZBoth.Info().Msgf("%s is not running: its services take the new privileges at its next start.", instanceName)
-		return nil
-	}
-	restart, _ := cmd.Flags().GetBool("restart")
-	decided := "flag"
-	if !cmd.Flags().Changed("restart") {
-		decided = "asked"
-		if quietMode() {
-			decided = "quiet default"
-		} else {
-			var err error
-			if restart, err = prompter.Confirm("Restart "+instanceName+" now, so that its services take the new privileges?", true); err != nil {
-				return err
-			}
-		}
-	}
-	core.ZLog.Info().Str("instance", instanceName).Str("decision", "restart after privileges").Bool("choice", restart).Str("reason", decided).
-		Msgf("restart of %s after the privilege change: %t", instanceName, restart)
-	if !restart {
-		core.ZBoth.Info().Msgf("Restart needed: the services of %s take the new privileges after `%s restart -i %s`.", instanceName, core.CommandForCLI, instanceName)
-		return nil
-	}
-	return restartInstance(instanceName)
+	return offerRestartFor(cmd, instanceName, "take the new privileges", "privilege")
 }
 
 func init() {

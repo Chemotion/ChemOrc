@@ -14,15 +14,15 @@ import (
 // new instance: flags when provided, interactive prompts otherwise, an error when a
 // required value is missing in quiet mode. Returns create=false (no error) if the
 // user declines the guided install confirmation.
-func processInstanceCreateCmd(cmd *cobra.Command, details map[string]string) (create bool, err error) {
-	details["accessAddress"] = core.AddressDefault
-	details["use"] = core.ComposeEmbedded
+func processInstanceCreateCmd(cmd *cobra.Command, details *engine.NewInstance) (create bool, err error) {
+	details.AccessAddress = core.AddressDefault
+	details.Use = core.ComposeEmbedded
 
 	// Name (required).
 	if flagChanged(cmd, "name") {
-		details["givenName"] = flagVal(cmd, "name")
-		if err := newInstanceValidate(details["givenName"]); err != nil {
-			return false, toError("cannot create instance named %q: %w", details["givenName"], err)
+		details.GivenName = flagVal(cmd, "name")
+		if err := newInstanceValidate(details.GivenName); err != nil {
+			return false, toError("cannot create instance named %q: %w", details.GivenName, err)
 		}
 	} else if quietMode() {
 		return false, toError("instance name must be provided via --name in quiet mode")
@@ -39,14 +39,14 @@ func processInstanceCreateCmd(cmd *cobra.Command, details map[string]string) (cr
 		if err != nil {
 			return false, err
 		}
-		details["givenName"] = name
+		details.GivenName = name
 	}
 
 	// Address (optional).
 	if flagChanged(cmd, "address") {
-		details["accessAddress"] = flagVal(cmd, "address")
-		if err := addressValidate(details["accessAddress"]); err != nil {
-			return false, toError("cannot accept the address %q: %w", details["accessAddress"], err)
+		details.AccessAddress = flagVal(cmd, "address")
+		if err := addressValidate(details.AccessAddress); err != nil {
+			return false, toError("cannot accept the address %q: %w", details.AccessAddress, err)
 		}
 	} else if !quietMode() {
 		wantAddr, err := prompter.Confirm("Will this instance have its own web-address?", true)
@@ -58,23 +58,23 @@ func processInstanceCreateCmd(cmd *cobra.Command, details map[string]string) (cr
 			if err != nil {
 				return false, err
 			}
-			details["accessAddress"] = addr
+			details.AccessAddress = addr
 		}
 	}
 
-	// Compose file to use (optional). A backup that carries its own
-	// compose files (engine.DetailComposeArchive) brings its ELN release:
-	// no question then, only --use replaces it.
+	// Compose file to use (optional). A backup that carries its own compose
+	// files (ComposeArchive) brings its ELN release: no question then, only
+	// --use replaces it.
 	if flagChanged(cmd, "use") {
-		details["use"] = flagVal(cmd, "use")
-		details[engine.DetailUseExplicit] = "true"
-	} else if !quietMode() && details[engine.DetailComposeArchive] == "" {
+		details.Use = flagVal(cmd, "use")
+		details.UseExplicit = true
+	} else if !quietMode() && details.ComposeArchive == "" {
 		u, err := pickComposeToUse(engine.ComposeForNew, "", "install")
 		if err != nil {
 			return false, err
 		}
-		details["use"] = u
-		details[engine.DetailUseExplicit] = "true"
+		details.Use = u
+		details.UseExplicit = true
 	}
 
 	// Internal name = givenName + suffix (explicit or random).
@@ -86,9 +86,9 @@ func processInstanceCreateCmd(cmd *cobra.Command, details map[string]string) (cr
 		if recLen := len(core.GetNewUniqueID()); len(suffix) != recLen {
 			core.ZBoth.Warn().Msgf("It is recommended that the length of the suffix is %d.", recLen)
 		}
-		details["name"] = toSprintf("%s-%s", details["givenName"], suffix)
+		details.Name = toSprintf("%s-%s", details.GivenName, suffix)
 	} else {
-		details["name"] = toSprintf("%s-%s", details["givenName"], core.GetNewUniqueID())
+		details.Name = toSprintf("%s-%s", details.GivenName, core.GetNewUniqueID())
 	}
 	return true, nil
 }
@@ -101,9 +101,9 @@ var startNewInstance = engine.InstanceStart
 // whether to turn the instance on when it is made. Flags answer first; with
 // none given the questions are asked together, behind one yes/no, and
 // quiet mode takes the defaults (a free port, every service, start).
-// It puts the port into details["accessAddress"], sets DetailServiceModel and returns
-// whether to start.
-func freshExtras(cmd *cobra.Command, details map[string]string) (start bool, err error) {
+// It puts the port into details.AccessAddress, sets ServiceModel and NoProxy
+// and returns whether to start.
+func freshExtras(cmd *cobra.Command, details *engine.NewInstance) (start bool, err error) {
 	start = !flagOn(cmd, "no-start")
 	port, services := 0, []string(nil)
 	if flagChanged(cmd, "port") {
@@ -137,16 +137,16 @@ func freshExtras(cmd *cobra.Command, details map[string]string) (start bool, err
 		}
 	}
 	if port > 0 {
-		details["accessAddress"] = core.AddressWithPort(details["accessAddress"], port)
+		details.AccessAddress = core.AddressWithPort(details.AccessAddress, port)
 	}
-	noProxy, err := freshNoProxy(cmd, details["accessAddress"])
+	noProxy, err := freshNoProxy(cmd, details.AccessAddress)
 	if err != nil {
 		return false, err
 	}
 	if noProxy {
-		details[engine.DetailNoProxy] = "true"
+		details.NoProxy = new(true)
 	}
-	if details[engine.DetailServiceModel], err = engine.ServiceModelWithout(services); err != nil {
+	if details.ServiceModel, err = engine.ServiceModelWithout(services); err != nil {
 		return false, toError("cannot leave out the services: %w", err)
 	}
 	return start, nil
@@ -214,7 +214,7 @@ var newInstanceRootCmd = &cobra.Command{
 	Args:        cobra.NoArgs,
 	Short:       "Create a new instance of " + core.NameProject,
 	RunE: func(cmd *cobra.Command, _ []string) error {
-		details := make(map[string]string)
+		details := &engine.NewInstance{}
 		create, err := processInstanceCreateCmd(cmd, details)
 		if err != nil {
 			return err
@@ -234,14 +234,14 @@ var newInstanceRootCmd = &cobra.Command{
 			return toError("failed to create instance: %w", err)
 		}
 		if start {
-			if err := startNewInstance(details["givenName"]); err != nil {
+			if err := startNewInstance(details.GivenName); err != nil {
 				return err
 			}
-			core.ShowDone("Successfully created and started a new instance. It can be found at: %s", "", details["accessAddress"])
-			setUpGivenAdmin(details["givenName"], admin)
+			core.ShowDone("Successfully created and started a new instance. It can be found at: %s", "", details.AccessAddress)
+			setUpGivenAdmin(details.GivenName, admin)
 			return nil
 		}
-		core.ShowDone("Successfully created a new instance. Once switched on, it can be found at: %s", "", details["accessAddress"])
+		core.ShowDone("Successfully created a new instance. Once switched on, it can be found at: %s", "", details.AccessAddress)
 		return nil
 	},
 }

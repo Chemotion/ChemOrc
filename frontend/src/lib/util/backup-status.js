@@ -52,11 +52,11 @@ export function rowsOf(backups, kind, locked = false) {
 // upgrade), "loading", "failed", "problem" (stored, but not readable) or "ok".
 export function placeInfo(backups, kind, locked = false) {
   if (locked) return { state: "locked" };
-  const location = backups.locations[kind];
-  const place = location.state.place;
+  const controller = backups.places[kind];
+  const place = controller.state.place;
   if (place && place.problem) return { state: "problem", problem: place.problem };
   if (place) return { state: "ok", remote: place.location || "", local: !place.location || !!place.local };
-  return location.error ? { state: "failed", error: location.error } : { state: "loading" };
+  return controller.error ? { state: "failed", error: controller.error } : { state: "loading" };
 }
 
 export function placeWords(info) {

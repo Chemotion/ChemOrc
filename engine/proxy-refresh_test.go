@@ -76,7 +76,7 @@ func TestProxySettingsAreStored(t *testing.T) {
 	if _, ok := proxy.ReadProxySettings(); ok {
 		t.Fatal("ReadProxySettings reported settings before the proxy was configured")
 	}
-	if err := proxy.ConfigureProxy("nginx", 8080, 8443, "letsencrypt", " admin@example.org ", false, "", 0); err != nil {
+	if err := proxy.ConfigureProxy(proxy.ProxySettings{Type: "nginx", HTTPPort: 8080, HTTPSPort: 8443, SSL: "letsencrypt", SSLEmail: " admin@example.org "}, nil); err != nil {
 		t.Fatalf("ConfigureProxy: %v", err)
 	}
 	got, ok := proxy.ReadProxySettings()
@@ -85,7 +85,7 @@ func TestProxySettingsAreStored(t *testing.T) {
 		t.Errorf("ReadProxySettings = %+v, %t; want %+v", got, ok, want)
 	}
 	// Unused values the CLI passes along by default are not stored.
-	if err := proxy.ConfigureProxy("traefik", 80, 443, "none", "info@example.org", false, "", 0); err != nil {
+	if err := proxy.ConfigureProxy(proxy.ProxySettings{Type: "traefik", HTTPPort: 80, HTTPSPort: 443, SSL: "none", SSLEmail: "info@example.org"}, nil); err != nil {
 		t.Fatalf("ConfigureProxy: %v", err)
 	}
 	got, _ = proxy.ReadProxySettings()
@@ -108,7 +108,7 @@ func TestProxySettingsAreStored(t *testing.T) {
 func TestRefreshProxyFollowsInstances(t *testing.T) {
 	calls := setupProxyRefreshTest(t)
 	addProxyTestInstance(t, "alpha", 4000, "http://alpha.example.org:4000")
-	if err := proxy.ConfigureProxy("nginx", 80, 443, "none", "", false, "", 0); err != nil {
+	if err := proxy.ConfigureProxy(proxy.ProxySettings{Type: "nginx", HTTPPort: 80, HTTPSPort: 443, SSL: "none"}, nil); err != nil {
 		t.Fatalf("ConfigureProxy: %v", err)
 	}
 
@@ -158,7 +158,7 @@ func TestTraefikRoutingFollowsInstances(t *testing.T) {
 	setupProxyRefreshTest(t)
 	addProxyTestInstance(t, "alpha", 4000, "http://alpha.example.org:4000")
 	addProxyTestInstance(t, "local", 4100, "http://localhost:4100")
-	if err := proxy.ConfigureProxy("traefik", 80, 443, "none", "", false, "", 0); err != nil {
+	if err := proxy.ConfigureProxy(proxy.ProxySettings{Type: "traefik", HTTPPort: 80, HTTPSPort: 443, SSL: "none"}, nil); err != nil {
 		t.Fatalf("ConfigureProxy: %v", err)
 	}
 	admin := readProxyTestFile(t, core.InstancesWord, "alpha-1234", core.AdminComposeFilename)
@@ -170,7 +170,7 @@ func TestTraefikRoutingFollowsInstances(t *testing.T) {
 	}
 
 	addProxyTestInstance(t, "gamma", 4200, "http://gamma.example.org:4200")
-	if err := compose.WriteOverrideCompose("gamma", map[string]string{"name": "gamma-1234"}); err != nil {
+	if err := compose.WriteOverrideCompose("gamma", compose.OrcInput{Name: "gamma-1234"}); err != nil {
 		t.Fatal(err)
 	}
 	if orc := readProxyTestFile(t, core.InstancesWord, "gamma-1234", core.OrcComposeFilename); !strings.Contains(orc, "Host(`gamma.example.org`)") {
@@ -178,7 +178,7 @@ func TestTraefikRoutingFollowsInstances(t *testing.T) {
 	}
 
 	_ = os.Remove(core.ProxyCompanion.ComposePath()) // a switch of the type goes through removing the proxy
-	if err := proxy.ConfigureProxy("nginx", 80, 443, "none", "", false, "", 0); err != nil {
+	if err := proxy.ConfigureProxy(proxy.ProxySettings{Type: "nginx", HTTPPort: 80, HTTPSPort: 443, SSL: "none"}, nil); err != nil {
 		t.Fatalf("ConfigureProxy: %v", err)
 	}
 	for _, folder := range []string{"alpha-1234", "gamma-1234"} {
@@ -225,7 +225,7 @@ func TestTraefikRedirectsToHTTPS(t *testing.T) {
 	setupProxyRefreshTest(t)
 	const redirect = `"--entrypoints.web.http.redirections.entrypoint.to=websecure"`
 	for ssl, want := range map[string]bool{"none": false, "self-signed": true, "letsencrypt": true, "custom": true} {
-		compose := proxy.GenerateTraefikCompose(8088, 8443, ssl, "")
+		compose := proxy.GenerateTraefikCompose(core.TraefikDashboardDefaultPort, 8088, 8443, ssl, "")
 		if got := strings.Contains(compose, redirect) && strings.Contains(compose, `"--entrypoints.web.http.redirections.entrypoint.scheme=https"`); got != want {
 			t.Errorf("ssl %s: redirect present = %t, want %t:\n%s", ssl, got, want, compose)
 		}
@@ -247,14 +247,14 @@ func TestProxySameHostRoutesOne(t *testing.T) {
 	if len(conflicts) != 1 || !strings.HasPrefix(conflicts[0], "beta has the same host name (eln.example.org) as alpha") {
 		t.Errorf("proxyHostConflicts = %q", conflicts)
 	}
-	if err := proxy.ConfigureProxy("nginx", 80, 443, "none", "", false, "", 0); err != nil {
+	if err := proxy.ConfigureProxy(proxy.ProxySettings{Type: "nginx", HTTPPort: 80, HTTPSPort: 443, SSL: "none"}, nil); err != nil {
 		t.Fatalf("ConfigureProxy: %v", err)
 	}
 	conf := readProxyTestFile(t, "proxy", "nginx.conf")
 	if strings.Count(conf, "server_name ") != 2 || strings.Contains(conf, ":4100;") {
 		t.Errorf("want the default server and alpha's only:\n%s", conf)
 	}
-	if err := proxy.ConfigureProxy("traefik", 80, 443, "none", "", false, "", 0); err != nil {
+	if err := proxy.ConfigureProxy(proxy.ProxySettings{Type: "traefik", HTTPPort: 80, HTTPSPort: 443, SSL: "none"}, nil); err != nil {
 		t.Fatalf("ConfigureProxy: %v", err)
 	}
 	if !routedByTraefik(t, "alpha-1234") || routedByTraefik(t, "beta-1234") {

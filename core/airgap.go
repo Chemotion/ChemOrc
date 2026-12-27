@@ -17,12 +17,7 @@ package core
 // (ExportParcel, parseComposeWithPull's pull branch). Docker's own implicit
 // pulls (`run`, `compose up` with a missing image) are stopped in one place,
 // airgapPullPolicy (core/virtualize.go), which both virtualizer exec seams
-// apply: `--pull never`, and a clear error for a missing helper image. Known
-// rough edge: a URL-valued --use (which
-// is the DEFAULT for `instance new fresh`) reaches DownloadFile's refusal through
-// parseComposeWithPull, whose signature returns no error, so it surfaces via
-// LogFatal rather than a clean returned error - loud and caught by
-// cli/root.go's panic recovery, but not as tidy as the other refusals.
+// apply: `--pull never`, and a clear error for a missing helper image.
 func Airgapped() bool {
 	return Conf.GetBool(JoinKey(StateWord, "airgap"))
 }

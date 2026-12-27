@@ -10,7 +10,7 @@ export const CERTIFICATE_FILES = [
   { field: "chain", label: "Intermediate certificates (chain)", hint: "Not needed if they are in the certificate's file." }
 ];
 
-// No certificate or key file is larger (corebase.CertFileMaxBytes).
+// No certificate or key file is larger (core.CertFileMaxBytes).
 const MAX_BYTES = 256 * 1024;
 
 export function createProxyCertificate() {

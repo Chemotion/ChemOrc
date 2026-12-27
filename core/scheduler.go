@@ -23,8 +23,7 @@ type ScheduledJob struct {
 // Scheduler is the host's way of running jobs at a set time: crontab on
 // Linux and macOS, the Task Scheduler (schtasks.exe) on Windows. A job is
 // named by its owner (an instance's internal name, a work folder's hash) and
-// its type (the managed job names: SNAPSHOT, PRUNE, ARCHIVE, TELEMETRY,
-// INSTALLATION); everything that schedules goes through it.
+// its type (one of InstanceCronJobs, TELEMETRY or INSTALLATION); everything that schedules goes through it.
 type Scheduler interface {
 	// Supported reports whether this host can schedule at all.
 	Supported() bool

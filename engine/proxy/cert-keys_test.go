@@ -47,7 +47,7 @@ func TestCertbotAndACMEKeys(t *testing.T) {
 			t.Errorf("%s: certbot should request%s, got:\n%s", name, certbotFlags, compose)
 		}
 	}
-	if compose := GenerateTraefikCompose(80, 443, "letsencrypt", ""); strings.Contains(compose, "acme.keytype") {
+	if compose := GenerateTraefikCompose(core.TraefikDashboardDefaultPort, 80, 443, "letsencrypt", ""); strings.Contains(compose, "acme.keytype") {
 		t.Errorf("traefik: ACME should keep Traefik's default key type, got:\n%s", compose)
 	}
 }
@@ -63,7 +63,7 @@ func TestTraefikSelfSignedUsesChemOrcCert(t *testing.T) {
 	t.Cleanup(func() { core.WorkDir = origWorkDir })
 	emptyProxyConf(t)
 
-	if err := ConfigureProxy("traefik", 80, 443, "self-signed", "", false, "", 0); err != nil {
+	if err := ConfigureProxy(ProxySettings{Type: "traefik", HTTPPort: 80, HTTPSPort: 443, SSL: "self-signed"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := core.CertKeyDescription(filepath.Join("proxy", "ssl", "cert.pem")); got != "ECDSA P-256" {
@@ -101,7 +101,7 @@ func TestExistingCertificatesAreKept(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(sslDir, "cert.pem"), existing, 0644); err != nil {
 		t.Fatal(err)
 	}
-	if err := ConfigureProxy("nginx", 80, 443, "self-signed", "", false, "", 0); err != nil {
+	if err := ConfigureProxy(ProxySettings{Type: "nginx", HTTPPort: 80, HTTPSPort: 443, SSL: "self-signed"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := os.ReadFile(filepath.Join(sslDir, "cert.pem")); string(got) != string(existing) {
@@ -127,7 +127,7 @@ func TestProxyCryptoDecisionLines(t *testing.T) {
 	writeP256Cert(t, filepath.Join(sslDir, "cert.pem"), filepath.Join(sslDir, "key.pem"))
 
 	buf, _ := coretest.CaptureLog(t)
-	if err := ConfigureProxy("nginx", 80, 443, "self-signed", "", false, "", 0); err != nil {
+	if err := ConfigureProxy(ProxySettings{Type: "nginx", HTTPPort: 80, HTTPSPort: 443, SSL: "self-signed"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	var policy, cert map[string]any
@@ -188,10 +188,10 @@ func TestShibbolethKeyBitsSetting(t *testing.T) {
 	const metadata = "https://idp.example.org/metadata"
 	spCert := filepath.Join("proxy", "sp-cert.pem")
 
-	if err := ConfigureProxy("apache", 80, 443, "none", "", true, metadata, 2048); err == nil {
+	if err := ConfigureProxy(ProxySettings{Type: "apache", HTTPPort: 80, HTTPSPort: 443, SSL: "none", Shibboleth: true, IdpMetadata: metadata, ShibbolethKeyBits: 2048}, nil); err == nil {
 		t.Error("a 2048-bit SP key was accepted")
 	}
-	if err := ConfigureProxy("apache", 80, 443, "none", "", true, metadata, 4096); err != nil {
+	if err := ConfigureProxy(ProxySettings{Type: "apache", HTTPPort: 80, HTTPSPort: 443, SSL: "none", Shibboleth: true, IdpMetadata: metadata, ShibbolethKeyBits: 4096}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := core.CertKeyDescription(spCert); got != "RSA 4096" {
@@ -201,7 +201,7 @@ func TestShibbolethKeyBitsSetting(t *testing.T) {
 		t.Errorf("stored SP key size %d, want 4096", settings.ShibbolethKeyBits)
 	}
 	// not given: the stored size stays
-	if err := ConfigureProxy("apache", 80, 443, "none", "", true, metadata, 0); err != nil {
+	if err := ConfigureProxy(ProxySettings{Type: "apache", HTTPPort: 80, HTTPSPort: 443, SSL: "none", Shibboleth: true, IdpMetadata: metadata}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if settings, _ := ReadProxySettings(); settings.ShibbolethKeyBits != 4096 {
@@ -209,7 +209,7 @@ func TestShibbolethKeyBitsSetting(t *testing.T) {
 	}
 	// another size: stored, the existing key is kept (and the admin told)
 	buf, notified := coretest.CaptureLog(t)
-	if err := ConfigureProxy("apache", 80, 443, "none", "", true, metadata, 3072); err != nil {
+	if err := ConfigureProxy(ProxySettings{Type: "apache", HTTPPort: 80, HTTPSPort: 443, SSL: "none", Shibboleth: true, IdpMetadata: metadata, ShibbolethKeyBits: 3072}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if settings, _ := ReadProxySettings(); settings.ShibbolethKeyBits != 3072 {
@@ -228,7 +228,7 @@ func TestShibbolethKeyBitsSetting(t *testing.T) {
 		t.Errorf("no visible decision line for the kept SP key:\n%s\n%v", buf.String(), *notified)
 	}
 	// Shibboleth off: nothing stored
-	if err := ConfigureProxy("apache", 80, 443, "none", "", false, "", 4096); err != nil {
+	if err := ConfigureProxy(ProxySettings{Type: "apache", HTTPPort: 80, HTTPSPort: 443, SSL: "none", ShibbolethKeyBits: 4096}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if settings, _ := ReadProxySettings(); settings.ShibbolethKeyBits != 0 {

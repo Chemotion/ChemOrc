@@ -13,6 +13,7 @@ import (
 	"github.com/Chemotion/chemOrc/core"
 	"github.com/Chemotion/chemOrc/core/coretest"
 	"github.com/Chemotion/chemOrc/engine/backup"
+	"github.com/Chemotion/chemOrc/engine/compose"
 	"github.com/rs/zerolog"
 )
 
@@ -106,11 +107,11 @@ func TestInstanceRestore_CorruptDBNeverDropsSchema(t *testing.T) {
 		return core.ExecCommand(stdin, name, args...)
 	}
 
-	details := map[string]string{
-		"givenName":     "corruptinst",
-		"name":          "corruptinst-1",
-		"accessAddress": "http://localhost:4011",
-		"use":           use,
+	details := &NewInstance{
+		GivenName:     "corruptinst",
+		Name:          "corruptinst-1",
+		AccessAddress: "http://localhost:4011",
+		Use:           use,
 	}
 	if err := InstanceRestore(details, corruptDB, data, ""); err == nil {
 		t.Fatalf("expected an error for a corrupt (non-gzip) database backup file")
@@ -123,11 +124,11 @@ func TestInstanceRestore_CorruptDBNeverDropsSchema(t *testing.T) {
 func TestInstanceRestore_ExternalEmptyIsSkipped(t *testing.T) {
 	db, data, use := restoreTestFixture(t)
 
-	details := map[string]string{
-		"givenName":     "restoredinst",
-		"name":          "restoredinst-1",
-		"accessAddress": "http://localhost:4010",
-		"use":           use,
+	details := &NewInstance{
+		GivenName:     "restoredinst",
+		Name:          "restoredinst-1",
+		AccessAddress: "http://localhost:4010",
+		Use:           use,
 	}
 	if err := InstanceRestore(details, db, data, ""); err != nil {
 		t.Fatalf("InstanceRestore with no external path failed: %v", err)
@@ -145,11 +146,11 @@ func TestInstanceRestore_ExternalSuccess(t *testing.T) {
 	externalFile := core.JoinPath(core.WorkDir, "mock-external.tar.gz")
 	writeFolderArchive(t, externalFile, tar.Header{Name: "./.env", Typeflag: tar.TypeReg})
 
-	details := map[string]string{
-		"givenName":     "restoredinst2",
-		"name":          "restoredinst2-1",
-		"accessAddress": "http://localhost:4011",
-		"use":           use,
+	details := &NewInstance{
+		GivenName:     "restoredinst2",
+		Name:          "restoredinst2-1",
+		AccessAddress: "http://localhost:4011",
+		Use:           use,
 	}
 	var restoreCall string
 	core.CallVirtualizer = func(args []string) error {
@@ -212,11 +213,11 @@ func TestInstanceRestore_HostileFolderArchiveCreatesNoInstance(t *testing.T) {
 		t.Errorf("compose ran: %v", args)
 		return nil
 	}
-	details := map[string]string{
-		"givenName":     "hostileinst",
-		"name":          "hostileinst-1",
-		"accessAddress": "http://localhost:4014",
-		"use":           use,
+	details := &NewInstance{
+		GivenName:     "hostileinst",
+		Name:          "hostileinst-1",
+		AccessAddress: "http://localhost:4014",
+		Use:           use,
 	}
 	err := InstanceRestore(details, db, data, folder)
 	if err == nil || !strings.Contains(err.Error(), "../out") {
@@ -234,11 +235,11 @@ func TestInstanceRestore_LateFailureRemovesInstance(t *testing.T) {
 	core.CallVirtualizerDir = func(dir string, args []string) error {
 		return stubResult(!strings.Contains(strings.Join(args, " "), "tar xz"))
 	}
-	details := map[string]string{
-		"givenName":     "restoredinst4",
-		"name":          "restoredinst4-1",
-		"accessAddress": "http://localhost:4013",
-		"use":           use,
+	details := &NewInstance{
+		GivenName:     "restoredinst4",
+		Name:          "restoredinst4-1",
+		AccessAddress: "http://localhost:4013",
+		Use:           use,
 	}
 	if err := InstanceRestore(details, db, data, ""); err == nil {
 		t.Fatal("expected InstanceRestore to fail when the data extraction fails")
@@ -257,11 +258,11 @@ func TestInstanceRestore_ExternalFailureIsFatal(t *testing.T) {
 	// A path that doesn't exist: the copy step must fail.
 	bogusExternal := core.WorkPath("does-not-exist-external.tar.gz")
 
-	details := map[string]string{
-		"givenName":     "restoredinst3",
-		"name":          "restoredinst3-1",
-		"accessAddress": "http://localhost:4012",
-		"use":           use,
+	details := &NewInstance{
+		GivenName:     "restoredinst3",
+		Name:          "restoredinst3-1",
+		AccessAddress: "http://localhost:4012",
+		Use:           use,
 	}
 	err := InstanceRestore(details, db, data, bogusExternal)
 	if err == nil {
@@ -276,18 +277,15 @@ func TestInstanceRestore_ExternalFailureIsFatal(t *testing.T) {
 	}
 }
 
-// InstanceRestore takes the keys from the dump's own set (or details
-// ["secrets"]) into the new instance; keys already in details win.
+// InstanceRestore takes the keys from the dump's own set (or
+// SecretsFile) into the new instance; keys already given win.
 func TestInstanceRestore_UsesBackupSecrets(t *testing.T) {
 	db, data, use := restoreTestFixture(t)
 	_ = os.WriteFile(use, []byte(coretest.SecretsTestCompose), 0644)
 	if err := backup.WriteSecretsFile(strings.TrimSuffix(db, core.SnapshotDBSuffix)+core.SnapshotSecretsSuffix, map[string]string{backup.SecretKeyBase: "base123", backup.SecretOTPKey: "OTPKEY234", backup.SecretConverterKey: "conv345"}); err != nil {
 		t.Fatal(err)
 	}
-	details := map[string]string{
-		"givenName": "keysinst", "name": "keysinst-1", "accessAddress": "http://localhost:4030", "use": use,
-		"secret_key_base": "callerbase",
-	}
+	details := &NewInstance{GivenName: "keysinst", Name: "keysinst-1", AccessAddress: "http://localhost:4030", Use: use, Keys: compose.InstanceKeys{SecretKeyBase: "callerbase"}}
 	if err := InstanceRestore(details, db, data, ""); err != nil {
 		t.Fatalf("InstanceRestore failed: %v", err)
 	}
@@ -305,7 +303,7 @@ func TestInstanceRestore_UsesBackupSecrets(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = os.Remove(strings.TrimSuffix(db, core.SnapshotDBSuffix) + core.SnapshotSecretsSuffix)
-	details = map[string]string{"givenName": "keysinst2", "name": "keysinst2-1", "accessAddress": "http://localhost:4031", "use": use, "secrets": other}
+	details = &NewInstance{GivenName: "keysinst2", Name: "keysinst2-1", AccessAddress: "http://localhost:4031", Use: use, SecretsFile: other}
 	if err := InstanceRestore(details, db, data, ""); err != nil {
 		t.Fatalf("InstanceRestore failed: %v", err)
 	}

@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/Chemotion/chemOrc/core"
+	"github.com/Chemotion/chemOrc/engine"
 	"github.com/Chemotion/chemOrc/engine/backup"
 )
 
@@ -44,7 +45,7 @@ func apiValidBackupFiles(t *testing.T) (db, data string) {
 }
 
 // TestHandleRestoreInstanceDefaultsUse is the regression test for
-// handleRestoreInstance setting details["use"]: without it every dashboard
+// handleRestoreInstance setting Use: without it every dashboard
 // "Restore Instance from Backup" request fails immediately (InstanceCreate
 // falls through to DownloadFile("", ...) when "use" is empty). This spies on core.DownloadFile - the seam
 // InstanceCreate calls once neither "embedded" nor an existing local file
@@ -275,6 +276,32 @@ func TestRestoreRefusesABadPort(t *testing.T) {
 		rec := doRequest(t, "POST", "/api/instances/from-backup", `{"givenName":"fresh","port":"`+port+`","dbFile":"db.sql.gz","dataFile":"data.tar.gz"}`)
 		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "port") {
 			t.Errorf("port %s: %d %s", port, rec.Code, rec.Body)
+		}
+	}
+}
+
+// The port of the request is the one the new instance gets, whatever port its
+// address names; without an address it is one of this computer.
+func TestRestoreTakesThePort(t *testing.T) {
+	defer apiTestSetup(t)()
+	orig := instanceRestore
+	defer func() { instanceRestore = orig }()
+	var got string
+	instanceRestore = func(details *engine.NewInstance, _, _, _ string) error {
+		got = details.AccessAddress
+		return nil
+	}
+	for _, c := range []struct{ request, want string }{
+		{`"accessAddress":"http://localhost","port":"4002"`, "http://localhost:4002"},
+		{`"accessAddress":"https://eln.example.org:4001","port":" 4002 "`, "https://eln.example.org:4002"},
+		{`"port":"4002"`, "http://localhost:4002"},
+		{`"accessAddress":"https://eln.example.org"`, "https://eln.example.org"},
+		{`"accessAddress":""`, "http://localhost"},
+	} {
+		got = ""
+		rec := doRequest(t, "POST", "/api/instances/from-backup", `{"givenName":"fresh",`+c.request+`,"dbFile":"db.sql.gz","dataFile":"data.tar.gz"}`)
+		if rec.Code != http.StatusOK || got != c.want {
+			t.Errorf("%s: %d %s, address %q, want %q", c.request, rec.Code, rec.Body, got, c.want)
 		}
 	}
 }

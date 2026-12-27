@@ -22,12 +22,11 @@ func FinishTakeover() {
 	instances := core.AllInstances()
 	slices.Sort(instances)
 	for _, given := range instances {
-		inst, err := core.GetInstance(given)
-		if err != nil {
+		if _, err := core.GetInstance(given); err != nil {
 			core.LogWarn(err, "Could not read %s to write its %s", given, core.OrcComposeFilename)
 			continue
 		}
-		if err := compose.WriteOverrideCompose(given, map[string]string{"name": inst.Name, "accessAddress": inst.AccessAddress}); err != nil {
+		if err := compose.RewriteOrcFile(given); err != nil {
 			core.LogWarn(err, "Could not write %s of %s as chemOrc writes it; the next command that changes it tries again", core.OrcComposeFilename, given)
 			continue
 		}

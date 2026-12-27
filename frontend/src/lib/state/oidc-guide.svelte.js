@@ -6,9 +6,8 @@
 // one request: the server never sends it back, and the form forgets it once
 // it is saved.
 import { ask } from "./ask.svelte.js";
-import { errorText, readJSON } from "../util/http-error.js";
 import { createLoad } from "./load-state.svelte.js";
-import { restartInstance } from "../util/restart-instance.js";
+import { createGuideBasics, firstUnfinished, reply } from "./sign-in-guide.svelte.js";
 import { apiFetch, getJSON, instancePath, sendJSON } from "./api.js";
 
 // describeChange lists, in words, what saving `draft` changes of the sign-in
@@ -32,65 +31,26 @@ export function canSave(current, draft) {
   return draft.issuer.trim() !== "" && draft.clientId.trim() !== "" && (draft.secret !== "" || current.hasSecret);
 }
 
-// reply: the parsed answer, or an Error with the server's words
-async function reply(res) {
-  // a refusal whose body is no JSON has the status for its words; an
-  // answer that worked but cannot be read is an error of its own
-  if (res.ok) return readJSON(res);
-  let data = null;
-  try {
-    data = await readJSON(res);
-  } catch {
-    data = null;
-  }
-  throw new Error(errorText(data, `The request failed (HTTP ${res.status}).`));
-}
-
-const idle = () => ({ busy: "", problem: "", checks: null, draft: null, baseline: null });
-
 const formOf = (signIn, defaultLabel) => ({ label: signIn.label || defaultLabel, issuer: signIn.issuer, clientId: signIn.clientId, secret: "" });
 
 // notify: the dashboard's messages (setLoading, setError, setSuccess)
 export function createOidcGuide({ notify }) {
   let open = $state(false);
   let guide = $state(null);
-  let announcement = $state("");
   const load = createLoad();
-  // the steps the user opened or closed by hand: "<instance>/<key>" -> bool
-  let opened = $state({});
-  let perInstance = $state({});
-
-  const instanceState = (name) => perInstance[name] ?? idle();
-
-  function announce(text) {
-    announcement = text;
-  }
-
-  function patch(name, values) {
-    perInstance = { ...perInstance, [name]: { ...(perInstance[name] ?? idle()), ...values } };
-  }
-
-  // syncDrafts: a form the user has not changed follows the server.
-  function syncDrafts() {
-    const next = { ...perInstance };
-    for (const inst of guide.instances) {
-      const mine = { ...(next[inst.name] ?? idle()) };
-      const clean = !mine.draft || JSON.stringify(mine.draft) === JSON.stringify(mine.baseline);
-      if (clean) {
-        mine.draft = formOf(inst.signIn, guide.defaultLabel);
-        mine.baseline = { ...mine.draft };
-      }
-      next[inst.name] = mine;
-    }
-    perInstance = next;
-  }
+  const basics = createGuideBasics({
+    notify,
+    refresh,
+    requestChecks: (name) => apiFetch(instancePath(name, "sign-in", "oidc", "test"), { method: "POST" })
+  });
+  const { announce, patch, restart } = basics;
 
   function refresh() {
     return load.load(
       () => getJSON("/api/system/sign-in/oidc"),
       (data) => {
         guide = data;
-        syncDrafts();
+        basics.syncDrafts(guide.instances, (inst) => formOf(inst.signIn, guide.defaultLabel));
       }
     );
   }
@@ -104,48 +64,8 @@ export function createOidcGuide({ notify }) {
     open = false;
   }
 
-  async function copy(text, what) {
-    try {
-      await navigator.clipboard.writeText(text);
-      announce(`Copied ${what}.`);
-    } catch {
-      announce(`Could not copy ${what}. Select the text and copy it yourself.`);
-    }
-  }
-
-  function edit(name, key, value) {
-    patch(name, { draft: { ...instanceState(name).draft, [key]: value } });
-  }
-
-  function reset(name) {
-    patch(name, { draft: { ...instanceState(name).baseline } });
-  }
-
-  // restart asks, then restarts the instance: the ELN reads its sign-in
-  // settings only when it starts.
-  async function restart(name) {
-    const question = `Restart ${name} now? The ELN reads the sign-in only when it starts. It is unavailable for a few minutes, and users who are working in it are interrupted.`;
-    if (!(await ask(question, { action: "Restart", role: "stop", title: "Restart the Instance" }))) return;
-    patch(name, { busy: "restart", problem: "" });
-    notify.setLoading(true);
-    try {
-      const failure = await restartInstance(name);
-      if (failure) {
-        patch(name, { busy: "", problem: failure });
-        return;
-      }
-      announce(`${name} restarted.`);
-      await refresh();
-      patch(name, { busy: "" });
-    } catch (e) {
-      patch(name, { busy: "", problem: e.message });
-    } finally {
-      notify.setLoading(false);
-    }
-  }
-
   async function save(name) {
-    const mine = instanceState(name);
+    const mine = basics.instance(name);
     patch(name, { busy: "sign-in", problem: "" });
     try {
       const answer = await reply(
@@ -153,7 +73,7 @@ export function createOidcGuide({ notify }) {
       );
       // saved: the secret is not kept in the form, and the form is the server's now
       patch(name, { draft: { ...mine.draft, secret: "" } });
-      patch(name, { baseline: { ...instanceState(name).draft } });
+      patch(name, { baseline: { ...basics.instance(name).draft } });
       await refresh();
       patch(name, { busy: "" });
       if (!answer?.changed) {
@@ -185,29 +105,9 @@ export function createOidcGuide({ notify }) {
     }
   }
 
-  async function runChecks(name) {
-    patch(name, { busy: "check", problem: "", checks: null });
-    try {
-      const answer = await reply(await apiFetch(instancePath(name, "sign-in", "oidc", "test"), { method: "POST" }));
-      const checks = Array.isArray(answer.checks) ? answer.checks : [];
-      patch(name, { busy: "", checks });
-      const failed = checks.filter((c) => !c.ok).length;
-      announce(failed ? `${failed} of ${checks.length} checks failed.` : `All ${checks.length} checks passed.`);
-      await refresh();
-    } catch (e) {
-      patch(name, { busy: "", problem: e.message });
-    }
-  }
-
   // is a step open: by the user's choice, else the first unfinished one
   function isOpen(name, steps, key) {
-    const mine = opened[`${name}/${key}`];
-    if (mine !== undefined) return mine;
-    return (steps || []).find((s) => s.state !== "done")?.key === key;
-  }
-
-  function setOpen(name, key, value) {
-    opened = { ...opened, [`${name}/${key}`]: value };
+    return basics.openedByHand(name, key) ?? firstUnfinished(steps) === key;
   }
 
   // forget drops everything the guide holds, secrets typed included, when the
@@ -215,10 +115,8 @@ export function createOidcGuide({ notify }) {
   function forget() {
     open = false;
     guide = null;
-    announcement = "";
     load.reset();
-    opened = {};
-    perInstance = {};
+    basics.forget();
   }
 
   return {
@@ -235,22 +133,22 @@ export function createOidcGuide({ notify }) {
       return load.error;
     },
     get announcement() {
-      return announcement;
+      return basics.announcement;
     },
-    instance: instanceState,
+    instance: basics.instance,
     show,
     hide,
     refresh,
-    copy,
-    edit,
-    reset,
+    copy: basics.copy,
+    edit: basics.edit,
+    reset: basics.undo,
     forget,
     save,
     disable,
     restart,
-    runChecks,
+    runChecks: basics.runChecks,
     isOpen,
-    setOpen,
+    setOpen: basics.setOpen,
     announce
   };
 }

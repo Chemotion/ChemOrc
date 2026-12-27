@@ -42,10 +42,10 @@ func TestImportParcelUsesEmbeddedComposeAndCreatesInstance(t *testing.T) {
 		t.Fatalf("ExportParcel failed: %v", err)
 	}
 
-	details := map[string]string{
-		"givenName":     "airgapinst",
-		"name":          "airgapinst-abc12",
-		"accessAddress": "http://localhost",
+	details := &NewInstance{
+		GivenName:     "airgapinst",
+		Name:          "airgapinst-abc12",
+		AccessAddress: "http://localhost",
 	}
 	if err := ImportParcel(parcelPath, details); err != nil {
 		t.Fatalf("ImportParcel failed: %v", err)
@@ -57,8 +57,8 @@ func TestImportParcelUsesEmbeddedComposeAndCreatesInstance(t *testing.T) {
 	if !composeUpCalled {
 		t.Error("expected InstanceCreate's compose up to have been called")
 	}
-	if details["use"] != "embedded" {
-		t.Errorf("expected ImportParcel to force details[\"use\"]=\"embedded\", got %q", details["use"])
+	if details.Use != "embedded" {
+		t.Errorf("expected ImportParcel to force Use to \"embedded\", got %q", details.Use)
 	}
 	if got := core.Conf.GetString(core.JoinKey(core.InstancesWord, "airgapinst", "name")); got != "airgapinst-abc12" {
 		t.Errorf("expected the new instance to be registered in Conf, got name=%q", got)
@@ -102,7 +102,7 @@ func TestImportParcelSelectsInstanceWhenNoneSelected(t *testing.T) {
 			if err := parcel.ExportParcel("embedded", parcelPath, "", ""); err != nil {
 				t.Fatalf("ExportParcel failed: %v", err)
 			}
-			details := map[string]string{"givenName": "airgapinst", "name": "airgapinst-abc12", "accessAddress": "http://localhost"}
+			details := &NewInstance{GivenName: "airgapinst", Name: "airgapinst-abc12", AccessAddress: "http://localhost"}
 			if err := ImportParcel(parcelPath, details); err != nil {
 				t.Fatalf("ImportParcel failed: %v", err)
 			}

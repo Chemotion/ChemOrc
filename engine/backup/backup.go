@@ -147,9 +147,8 @@ func snapshotPortions(portion string) (full bool, err error) {
 // in full (portion PortionFull) its database, its user data, its folder
 // (without the backups and the ELN's logs) and its section of chem_orc.yml;
 // or (PortionDB) only its database. Every set also holds the keys of the
-// dump, a copy of the installation's key, the compose files and, when the
-// instance has an archive, the archive's password. chemOrc owns the set's
-// names: one stamp, taken here once, for every file, whatever the clocks of
+// dump, a copy of the installation's key and the compose files. chemOrc owns
+// the set's names: one stamp, taken here once, for every file, whatever the clocks of
 // the containers that produce them say. Each file is verified before it
 // counts; a file that can't be moved into the set fails the snapshot and is
 // left where it is — the only copy is never deleted. On failure the files of
@@ -293,37 +292,10 @@ func snapshotDBAndData(givenName string, wantDB, wantData bool, prefix string, s
 	name := core.GetInternalName(givenName)
 	instanceDir := core.WorkPath(core.InstancesWord, name)
 
-	// Update/correct compose.orc.yml first, if compose.yml exists: it may
-	// move the /backup mount (a folder taken over from chemCLI still has
-	// chemCLI's), and the container writes where the files say when it runs.
-	composePath := core.WorkPath(core.InstancesWord, name, core.ComposeFilename)
-	if exists, _ := core.PathExists(composePath); exists {
-		accessAddr := ""
-		if inst, errInst := core.GetInstance(givenName); errInst == nil {
-			accessAddr = inst.AccessAddress
-		} else {
-			core.LogDebugErr(errInst, "GetInstance(%s) failed; falling back to the raw config lookup for accessAddress", givenName)
-			accessAddr = core.Conf.GetString(core.JoinKey(core.InstancesWord, givenName, "accessAddress"))
-		}
-		details := map[string]string{
-			"name":          name,
-			"accessAddress": accessAddr,
-		}
-		if err := compose.WriteOverrideCompose(givenName, details); err != nil {
-			core.LogWarn(err, "Failed to write/correct compose.orc.yml for %s", givenName)
-		}
+	hostBackupDir, err := snapshotDumpDir(givenName, instanceDir)
+	if err != nil {
+		return err
 	}
-
-	// Detect how /backup is mounted as the instance's compose files now say
-	mountSrc := GetBackupMountPath(instanceDir)
-	hostBackupDir := mountSrc
-	if !filepath.IsAbs(mountSrc) {
-		hostBackupDir = filepath.Clean(filepath.Join(instanceDir, mountSrc))
-	}
-	if err := os.MkdirAll(hostBackupDir, 0755); err != nil {
-		return core.ToError("Failed to create backup directory on host: %s. %w", hostBackupDir, err)
-	}
-	core.ClaimFolder(hostBackupDir)
 
 	// Ensure db service is running, and leave it as it was found: a snapshot
 	// of a stopped instance (duplicate, a scheduled snapshot) must not leave
@@ -352,66 +324,10 @@ func snapshotDBAndData(givenName string, wantDB, wantData bool, prefix string, s
 		return err
 	}
 
-	// Run container backup using the command "chemotion backup" in a one-off eln container;
-	// BACKUP_WHAT selects the portion (the script's default is both).
-	var flags []string
-	switch {
-	case wantDB && !wantData:
-		flags = append(flags, "-e", "BACKUP_WHAT=db")
-	case wantData && !wantDB:
-		flags = append(flags, "-e", "BACKUP_WHAT=data")
-	}
-	argv := compose.ElnOneOffArgv(flags, "chemotion", "backup")
-	core.LogInfo("Starting container-native snapshot for instance %s...", givenName)
-	step := "database dump and data archive"
-	switch {
-	case wantDB && !wantData:
-		step = "database dump"
-	case wantData && !wantDB:
-		step = "data archive"
-	}
-	timed := core.TimeStep(givenName, step)
-	errBackup := core.CallVirtualizerDir(instanceDir, argv)
-	timed(errBackup)
-	if errBackup != nil {
-		return core.ToError("container snapshot failed: %w", errBackup)
-	}
-
-	after, err := ContainerBackupFiles(hostBackupDir)
-	if err != nil {
+	if err := runContainerBackup(givenName, instanceDir, wantDB, wantData); err != nil {
 		return err
 	}
-	var newDB, newData []string
-	for f := range after {
-		if before[f] {
-			continue
-		}
-		switch {
-		case strings.HasSuffix(f, core.SnapshotDBSuffix):
-			newDB = append(newDB, f)
-		case strings.HasSuffix(f, core.SnapshotDataSuffix):
-			newData = append(newData, f)
-		}
-	}
-	slices.Sort(newDB)
-	slices.Sort(newData)
-
-	pick := func(kind string, want bool, found []string) (string, error) {
-		switch {
-		case !want:
-			return "", nil
-		case len(found) == 1:
-			return found[0], nil
-		case len(found) == 0:
-			return "", core.ToError("the container backup wrote no new %s file to %s", kind, hostBackupDir)
-		}
-		return "", core.ToError("the container backup wrote %d new %s files to %s (%s); expected one", len(found), kind, hostBackupDir, strings.Join(found, ", "))
-	}
-	srcDB, err := pick("database dump", wantDB, newDB)
-	if err != nil {
-		return err
-	}
-	srcData, err := pick("data archive", wantData, newData)
+	srcDB, srcData, err := newContainerBackup(hostBackupDir, before, wantDB, wantData)
 	if err != nil {
 		return err
 	}
@@ -448,17 +364,117 @@ func snapshotDBAndData(givenName string, wantDB, wantData bool, prefix string, s
 		*m.into = dest
 	}
 
-	// The image's script also points backup.sql.gz/backup.data.tar.gz at its
-	// newest files; those links now dangle. Only remove symlinks.
+	removeDanglingLinks(hostBackupDir)
+	return nil
+}
+
+// snapshotDumpDir is the host folder the instance mounts at /backup, made if
+// need be, once its compose.orc.yml is written again.
+func snapshotDumpDir(givenName, instanceDir string) (string, error) {
+	// Update/correct compose.orc.yml first, if compose.yml exists: it may
+	// move the /backup mount (a folder taken over from chemCLI still has
+	// chemCLI's), and the container writes where the files say when it runs.
+	if err := compose.RewriteOrcFile(givenName); err != nil {
+		core.LogWarn(err, "Failed to write/correct compose.orc.yml for %s", givenName)
+	}
+
+	// Detect how /backup is mounted as the instance's compose files now say
+	mountSrc := GetBackupMountPath(instanceDir)
+	hostBackupDir := mountSrc
+	if !filepath.IsAbs(mountSrc) {
+		hostBackupDir = filepath.Clean(filepath.Join(instanceDir, mountSrc))
+	}
+	if err := os.MkdirAll(hostBackupDir, 0755); err != nil {
+		return "", core.ToError("Failed to create backup directory on host: %s. %w", hostBackupDir, err)
+	}
+	core.ClaimFolder(hostBackupDir)
+	return hostBackupDir, nil
+}
+
+// runContainerBackup runs the image's backup of the database, the data, or
+// both in a one-off eln container.
+func runContainerBackup(givenName, instanceDir string, wantDB, wantData bool) error {
+	// Run container backup using the command "chemotion backup" in a one-off eln container;
+	// BACKUP_WHAT selects the portion (the script's default is both).
+	var flags []string
+	switch {
+	case wantDB && !wantData:
+		flags = append(flags, "-e", "BACKUP_WHAT=db")
+	case wantData && !wantDB:
+		flags = append(flags, "-e", "BACKUP_WHAT=data")
+	}
+	argv := compose.ElnOneOffArgv(flags, "chemotion", "backup")
+	core.LogInfo("Starting container-native snapshot for instance %s...", givenName)
+	step := "database dump and data archive"
+	switch {
+	case wantDB && !wantData:
+		step = "database dump"
+	case wantData && !wantDB:
+		step = "data archive"
+	}
+	timed := core.TimeStep(givenName, step)
+	errBackup := core.CallVirtualizerDir(instanceDir, argv)
+	timed(errBackup)
+	if errBackup != nil {
+		return core.ToError("container snapshot failed: %w", errBackup)
+	}
+	return nil
+}
+
+// newContainerBackup finds the dump and the data archive a container backup
+// wrote to dir, as they were wanted: the files that are not in before.
+func newContainerBackup(dir string, before map[string]bool, wantDB, wantData bool) (srcDB, srcData string, err error) {
+	after, err := ContainerBackupFiles(dir)
+	if err != nil {
+		return "", "", err
+	}
+	var newDB, newData []string
+	for f := range after {
+		if before[f] {
+			continue
+		}
+		switch {
+		case strings.HasSuffix(f, core.SnapshotDBSuffix):
+			newDB = append(newDB, f)
+		case strings.HasSuffix(f, core.SnapshotDataSuffix):
+			newData = append(newData, f)
+		}
+	}
+	slices.Sort(newDB)
+	slices.Sort(newData)
+
+	pick := func(kind string, want bool, found []string) (string, error) {
+		switch {
+		case !want:
+			return "", nil
+		case len(found) == 1:
+			return found[0], nil
+		case len(found) == 0:
+			return "", core.ToError("the container backup wrote no new %s file to %s", kind, dir)
+		}
+		return "", core.ToError("the container backup wrote %d new %s files to %s (%s); expected one", len(found), kind, dir, strings.Join(found, ", "))
+	}
+	if srcDB, err = pick("database dump", wantDB, newDB); err != nil {
+		return "", "", err
+	}
+	if srcData, err = pick("data archive", wantData, newData); err != nil {
+		return "", "", err
+	}
+	return srcDB, srcData, nil
+}
+
+// removeDanglingLinks removes the links backup.sql.gz and backup.data.tar.gz
+// the image's script makes in dir to its newest files, which are moved away
+// by now. Only symlinks are removed.
+func removeDanglingLinks(dir string) {
 	for _, link := range []string{"backup" + core.SnapshotDBSuffix, "backup" + core.SnapshotDataSuffix} {
-		p := filepath.Join(hostBackupDir, link)
+		p := filepath.Join(dir, link)
 		if info, err := os.Lstat(p); err == nil && info.Mode()&os.ModeSymlink != 0 {
 			if err := os.Remove(p); err != nil {
 				core.LogWarn(err, "Could not remove the dangling link %s", p)
 			}
 		}
 	}
-	return nil
 }
 
 // containerBackupRegexp matches the files the image's backup script writes:
@@ -642,7 +658,7 @@ var openSetFile = OpenSetFile
 
 // VerifyBackupFile verifies that a backup file is complete: a readable gzip
 // stream throughout, and then by kind. A database dump (".sql.gz") must be
-// a complete plain pg_dump (verifyPgDump: header, trailer): the image's backup
+// a complete plain pg_dump (VerifyPgDump: header, trailer): the image's backup
 // script pipes pg_dump into gzip without pipefail, so a failed pg_dump leaves
 // a valid gzip of an empty or cut-off dump. A ".tar.gz" must be a valid tar
 // holding at least one entry.
@@ -665,7 +681,7 @@ func VerifyBackupFile(filePath string) error {
 
 	switch {
 	case strings.HasSuffix(kind, core.SnapshotDBSuffix):
-		return verifyPgDumpStream(gr) // the same check RestoreDB makes before it changes anything
+		return verifyPgDumpStream(gr) // the same check RestoreDBFromFile makes before it changes anything
 	case strings.HasSuffix(kind, ".tar.gz"):
 		tr := tar.NewReader(gr)
 		entries := 0
@@ -851,6 +867,10 @@ func startDB(instanceDir string, running bool) error {
 	return core.CallVirtualizerDir(instanceDir, []string{"compose", "up", "-d", core.ServiceDB})
 }
 
+// dbReadyPause is the time between two questions of waitDBReady; a variable
+// so that tests need not wait.
+var dbReadyPause = 2 * time.Second
+
 // waitDBReady waits up to 30 seconds for the instance's db container to
 // answer pg_isready. The one-off eln containers run with --no-deps, so the
 // caller starts db and waits for it first.
@@ -859,7 +879,7 @@ func waitDBReady(instanceDir string) error {
 		if _, err := core.ExecCommandDir(instanceDir, nil, core.Virtualizer, "compose", "exec", "-T", core.ServiceDB, "pg_isready", "-U", "postgres"); err == nil {
 			return nil
 		}
-		time.Sleep(2 * time.Second)
+		time.Sleep(dbReadyPause)
 	}
 	return core.ToError("Database was not ready in time.")
 }

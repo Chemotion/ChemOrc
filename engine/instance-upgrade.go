@@ -18,33 +18,17 @@ import (
 
 // UpgradeRequired returns a list of instances that require upgrades based on stable versions
 func UpgradeRequired() (toUpgrade []string) {
-	if core.Conf.IsSet(core.JoinKey(core.StateWord, "latest_eln")) {
-		if latestVersion, err := vercompare.NewVersion(core.Conf.GetString(core.JoinKey(core.StateWord, "latest_eln"))); err == nil {
-			instances, errInst := core.GetInstances()
-			if errInst == nil {
-				for givenName, inst := range instances {
-					if imageVersion := core.ElnVersionFromImage(inst.Image); imageVersion != "" {
-						if imVer, err := vercompare.NewVersion(imageVersion); err == nil {
-							if latestVersion.GreaterThan(imVer) {
-								toUpgrade = append(toUpgrade, givenName)
-							}
-						}
-					}
-				}
-			} else {
-				for _, givenName := range core.AllInstances() {
-					if imageVersion := core.ElnVersionFromImage(core.Conf.GetString(core.JoinKey(core.InstancesWord, givenName, "image"))); imageVersion != "" {
-						if imVer, err := vercompare.NewVersion(imageVersion); err == nil {
-							if latestVersion.GreaterThan(imVer) {
-								toUpgrade = append(toUpgrade, givenName)
-							}
-						}
-					}
-				}
-			}
+	latest, err := vercompare.NewVersion(core.Conf.GetString(core.JoinKey(core.StateWord, "latest_eln")))
+	if err != nil {
+		return nil // not known yet
+	}
+	instances, _ := core.GetInstances()
+	for givenName, inst := range instances {
+		if version, err := vercompare.NewVersion(core.ElnVersionFromImage(inst.Image)); err == nil && latest.GreaterThan(version) {
+			toUpgrade = append(toUpgrade, givenName)
 		}
 	}
-	return
+	return toUpgrade
 }
 
 // ComposeTargetVersion is the ELN version a compose source installs, when
@@ -136,7 +120,7 @@ func InstanceUpgrade(givenName, use string, pull bool) (err error) {
 	var stop *upgradeStop
 	// a step that ends the operation is undone like one that fails
 	errFatal := catchFatal(func() {
-		if stop = overrideForUpgrade(givenName, name); stop == nil {
+		if stop = overrideForUpgrade(givenName); stop == nil {
 			stop = replaceContainers(givenName, name, newImage)
 		}
 	})
@@ -341,21 +325,9 @@ func dropPins(givenName, newImage string) (restore func()) {
 	}
 }
 
-// overrideForUpgrade writes compose.orc.yml for the new compose file, and
-// returns the details to write it with, also when that failed.
-func overrideForUpgrade(givenName, name string) *upgradeStop {
-	accessAddr := ""
-	if inst, errInst := core.GetInstance(givenName); errInst == nil {
-		accessAddr = inst.AccessAddress
-	} else {
-		core.LogDebugErr(errInst, "GetInstance(%s) failed; falling back to the raw config lookup for accessAddress", givenName)
-		accessAddr = core.Conf.GetString(core.JoinKey(core.InstancesWord, givenName, "accessAddress"))
-	}
-	details := map[string]string{
-		"name":          name,
-		"accessAddress": accessAddr,
-	}
-	if err := compose.WriteOverrideCompose(givenName, details); err != nil {
+// overrideForUpgrade writes compose.orc.yml for the new compose file.
+func overrideForUpgrade(givenName string) *upgradeStop {
+	if err := compose.RewriteOrcFile(givenName); err != nil {
 		return &upgradeStop{
 			msg:       core.ToSprintf("Failed to write %s for the new release. ABORT!", core.OrcComposeFilename),
 			afterUndo: " Nothing was changed", cause: err, overrideKept: true,

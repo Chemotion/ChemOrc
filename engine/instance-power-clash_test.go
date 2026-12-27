@@ -84,7 +84,7 @@ func TestInstanceCreateRefusesAVolumeOfTwo(t *testing.T) {
 	_ = core.WriteFileDefault(admin, []byte("volumes:\n  chemotion_db:\n    name: lab-db\n"))
 	compose := core.JoinPath(core.WorkDir, "compose-src.yml")
 	_ = core.WriteFileDefault(compose, []byte("services:\n  eln:\n    image: eln-test:4.0.2\n    ports:\n      - \"4000:4000\"\n"))
-	details := map[string]string{"givenName": "copy", "name": "copy-1", "accessAddress": "http://localhost", "use": compose, DetailAdminCompose: admin}
+	details := &NewInstance{GivenName: "copy", Name: "copy-1", AccessAddress: "http://localhost", Use: compose, AdminCompose: admin}
 	err := InstanceCreate(details)
 	if err == nil || !strings.Contains(err.Error(), "lab-db") || ups != 0 {
 		t.Fatalf("InstanceCreate = %v with %d compose up; want a refusal before any", err, ups)

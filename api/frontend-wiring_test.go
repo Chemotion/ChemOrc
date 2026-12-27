@@ -67,7 +67,7 @@ var feDynamicCalls = map[string]feDynamic{
 	"lib/state/alerts.svelte.js /api/system/alerts/${path}": {
 		requests: []string{"POST /api/system/alerts/mail", "POST /api/system/alerts/webhook", "POST /api/system/alerts/remove", "POST /api/system/alerts/test"},
 		why:      "post() is called with mail, webhook, remove and test"},
-	"lib/state/system-settings.svelte.js /api/system/telemetry/${action}": {
+	"lib/state/telemetry.svelte.js /api/system/telemetry/${action}": {
 		requests: []string{"POST /api/system/telemetry/enable", "POST /api/system/telemetry/disable"}, why: "setTelemetry() is called with enable and disable"},
 	"lib/state/web-tool.svelte.js /api/system/${name}/status": {
 		requests: []string{"GET /api/system/dozzle/status", "GET /api/system/goaccess/status", "GET /api/system/glances/status"}, why: "one state per web tool"},

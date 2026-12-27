@@ -1,12 +1,11 @@
-// Workspace file explorer + viewer/editor modal domain, extracted out of
-// App.svelte. workspaceFiles/workspaceFilesLoading stay as the existing
-// svelte/store writables (from ./app-state.js) since DashboardView already reads
-// them directly via $workspaceFiles/$workspaceFilesLoading — this module
-// becomes their sole writer instead of App.svelte mirroring local state into
-// them. The file-viewer/editor modal's own state is runes-based since nothing
-// outside this module and WorkspaceFileModal needs to read it.
+// The workspace's file explorer and the window that shows or edits a file.
+// workspaceFiles and workspaceFilesLoading are stores of ./app-state.js, which
+// App.svelte hands to the explorer; only this module writes them. The state of
+// the window is runes-based, since nothing but this module and
+// WorkspaceFileModal needs to read it.
 import { workspaceFiles, workspaceFilesLoading, workspaceFilesError, workspaceFilesLoaded } from "./app-state.js";
 import { reportError, readJSON } from "../util/http-error.js";
+import { beginRequest, runRequest } from "../util/run-request.js";
 import { createLoad } from "./load-state.svelte.js";
 import { saveFile } from "../util/download.js";
 import { getJSON, sendJSON } from "./api.js";
@@ -53,9 +52,7 @@ export function createWorkspaceState({ notify }) {
     readOnlyReason = "";
     fileIsBinary = false;
     showWorkspaceFileModal = true;
-    notify.setLoading(true);
-    notify.setError("");
-    notify.setSuccess("");
+    beginRequest(notify);
     try {
       await fileLoad.load(
         () => getJSON(`/api/workspace/file?path=${encodeURIComponent(path)}`),
@@ -104,10 +101,7 @@ export function createWorkspaceState({ notify }) {
   }
 
   async function saveWorkspaceFile() {
-    notify.setLoading(true);
-    notify.setError("");
-    notify.setSuccess("");
-    try {
+    await runRequest(notify, async () => {
       const res = await sendJSON(`/api/workspace/file?path=${encodeURIComponent(selectedWorkspaceFilePath)}`, "POST", { content: selectedWorkspaceFileContent });
       const data = await readJSON(res);
       if (res.ok) {
@@ -118,11 +112,7 @@ export function createWorkspaceState({ notify }) {
       } else {
         reportError(res, data, notify.setError, "Failed to save file");
       }
-    } catch (e) {
-      notify.setError("Error saving file: " + e.message);
-    } finally {
-      notify.setLoading(false);
-    }
+    }, "Error saving file: ");
   }
 
   function downloadWorkspaceFile() {

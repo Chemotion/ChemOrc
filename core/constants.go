@@ -527,13 +527,6 @@ const (
 	// `docker compose config`, what Compose actually ran; missing when
 	// `config` failed.
 	ComposeConfigFilename = "compose.config.yml"
-	// AdminComposeSnapshotCopy: an in-place restore keeps the instance's
-	// AdminComposeFilename and writes a snapshot's differing copy beside it
-	// as AdminComposeSnapshotCopy + <stamp>.
-	AdminComposeSnapshotCopy = AdminComposeFilename + ".snapshot-"
-	// ExternalBackupFilename is the single in-place backup of an instance's
-	// external folders (instances/<internal-name>/), separate from snapshots.
-	ExternalBackupFilename = "external.tar.gz"
 	// SnapshotFileMode: snapshot files hold the whole database; only the
 	// user running chemOrc may read them.
 	SnapshotFileMode = 0600
@@ -732,7 +725,7 @@ const (
 	ParcelChecksumSuffix = ".sha256"
 	ParcelRequestSuffix  = ".parcel-request.yml"
 	// ParcelFileSuffix ends the suggested name of a parcel file
-	// (<instance>-<ELN version>-<platform>-<YYYYYYMMDD-HHMMSS>.parcel.tar.gz); the
+	// (<instance>-<ELN version>-<platform>-<YYYYMMDD-HHMMSS>.parcel.tar.gz); the
 	// format ends it.
 	ParcelFileSuffix = ".parcel."
 	// The formats of a parcel file. ParcelManifestLimit is more than any
@@ -885,7 +878,7 @@ const (
 	// remote place that keeps the snapshots only there, written into the
 	// snapshot folder, which then holds no set to tell it.
 	SnapshotStampFilename = "last-snapshot.txt"
-	// BackupVerifyFilename: the results of `instance backup verify`, kept in
+	// BackupVerifyFilename: the results of `instance check backups`, kept in
 	// the instance's backup folder beside the sets they are about.
 	BackupVerifyFilename = "verify-results.json"
 	// What a verification is of: a snapshot set or the archive repository.
@@ -896,7 +889,7 @@ const (
 	// warning; with one, the limit is twice the schedule's interval.
 	BackupStaleDays = 7
 
-	// Paths inside the restic container of `manage archive` (engine/backup/restic.go).
+	// Paths inside the restic container of `instance backup archive` (engine/backup/restic.go).
 	// Every archive snapshot holds exactly ResticArchiveRoot, with the three parts below
 	// it; restic records these container paths, so they are the layout of the snapshot.
 	ResticPasswordMount   = "/run/chemorc/restic-password"             // read-only mount of the 0600 password file
@@ -940,7 +933,7 @@ const (
 	// DozzleInnerPort is the port Dozzle listens on inside its container.
 	DozzleInnerPort = 8080
 
-	// Reverse proxy (engine/manage-proxy*.go). ElnContainerPort is where the
+	// Reverse proxy (engine/proxy). ElnContainerPort is where the
 	// eln service listens inside its own container, whatever host port the
 	// instance publishes; a proxy on the container network must target it.
 	// The Traefik dashboard is published on the loopback address only (it
@@ -1109,7 +1102,7 @@ const (
 	GitHubReachedWriteInterval = time.Hour
 	GitHubReachedKey           = "github_reached_on"     // last successful request to GitHub
 	GitHubFailingSinceKey      = "github_failing_since"  // first failure since that, empty while it works
-	PingTimeout                = 2 * time.Second         // one request to an instance (manage ping)
+	PingTimeout                = 2 * time.Second         // one request to an instance (`instance check status`)
 	PortProbeTimeout           = 2 * time.Second         // the one request `on` sends to an instance's published port before starting it
 	GUIProbeTimeout            = 2 * time.Second         // one request from `gui connect` to the dashboard it tunnels to, to find or stop it
 	GUIConnectLimit            = 10 * time.Second        // how long `gui connect` waits for the remote dashboard to answer
@@ -1449,7 +1442,7 @@ const (
 	ImageOneOffNone     = "nothing to offer"
 
 	// History of chemOrc's own files (engine/history/history.go): a local git
-	// repository with no remote, off by default, turned on with `advanced
+	// repository with no remote, off by default, turned on with `system
 	// history enable`. It uses the system git binary; HistoryMinGitVersion is
 	// the oldest that honours GIT_CONFIG_GLOBAL, which keeps the user's own
 	// git configuration out. The repository lives in HistoryDirName below the
@@ -1505,7 +1498,7 @@ var (
 	// and Traefik both accept these names.
 	TLSGroups = []string{"X25519MLKEM768", "X25519", "secp256r1", "secp384r1"}
 	// ShibbolethSPKeyBitsAllowed are the RSA sizes the Shibboleth SP key
-	// may have (`--shibboleth-key-bits`); ShibbolethSPKeyBits is the default.
+	// may have (`sign-in shibboleth idp --key-bits`); ShibbolethSPKeyBits is the default.
 	ShibbolethSPKeyBitsAllowed = []int{3072, 4096}
 	// version number, here to allow override
 	VersionCLI = "3.0.0"
@@ -1563,7 +1556,7 @@ var (
 	// up (a first start can be slower than its health check allows, with
 	// nothing chemOrc can name it by). Variable for tests.
 	ELNUnhealthyLimit = 45 * time.Minute
-	// StartRetryPause is the pause before `instance on` runs compose up
+	// StartRetryPause is the pause before `on` runs compose up
 	// again after the ELN got healthy (StartUnhealthyRetries). Variable for
 	// tests.
 	StartRetryPause = 5 * time.Second
@@ -2295,7 +2288,7 @@ const WorkspaceLogReadOnly = "a log is read-only here: chemOrc appends to it and
 // dashboard's copy in) may hold, a form's own fields included.
 const CopyInMaxBytes = 4 << 30
 
-// StartUnhealthyRetries is how many times `instance on` runs compose up
+// StartUnhealthyRetries is how many times `on` runs compose up
 // again after it failed on an unhealthy ELN that then got healthy; a
 // failure on another unhealthy service is never retried.
 const StartUnhealthyRetries = 3

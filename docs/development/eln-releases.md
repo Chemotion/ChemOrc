@@ -277,14 +277,14 @@ listed.
   `.chemorc-images.json`, 0600, JSON, under a file lock like the cron-failure file, written
   only when `chem_orc.yml` exists and never in a dry run): not a log of pulls, but every image
   this installation *referenced*. `engine.CurrentImageRefs` reads every instance's three compose
-  files, the proxy's and Dozzle's compose files and `core.HelperImages`;
+  files, every companion's compose file (`core.Companions`) and `core.HelperImages`;
   `engine.RecordImageReferences` adds them, and the CLI calls it in the root pre-run and when
   `Execute` returns, the dashboard when the operation gate is taken and released. So whatever a
   command stops referencing is already in the record; it stays there ("ours, now stale").
   Format: `{"schema": 1, "one_off": "declined"|"done"|"nothing to offer", "one_off_time": …,
   "images": [{"ref", "ids", "first", "last", "by"}]}`; `ref` normalised like `docker image ls`
-  (`core.NormaliseImageRef`), `first`/`last` are days, `by` is `instance:<name>`, `proxy`,
-  `dozzle` or `helper`, `ids` the image IDs a listing saw for the ref (an old ID of a moved tag
+  (`core.NormaliseImageRef`), `first`/`last` are days, `by` is `instance:<name>`, a
+  companion's name (`proxy`, `dozzle`, …) or `helper`, `ids` the image IDs a listing saw for the ref (an old ID of a moved tag
   stays ours). Not in snapshots; uninstall removes it (the CLI reads it first to offer the
   images).
 - **The image history list** (`payload/image-history.yml`, `schema: 1`, `images: [{image,

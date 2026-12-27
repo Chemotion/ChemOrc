@@ -96,7 +96,7 @@ func handleTestPlace(c *marten.Ctx) error {
 	if err != nil {
 		return c.BadRequest(err.Error())
 	}
-	check, err := backup.CheckLocation(name, req.Kind, req.location(), req.Password)
+	check, err := backup.CheckPlace(name, req.Kind, req.location(), req.Password)
 	if err != nil {
 		return locationFailed(c, err)
 	}
@@ -121,7 +121,7 @@ func handleSetPlace(c *marten.Ctx) error {
 	if req.Local != nil {
 		l.Local = *req.Local
 	}
-	check, err := backup.SetLocation(name, req.Kind, l, req.Password, req.TakeOver)
+	check, err := backup.SetPlace(name, req.Kind, l, req.Password, req.TakeOver)
 	if errors.Is(err, backup.ErrArchivesOfOthers) {
 		others := check.Others
 		if others == nil {
@@ -163,7 +163,7 @@ func handleRemovePlace(c *marten.Ctx) error {
 	if (before.Location != "" || before.Problem != "") && !before.Local && !c.QueryBool("leaveOnlyCopies") {
 		return c.JSON(http.StatusConflict, marten.M{"error": backup.OnlyCopiesWarning(name, kind, where), "confirm": "leaveOnlyCopies"})
 	}
-	keptKey, err := backup.RemoveLocationKeeping(name, kind)
+	keptKey, err := backup.RemovePlace(name, kind)
 	if err != nil {
 		return c.ServerError(err.Error())
 	}

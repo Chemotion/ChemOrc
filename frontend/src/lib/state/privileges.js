@@ -7,6 +7,7 @@
 // that needs one (the CLI's --restart / prompt).
 
 import { reportError, readJSON } from "../util/http-error.js";
+import { runRequest } from "../util/run-request.js";
 import { createAreaFetcher } from "./load-state.svelte.js";
 import { getJSON, instancePath, sendJSON } from "./api.js";
 
@@ -32,10 +33,7 @@ export function createPrivilegesController({ notify, bindings }) {
   // restartNeeded) or null when it failed.
   async function setPrivileges(instanceName, level) {
     if (!instanceName) return null;
-    notify.setLoading(true);
-    notify.setError("");
-    notify.setSuccess("");
-    try {
+    return runRequest(notify, async () => {
       const res = await sendJSON(instancePath(instanceName, "privileges"), "POST", { level });
       const data = await readJSON(res);
       if (!res.ok) {
@@ -46,12 +44,7 @@ export function createPrivilegesController({ notify, bindings }) {
       notify.setSuccess(data.message || `Privileges set to ${level}.`);
       for (const w of data.warnings || []) notify.setError(w);
       return data;
-    } catch (e) {
-      notify.setError("Request failed: " + e.message);
-      return null;
-    } finally {
-      notify.setLoading(false);
-    }
+    }, "Request failed: ");
   }
 
   return { fetchPrivileges, setPrivileges, reset: fetcher.reset };

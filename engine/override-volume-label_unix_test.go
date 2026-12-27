@@ -47,7 +47,7 @@ func TestWriteOverrideComposeVolumeInspectLogLevel(t *testing.T) {
 			if err := os.WriteFile(core.JoinPath(instDir, core.ComposeFilename), []byte(compose), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			if err := composepkg.WriteOverrideCompose("fresh", map[string]string{"name": "fresh-123", "accessAddress": "http://localhost:4000"}); err != nil {
+			if err := composepkg.WriteOverrideCompose("fresh", composepkg.OrcInput{Name: "fresh-123", AccessAddress: "http://localhost:4000"}); err != nil {
 				t.Fatalf("WriteOverrideCompose: %v", err)
 			}
 

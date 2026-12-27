@@ -212,3 +212,26 @@ func TestInstanceRemoveNamesTheChosenFolders(t *testing.T) {
 		t.Error("the chosen folder went")
 	}
 }
+
+func TestInstanceRemove(t *testing.T) {
+	teardown := testSetup(t)
+	defer teardown()
+
+	// Create multiple instances so deletion is permitted
+	core.Conf.Set(core.JoinKey(core.InstancesWord, "otherinst", "name"), "otherinst-56789")
+	core.Conf.Set(core.JoinKey(core.InstancesWord, "otherinst", "port"), 4001)
+	_ = core.Conf.WriteConfig()
+
+	// Create temporary folder structure for removal to delete
+	_ = core.MkdirAllDefault(core.JoinPath(core.WorkDir, core.InstancesWord, "otherinst-56789"))
+
+	output := captureOutput(func() {
+		rootCmd.SetArgs([]string{"instance", "maintain", "remove", "--name", "otherinst", "--force"})
+		_ = rootCmd.Execute()
+	})
+
+	// Core removal should succeed
+	if strings.Contains(output, "fail") {
+		t.Errorf("remove failed, output: %s", output)
+	}
+}

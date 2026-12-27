@@ -16,6 +16,7 @@ import (
 func InstanceSetProxyRouting(givenName string, routed bool) (publicURL string, err error) {
 	done := core.ActionStart("instance proxy routing", givenName)
 	defer func() { done(err, recover()) }()
+	defer core.HoldInterrupt("change of the proxy routing of " + givenName)(&err)
 	inst, err := core.GetInstance(givenName)
 	if err != nil {
 		return "", err
@@ -62,6 +63,7 @@ func InstanceSetProxyRouting(givenName string, routed bool) (publicURL string, e
 func InstanceSetAddress(givenName, address string) (accessAddress, publicURL string, err error) {
 	done := core.ActionStart("instance address", givenName)
 	defer func() { done(err, recover()) }()
+	defer core.HoldInterrupt("change of the address of " + givenName)(&err)
 	if err = core.AddressValidate(address); err != nil {
 		return "", "", core.ToError("invalid address %q: %w", address, err)
 	}
@@ -120,7 +122,7 @@ func setWithOrcFile(givenName, name, key string, value any, accessAddress string
 			return nil
 		}
 		if errOrc = c.KeepFile(core.WorkPath(core.InstancesWord, name, core.OrcComposeFilename)); errOrc == nil {
-			errOrc = compose.WriteOverrideCompose(givenName, map[string]string{"name": name, "accessAddress": accessAddress})
+			errOrc = compose.WriteOverrideCompose(givenName, compose.OrcInput{Name: name, AccessAddress: accessAddress})
 		}
 		return errOrc
 	})

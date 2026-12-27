@@ -5,6 +5,7 @@
 // CLI's --restart / prompt).
 
 import { reportError, readJSON } from "../util/http-error.js";
+import { runRequest } from "../util/run-request.js";
 import { createAreaFetcher } from "./load-state.svelte.js";
 import { getJSON, instancePath, sendJSON } from "./api.js";
 
@@ -30,10 +31,7 @@ export function createNetworksController({ notify, bindings }) {
   // restartNeeded) or null when it failed.
   async function setNetworks(instanceName, mode) {
     if (!instanceName) return null;
-    notify.setLoading(true);
-    notify.setError("");
-    notify.setSuccess("");
-    try {
+    return runRequest(notify, async () => {
       const res = await sendJSON(instancePath(instanceName, "networks"), "POST", { mode });
       const data = await readJSON(res);
       if (!res.ok) {
@@ -43,12 +41,7 @@ export function createNetworksController({ notify, bindings }) {
       bindings.setNetworks(data);
       notify.setSuccess(data.message || `Networks set to ${mode}.`);
       return data;
-    } catch (e) {
-      notify.setError("Request failed: " + e.message);
-      return null;
-    } finally {
-      notify.setLoading(false);
-    }
+    }, "Request failed: ");
   }
 
   return { fetchNetworks, setNetworks, reset: fetcher.reset };

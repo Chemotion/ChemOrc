@@ -56,7 +56,7 @@ func upgradeSteps(t *testing.T) (*upgradeTestFixture, *stepTrace) {
 		t.Fatal(err)
 	}
 	coretest.SetArchivePassword(t, fx.internalName, "archive-secret")
-	if err := compose.WriteOverrideCompose(fx.givenName, map[string]string{"name": fx.internalName, "accessAddress": "http://localhost:4000"}); err != nil {
+	if err := compose.WriteOverrideCompose(fx.givenName, compose.OrcInput{Name: fx.internalName, AccessAddress: "http://localhost:4000"}); err != nil {
 		t.Fatal(err)
 	}
 	return fx, s

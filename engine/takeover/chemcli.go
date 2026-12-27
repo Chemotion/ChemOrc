@@ -352,8 +352,8 @@ func ChemCLIArchiveName(stamp string) string {
 // chemCLIArchiveMembers are the files the takeover's archive holds,
 // relative to the work folder and sorted: chem_cli.yml, each instance's
 // compose files, its shared/pullin .env and configuration files, and
-// chemCLI's leftovers. Not the volumes, nor the backups: the takeover
-// touches neither.
+// chemCLI's leftovers. Not the volumes, which the takeover does not touch,
+// nor the backups, which it only moves (moveBackups; undone with the rest).
 func chemCLIArchiveMembers(p ChemCLIPreview) []string {
 	members := []string{core.ChemCLI02ConfigFilename}
 	addRel := func(path string) {
@@ -890,8 +890,8 @@ func restoreChemCLIFile(root *os.Root, name string, content []byte, perm fs.File
 // users the current user's, writes the archive, writes each instance's
 // compose files as the preview sorted them (compose.yml from upstream,
 // compose.orc.yml from chemCLI's part, compose.override.yml from what was
-// done by hand, and COMPOSE_FILE in .env),
-// writes chem_orc.yml, and retires chemCLI's compose files and
+// done by hand, and COMPOSE_FILE in .env), moves chemCLI's backups into the
+// folders of the snapshots (moveBackups), writes chem_orc.yml, and retires chemCLI's compose files and
 // chem_cli.yml (old.<stamp>.chem_cli.yml). Any failure undoes it all: the
 // renames go back, the new files go, the archived files are restored byte
 // for byte, the archive itself is removed. Instance folders never move.
@@ -1090,7 +1090,8 @@ func TakeOverChemCLI(p ChemCLIPreview) (ChemCLITakeover, error) {
 
 // writeTakenOverConfig writes chem_orc.yml from chemCLI's configuration:
 // the selected instance and, per instance, its name, port, image and web
-// address. The rest is dropped on purpose: cli_state.patches only ever
+// address, a backup folder mounted by hand, and every service of its compose
+// file as on. The rest is dropped on purpose: cli_state.patches only ever
 // recorded fix-173-ketcher (a compose fix for ELN 1.7.3, superseded by any
 // later upgrade; `chemotion patch list` in the container is the record
 // now), kind was always "production", and the update check starts afresh.

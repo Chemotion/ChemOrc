@@ -1,12 +1,12 @@
 package core
 
 import (
-	"bytes"
 	"errors"
-	"go.yaml.in/yaml/v3"
 	"os"
 	"strings"
 	"sync"
+
+	"go.yaml.in/yaml/v3"
 )
 
 // guardConfigWrite takes what a write of chem_orc.yml needs and returns what
@@ -246,16 +246,11 @@ func DeleteConfigKey(path ...string) error {
 	}
 	DeleteMapKey(parent, path[len(path)-1])
 
-	var buf bytes.Buffer
-	enc := yaml.NewEncoder(&buf)
-	enc.SetIndent(2)
-	if err := enc.Encode(&doc); err != nil {
+	content, err := EncodeYaml(&doc)
+	if err != nil {
 		return ToError("failed to remove %s from the configuration: %w", what, err)
 	}
-	if err := enc.Close(); err != nil {
-		return ToError("failed to remove %s from the configuration: %w", what, err)
-	}
-	if err := WriteFileAtomic(cfgPath, buf.Bytes(), PrivateFileMode); err != nil {
+	if err := WriteFileAtomic(cfgPath, content, PrivateFileMode); err != nil {
 		return err
 	}
 	// the file was checked to be what this process read, so what it holds
@@ -263,7 +258,7 @@ func DeleteConfigKey(path ...string) error {
 	if err := Conf.Replace(strings.Join(path, "."), nil); err != nil {
 		LogDebugErr(err, "Could not drop %s from the configuration in memory", what)
 	}
-	Conf.Saw(buf.Bytes())
+	Conf.Saw(content)
 	return nil
 }
 

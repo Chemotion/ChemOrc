@@ -1,7 +1,6 @@
 package config
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,7 +20,7 @@ import (
 // Why the whole file: the ELN copies a pulled-in file over the image's own
 // (eln's configure.sh, at every start), so a file that held only the changed
 // keys would drop everything else the image's file has. On 4.x spectra.yml
-// keeps the ChemSpectra address under shared: only (plan 21h).
+// keeps the ChemSpectra address under shared: only.
 
 // Sections of a Rails config file. Rails' config_for merges shared: into the
 // section of the environment it runs in; the ELN runs in production.
@@ -108,16 +107,8 @@ func parseYAMLDocument(raw string) (*yaml.Node, error) {
 // renderYAMLDocument writes a document back, 2-space indented like the
 // image's own files.
 func renderYAMLDocument(doc *yaml.Node) (string, error) {
-	var buf bytes.Buffer
-	enc := yaml.NewEncoder(&buf)
-	enc.SetIndent(2)
-	if err := enc.Encode(doc); err != nil {
-		return "", err
-	}
-	if err := enc.Close(); err != nil {
-		return "", err
-	}
-	return buf.String(), nil
+	content, err := core.EncodeYaml(doc)
+	return string(content), err
 }
 
 func isNull(n *yaml.Node) bool {

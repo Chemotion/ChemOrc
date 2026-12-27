@@ -1,7 +1,6 @@
 package core
 
 import (
-	"bytes"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -45,14 +44,11 @@ func RedactYAML(content []byte) []byte {
 		return []byte(RedactText(string(content)))
 	}
 	redactYAMLDocument(&doc)
-	var out bytes.Buffer
-	enc := yaml.NewEncoder(&out)
-	enc.SetIndent(2)
-	if err := enc.Encode(&doc); err != nil {
+	out, err := EncodeYaml(&doc)
+	if err != nil {
 		return []byte(RedactText(string(content)))
 	}
-	_ = enc.Close()
-	return out.Bytes()
+	return out
 }
 
 // IsSecretFile reports whether the file at path holds one of chemOrc's own

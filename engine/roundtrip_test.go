@@ -239,7 +239,10 @@ func TestConfigRoundTrip_StructuredConfigSetDelete(t *testing.T) {
 func TestConfigRoundTrip_ConfigureServiceAndOverride(t *testing.T) {
 	coretest.StubDockerOK(t)
 	// WriteOverrideCompose leaves the instance's service keys as they are.
-	configRoundTrip(t, func() error { instanceFolder(t, "alpha-a1b2c3"); return compose.WriteOverrideCompose("alpha", nil) },
+	configRoundTrip(t, func() error {
+		instanceFolder(t, "alpha-a1b2c3")
+		return compose.WriteOverrideCompose("alpha", compose.OrcInput{})
+	},
 		func(t *testing.T, onDisk *viper.Viper) {
 			if !onDisk.GetBool("instances.alpha.services.spectra.enabled") {
 				t.Error("services.spectra lost")
@@ -247,7 +250,8 @@ func TestConfigRoundTrip_ConfigureServiceAndOverride(t *testing.T) {
 		}, assertBaselineInstancesIntact)
 	configRoundTrip(t, func() error {
 		instanceFolder(t, "alpha-a1b2c3")
-		return compose.ConfigureService("alpha", "spectra", false)
+		_, err := compose.ToggleService("alpha", "spectra", false)
+		return err
 	},
 		func(t *testing.T, onDisk *viper.Viper) {
 			if onDisk.GetBool("instances.alpha.services.spectra.enabled") {
@@ -263,7 +267,7 @@ func TestConfigRoundTrip_InstanceCreate(t *testing.T) {
 		if err := core.WriteFileDefault(compose, []byte(callsiteCompose)); err != nil {
 			return err
 		}
-		return InstanceCreate(map[string]string{"givenName": "gamma", "name": "gamma-0a0b0c", "accessAddress": "http://localhost", "use": compose})
+		return InstanceCreate(&NewInstance{GivenName: "gamma", Name: "gamma-0a0b0c", AccessAddress: "http://localhost", Use: compose})
 	}, func(t *testing.T, onDisk *viper.Viper) {
 		if onDisk.GetString("instances.gamma.name") != "gamma-0a0b0c" || onDisk.GetString("instances.gamma.image") == "" {
 			t.Errorf("new instance not stored: %v", onDisk.Get("instances.gamma"))

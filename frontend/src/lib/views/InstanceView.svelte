@@ -1,6 +1,6 @@
 <script>
   // The Instance page: a header with the instance's state and backup
-  // freshness, one list of every operation on it, and — apart, at the bottom —
+  // freshness, one list of every operation on it, and, apart from them,
   // what removed instances left in this installation.
   import { onDestroy, untrack } from "svelte";
   import OpEntry from "../components/OpEntry.svelte";

@@ -22,7 +22,7 @@ type WorkspaceFile struct {
 	// suffix and is not the name the instance routes take.
 	Instance string `json:"instance,omitempty"`
 	// Secret: one of chemOrc's own backup credentials. It is listed, but its
-	// content is only shown in a terminal (see secretFileHint).
+	// content is only shown in a terminal (see SecretFileHint).
 	Secret bool `json:"secret,omitempty"`
 }
 

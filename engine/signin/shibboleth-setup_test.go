@@ -107,6 +107,17 @@ func TestShibbolethSetupSteps(t *testing.T) {
 
 // TestShibbolethRegistration: a registration holds for the address and the
 // IdP it was made for.
+// The guide promises a change of the proxy's type only where chemOrc makes it.
+func TestShibbolethProxyStepFollowsTheTypeChange(t *testing.T) {
+	for _, proxyType := range []string{"nginx", "traefik"} {
+		step := shibProxyStep(proxy.ProxySettings{Type: proxyType, SSL: core.SSLSelfSigned}, true, true, 1)
+		refused := proxy.CheckTypeSwitch(proxyType, "apache") != nil
+		if refused != (step.State == StepProblem) || refused == strings.Contains(step.Text, "changes it to Apache") {
+			t.Errorf("%s (change refused: %t): %s: %s", proxyType, refused, step.State, step.Text)
+		}
+	}
+}
+
 func TestShibbolethRegistration(t *testing.T) {
 	shibFixture(t, shibOn, `{"settings":null,"others":[],"accounts":0}`, "")
 	_, guide := states(t)

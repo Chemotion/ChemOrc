@@ -155,7 +155,8 @@ func stringDescribed(msg, description, def string, validate func(string) error) 
 var prompter Prompter = huhPrompter{}
 
 // quietMode reports whether the CLI is in scripted (non-interactive) mode.
-// This is the single source of the interactivity decision: --quiet drives it, there is no TTY autodetection.
+// Without --quiet a question still needs a terminal on stdin, and fails
+// without one (errNoTerminal).
 func quietMode() bool {
 	return core.Conf.GetBool(core.JoinKey(core.StateWord, "quiet"))
 }
@@ -187,7 +188,6 @@ func console(a ...any) {
 
 // resolveString returns a required string: the flag value if the user set it
 // (validated), otherwise an interactive prompt, otherwise an error in quiet mode.
-// It replaces the per-handler flag-or-prompt-or-fatal dance at call sites.
 func resolveString(cmd *cobra.Command, flag, msg string, validate func(string) error) (string, error) {
 	if flagChanged(cmd, flag) {
 		v := flagVal(cmd, flag)

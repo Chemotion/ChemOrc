@@ -187,7 +187,7 @@ func WriteParcelRequest(givenName, target, format, outPath string) (req ParcelRe
 		core.LogInfo("[DRY-RUN] Would write the parcel request of %s (ELN %s, %s, %d image(s)) to %s.", givenName, req.TargetElnVersion, req.Platform, len(req.Images()), outPath)
 		return req, nil
 	}
-	if err := writeNewFile(outPath, content, 0644); err != nil {
+	if err := core.WriteNewFile(outPath, content, 0644); err != nil {
 		return ParcelRequest{}, core.ToError("failed to write the parcel request %s: %w", outPath, err)
 	}
 	core.LogInfo("Parcel request of %s (ELN %s, %s, %d image(s)) written to %s.", givenName, req.TargetElnVersion, req.Platform, len(req.Images()), outPath)

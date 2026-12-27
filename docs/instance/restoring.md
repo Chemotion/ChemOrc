@@ -25,7 +25,8 @@ restoring the newest snapshot brings the old state back. There is no way back in
    - Should the **backups move** to the new instance?
    - Should the **backup schedules move**? (The retired instance keeps none either way. If the backups stay
      with it, so do their remote places, and the schedules move without the clean-up of those places.)
-   - Should the **old instance be removed** once the new one runs? Asked only when it was running.
+   - Should the **old instance be removed** once the new one runs? If not, it is kept, turned off. (The command line
+     asks this only when the old instance was running.)
 4. chemOrc turns the old instance off, builds the new one, starts it, and lists the names that changed
    (internal name, containers, volumes) for scripts that use them.
 5. Look at the restored ELN. If you kept the retired instance, remove it when you no longer need it
@@ -79,6 +80,7 @@ backup schedule), keys and compose files, and every archive carries the same.
 
 - `instances/*/backup/`: the snapshot sets (all files of a set together);
 - `instances/*/archive/`: the restic repositories;
+- the folders you chose for backups elsewhere, if any (`backup_folders` in `chem_orc.yml` names them);
 - the `instances/<internal-name>.removed-<YYYYMMDD-HHMMSS>/` folders of removed instances, if you
   want those back too;
 - your copy of `chem_orc.credentials`: without it the archives and the encrypted snapshots

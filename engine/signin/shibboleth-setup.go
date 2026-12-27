@@ -3,8 +3,6 @@ package signin
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -142,48 +140,15 @@ SELECT json_build_object(
 // a Rails command.
 func readELNSignIns(givenName string) (elnSignIns, error) {
 	var found elnSignIns
-	dir := core.WorkPath(core.InstancesWord, core.GetInternalName(givenName))
-	out, err := core.ExecCommandDir(dir, nil, core.Virtualizer, "compose", "exec", "-T", core.ServiceDB,
-		"psql", "-X", "-U", "postgres", "-d", core.ElnDatabaseName, "-v", "ON_ERROR_STOP=1", "-tA", "-c", elnSignInsQuery)
-	if err != nil {
-		return found, core.ToError("could not read the sign-in settings of %s: %w", givenName, err)
-	}
-	if err := json.Unmarshal([]byte(strings.TrimSpace(string(out))), &found); err != nil {
-		return found, core.ToError("could not understand the sign-in settings of %s: %w", givenName, err)
-	}
-	return found, nil
+	err := askELNDatabase(givenName, elnSignInsQuery, &found)
+	return found, err
 }
 
 // elnButton asks the running ELN for the label of its Shibboleth button, ""
 // when it shows none: the ELN reads its setting only when it starts. A seam
 // for tests.
 var elnButton = func(givenName string) (label string, err error) {
-	client := core.NetClient()
-	client.Timeout = core.ShibbolethCheckTimeout
-	resp, err := client.Get(strings.TrimRight(core.InstancePingURL(givenName), "/") + core.ELNSignInServicesPath)
-	if err != nil {
-		return "", err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("the ELN answered %s", resp.Status)
-	}
-	var answer struct {
-		Providers map[string]struct {
-			Label string `json:"label"`
-		} `json:"omniauth_providers"`
-	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, core.IdpMetadataMaxBytes)).Decode(&answer); err != nil {
-		return "", err
-	}
-	button, ok := answer.Providers["shibboleth"]
-	if !ok {
-		return "", nil
-	}
-	if button.Label == "" {
-		return "Shibboleth", nil
-	}
-	return button.Label, nil
+	return elnButtonLabel(givenName, "shibboleth", "Shibboleth")
 }
 
 // registeredAs is what an IdP knows an instance by.
@@ -318,7 +283,7 @@ func ShibbolethSetup() (ShibbolethGuide, error) {
 			}
 		}
 		inst.registrationMail()
-		inst.Steps = []SetupStep{shibRegisterStep(inst, ready), shibSignInStep(inst, f.Own(), ready, up, button, errELN), shibTestStep(inst, button)}
+		inst.Steps = []SetupStep{shibRegisterStep(inst, ready), shibSignInStep(inst, f.Own(), ready, up, button, errELN), signInTestStep("Shibboleth", inst.Accounts, button)}
 		guide.Instances = append(guide.Instances, inst)
 	}
 	return guide, nil
@@ -383,6 +348,8 @@ func shibProxyStep(settings proxy.ProxySettings, configured, running bool, route
 		step.State, step.Text = StepTodo, "No instance has a public address, such as https://eln.example.org. Give it one in the instance's settings: the IdP knows the instance by it."
 	case !core.ProxyHTTPS(settings.SSL):
 		step.State, step.Text = StepProblem, "The proxy has no HTTPS. Names and e-mail addresses would travel unencrypted, and most IdPs refuse such a service. Configure the proxy with a certificate first."
+	case proxy.CheckTypeSwitch(settings.Type, "apache") != nil:
+		step.State, step.Text = StepProblem, core.ToSprintf("The proxy is %s. Only Apache can do Shibboleth, and %s doesn't change this proxy to Apache. Remove the proxy and set it up again with Apache.", settings.Type, core.NameCLI)
 	case settings.Type != "apache":
 		step.Text = core.ToSprintf("The proxy is %s. Only Apache can do Shibboleth, so the next step changes it to Apache and keeps its ports and the kind of certificate.", settings.Type)
 	case !running:
@@ -440,21 +407,6 @@ func shibSignInStep(inst ShibbolethInstance, own, ready, up bool, button string,
 		step.State, step.Text = StepWaiting, "The setting is saved. Restart the instance: the ELN reads it only when it starts."
 	default:
 		step.Text = "The ELN shows no Shibboleth button yet. It has to be switched on and the instance restarted."
-	}
-	return step
-}
-
-func shibTestStep(inst ShibbolethInstance, button string) SetupStep {
-	step := SetupStep{Key: "test", Title: "Try it", State: StepTodo}
-	switch {
-	case inst.Accounts == 1:
-		step.State, step.Text = StepDone, "1 account has signed in with Shibboleth."
-	case inst.Accounts > 1:
-		step.State, step.Text = StepDone, core.ToSprintf("%d accounts have signed in with Shibboleth.", inst.Accounts)
-	case button == "":
-		step.Text = "This comes after the ELN shows its button."
-	default:
-		step.Text = "Nobody has signed in with Shibboleth yet. Run the checks, then sign in yourself in a private browser window."
 	}
 	return step
 }
@@ -529,7 +481,12 @@ func EnableShibboleth(source string, content []byte, contact *string, keyBits in
 	wasRunning := len(proxy.OwnPorts()) > 0
 	core.LogDecision("", "shibboleth idp").Str("idp", report.EntityID).Str("source", source).Str("proxy_before", settings.Type).Bool("running", wasRunning).
 		Str("choice", "configure the proxy").Str("reason", "asked for").Msg("Setting the proxy up for Shibboleth.")
-	if err = proxy.ConfigureProxyAt(0, "apache", settings.HTTPPort, settings.HTTPSPort, settings.SSL, settings.SSLEmail, true, source, keyBits, f.Contact, nil); err != nil {
+	want := proxy.ProxySettings{
+		Type: "apache", HTTPPort: settings.HTTPPort, HTTPSPort: settings.HTTPSPort,
+		SSL: settings.SSL, SSLEmail: settings.SSLEmail,
+		Shibboleth: true, IdpMetadata: source, ShibbolethKeyBits: keyBits, ShibbolethContact: f.Contact,
+	}
+	if err = proxy.ConfigureProxy(want, nil); err != nil {
 		return settings.Type, report, err
 	}
 	if core.DryRun() {

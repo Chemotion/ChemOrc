@@ -73,7 +73,7 @@ describe("Refresh beside the heading", () => {
     });
     const onStatus = vi.fn();
     const notify = { setLoading: vi.fn(), setError: vi.fn(), setSuccess: vi.fn() };
-    const backups = createBackupsState({ notify, getSelectedInstance: () => "first", getCurrentPage: () => "backups", onArchiveLocationChanged: onStatus });
+    const backups = createBackupsState({ notify, getSelectedInstance: () => "first", getCurrentPage: () => "backups", onArchivePlaceChanged: onStatus });
     render(BackupsPage, { backups });
     await backups.fetchBackupSchedule();
     backups.snapshotVerify = true;

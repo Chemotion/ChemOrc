@@ -7,6 +7,7 @@
 // or runs. Runes state like system-settings.svelte.js; toast/loading
 // feedback goes back through the caller's `notify` callbacks.
 import { reportError, readJSON } from "../util/http-error.js";
+import { beginRequest } from "../util/run-request.js";
 import { createLoad } from "./load-state.svelte.js";
 import { getJSON, sendJSON } from "./api.js";
 
@@ -74,9 +75,7 @@ export function createOnboardingState({ notify, onAnswered = () => {} }) {
     // a page read on its way would land after this answer with the state before it
     readLoad.reset();
     busyStep = step;
-    notify.setLoading(true);
-    notify.setError("");
-    notify.setSuccess("");
+    beginRequest(notify);
     try {
       const res = await sendJSON(`/api/system/onboarding/${step}`, "POST", { choice, ...more });
       const data = await readJSON(res);

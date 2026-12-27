@@ -22,17 +22,12 @@ type Instance struct {
 	// Privileges is PrivilegesMinimal or PrivilegesStandard ("" when not
 	// recorded; InstancePrivileges reads it).
 	Privileges string `mapstructure:"privileges"`
-	// Config holds the structured content of optional ELN config files
-	// (shared/pullin/config/*.yml, .env), keyed by kind: "spectra",
-	// "ketcher_service", "indigo_service", "sds_text_service", "env" ("converter" is
-	// deliberately excluded — its real shape uses a YAML merge-key `shared:`
-	// block plus a list-valued field, kept on the old raw-file-edit path
-	// instead, see engine/config/key-edit.go). chem_orc.yml is the source
-	// of truth for these; the actual files are rendered from this on save
-	// (engine/config/key-edit.go's render* functions), not hand-edited.
-	// Each kind is a map, except "env": that one is a list of "KEY=VALUE"
-	// strings, because Viper lowercases map keys and environment variable
-	// names are case-sensitive (see envList/envMap in config.go).
+	// Config records the keys set through chemOrc in the ELN's config files:
+	// per kind ("spectra", "converter", "env" and the others of
+	// engine/config) a list of "key=value" - a list, because Viper lowercases
+	// map keys and environment variable names are case-sensitive. The files
+	// are edited in place; a full upgrade renders them again from the new
+	// image's file and these keys.
 	Config map[string]any `mapstructure:"config,omitempty"`
 	// Retired marks an instance a restore replaced (see Retired).
 	Retired *Retired `mapstructure:"retired,omitempty"`
@@ -64,6 +59,17 @@ func GetInstance(givenName string) (Instance, error) {
 		return Instance{}, err
 	}
 	return inst, nil
+}
+
+// AccessAddressOf is the recorded web address of an instance, read raw when
+// its section can't be read whole.
+func AccessAddressOf(givenName string) string {
+	inst, err := GetInstance(givenName)
+	if err != nil {
+		LogDebugErr(err, "Could not read the settings of %s; taking its address alone", givenName)
+		return Conf.GetString(JoinKey(InstancesWord, givenName, "accessAddress"))
+	}
+	return inst.AccessAddress
 }
 
 // currentInstanceMu guards writes to CurrentInstance that can run while the

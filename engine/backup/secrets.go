@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/Chemotion/chemOrc/core"
+	"github.com/Chemotion/chemOrc/engine/compose"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -18,12 +19,18 @@ const (
 	SecretConverterKey = "CONVERTER_SECRET_KEY"
 )
 
-// SecretDetails maps each secrets-file key to the details key
-// WriteOverrideCompose takes it from when it writes a new override.
-var SecretDetails = map[string]string{
-	SecretKeyBase:      "secret_key_base",
-	SecretOTPKey:       "otp_secret_key",
-	SecretConverterKey: "converter_secret",
+// keyOf is where keys holds the secret a secrets file calls name; nil when
+// it is none of them.
+func keyOf(keys *compose.InstanceKeys, name string) *string {
+	switch name {
+	case SecretKeyBase:
+		return &keys.SecretKeyBase
+	case SecretOTPKey:
+		return &keys.OTPSecretKey
+	case SecretConverterKey:
+		return &keys.ConverterSecret
+	}
+	return nil
 }
 
 // InstanceSecrets reads the keys an instance's database depends on from its
@@ -128,16 +135,17 @@ func LoadBackupSecrets(path string) (map[string]string, error) {
 	defer f.Close()
 	secrets := map[string]string{}
 	scanner := bufio.NewScanner(f)
-	for scanner.Scan() {
+	for number := 1; scanner.Scan(); number++ {
 		line := strings.TrimSpace(scanner.Text())
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
 		k, v, ok := strings.Cut(line, "=")
 		if !ok {
-			return nil, core.ToError("%s: not a KEY=value line: %q", path, line)
+			// the line is not shown: it can be a part of a key
+			return nil, core.ToError("%s: line %d is not a KEY=value line", path, number)
 		}
-		if _, known := SecretDetails[k]; known {
+		if keyOf(&compose.InstanceKeys{}, k) != nil {
 			secrets[k] = v
 		}
 	}
@@ -154,12 +162,12 @@ func SecretsPathForDump(dbPath string) string {
 	return SetFileFor(dbPath, core.SnapshotSecretsSuffix)
 }
 
-// ApplyBackupSecrets puts the secrets into details for WriteOverrideCompose,
-// without replacing a key a caller has already set there.
-func ApplyBackupSecrets(details map[string]string, secrets map[string]string) {
-	for k, v := range secrets {
-		if dk := SecretDetails[k]; dk != "" && details[dk] == "" && v != "" {
-			details[dk] = v
+// ApplyBackupSecrets puts the secrets into keys, without replacing a key a
+// caller has already set there.
+func ApplyBackupSecrets(keys *compose.InstanceKeys, secrets map[string]string) {
+	for name, v := range secrets {
+		if key := keyOf(keys, name); key != nil && *key == "" {
+			*key = v
 		}
 	}
 }

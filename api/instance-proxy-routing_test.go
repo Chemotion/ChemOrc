@@ -44,7 +44,7 @@ func TestProxyRoutingRoute(t *testing.T) {
 	core.LookupHost = func(string) ([]string, error) { return []string{"192.0.2.1"}, nil }
 	t.Cleanup(func() { core.LookupHost = origLookup })
 	core.Conf.Set(core.JoinKey(core.InstancesWord, "testinst", "accessAddress"), "http://eln.example.org:4000")
-	if err := proxy.ConfigureProxy("nginx", 80, 443, "none", "", false, "", 0); err != nil {
+	if err := proxy.ConfigureProxy(proxy.ProxySettings{Type: "nginx", HTTPPort: 80, HTTPSPort: 443, SSL: "none"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := decodeRouting(t, doRequest(t, "GET", "/api/instances/testinst/address", "").Body.Bytes()); got["routed"] != true || got["noProxy"] != false {

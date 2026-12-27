@@ -2,20 +2,16 @@ package proxy
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/Chemotion/chemOrc/core"
 )
 
-// GenerateTraefikCompose is the Traefik proxy's compose file with the
-// dashboard on its default port.
-func GenerateTraefikCompose(httpPort, httpsPort int, sslType string, sslEmail string) string {
-	return GenerateTraefikComposeAt(core.TraefikDashboardDefaultPort, httpPort, httpsPort, sslType, sslEmail)
-}
-
-// GenerateTraefikComposeAt is GenerateTraefikCompose with the dashboard on
+// GenerateTraefikCompose writes Traefik's compose file, with its dashboard on
 // dashboardPort of this machine's loopback address (0: the default).
-func GenerateTraefikComposeAt(dashboardPort, httpPort, httpsPort int, sslType string, sslEmail string) string {
+func GenerateTraefikCompose(dashboardPort, httpPort, httpsPort int, sslType string, sslEmail string) string {
 	if dashboardPort <= 0 {
 		dashboardPort = core.TraefikDashboardDefaultPort
 	}
@@ -206,4 +202,38 @@ func traefikRouterEntry(router, host, sslType string) []string {
 func traefikUploadTimeout(entrypoint string) string {
 	return fmt.Sprintf("      - \"--entrypoints.%s.transport.respondingtimeouts.readtimeout=%ds\"\n",
 		entrypoint, int(core.ProxyUploadTimeout.Seconds()))
+}
+
+// writeTraefikFiles writes what Traefik needs (see writeProxyFiles).
+func writeTraefikFiles(proxyDir string, settings ProxySettings) error {
+	// Remove nginx.conf if exists
+	_ = os.Remove(filepath.Join(proxyDir, "nginx.conf"))
+
+	// The dynamic file: the TLS policy, and the custom certificate
+	if dynamicConf := GenerateTraefikDynamicConf(settings.SSL); dynamicConf != "" {
+		dynamicDir := filepath.Join(proxyDir, "traefik_dynamic")
+		if err := os.MkdirAll(dynamicDir, 0755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(dynamicDir, "dynamic.yml"), []byte(dynamicConf), 0644); err != nil {
+			return err
+		}
+	} else {
+		_ = os.RemoveAll(filepath.Join(proxyDir, "traefik_dynamic"))
+	}
+	// Traefik's ACME client keeps its certificates itself (acme.json):
+	// no certbot placeholder.
+	if settings.SSL != core.SSLLetsEncrypt {
+		if err := ensureProxyCertificate(proxyDir, settings.SSL, "Traefik"); err != nil {
+			return err
+		}
+	}
+
+	if err := os.WriteFile(filepath.Join(proxyDir, "pages.conf"), []byte(generateStatePagesConf()), 0644); err != nil {
+		return err
+	}
+
+	// Generate global Traefik compose.yml
+	composeContent := GenerateTraefikCompose(settings.DashboardPort, settings.HTTPPort, settings.HTTPSPort, settings.SSL, settings.SSLEmail)
+	return writeProxyCompose(proxyDir, composeContent, settings)
 }

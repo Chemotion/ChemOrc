@@ -33,7 +33,8 @@ further dependency is one more thing that can be missing or outdated.
 
 chemOrc runs when somebody calls it and then ends. Docker brings the instances back after a reboot;
 the system's own scheduler (cron, or the Task Scheduler on Windows) starts scheduled jobs. The
-dashboard is a program you start, and it stops by itself when nobody uses it.
+dashboard is a program you start, and it stops by itself when nobody uses it (`gui headless`, for
+use from another computer, runs until it is stopped).
 
 **Why:** a permanent service with control over Docker would be a permanent target, and would need
 updates, monitoring and an installer for each system.
@@ -64,7 +65,7 @@ repositories of other projects. Tools for developers read those when a release i
 | File | Owner |
 | --- | --- |
 | `compose.yml` | The ELN release. Kept as released |
-| `compose.orc.yml` | chemOrc. Written as a whole each time |
+| `compose.orc.yml` | chemOrc. Written again whenever a setting changes |
 | `compose.override.yml` | The administrator. chemOrc never changes it, and it has the last word |
 
 **Why:** with one shared file, every upgrade has to guess which lines are whose. With an owner for each
@@ -91,7 +92,7 @@ from them.
 ### Uninstalling removes everything except backups
 
 What chemOrc created, it removes: containers, networks, volumes, scheduled jobs, its own files. Backups
-and archives stay. So does the empty crontab lock file in the user's cache folder
+and archives stay, and with them the credentials file that opens them. So does the empty crontab lock file in the user's cache folder
 (`chemorc/crontab.lock`), which other work folders of the same user use too.
 
 **Why:** people try a tool more readily if they can get rid of it. Research data is the exception,
@@ -209,7 +210,8 @@ to become the week's or month's. In the end nothing old is left.
 
 **Why:** with encryption, a lost key means lost data, for good. That is a decision for the
 administrator, with the warning in front of them. Archives are always encrypted, because
-they are made to leave the computer; their password is stored with the instance and its snapshots.
+they are made to leave the computer; their password is in the credentials file only, so keep a copy
+of that file.
 
 ### Large files are streamed
 
@@ -222,7 +224,7 @@ Dumps, archives and uploads pass through in pieces and are never held in memory 
 ### Grouped by what it acts on
 
 `instance` acts on one instance, `system` on the installation. Menus have few entries, and
-only `on`, `off`, `restart` and `switch` are at the top.
+only `on`, `off`, `restart`, `switch` and `gui` are at the top.
 
 **Why:** a flat list had grown until nobody found anything.
 **Cost:** commands of chemCLI 0.2 moved. The old names aren't kept, because two names for one thing
@@ -329,7 +331,7 @@ chemOrc doesn't put them into the arguments of the programs it starts, and doesn
 
 **Why:** every user of a computer can see the arguments of running programs, and logs are sent to
 helpers.
-**Exceptions:** `--password` for a new ELN user and `--token` exist because scripts need them.
+**Exceptions:** `--password` for ELN users and `--token` exist because scripts need them.
 Their help names the safer way where there is one.
 
 ### No shell between chemOrc and Docker

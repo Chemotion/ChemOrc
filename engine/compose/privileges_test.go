@@ -80,7 +80,7 @@ func setPriv(t *testing.T, level string) (PrivilegesState, bool) {
 
 func writeOrc(t *testing.T) {
 	t.Helper()
-	if err := WriteOverrideCompose("priv", map[string]string{"name": "priv-1", "accessAddress": "http://localhost"}); err != nil {
+	if err := WriteOverrideCompose("priv", OrcInput{Name: "priv-1", AccessAddress: "http://localhost"}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -147,7 +147,7 @@ func TestPrivilegesFollowAServiceTurnedOff(t *testing.T) {
 	path := privInstance(t, "services: {}\n", core.AdminComposeContent)
 	stubComposeRm(t, nil)
 	setPriv(t, core.PrivilegesMinimal)
-	if err := ConfigureService("priv", "converter", false); err != nil {
+	if _, err := ToggleService("priv", "converter", false); err != nil {
 		t.Fatal(err)
 	}
 	orc := readFile(t, filepath.Join(filepath.Dir(path), core.OrcComposeFilename))
@@ -157,7 +157,7 @@ func TestPrivilegesFollowAServiceTurnedOff(t *testing.T) {
 	if st, _ := ReadPrivileges("priv"); slices.Contains(st.Services, "converter") || !slices.Contains(st.Services, "eln") {
 		t.Errorf("services after turning converter off: %v", st.Services)
 	}
-	if err := ConfigureService("priv", "converter", true); err != nil {
+	if _, err := ToggleService("priv", "converter", true); err != nil {
 		t.Fatal(err)
 	}
 	if st, _ := ReadPrivileges("priv"); !slices.Contains(st.Services, "converter") {

@@ -259,7 +259,7 @@ func TestTakeOverChemCLIHandContentSurvivesStartAndUpgrade(t *testing.T) {
 	}
 	// `on` and `instance upgrade` rewrite chemOrc's file through this.
 	for _, run := range []string{"on", "upgrade"} {
-		if err := compose.WriteOverrideCompose("proxied", map[string]string{"name": fixtureProxied, "accessAddress": "https://proxied.eln.example.org"}); err != nil {
+		if err := compose.WriteOverrideCompose("proxied", compose.OrcInput{Name: fixtureProxied, AccessAddress: "https://proxied.eln.example.org"}); err != nil {
 			t.Fatalf("%s: %v", run, err)
 		}
 		if after, _ := os.ReadFile(admin); string(after) != string(before) {

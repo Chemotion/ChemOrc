@@ -1,6 +1,6 @@
 // Services (the list of an instance's services) + Configs (per-instance
-// config file editor) domain logic. Plain (non-runes) module, same "extract
-// logic, not state" shape as session.js: the state lives in
+// config file editor) domain logic. A plain (non-runes) module of
+// logic without state, like session.js: the state lives in
 // instance-areas.svelte.js, which passes setter callbacks (`bindings`) for the
 // fields this module writes.
 
@@ -9,6 +9,7 @@
 // its own copy of that list.
 
 import { reportError, readJSON } from "../util/http-error.js";
+import { runRequest } from "../util/run-request.js";
 
 // .env is edited key by key too, but has no sections.
 const ENV_KIND = "env";
@@ -154,10 +155,7 @@ export function createServicesConfigsController({ notify, bindings }) {
 
   async function setStructuredConfigValue(instanceName, kind, key, value, section) {
     if (!instanceName || !kind || !key) return null;
-    notify.setLoading(true);
-    notify.setError("");
-    notify.setSuccess("");
-    try {
+    return runRequest(notify, async () => {
       const res = await sendJSON(instancePath(instanceName, "config", kind), "POST", section ? { key, value, section } : { key, value });
       const data = await readJSON(res);
       if (res.ok) {
@@ -168,20 +166,12 @@ export function createServicesConfigsController({ notify, bindings }) {
       }
       reportError(res, data, notify.setError, `Failed to save configuration key ${key}`);
       return null;
-    } catch (e) {
-      notify.setError("Request failed: " + e.message);
-      return null;
-    } finally {
-      notify.setLoading(false);
-    }
+    }, "Request failed: ");
   }
 
   async function deleteStructuredConfigKey(instanceName, kind, key, section) {
     if (!instanceName || !kind || !key) return null;
-    notify.setLoading(true);
-    notify.setError("");
-    notify.setSuccess("");
-    try {
+    return runRequest(notify, async () => {
       const res = await apiFetch(
         `${instancePath(instanceName, "config", kind)}?key=${encodeURIComponent(key)}${section ? `&section=${encodeURIComponent(section)}` : ""}`,
         { method: "DELETE" }
@@ -195,12 +185,7 @@ export function createServicesConfigsController({ notify, bindings }) {
       }
       reportError(res, data, notify.setError, `Failed to remove configuration key ${key}`);
       return null;
-    } catch (e) {
-      notify.setError("Request failed: " + e.message);
-      return null;
-    } finally {
-      notify.setLoading(false);
-    }
+    }, "Request failed: ");
   }
 
   function confirmDeleteConfig(filename) {
@@ -210,11 +195,8 @@ export function createServicesConfigsController({ notify, bindings }) {
 
   async function executeDeleteConfig(instanceName, selectedConfigName) {
     if (!instanceName || !selectedConfigName) return;
-    notify.setLoading(true);
-    notify.setError("");
-    notify.setSuccess("");
-    bindings.setShowConfigDeleteConfirmModal(false);
-    try {
+    return runRequest(notify, async () => {
+      bindings.setShowConfigDeleteConfirmModal(false);
       const res = await apiFetch(
         `${instancePath(instanceName, "configs", "file")}?filename=${encodeURIComponent(selectedConfigName)}`,
         { method: "DELETE" }
@@ -228,12 +210,7 @@ export function createServicesConfigsController({ notify, bindings }) {
       }
       reportError(res, data, notify.setError, `Failed to restore configuration ${selectedConfigName}`);
       return null;
-    } catch (e) {
-      notify.setError("Request failed: " + e.message);
-      return null;
-    } finally {
-      notify.setLoading(false);
-    }
+    }, "Request failed: ");
   }
 
   return {

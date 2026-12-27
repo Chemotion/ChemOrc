@@ -211,7 +211,7 @@ func WriteSettingsFile(givenName, dest string) error {
 	if err != nil {
 		return err
 	}
-	return writeNewPrivateFile(dest, content)
+	return core.WriteNewFile(dest, content, core.PrivateFileMode)
 }
 
 // ReadSettingsFile reads a settings file (WriteSettingsFile).
@@ -225,25 +225,6 @@ func ReadSettingsFile(path string) (map[string]any, error) {
 		return nil, core.ToError("%s is damaged: %w", filepath.Base(path), err)
 	}
 	return settings, nil
-}
-
-// writeNewPrivateFile writes content to path, which must not exist yet,
-// readable by its owner only.
-func writeNewPrivateFile(path string, content []byte) error {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, core.PrivateFileMode)
-	if err != nil {
-		return err
-	}
-	if _, err := f.Write(content); err != nil {
-		_ = f.Close()
-		_ = os.Remove(path)
-		return err
-	}
-	if err := f.Close(); err != nil {
-		_ = os.Remove(path)
-		return err
-	}
-	return os.Chmod(path, core.PrivateFileMode)
 }
 
 // externalKeptFolders are the folders of shared/ that belong to the running

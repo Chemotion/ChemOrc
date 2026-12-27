@@ -17,7 +17,7 @@ func TestCertificatesAreCarriedOverToTraefik(t *testing.T) {
 	hosts := []string{"a.example.org", "b.example.org", "c.example.org", "d.example.org"}
 	stubLookupHost(t, hosts...)
 	setAddresses(t, map[string]string{"a": "https://a.example.org", "b": "https://b.example.org", "c": "https://c.example.org", "d": "https://d.example.org"})
-	if err := ConfigureProxy("nginx", 80, 443, "letsencrypt", "admin@example.org", false, "", 0); err != nil {
+	if err := ConfigureProxy(ProxySettings{Type: "nginx", HTTPPort: 80, HTTPSPort: 443, SSL: "letsencrypt", SSLEmail: "admin@example.org"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	issuer := newTestCert(t, "Example CA", nil, true, time.Now().Add(24*time.Hour*900))
@@ -43,7 +43,7 @@ func TestCertificatesAreCarriedOverToTraefik(t *testing.T) {
 	if err := os.WriteFile(path, []byte(`{"myresolver":{"Account":{"Email":"admin@example.org"},"Certificates":[{"domain":{"main":"old.example.org"},"certificate":"","key":"","Store":"default"}]}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := ConfigureProxy("traefik", 80, 443, "letsencrypt", "admin@example.org", false, "", 0); err != nil {
+	if err := ConfigureProxy(ProxySettings{Type: "traefik", HTTPPort: 80, HTTPSPort: 443, SSL: "letsencrypt", SSLEmail: "admin@example.org"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	content, err := os.ReadFile(path)

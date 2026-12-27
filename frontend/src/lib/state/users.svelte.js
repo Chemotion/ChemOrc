@@ -3,10 +3,11 @@
 // an argument rather than captured: this module has no business owning or
 // reactively depending on instance-selection state.
 import { reportError, readJSON } from "../util/http-error.js";
+import { runRequest } from "../util/run-request.js";
 import { createLoad } from "./load-state.svelte.js";
 import { apiFetch, getJSON, instancePath, sendJSON } from "./api.js";
 
-// Mirror of core.InactiveUsers: users who did not sign in for at least `days`
+// Mirror of engine.InactiveUsers: users who did not sign in for at least `days`
 // days; a user who never signed in (days_since_login null) counts. 0 or an
 // invalid number keeps everyone.
 export function filterInactive(rows, days) {
@@ -121,10 +122,7 @@ export function createUsersState({ notify }) {
   // createUser says whether the account was made.
   async function createUser(instanceName, details) {
     let made = false;
-    notify.setLoading(true);
-    notify.setError("");
-    notify.setSuccess("");
-    try {
+    await runRequest(notify, async () => {
       const res = await sendJSON(instancePath(instanceName, "users"), "POST", details);
       const data = await readJSON(res);
       if (res.ok) {
@@ -134,19 +132,12 @@ export function createUsersState({ notify }) {
       } else {
         reportError(res, data, notify.setError, "Failed to create user");
       }
-    } catch (e) {
-      notify.setError("Request failed: " + e.message);
-    } finally {
-      notify.setLoading(false);
-    }
+    }, "Request failed: ");
     return made;
   }
 
   async function updateUser(instanceName, { firstname, lastname, abbreviation, password }) {
-    notify.setLoading(true);
-    notify.setError("");
-    notify.setSuccess("");
-    try {
+    await runRequest(notify, async () => {
       const res = await sendJSON(instancePath(instanceName, "users", selectedUserEmail), "PUT", { firstname, lastname, abbreviation, password: password || undefined });
       const data = await readJSON(res);
       if (res.ok) {
@@ -155,11 +146,7 @@ export function createUsersState({ notify }) {
       } else {
         reportError(res, data, notify.setError, "Failed to update user");
       }
-    } catch (e) {
-      notify.setError("Update failed: " + e.message);
-    } finally {
-      notify.setLoading(false);
-    }
+    }, "Update failed: ");
   }
 
   // secureAdmin changes e-mail address, name and password of the
@@ -170,10 +157,7 @@ export function createUsersState({ notify }) {
     // the admin account is the one the list marks; none is marked once secured
     const oldEmail = defaultAdmin?.email;
     if (!oldEmail) return false;
-    notify.setLoading(true);
-    notify.setError("");
-    notify.setSuccess("");
-    try {
+    const secured = await runRequest(notify, async () => {
       const res = await sendJSON(instancePath(instanceName, "users", oldEmail), "PUT", { newEmail, firstname, lastname, password });
       const data = await readJSON(res);
       if (res.ok) {
@@ -184,19 +168,12 @@ export function createUsersState({ notify }) {
         return true;
       }
       reportError(res, data, notify.setError, "Failed to change the admin account");
-    } catch (e) {
-      notify.setError("Update failed: " + e.message);
-    } finally {
-      notify.setLoading(false);
-    }
-    return false;
+    }, "Update failed: ");
+    return secured ?? false;
   }
 
   async function unlockUser(instanceName) {
-    notify.setLoading(true);
-    notify.setError("");
-    notify.setSuccess("");
-    try {
+    await runRequest(notify, async () => {
       const res = await apiFetch(instancePath(instanceName, "users", selectedUserEmail, "unlock"), {
         method: "POST"
       });
@@ -207,18 +184,11 @@ export function createUsersState({ notify }) {
       } else {
         reportError(res, data, notify.setError, "Failed to unlock user");
       }
-    } catch (e) {
-      notify.setError("Unlock failed: " + e.message);
-    } finally {
-      notify.setLoading(false);
-    }
+    }, "Unlock failed: ");
   }
 
   async function resetTwoFactor(instanceName) {
-    notify.setLoading(true);
-    notify.setError("");
-    notify.setSuccess("");
-    try {
+    await runRequest(notify, async () => {
       const res = await apiFetch(instancePath(instanceName, "users", selectedUserEmail, "reset-2fa"), {
         method: "POST"
       });
@@ -229,18 +199,11 @@ export function createUsersState({ notify }) {
       } else {
         reportError(res, data, notify.setError, "Failed to reset two-factor sign-in");
       }
-    } catch (e) {
-      notify.setError("Reset failed: " + e.message);
-    } finally {
-      notify.setLoading(false);
-    }
+    }, "Reset failed: ");
   }
 
   async function deleteUser(instanceName) {
-    notify.setLoading(true);
-    notify.setError("");
-    notify.setSuccess("");
-    try {
+    await runRequest(notify, async () => {
       const res = await apiFetch(instancePath(instanceName, "users", selectedUserEmail), {
         method: "DELETE"
       });
@@ -254,11 +217,7 @@ export function createUsersState({ notify }) {
       } else {
         reportError(res, data, notify.setError, "Failed to delete user");
       }
-    } catch (e) {
-      notify.setError("Delete request failed: " + e.message);
-    } finally {
-      notify.setLoading(false);
-    }
+    }, "Delete request failed: ");
   }
 
   return {

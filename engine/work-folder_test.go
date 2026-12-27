@@ -17,7 +17,7 @@ func TestNoInstanceInAFolderComposeCannotRead(t *testing.T) {
 	orig := core.WorkDir
 	t.Cleanup(func() { core.WorkDir = orig })
 	core.WorkDir = "." // as in a run
-	details := map[string]string{"givenName": "beta", "name": "beta-d4e5f6"}
+	details := &NewInstance{GivenName: "beta", Name: "beta-d4e5f6"}
 	for name, refused := range map[string]bool{"odd (100%) x": true, "a%20b": false, "plain #1": false} {
 		dir := filepath.Join(t.TempDir(), name)
 		if err := os.Mkdir(dir, 0o755); err != nil {

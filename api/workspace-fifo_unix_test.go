@@ -14,6 +14,7 @@ import (
 // from it, which would block until something writes into it.
 func TestWorkspaceRefusesANonRegularFile(t *testing.T) {
 	defer apiTestSetup(t)()
+	t.Chdir(t.TempDir())
 	if err := syscall.Mkfifo("pipe.log", 0o600); err != nil {
 		t.Skip("can't make a named pipe here:", err)
 	}

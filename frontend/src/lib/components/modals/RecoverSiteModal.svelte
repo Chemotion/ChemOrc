@@ -6,7 +6,7 @@
   // each. The running work is shown by the page's own operation overlay.
   // The state is recover-site.svelte.js; closing clears what was typed.
   import { modal } from "../../util/modal.js";
-  import ArchiveLocationFields from "../ArchiveLocationFields.svelte";
+  import PlaceFields from "../PlaceFields.svelte";
   import ErrorText from "../ErrorText.svelte";
   import Lede from "../Lede.svelte";
 
@@ -17,7 +17,7 @@
   const chosenCount = $derived(s.sources.filter((x) => x.recoverable && s.chosen[x.givenName]).length);
   const showSchedules = $derived(s.sources.some((x) => x.recoverable && s.chosen[x.givenName] && x.hasSchedule));
   const showBackups = $derived(s.sources.some((x) => x.recoverable && s.chosen[x.givenName] && (x.hasBackupsToCopy || x.archiveLocation || x.snapshotLocation)));
-  const anyAtLocation = $derived(s.sources.some((x) => x.recoverable && s.chosen[x.givenName] && (x.archiveLocation || x.snapshotLocation)));
+  const anyAtPlace = $derived(s.sources.some((x) => x.recoverable && s.chosen[x.givenName] && (x.archiveLocation || x.snapshotLocation)));
   const missing = $derived(recover.missingKeys());
   const failedCount = $derived(s.result ? s.result.failed : 0);
 </script>
@@ -61,7 +61,7 @@
             {:else if s.storagesError}
               <span class="danger-text" role="alert"><ErrorText text={s.storagesError} /></span>
             {:else if s.where.place}
-              <ArchiveLocationFields
+              <PlaceFields
                 where={s.where}
                 place={s.where.place}
                 idPrefix="recover"
@@ -153,7 +153,7 @@
             {#if showBackups}
               <div class="setting-row">
                 <label for="recover-copy">
-                  {#if anyAtLocation}
+                  {#if anyAtPlace}
                     Keep using the backups at their remote place, and copy the backups found into the new instances
                   {:else}
                     Copy the backups found (snapshots, the archive and its password) into the new instances
@@ -166,7 +166,7 @@
               </div>
               <span style="font-size: 12px; color: var(--text-muted, #a0aec0); margin-top: -8px;">
                 One continuous history of backups, as before. The folder scanned is left as it is.
-                {#if anyAtLocation}Backups at a bucket or server stay there; the new instance adds to them and prunes them, so switch this on only if the old machine no longer sends or prunes there.{/if}
+                {#if anyAtPlace}Backups at a bucket or server stay there; the new instance adds to them and prunes them, so switch this on only if the old machine no longer sends or prunes there.{/if}
               </span>
             {/if}
             {#if s.canAdoptInstallation}

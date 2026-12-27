@@ -132,7 +132,7 @@ func TestProxyEndsTheUseOfAnOwnApache(t *testing.T) {
 	if err := WriteOwnApacheFiles(); err != nil {
 		t.Fatal(err)
 	}
-	if err := ConfigureProxy("nginx", 80, 443, core.SSLSelfSigned, "", false, "", 0); err != nil {
+	if err := ConfigureProxy(ProxySettings{Type: "nginx", HTTPPort: 80, HTTPSPort: 443, SSL: core.SSLSelfSigned}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if s := core.ReadShibbolethSettings(); s.Own() || s.IdpMetadata == "" {

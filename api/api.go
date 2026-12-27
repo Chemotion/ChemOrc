@@ -453,7 +453,7 @@ func operationGate(next marten.Handler) marten.Handler {
 		if !strings.HasPrefix(path, "/api") || method == "GET" || method == "HEAD" || method == "OPTIONS" || gateExempt(path) {
 			return next(c)
 		}
-		release, ok := beginTitledOperation(method+" "+path, operationTitle(method, path))
+		release, ok := beginOperation(method+" "+path, operationTitle(method, path))
 		if !ok {
 			return busyAnswer(c, method, path)
 		}
@@ -479,7 +479,7 @@ func operationGate(next marten.Handler) marten.Handler {
 			// The proxy follows changed instances (see proxy.RefreshProxy).
 			proxy.RefreshProxy()
 			// a streamed operation answers 200 and says in its last
-			// line whether it worked (markStreamFailed)
+			// line whether it worked (streamFailedKey)
 			failed := r != nil || errNext != nil || c.StatusCode() >= 400 || c.GetBool(streamFailedKey)
 			historyRecord(label, historyIfaceGUI, failed)
 			if r != nil {
@@ -506,7 +506,7 @@ func registerBasicRoutes(api *marten.Group) {
 	api.POST("/auth/exchange", handleExchangeToken)
 	api.POST("/auth/login-code", handleLoginCode)
 
-	// GET /api/instances/selected -> get active instance name
+	// GET /api/instances/selected/name -> get active instance name
 	api.GET("/instances/selected/name", handleGetSelectedInstance)
 
 	// POST /api/instances/:name/switch -> switch active instance
@@ -831,7 +831,7 @@ func registerSiteRoutes(api *marten.Group) {
 
 	// The onboarding before the first instance (engine/onboarding.go):
 	// GET -> its steps and whether to offer it; POST /:step {"choice": "do"|"skip"}
-	// (step: history, dozzle, proxy (skip only), or all (skip only: "Set up later")).
+	// (step: history, glances, dozzle, goaccess, telemetry, or proxy (skip only)).
 	api.GET("/system/onboarding", handleGetOnboarding)
 	api.POST("/system/onboarding/:step", handleOnboardingStep)
 

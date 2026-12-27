@@ -80,22 +80,6 @@ func (c *ConfigChange) WriteFile(path string, content []byte, mode fs.FileMode) 
 	return WriteFileAtomic(path, content, mode)
 }
 
-// RemoveFile removes a file that goes with the settings; one that is not
-// there is no error.
-func (c *ConfigChange) RemoveFile(path string) error {
-	if DryRun() {
-		LogInfo("[DRY-RUN] would remove %s", path)
-		return nil
-	}
-	if err := c.KeepFile(path); err != nil {
-		return err
-	}
-	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return err
-	}
-	return nil
-}
-
 // KeepFile notes a file that the change is about to have written or removed
 // by other code (a compose file, say), so that it is put back too.
 func (c *ConfigChange) KeepFile(path string) error {

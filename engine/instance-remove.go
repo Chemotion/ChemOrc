@@ -230,7 +230,7 @@ func moveBackupsBack(aside, key, internal string) error {
 
 // moveBackupsAside moves the backup/ and archive/ folders of an instance
 // (internal name) to instances/<internal>.removed-<YYYYMMDD-HHMMSS>/ — a new folder,
-// numbered when one of that day exists — and returns it; "" when the
+// numbered when one of that second exists — and returns it; "" when the
 // instance has no backups (no folders, or only empty ones, and nothing in
 // the credentials file: nothing is kept). Its entry in the credentials file
 // goes with them, under the name of that folder: the archive password, the

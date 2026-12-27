@@ -25,7 +25,7 @@ func InstanceDuplicate(sourceGivenName, duplicateGivenName string, includeExtern
 	// 1. Snapshot the source and restore exactly that set (not "the newest
 	// set", which another snapshot could have replaced in the meantime). The
 	// snapshot is a full one either way; includeExternal decides whether its
-	// external archive is restored.
+	// folder part is restored.
 	core.LogInfo("Creating a snapshot of the source instance %s...", sourceGivenName)
 	set, err := backup.TakeSnapshot(sourceGivenName, core.PortionFull)
 	if err != nil {
@@ -45,27 +45,28 @@ func InstanceDuplicate(sourceGivenName, duplicateGivenName string, includeExtern
 		return core.ToError("the snapshot of %s holds no instance folder", sourceGivenName)
 	}
 
-	// 2. Build details map for creating/restoring the duplicate instance
-	details := make(map[string]string)
-	details["givenName"] = duplicateGivenName
-	details["name"] = core.ToSprintf("%s-%s", duplicateGivenName, core.GetNewUniqueID())
-	details["accessAddress"] = core.AddressDefault // always on localhost
-	// The source's compose files, as the snapshot stored them: its
-	// compose.yml (else the source's current one) and its admin file.
-	details["use"] = core.WorkPath(core.InstancesWord, sourceInternalName, core.ComposeFilename)
-	details[DetailComposeArchive] = set.Compose
-	details[DetailCopiedFrom] = sourceGivenName
-	details[DetailComposeOrigin] = originSource
+	// 2. The details for creating/restoring the duplicate instance
+	details := &NewInstance{
+		GivenName:     duplicateGivenName,
+		Name:          core.ToSprintf("%s-%s", duplicateGivenName, core.GetNewUniqueID()),
+		AccessAddress: core.AddressDefault, // always on localhost
+		// The source's compose files, as the snapshot stored them: its
+		// compose.yml (else the source's current one) and its admin file.
+		Use:            core.WorkPath(core.InstancesWord, sourceInternalName, core.ComposeFilename),
+		ComposeArchive: set.Compose,
+		CopiedFrom:     sourceGivenName,
+		Duplicate:      true,
+	}
 	// the source's settings (its configuration keys) go with its folder only
 	if !includeExternal {
-		details[DetailSettings] = SettingsNone
+		details.NoSettings = true
 	}
 	// The copy keeps the source's OTP_SECRET_KEY (and converter key) from the
 	// set — with a new one the ELN wipes every user's 2FA — but gets its own
 	// SECRET_KEY_BASE: browsers send localhost cookies to every port, so a
 	// shared key would let a session of one instance into the other.
-	details["secrets"] = set.Secrets
-	details[backup.SecretDetails[backup.SecretKeyBase]] = core.GetNewPassword()
+	details.SecretsFile = set.Secrets
+	details.Keys.SecretKeyBase = core.GetNewPassword()
 
 	// 3. Restore the snapshot into the new duplicate instance
 	core.LogInfo("Restoring snapshot %s into duplicate instance %s...", set.Stamp, duplicateGivenName)

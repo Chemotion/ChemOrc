@@ -1,7 +1,6 @@
 package compose
 
 import (
-	"bytes"
 	"slices"
 	"strings"
 
@@ -101,14 +100,9 @@ func DetachSharedNames(content []byte, volumesInUse, containersInUse map[string]
 	if len(detached) == 0 {
 		return content, nil, nil
 	}
-	var buf bytes.Buffer
-	enc := yaml.NewEncoder(&buf)
-	enc.SetIndent(2)
-	if err := enc.Encode(&doc); err != nil {
+	out, err := core.EncodeYaml(&doc)
+	if err != nil {
 		return nil, nil, err
 	}
-	if err := enc.Close(); err != nil {
-		return nil, nil, err
-	}
-	return buf.Bytes(), detached, nil
+	return out, detached, nil
 }

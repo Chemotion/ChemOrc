@@ -42,11 +42,14 @@ Coming from chemCLI 0.2? See [Migrating from chemCLI to chemOrc](migrating-from-
 
 ## First start
 
-Run the executable with no arguments and follow the prompts:
+Run the program with no arguments:
 
 ```bash
 ./chemOrc
 ```
+
+On a computer with a display it opens the dashboard; elsewhere, such as on a server over SSH, it shows a
+text menu and asks. `./chemOrc --cli` shows the menu, from then on too.
 
 ## Before your first instance: the onboarding
 

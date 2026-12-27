@@ -4,7 +4,8 @@ import { describe, it, expect, beforeEach, vi } from "vitest";
 import AskDialog from "../components/AskDialog.svelte";
 import PluginsView from "../views/PluginsView.svelte";
 import { createSettingsState } from "./system-settings.svelte.js";
-import { describeChange, firstUnfinished, mailtoLink } from "./shibboleth-guide.svelte.js";
+import { describeChange } from "./shibboleth-guide.svelte.js";
+import { firstUnfinished, mailtoLink } from "./sign-in-guide.svelte.js";
 
 const reply = (data, ok = true, status = 200) => Promise.resolve({ ok, status, json: () => Promise.resolve(data), text: () => Promise.resolve(JSON.stringify(data)) });
 

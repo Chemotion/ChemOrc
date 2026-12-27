@@ -8,11 +8,6 @@ import (
 	"github.com/Chemotion/chemOrc/engine/compose"
 )
 
-// DetailDeferSetup: "true" when InstanceCreate leaves the download of the
-// images and the making of the containers to InstanceSetup, so the new
-// instance exists at once.
-const DetailDeferSetup = "deferSetup"
-
 // OptionalService is a service of the ELN's compose file that an instance
 // works without (core.ServiceElnLinks), for the choice made when a new
 // instance is created. Its download size is not known without asking a
@@ -31,7 +26,7 @@ func OptionalServices() []OptionalService {
 	return out
 }
 
-// ServiceModelWithout is the DetailServiceModel of a new instance that is
+// ServiceModelWithout is the ServiceModel of a new instance that is
 // made without the named optional services: they start switched off, as if
 // they were turned off later, and their images are not downloaded. "" when
 // none is named. A core service or an unknown name is refused.
@@ -55,7 +50,7 @@ func ServiceModelWithout(skipped []string) (string, error) {
 
 // InstanceSetup downloads the images a created instance still lacks and
 // makes its containers, without starting it: what InstanceCreate does unless
-// it was told to defer it (DetailDeferSetup). It can be run again after a
+// it was told to defer it (DeferSetup). It can be run again after a
 // failure; what is on the computer is not downloaded twice.
 func InstanceSetup(givenName string) (err error) {
 	done := core.ActionStart("instance setup", givenName)

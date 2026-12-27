@@ -2,16 +2,18 @@ package proxy
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/Chemotion/chemOrc/core"
 )
 
-// generateApacheConf builds httpd's replacement main config (not a conf.d
+// GenerateApacheConf builds httpd's replacement main config (not a conf.d
 // drop-in — the stock httpd:alpine config doesn't load mod_proxy/mod_proxy_http/
 // mod_ssl/mod_headers, so this file must load them itself), then one
-// <VirtualHost> block per instance, mirroring generateNginxConf's
+// <VirtualHost> block per instance, mirroring GenerateNginxConf's
 // iterate-GetInstances-and-emit-one-block-per-instance shape. When shibboleth
 // is true, each instance's vhost also gets a <Location /Shibboleth.sso/> block
 // (matching the pattern from a real working Apache+Shibboleth config) using
@@ -64,9 +66,7 @@ func GenerateApacheConf(sslType string, httpsPort int, shibboleth bool) string {
 		// Debian's libapache2-mod-shib package (this image's only consumer of
 		// this branch) registers its module struct under the literal name
 		// "mod_shib", not the "shib_module" convention every other module
-		// here follows - confirmed against Debian's own
-		// /etc/apache2/mods-available/shib.load and by a real container
-		// startup failure ("undefined symbol: shib_module") before this fix.
+		// here follows (see its /etc/apache2/mods-available/shib.load).
 		sb.WriteString("LoadModule mod_shib modules/mod_shib.so\n")
 	}
 	sb.WriteString("\n")
@@ -260,7 +260,7 @@ func apacheDefaultPage() string {
 		statePagesPath, statePagesMount, core.ProxyDefaultPageFolder, statePagesPath)
 }
 
-// generateApacheCompose mirrors generateNginxCompose's shape. When shibboleth
+// GenerateApacheCompose mirrors generateNginxCompose's shape. When shibboleth
 // is true, the apache service is built from a generated Dockerfile
 // (proxy/apache-shib/) instead of a plain upstream image, since Shibboleth
 // support requires packages/a daemon no stock Apache image ships.
@@ -323,4 +323,29 @@ func GenerateApacheCompose(httpPort, httpsPort int, sslType, sslEmail string, sh
 		sb.WriteString("\n" + block)
 	}
 	return sb.String()
+}
+
+// writeApacheFiles writes what Apache needs, with Shibboleth when settings
+// have it on (see writeProxyFiles).
+func writeApacheFiles(proxyDir string, settings ProxySettings) error {
+	if err := ensureProxyCertificate(proxyDir, settings.SSL, "Apache"); err != nil {
+		return err
+	}
+
+	if settings.Shibboleth {
+		if err := writeShibbolethFiles(proxyDir, settings); err != nil {
+			return err
+		}
+	} else {
+		_ = os.RemoveAll(filepath.Join(proxyDir, "apache-shib"))
+		_ = os.Remove(filepath.Join(proxyDir, "shibboleth2.xml"))
+	}
+
+	httpdConfContent := GenerateApacheConf(settings.SSL, settings.HTTPSPort, settings.Shibboleth)
+	if err := os.WriteFile(filepath.Join(proxyDir, "httpd.conf"), []byte(httpdConfContent), 0644); err != nil {
+		return err
+	}
+
+	composeContent := GenerateApacheCompose(settings.HTTPPort, settings.HTTPSPort, settings.SSL, settings.SSLEmail, settings.Shibboleth, settings.IdpMetadata)
+	return writeProxyCompose(proxyDir, composeContent, settings)
 }

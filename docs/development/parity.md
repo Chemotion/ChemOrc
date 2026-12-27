@@ -52,7 +52,7 @@ Routes are `/api/...`; `:i` is `instances/:name`.
 | Verify (read through) | `instance check backups`, `snapshot --verify` | `GET`, `POST :i/backups/verify` | Backups |
 | Encryption on, off, status | `instance backup encryption ...` (`on`, `off`, `status`) | `GET`, `POST :i/backups/encryption` | Backups |
 | Export the encryption key | `instance backup encryption key export` | - | - |
-| Places of the backups | `instance settings backups snapshots ...`, `instance settings backups archives ...` (`show`, `set` with `--keep-local`, `test`, `both`, `remote-only`, `local`) | `GET`, `POST :i/backups/location` (`kind`: snapshot, archive), `POST :i/backups/location/test`, `POST :i/backups/location/local`, `DELETE :i/backups/location` (`kind`; kept only at the place: 409 `confirm: leaveOnlyCopies` until `leaveOnlyCopies=true`; the answer adds `keptKey` and `message`); `GET :i/backups/places` | Backups, *Where they are kept*, *At a remote place* |
+| Places of the backups | `instance settings backups snapshots ...`, `instance settings backups archives ...` (`show`, `set` with `--keep-local`, `test`, `both`, `remote-only`, `local`) | `GET`, `POST :i/backups/location` (`kind`: snapshot, archive), `POST :i/backups/location/test`, `POST :i/backups/location/local`, `DELETE :i/backups/location` (`kind`; kept only at the place: 409 `confirm: leaveOnlyCopies` until `leaveOnlyCopies=true`; the answer adds `keptKey` and `message`) | Backups, *Where they are kept*, *At a remote place* |
 | Folders of the backups on this computer | `instance settings backups snapshots folder`, `instance settings backups archives folder` (`--path`, `--default`, `--move`) | `GET :i/backups/folder?kind=`, `POST :i/backups/folder/check`, `POST :i/backups/folder` (409 `confirm: "move"`) | Backups, *Where they are kept*, *On this computer* |
 | Send to the remote places | `instance backup snapshot`, `instance backup archive` (each run writes to every place of its kind) | `POST :i/backup` | Backups, *Full Snapshot*, *Archive* |
 | List, prune the remote places | `instance backup list --remote`, `instance backup prune --remote` (`--type`) | `GET :i/backups`, `POST :i/backups/prune` (`type`: remote-snapshot, remote-archive) | Backups, the list (rows at the remote place) and *Delete Old ... Now* |
@@ -149,5 +149,5 @@ The key export is CLI-only: the key never travels over HTTP.
   `/system/cron-failures/clear`, `/system/known-bad-images/clear`: the dashboard's own
   session and housekeeping. The CLI says the failed scheduled jobs and the known-bad
   images once, itself.
-- Takeover of a chemCLI installation (`initialize`): the first run of the CLI, before an
+- Takeover of a chemCLI installation: the first run of the CLI, before an
   API exists.

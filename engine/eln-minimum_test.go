@@ -23,7 +23,7 @@ func TestInstanceCreateRefusesBelowMinimum(t *testing.T) {
 	if err := core.WriteFileDefault(composePath, []byte("services:\n  eln:\n    image: complat/chemotion:eln-3.1.5\n    ports:\n      - \"4000:4000\"\n")); err != nil {
 		t.Fatal(err)
 	}
-	err := InstanceCreate(map[string]string{"givenName": "old", "name": "old-abc12", "accessAddress": "http://localhost", "use": composePath})
+	err := InstanceCreate(&NewInstance{GivenName: "old", Name: "old-abc12", AccessAddress: "http://localhost", Use: composePath})
 	if !errors.Is(err, core.ErrELNBelowMinimum) || !strings.Contains(err.Error(), "3.1.5") {
 		t.Fatalf("InstanceCreate = %v, want a refusal of ELN 3.1.5", err)
 	}

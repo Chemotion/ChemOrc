@@ -14,12 +14,12 @@ import (
 	"github.com/Chemotion/chemOrc/engine/compose"
 )
 
-// pgDumpProbeSize is how much of a dump's start and end verifyPgDump keeps
+// pgDumpProbeSize is how much of a dump's start and end VerifyPgDump keeps
 // to look for pg_dump's header and trailer comments.
 const pgDumpProbeSize = 8192
 
 // restoreSchemaResetSQL empties the ELN database before a dump is loaded.
-// It runs in the same transaction as the dump (see RestoreDB), so a dump that
+// It runs in the same transaction as the dump (see RestoreDBFromFile), so a dump that
 // fails part-way leaves the old schema in place.
 const restoreSchemaResetSQL = `DROP SCHEMA public CASCADE; CREATE SCHEMA public; GRANT ALL ON SCHEMA public TO postgres; GRANT ALL ON SCHEMA public TO public; CREATE EXTENSION IF NOT EXISTS "pg_trgm"; CREATE EXTENSION IF NOT EXISTS "hstore"; CREATE EXTENSION IF NOT EXISTS "uuid-ossp"; CREATE EXTENSION IF NOT EXISTS "plpgsql";`
 
@@ -94,7 +94,7 @@ func verifyPgDumpStream(gz io.Reader) error {
 	return nil
 }
 
-// pauseForRestore stops those of restorePausedServices that are running, so
+// pauseForRestore stops those of RestorePausedServices that are running, so
 // nothing reads or writes the database or the data volume while a restore
 // replaces them. The returned resume func starts exactly those services again
 // and, if db was not running before, stops db again (restores start it): the
@@ -145,8 +145,8 @@ func pauseForRestore(givenName, instanceDir string) (dbRuns bool, resume func() 
 	return dbWasRunning, resume, nil
 }
 
-// RestoreDBFromFile is RestoreDB for a dump at any path: InstanceRestore
-// loads a dump from outside backups/<name>/ with it.
+// RestoreDBFromFile loads the dump at backupFilePath into the database of the
+// instance, in one transaction, in place of what is in it.
 func RestoreDBFromFile(givenName, backupFilePath string) (err error) {
 	name := core.InternalNameOrEmpty(givenName)
 	if name == "" {
@@ -162,28 +162,15 @@ func RestoreDBFromFile(givenName, backupFilePath string) (err error) {
 	}
 
 	if core.DryRun() {
-		core.LogInfo("[DRY-RUN] RestoreDB would correct compose.orc.yml, stop %s of %s (those running), "+
+		core.LogInfo("[DRY-RUN] would correct compose.orc.yml, stop %s of %s (those running), "+
 			"load %s into database %s in one transaction, rebuild rdkit.mols (`chemotion %s`, images that have it) and start them again",
 			strings.Join(RestorePausedServices, "/"), givenName, backupFilename, core.ElnDatabaseName, core.RdkitRebuildCommand)
 		return nil
 	}
 
 	// Update/correct compose.orc.yml before starting if compose.yml exists
-	composePath := core.WorkPath(core.InstancesWord, name, core.ComposeFilename)
-	if exists, _ := core.PathExists(composePath); exists {
-		accessAddr := ""
-		if inst, errInst := core.GetInstance(givenName); errInst == nil {
-			accessAddr = inst.AccessAddress
-		} else {
-			accessAddr = core.Conf.GetString(core.JoinKey(core.InstancesWord, givenName, "accessAddress"))
-		}
-		details := map[string]string{
-			"name":          name,
-			"accessAddress": accessAddr,
-		}
-		if err := compose.WriteOverrideCompose(givenName, details); err != nil {
-			core.LogWarn(err, "Failed to write/correct compose.orc.yml for %s", givenName)
-		}
+	if err := compose.RewriteOrcFile(givenName); err != nil {
+		core.LogWarn(err, "Failed to write/correct compose.orc.yml for %s", givenName)
 	}
 
 	dbRuns, resume, err := pauseForRestore(givenName, instanceDir)

@@ -619,10 +619,6 @@ func TestRestoreDB_DryRunWritesNothing(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------
-// ListBackupFiles: pure filesystem + suffix filter, no docker involved.
-// ---------------------------------------------------------------------
-
 // RestoreDB loads a dump of the instance's backup folder through
 // RestoreDBFromFile, which a restore by replacement loads every dump with.
 func RestoreDB(givenName, backupFilename string) error {

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -165,6 +166,170 @@ func TestConfigListDescribesTheOwnerlessFiles(t *testing.T) {
 		want := map[string]string{core.InstanceEnvFilename: core.EnvFilePurpose, core.WelcomeMessageFile: core.WelcomeMessagePurpose}[f.Name]
 		if f.Purpose != want {
 			t.Errorf("%s: purpose %q, want %q", f.Name, f.Purpose, want)
+		}
+	}
+}
+
+func TestServicesAPI(t *testing.T) {
+	teardown := apiTestSetup(t)
+	defer teardown()
+
+	instDir := core.JoinPath(core.WorkDir, core.InstancesWord, "testinst-12345")
+	if err := core.MkdirAllDefault(instDir); err != nil {
+		t.Fatalf("failed to create instDir: %v", err)
+	}
+	mockCompose := []byte(`version: '3.9'
+services:
+  db:
+    image: postgres:15
+  eln:
+    image: complat/chemotion:eln-4.0.2
+  ketchersvc:
+    image: complat/chemotion:ketchersvc-4.0.2
+  spectra:
+    image: complat/chemotion:spectra-4.0.2
+  msconvert:
+    image: complat/chemotion:msconvert-4.0.2
+`)
+	if err := core.WriteFileDefault(core.JoinPath(instDir, core.ComposeFilename), mockCompose); err != nil {
+		t.Fatalf("failed to write compose.yml: %v", err)
+	}
+
+	server := NewServer()
+
+	// 1. Get services (should have db, eln, ketchersvc from mock setup)
+	req := httptest.NewRequest("GET", "/api/instances/testinst/services", nil)
+	rec := httptest.NewRecorder()
+	server.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("Expected 200, got %d. Body: %s", rec.Code, rec.Body.String())
+	}
+
+	var services []compose.ServiceStatus
+	if err := json.Unmarshal(rec.Body.Bytes(), &services); err != nil {
+		t.Fatalf("failed to unmarshal services: %v", err)
+	}
+
+	foundKetcher := false
+	for _, s := range services {
+		if s.Name == "ketchersvc" {
+			foundKetcher = true
+			if !s.Enabled {
+				t.Errorf("Expected ketchersvc to be enabled by default")
+			}
+		}
+	}
+	if !foundKetcher {
+		t.Errorf("ketchersvc not found in services list: %v", services)
+	}
+
+	// 2. Toggle ketchersvc to disable it
+	req = httptest.NewRequest("POST", "/api/instances/testinst/services/ketchersvc/toggle", nil)
+	rec = httptest.NewRecorder()
+	server.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("Expected 200, got %d. Body: %s", rec.Code, rec.Body.String())
+	}
+
+	var toggleRes map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &toggleRes); err != nil {
+		t.Fatalf("failed to unmarshal toggle result: %v", err)
+	}
+	if toggleRes["enabled"] != false {
+		t.Errorf("Expected enabled false, got %v", toggleRes["enabled"])
+	}
+	// what stops working is in the answer (the table's text)
+	if w, _ := toggleRes["warnings"].([]any); len(w) != 1 || w[0] != "ketchersvc is off: "+core.ServiceStops("ketchersvc") {
+		t.Errorf("warnings: %v", toggleRes["warnings"])
+	}
+
+	// 3. Verify it is disabled in the services list
+	req = httptest.NewRequest("GET", "/api/instances/testinst/services", nil)
+	rec = httptest.NewRecorder()
+	server.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("Expected 200, got %d. Body: %s", rec.Code, rec.Body.String())
+	}
+
+	if err := json.Unmarshal(rec.Body.Bytes(), &services); err != nil {
+		t.Fatalf("failed to unmarshal services: %v", err)
+	}
+
+	for _, s := range services {
+		if s.Name == "ketchersvc" && s.Enabled {
+			t.Errorf("Expected ketchersvc to be disabled after toggle")
+		}
+	}
+
+	// 4. Try disabling core service eln via API (should return Bad Request)
+	req = httptest.NewRequest("POST", "/api/instances/testinst/services/eln/toggle", nil)
+	rec = httptest.NewRecorder()
+	server.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("Expected 400 Bad Request when disabling eln, got %d. Body: %s", rec.Code, rec.Body.String())
+	}
+
+	// Try disabling core service db via API (should return Bad Request)
+	req = httptest.NewRequest("POST", "/api/instances/testinst/services/db/toggle", nil)
+	rec = httptest.NewRecorder()
+	server.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("Expected 400 Bad Request when disabling db, got %d. Body: %s", rec.Code, rec.Body.String())
+	}
+
+	// 5. Say where a service comes from: only the optional ones, and only
+	// from what can be another server.
+	post := func(path, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("POST", "/api/instances/testinst/services/"+path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		server.ServeHTTP(rec, req)
+		return rec
+	}
+	for _, c := range []struct {
+		path, body string
+		status     int
+		answer     string
+	}{
+		{"ketchersvc/source", `{"source":"here"}`, http.StatusOK, `"source":"here"`},
+		{"ketchersvc/source", `{"source":"off"}`, http.StatusOK, `"source":"off"`},
+		{"ketchersvc/source", `{"source":"on"}`, http.StatusBadRequest, "source must be here, elsewhere or off"},
+		{"ketchersvc/source", `{"source":"elsewhere","address":"somewhere"}`, http.StatusBadRequest, "full web address"},
+		{"msconvert/source", `{"source":"off"}`, http.StatusBadRequest, "change spectra instead"},
+		{"eln/source", `{"source":"off"}`, http.StatusBadRequest, "no service that can be turned off"},
+		{"sources", `{"services":{"ketchersvc":{"source":"here"},"spectra":{"source":"off"}}}`, http.StatusOK, `"spectra":{`},
+		{"sources", `{"services":{"ketchersvc":{"source":"off"},"spectra":{"source":"on"}}}`, http.StatusBadRequest, "source must be here, elsewhere or off"},
+		{"sources", `{"services":{"eln":{"source":"off"}}}`, http.StatusBadRequest, "no service that can be turned off"},
+		{"sources", `{}`, http.StatusBadRequest, "name the services"},
+		{"ketchersvc/check", `{"address":"ftp://k.example.org"}`, http.StatusBadRequest, "full web address"},
+		{"eln/check", `{"address":"https://k.example.org"}`, http.StatusBadRequest, "takes no address"},
+		// the address as the ELN needs it; nothing runs here that could ask it
+		{"ketchersvc/check", `{"address":"https://k.example.org"}`, http.StatusOK, `"address":"https://k.example.org/render/"`},
+	} {
+		if rec := post(c.path, c.body); rec.Code != c.status || !strings.Contains(rec.Body.String(), c.answer) {
+			t.Errorf("%s %s: %d %s", c.path, c.body, rec.Code, rec.Body.String())
+		}
+	}
+}
+
+// An address in use is checked as the ELN has it, not completed.
+func TestServiceCheckOfTheAddressInUse(t *testing.T) {
+	defer apiTestSetup(t)()
+	path := core.JoinPath(core.WorkDir, core.InstancesWord, "testinst-12345", config.AllowedConfigs["config/converter.yml"])
+	if err := core.MkdirAllDefault(filepath.Dir(path)); err != nil {
+		t.Fatal(err)
+	}
+	if err := core.WriteFileDefault(path, []byte("production:\n  :url: https://c.example.org\n")); err != nil {
+		t.Fatal(err)
+	}
+	server := NewServer()
+	for address, want := range map[string]string{"https://c.example.org": "https://c.example.org", "https://d.example.org": "https://d.example.org/"} {
+		req := httptest.NewRequest("POST", "/api/instances/testinst/services/converter/check", strings.NewReader(`{"address":"`+address+`"}`))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		server.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"address":"`+want+`"`) {
+			t.Errorf("%s: %d %s", address, rec.Code, rec.Body.String())
 		}
 	}
 }

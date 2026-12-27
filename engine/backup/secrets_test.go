@@ -47,10 +47,14 @@ func TestTakeSnapshot_StoresSecrets(t *testing.T) {
 
 func TestLoadBackupSecrets_RejectsGarbage(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "bad.secrets.env")
-	if err := os.WriteFile(p, []byte("# comment\nnot a pair\n"), 0600); err != nil {
+	if err := os.WriteFile(p, []byte("# comment\nhalfOfAKey\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := LoadBackupSecrets(p); err == nil || !strings.Contains(err.Error(), "KEY=value") {
-		t.Errorf("expected a KEY=value error, got %v", err)
+	_, err := LoadBackupSecrets(p)
+	if err == nil || !strings.Contains(err.Error(), "line 2 is not a KEY=value line") {
+		t.Fatalf("expected a KEY=value error, got %v", err)
+	}
+	if strings.Contains(err.Error(), "halfOfAKey") {
+		t.Errorf("the error shows a line of the keys file: %v", err)
 	}
 }

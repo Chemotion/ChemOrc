@@ -145,17 +145,11 @@ func credentialsHeader() string {
 
 // marshalCredentials is the content of the file that holds c.
 func marshalCredentials(c Credentials) ([]byte, error) {
-	var buf bytes.Buffer
-	buf.WriteString(credentialsHeader())
-	enc := yaml.NewEncoder(&buf)
-	enc.SetIndent(2)
-	if err := enc.Encode(c); err != nil {
+	content, err := EncodeYaml(c)
+	if err != nil {
 		return nil, err
 	}
-	if err := enc.Close(); err != nil {
-		return nil, err
-	}
-	return buf.Bytes(), nil
+	return append([]byte(credentialsHeader()), content...), nil
 }
 
 // credentialsChanged is set once this process changed the credentials file

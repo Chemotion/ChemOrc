@@ -313,8 +313,7 @@ func AutoCheckUpdate() (required bool) {
 }
 
 // latestElnVersion reads the ELN version of the latest release's compose
-// file. Unlike ParseCompose it returns errors instead of aborting, because
-// AutoCheckUpdate runs before every command.
+// file.
 func latestElnVersion() (string, error) {
 	dest := core.WorkPath(core.ToSprintf("%s.latest.%s", core.GetNewUniqueID(), core.ComposeFilename))
 	file, err := core.DownloadFile(core.LatestReleaseComposeURL, dest)

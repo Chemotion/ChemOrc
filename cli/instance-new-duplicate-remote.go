@@ -236,7 +236,6 @@ var duplicateRemoteCmd = &cobra.Command{
 	},
 }
 
-// setKeyFile is the key file (here) of the encrypted set whose manifest is
 // setKeyFile writes the key of the encrypted set whose manifest is manifest
 // from the credentials file into a short-lived owner-only file, to be sent
 // to the remote host; remove takes it away again.

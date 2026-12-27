@@ -69,7 +69,7 @@ func TestEachPlaceHasItsPrune(t *testing.T) {
 	}
 
 	// a place removed takes its prune with it; the others stay
-	if err := RemoveLocation("inst1", core.BackupKindSnapshot); err != nil {
+	if _, err := RemovePlace("inst1", core.BackupKindSnapshot); err != nil {
 		t.Fatal(err)
 	}
 	got, _ = GetBackupSchedule("inst1")

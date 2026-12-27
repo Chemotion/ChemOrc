@@ -36,15 +36,10 @@ const externalOperationLabel = "a chemOrc command outside the dashboard (e.g. a 
 const historyIfaceGUI = "gui"
 
 // beginOperation tries to acquire the single-operation gate. On success it
-// records the label and returns a release func; on failure (another operation
-// holds the gate) it returns ok=false.
-func beginOperation(label string) (release func(), ok bool) {
-	return beginTitledOperation(label, label)
-}
-
-// beginTitledOperation is beginOperation with the words people see for it.
+// records the label, and the title people see for it, and returns a release
+// func; on failure (another operation holds the gate) it returns ok=false.
 // What it does meanwhile is followed (core.Progress).
-func beginTitledOperation(label, title string) (release func(), ok bool) {
+func beginOperation(label, title string) (release func(), ok bool) {
 	select {
 	case opGate <- struct{}{}:
 		// The operation lock keeps this operation apart from chemOrc

@@ -224,7 +224,7 @@ func TestReconfigureTheRunningProxy(t *testing.T) {
 	}
 	defer ln.Close()
 	own := ln.Addr().(*net.TCPAddr).Port
-	if err := proxy.ConfigureProxy("nginx", own, 443, "none", "", false, "", 0); err != nil {
+	if err := proxy.ConfigureProxy(proxy.ProxySettings{Type: "nginx", HTTPPort: own, HTTPSPort: 443, SSL: "none"}, nil); err != nil {
 		t.Fatal(err)
 	}
 

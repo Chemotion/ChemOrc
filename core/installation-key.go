@@ -18,7 +18,7 @@ import (
 // the label chemOrc puts on what it creates, and the format of the key's
 // copies (InstallationFilename and the snapshot sets'
 // SnapshotInstallationSuffix files). Making, checking and healing the copies
-// is core's (engine/installation-check.go).
+// is engine's (engine/installation-check.go).
 
 // installationConfKey is the key of name in the installation section.
 func installationConfKey(name string) string { return JoinKey(InstallationWord, name) }
@@ -234,7 +234,7 @@ func WriteInstallationFile(path string, k InstallationKey, exclusive bool) error
 		return err
 	}
 	if exclusive {
-		err = writeNewPrivateFile(path, content)
+		err = WriteNewFile(path, content, PrivateFileMode)
 	} else {
 		// the new copy is complete before it takes the old one's place
 		err = WriteFileAtomic(path, content, PrivateFileMode)
@@ -244,26 +244,4 @@ func WriteInstallationFile(path string, k InstallationKey, exclusive bool) error
 	}
 	hideDotFile(path)
 	return nil
-}
-
-// writeNewPrivateFile creates path, which must not exist (the check and the
-// creation are one step), private to its owner before anything is in it.
-func writeNewPrivateFile(path string, content []byte) (err error) {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, PrivateFileMode)
-	if err != nil {
-		return err
-	}
-	defer func() {
-		if errClose := f.Close(); err == nil {
-			err = errClose
-		}
-		if err != nil {
-			_ = os.Remove(path)
-		}
-	}()
-	if err = f.Chmod(PrivateFileMode); err != nil { // whatever the umask took
-		return err
-	}
-	_, err = f.Write(content)
-	return err
 }

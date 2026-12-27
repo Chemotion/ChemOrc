@@ -24,7 +24,7 @@ back with one warning; it keeps no extra files.
 - **`compose.yml`** (`core.ComposeFilename`) — the upstream Chemotion ELN
   compose file, downloaded/copied verbatim (or loaded from the binary's embedded
   default, `use == "embedded"`, via `config.GetEmbeddedCompose`), with the instance's port.
-  Which files can be used is one list, see "Compose sources" in section 4.
+  Which files can be used is one list, see [Compose sources](lifecycle-and-backups.md#compose-sources-chemorc-installs-only-the-eln-versions-it-ships).
 - **`compose.override.yml`** (`core.AdminComposeFilename`) — the admin's own file.
   `EnsureComposeLayout` creates it once (`core.AdminComposeContent`: a comment and
   `services: {}`; an empty file is not a valid compose file) at mode 0600, and nothing in
@@ -35,7 +35,7 @@ back with one warning; it keeps no extra files.
   The one exception: a NEW instance made from a snapshot set (rollback, restore into a
   new instance, duplicate) gets the set's copy, whole (`prepareCopiedCompose` in
   `engine/instance-compose-copy.go`, put in place by `InstanceCreate` from
-  `details[DetailAdminCompose]` before `EnsureComposeLayout` would make an empty one).
+  `NewInstance.AdminCompose` before `EnsureComposeLayout` would make an empty one).
   `compose.LabelTiedEntries` (`engine/compose/compose-tied.go`) marks the entries tied to
   the old instance with a line comment `# tied to "<old>": same <what>`, through
   yaml.v3 nodes so tags and the admin's comments stay; a file without such entries is
@@ -92,7 +92,7 @@ account for roughly a third of the release binary's size):
   port substitution, top-level key delete) implemented as direct `yaml.Node` walks
   using the same helpers below.
 - **AST-based override-compose writer (`engine/compose`)** — built on the
-  `ReadYamlNode`/`WriteYamlNode`/`FindMapValue`/`SetMapValue`/`SetPathValue`/
+  `ReadYamlNode`/`EncodeYaml`/`WritePrivateYamlNode`/`FindMapValue`/`SetMapValue`/`SetPathValue`/
   `DeleteMapKey` helpers in `core/yaml-node.go`. `WriteOverrideCompose` (`services.go`, the function that (re)generates
   `compose.orc.yml` on every instance create/start/upgrade/service-toggle) uses
   this AST approach specifically because it must **merge into**, not replace, an
@@ -143,7 +143,7 @@ standard) and writes `compose.orc.yml` again (`compose.SetPrivileges` → `Write
   without doing its work; `TestDBUpgradeKeepsItsPrivileges` keeps its five in the table.
 - **Carried over.** A copy or restore takes the level from the set's settings file, else from
   its `compose.orc.yml` (`compose.PrivilegesFromOrc`: a service with `cap_drop: [ALL]`), as
-  `details[DetailPrivileges]`.
+  `NewInstance.Privileges`.
 - The CLI logs the restart decision; `SetPrivileges` reports `changed` when the level or a
   file changed.
 
@@ -151,7 +151,7 @@ standard) and writes `compose.orc.yml` again (`compose.SetPrivileges` → `Write
 
 Docker Compose **merges** (unions) sequence-typed fields like `depends_on` across
 the instance's compose files, it does not replace them. Disabling a
-service (`compose.ConfigureService`) writes a `!reset` `null` node for that service's key
+service (`compose.ToggleService`) writes a `!reset` `null` node for that service's key
 in the override file — that's how Compose expresses "delete this service entirely."
 But merging still applies to any *other* service's `depends_on` list that still
 names the disabled one: e.g. disabling `spectra` doesn't remove `spectra` from
@@ -184,7 +184,7 @@ would keep running. A failure is a warning; the service is still turned off. Und
 The model stays a plain object. The networks are a setting of the instance, not of a service:
 `instances.<name>.networks` (see "Per-link networks" below), and so are the privileges:
 `instances.<name>.privileges` (see "Minimal privileges" above). The ELN config files stay under
-`instances.<name>.config.<kind>`, not under a service (decided in wave 2A): every one of them is
+`instances.<name>.config.<kind>`, not under a service: every one of them is
 a file of the eln image's app folder that `configure.sh` copies from `shared/pullin/`, read by
 the ELN (and worker), never by the companion it may be about. `spectra.yml` is eln's client
 setting for spectra; pinning or disabling spectra changes nothing in it, and its base is the eln
@@ -196,7 +196,7 @@ meaning. `compose.orc.yml` is generated from it by
 (every service of compose.yml on; an instance made from a snapshot or another instance
 carries the services that were off and the pins its `compose.orc.yml` had,
 `compose.ServiceModelFromOrc`, then `ReconcilePins`), the takeover (all on),
-`ConfigureService`, `ReconcilePins` after a full upgrade.
+`ToggleService`, `ReconcilePins` after a full upgrade.
 
 **Images.** `compose.orc.yml` carries `image:` for a service only when it runs something
 other than compose.yml's image (`ImageChoice.Why`):
@@ -422,7 +422,7 @@ networks, so `InstanceRemove` (and with it the uninstall) and a failed `Instance
 `core.ExecCommand` (the seam panics on a real `network rm` under test).
 
 **Carried over**: `prepareCopiedCompose` reads the snapshot's compose.orc.yml with
-`compose.NetworksFromOrc` (a declared link network means per-link) into `DetailNetworks`, and
+`compose.NetworksFromOrc` (a declared link network means per-link) into `NewInstance.Networks`, and
 `setInitialServiceModels` sets it, so rollbacks, restores into a new instance and duplicates
 keep it. The chemCLI takeover starts shared (0.2 had one network).
 
@@ -440,16 +440,17 @@ instance: a missing link fails silently (the ELN rescues the errors).
 
 Turning a service off changes the container side; the ELN's own files may also point at it.
 `core.ServiceElnLinks` (`core/constants.go`) has one row per optional service: the ELN
-file and key that point at it, the value to write when it is off (`WritesOff`, `OffValue`), and
+file and key that point at it, the value to write when it is off (`OffValue`), and
 `Stops`, one line on what stops working without it. `compose.ToggleService` (which
-`ConfigureService` wraps) reads the row and nothing else: a service with an off value gets it
+`ToggleService` wraps) reads the row and nothing else: a service with an off value gets it
 written through the config editor when it goes off (the file is the pulled-in copy, starting
 from the image's file) and the key deleted, which gives the image's value back, when it comes
 on; the file goes first, so a file that can't be written leaves the service as it was. A
 changed file means the ELN needs a restart (it reads the file at boot): the CLI offers it, the
 API answers `elnFileChanged`. Turning a service off also logs a line with what stops working
 (`decision=service off`) and returns it as `warnings`; `services list` and the API show the same
-text as `stops`. Only pdftext has an off value: with `:url:` set in `config/sds_text_service.yml`
+text as `stops`. Every row with a key has an off value: no value at all (`~`,
+`core.ConfigNoValue`), and for pdftext an empty text: with `:url:` set in `config/sds_text_service.yml`
 the ELN never runs Ghostscript, so a missing pdftext answers 503; an empty `:url:` makes it use
 Ghostscript in its own container. A module that adds a service adds a row; the test
 `TestServiceElnLinksCoverThePayload` fails for an optional service of payload/compose.yml
@@ -510,7 +511,7 @@ file **replaces the image's file whole**, and removing it never brings the image
   section's record only; a delete with a section drops that section's record and the automatic
   one when `chooseSection` places the key in that section. `RebuildPulledInConfigs` replays a
   record in its section. `GetConfigSections` gives both sections (keys without `:`),
-  `ImageStructuredKeySections` the image's keys per section.
+  `ImageStructuredKeys` the image's keys per section.
 - **Logging**: `decision=config set` (`file`, `base`, `section`, `key`, `reason`, `changed`),
   `config delete key`, `config restored` (`pulled_in_removed`, `app_copy`), `config image file`
   (`image`, `found`); the two Docker steps are `TimeStep`s. **Never a value**: these files hold

@@ -124,7 +124,7 @@ func TestProxyNetworkPerInstance(t *testing.T) {
 		t.Run(proxyType, func(t *testing.T) {
 			fake := stubNetworkDocker(t, nil)
 			forgetProxySettings(t) // a switch of the type goes through removing the proxy
-			if err := ConfigureProxy(proxyType, 80, 443, "self-signed", "", false, "", 0); err != nil {
+			if err := ConfigureProxy(ProxySettings{Type: proxyType, HTTPPort: 80, HTTPSPort: 443, SSL: "self-signed"}, nil); err != nil {
 				t.Fatal(err)
 			}
 			for _, net := range []string{alphaNet, betaNet} {
@@ -218,7 +218,7 @@ func TestProxyComposeWithoutRoutedInstances(t *testing.T) {
 	stubNetworkDocker(t, nil)
 	for _, proxyType := range []string{"nginx", "apache", "traefik"} {
 		forgetProxySettings(t) // a switch of the type goes through removing the proxy
-		if err := ConfigureProxy(proxyType, 80, 443, "none", "", false, "", 0); err != nil {
+		if err := ConfigureProxy(ProxySettings{Type: proxyType, HTTPPort: 80, HTTPSPort: 443, SSL: "none"}, nil); err != nil {
 			t.Fatal(err)
 		}
 		compose := readProxyFile(t, core.ComposeFilename)
@@ -247,7 +247,7 @@ func TestRefreshProxyRemovesUnusedNetworks(t *testing.T) {
 	alphaNet, betaNet := ProxyProjectName()+"-alpha-123", ProxyProjectName()+"-beta-123"
 	foreign := core.ProxyProjectPrefix + "-ffffffff-other-1"
 	fake := stubNetworkDocker(t, map[string]int{foreign: 0})
-	if err := ConfigureProxy("nginx", 80, 443, "none", "", false, "", 0); err != nil {
+	if err := ConfigureProxy(ProxySettings{Type: "nginx", HTTPPort: 80, HTTPSPort: 443, SSL: "none"}, nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -328,7 +328,7 @@ func TestConfigureProxyRefusesTaggedAdminNetworks(t *testing.T) {
 		}
 		for _, proxyType := range []string{"nginx", "apache", "traefik"} {
 			forgetProxySettings(t) // a switch of the type goes through removing the proxy
-			err := ConfigureProxy(proxyType, 80, 443, "none", "", false, "", 0)
+			err := ConfigureProxy(ProxySettings{Type: proxyType, HTTPPort: 80, HTTPSPort: 443, SSL: "none"}, nil)
 			if err == nil || !strings.Contains(err.Error(), admin) || !strings.Contains(err.Error(), line) || !strings.Contains(err.Error(), core.ProxyNetworkKey) {
 				t.Errorf("%s with\n%s: err = %v", proxyType, tagged, err)
 			}
@@ -360,7 +360,7 @@ func TestConfigureProxyRefusesTaggedAdminNetworks(t *testing.T) {
 	}
 	for _, proxyType := range []string{"nginx", "apache", "traefik"} {
 		forgetProxySettings(t) // a switch of the type goes through removing the proxy
-		if err := ConfigureProxy(proxyType, 80, 443, "none", "", false, "", 0); err != nil {
+		if err := ConfigureProxy(ProxySettings{Type: proxyType, HTTPPort: 80, HTTPSPort: 443, SSL: "none"}, nil); err != nil {
 			t.Errorf("%s untagged: %v", proxyType, err)
 		}
 	}
@@ -378,7 +378,7 @@ func TestProxyConnectsRunningInstances(t *testing.T) {
 	fake.running["alpha-123"] = "aaa"
 	fake.running["beta-123"] = "bbb"
 	fake.joined[betaNet+" bbb"] = true
-	if err := ConfigureProxy("nginx", 80, 443, "none", "", false, "", 0); err != nil {
+	if err := ConfigureProxy(ProxySettings{Type: "nginx", HTTPPort: 80, HTTPSPort: 443, SSL: "none"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	connects := fake.ran("network connect")

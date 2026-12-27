@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -229,6 +230,14 @@ func TestAllInstancesUpkeepIsNotOffered(t *testing.T) {
 	}
 	refused("schedule", all, "--snapshot", "weekly")
 	refused("schedule", all, "--prune-archive-local", "weekly")
+	origPrompter := prompter
+	offered := &offeredOptions{orderedPrompter: orderedPrompter{t: t, answers: []string{"archive:", "disabled", "done"}}}
+	prompter = offered
+	err = runSchedule(t, "instance", "backup", "schedule", all)
+	prompter = origPrompter
+	if err != nil || !slices.Equal(offered.lists[1], []string{"disabled"}) {
+		t.Errorf("the menu: %v, offered %v", err, offered.lists)
+	}
 	for _, job := range []string{"--snapshot", "--prune-snapshot-local", "--archive"} {
 		if err := runSchedule(t, "-q", "instance", "backup", "schedule", all, job, "disabled"); err != nil {
 			t.Errorf("%s disabled: %v", job, err)
@@ -237,4 +246,15 @@ func TestAllInstancesUpkeepIsNotOffered(t *testing.T) {
 	if strings.Contains(crontab, all) {
 		t.Errorf("still scheduled:\n%s", crontab)
 	}
+}
+
+// offeredOptions notes the options of each choice.
+type offeredOptions struct {
+	orderedPrompter
+	lists [][]string
+}
+
+func (p *offeredOptions) Select(msg string, options []string) (string, error) {
+	p.lists = append(p.lists, options)
+	return p.orderedPrompter.Select(msg, options)
 }

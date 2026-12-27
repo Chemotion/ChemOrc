@@ -14,9 +14,11 @@ describe("reportError (body already parsed)", () => {
     const set = (v) => seen.push(v);
     reportError({ status: 409 }, { status: "busy", error: "busy" }, set, "fallback");
     reportError({ status: 409 }, { error: "this patch is not supported" }, set, "fallback");
+    reportError({ status: 409 }, { error: "lab is retired", retired: { replacedBy: "main" } }, set, "fallback");
+    reportError({ status: 409 }, { error: "sure?", confirm: "move" }, set, "fallback");
     reportError({ status: 500 }, { error: "boom" }, set, "fallback");
     reportError({ status: 500 }, {}, set, "fallback", "Ping failed: ");
-    expect(seen).toEqual(["this patch is not supported", "boom", "Ping failed: fallback"]);
+    expect(seen).toEqual(["this patch is not supported", "lab is retired", "sure?", "boom", "Ping failed: fallback"]);
   });
 });
 

@@ -1,9 +1,9 @@
 <script>
-  // The fields of a place for restic archives (a bucket or a server): the
+  // The fields of a remote place for backups (a bucket or a server): the
   // storage, its location, its settings, a key file and the password of the
-  // archives. Shared by the place of an instance's archives (BackupsView) and
-  // the recovery of a whole site (RecoverSiteModal); the state is the plain
-  // object of backup-place.js (newLocationState), which the caller keeps;
+  // archives. Shared by the places of an instance's snapshots and archives
+  // (BackupPlace) and the recovery of a whole site (RecoverSiteModal); the state is the plain
+  // object of backup-place.js (newPlaceState), which the caller keeps;
   // `place` has the storages (and, for an instance, what is stored).
   import FileField from "./FileField.svelte";
   import InfoTip from "./InfoTip.svelte";

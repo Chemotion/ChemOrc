@@ -198,7 +198,7 @@ func TestStatePagesInTheProxies(t *testing.T) {
 	if strings.Count(GenerateApacheConf("letsencrypt", 443, false), "LoadModule alias_module") != 1 {
 		t.Error("the alias module is loaded twice")
 	}
-	traefik := GenerateTraefikCompose(80, 443, "self-signed", "")
+	traefik := GenerateTraefikCompose(core.TraefikDashboardDefaultPort, 80, 443, "self-signed", "")
 	for _, want := range []string{"  proxy-pages:\n", "traefik.http.routers.inst1-state.priority=2", "traefik.http.routers.inst1-state.entrypoints=websecure", "traefik.http.routers.inst1-state.tls=true", "./pages.conf:/etc/nginx/conf.d/default.conf:ro"} {
 		if !strings.Contains(traefik, want) {
 			t.Errorf("Traefik's compose file lacks %q", want)

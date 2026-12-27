@@ -1,6 +1,8 @@
 package api
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -8,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Chemotion/chemOrc/core"
 )
 
 // TestGenerateTokenFormat asserts the four-dash-linked-dictionary-words shape
@@ -332,5 +336,288 @@ func TestWordlistHasNoSeparatorsOrDuplicates(t *testing.T) {
 			t.Errorf("duplicate word %q", w)
 		}
 		seen[w] = true
+	}
+}
+
+func TestAPITokenAuth(t *testing.T) {
+	teardown := apiTestSetup(t)
+	defer teardown()
+
+	origAPIToken := APIToken
+	defer func() {
+		APIToken = origAPIToken
+	}()
+	APIToken = "supersecuretoken123"
+
+	server := NewServer()
+
+	// 1. Request WITHOUT token -> Expect 401 Unauthorized
+	req := httptest.NewRequest("GET", "/api/instances", nil)
+	rec := httptest.NewRecorder()
+	server.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Errorf("Expected status 401 Unauthorized on missing token, got %d", rec.Code)
+	}
+	if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
+		t.Errorf("a refusal that is JSON must say so, Content-Type is %q", ct)
+	}
+
+	// 2. Request WITH CORRECT Bearer token -> Expect 200 OK
+	req = httptest.NewRequest("GET", "/api/instances", nil)
+	req.Header.Set("Authorization", "Bearer supersecuretoken123")
+	rec = httptest.NewRecorder()
+	server.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Errorf("Expected status 200 OK on correct bearer token, got %d", rec.Code)
+	}
+
+	// 3. Request WITH CORRECT query param token -> Expect 200 OK
+	req = httptest.NewRequest("GET", "/api/instances?token=supersecuretoken123", nil)
+	rec = httptest.NewRecorder()
+	server.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Errorf("Expected status 200 OK on correct query parameter token, got %d", rec.Code)
+	}
+
+	// 4. Request WITH INCORRECT Bearer token -> Expect 401 Unauthorized
+	req = httptest.NewRequest("GET", "/api/instances", nil)
+	req.Header.Set("Authorization", "Bearer wrongtoken")
+	rec = httptest.NewRecorder()
+	server.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Errorf("Expected status 401 Unauthorized on incorrect bearer token, got %d", rec.Code)
+	}
+
+	// 5. OPTIONS preflight request WITHOUT token -> Expect 200 OK (OPTIONS is bypassed)
+	req = httptest.NewRequest("OPTIONS", "/api/instances", nil)
+	rec = httptest.NewRecorder()
+	server.ServeHTTP(rec, req)
+	if rec.Code == http.StatusUnauthorized {
+		t.Errorf("Expected OPTIONS request to bypass token check, but got 401 Unauthorized")
+	}
+}
+
+func TestAPITokenCookieAndLockout(t *testing.T) {
+	teardown := apiTestSetup(t)
+	defer teardown()
+
+	origAPIToken := APIToken
+	defer func() {
+		APIToken = origAPIToken
+	}()
+	APIToken = "supersecuretoken123"
+
+	// httptest requests come from this fixed address
+	const testIP = "192.0.2.1"
+	// Reset failed attempts at start
+	resetAuthFailures(testIP)
+
+	// helper to read the per-IP failure count
+	failCount := func() int {
+		authFailuresLock.Lock()
+		defer authFailuresLock.Unlock()
+		if state, ok := authFailures[testIP]; ok {
+			return state.count
+		}
+		return 0
+	}
+
+	server := NewServer()
+
+	// 1. Post to exchange with INVALID token -> expect 401 Unauthorized
+	bodyInvalid, _ := json.Marshal(map[string]string{"token": "wrongtoken"})
+	req := httptest.NewRequest("POST", "/api/auth/exchange", bytes.NewBuffer(bodyInvalid))
+	req.Header.Set(core.GUIRequestHeader, core.NameCLI)
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	server.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Errorf("Expected 401 Unauthorized, got %d", rec.Code)
+	}
+
+	// Verify the per-IP failure count is incremented to 1
+	if attempts := failCount(); attempts != 1 {
+		t.Errorf("Expected failed attempts to be 1, got %d", attempts)
+	}
+
+	// 2. Post to exchange with CORRECT token -> expect 200 OK and cookie
+	bodyValid, _ := json.Marshal(map[string]string{"token": "supersecuretoken123"})
+	req = httptest.NewRequest("POST", "/api/auth/exchange", bytes.NewBuffer(bodyValid))
+	req.Header.Set(core.GUIRequestHeader, core.NameCLI)
+	req.Header.Set("Content-Type", "application/json")
+	rec = httptest.NewRecorder()
+	server.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Errorf("Expected 200 OK, got %d", rec.Code)
+	}
+
+	// Verify the per-IP failure state is cleared on success
+	if attempts := failCount(); attempts != 0 {
+		t.Errorf("Expected failed attempts to reset to 0, got %d", attempts)
+	}
+
+	// Extract cookie from response
+	cookies := rec.Result().Cookies()
+	var sessionCookie *http.Cookie
+	for _, c := range cookies {
+		if c.Name == "chemorc_session" {
+			sessionCookie = c
+			break
+		}
+	}
+	if sessionCookie == nil {
+		t.Fatalf("Expected chemorc_session cookie to be set in response")
+	}
+	// the cookie must carry a distinct session id, never the raw token
+	if sessionCookie.Value == "supersecuretoken123" {
+		t.Errorf("Session cookie must not contain the raw API token")
+	}
+	if sessionCookie.Value == "" {
+		t.Errorf("Session cookie value is empty")
+	}
+	// and the cookie must authenticate requests on its own
+	req = httptest.NewRequest("GET", "/api/instances", nil)
+	req.AddCookie(&http.Cookie{Name: "chemorc_session", Value: sessionCookie.Value})
+	rec = httptest.NewRecorder()
+	server.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Errorf("Expected 200 using session cookie, got %d", rec.Code)
+	}
+	// a wrong cookie value must not authenticate
+	req = httptest.NewRequest("GET", "/api/instances", nil)
+	req.AddCookie(&http.Cookie{Name: "chemorc_session", Value: "forged-session-id"})
+	rec = httptest.NewRecorder()
+	server.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Errorf("Expected 401 for forged session cookie, got %d", rec.Code)
+	}
+	if !sessionCookie.HttpOnly {
+		t.Errorf("Expected cookie to have HttpOnly=true")
+	}
+	if sessionCookie.SameSite != http.SameSiteStrictMode {
+		t.Errorf("Expected cookie SameSite to be Strict")
+	}
+
+	// 3. Make request to /api/instances using the session cookie -> expect 200 OK
+	req = httptest.NewRequest("GET", "/api/instances", nil)
+	req.AddCookie(sessionCookie)
+	rec = httptest.NewRecorder()
+	server.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Errorf("Expected 200 OK with session cookie, got %d", rec.Code)
+	}
+}
+
+// TestShutdownAcceptsSessionCookie covers the fallback added alongside the
+// GUI's new Logout button: a client that only ever holds the session cookie
+// (the common case post-reload — the raw pairing token is stripped from the
+// URL right after /api/auth/exchange and never persisted, see App.svelte)
+// must still be able to hit /api/shutdown, not just Bearer/query-token
+// clients. A forged or missing cookie must still be rejected.
+func TestShutdownAcceptsSessionCookie(t *testing.T) {
+	teardown := apiTestSetup(t)
+	defer teardown()
+
+	origAPIToken := APIToken
+	origSessionCookieToken := currentSessionCookieToken()
+	defer func() {
+		APIToken = origAPIToken
+		sessionCookieToken.Store(origSessionCookieToken)
+	}()
+	APIToken = "supersecuretoken123"
+	sessionCookieToken.Store("")
+
+	server := NewServer()
+
+	// No token, no cookie -> unauthorized, and no shutdown triggered.
+	req := httptest.NewRequest("POST", "/api/shutdown", nil)
+	req.Header.Set(core.GUIRequestHeader, core.NameCLI)
+	rec := httptest.NewRecorder()
+	server.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Errorf("expected 401 with no credentials, got %d", rec.Code)
+	}
+
+	// Exchange to mint a real session cookie.
+	body, _ := json.Marshal(map[string]string{"token": "supersecuretoken123"})
+	req = httptest.NewRequest("POST", "/api/auth/exchange", bytes.NewBuffer(body))
+	req.Header.Set(core.GUIRequestHeader, core.NameCLI)
+	req.Header.Set("Content-Type", "application/json")
+	rec = httptest.NewRecorder()
+	server.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("token exchange failed: got %d", rec.Code)
+	}
+	var sessionCookie *http.Cookie
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == "chemorc_session" {
+			sessionCookie = c
+		}
+	}
+	if sessionCookie == nil {
+		t.Fatalf("expected a chemorc_session cookie from the exchange")
+	}
+
+	// A forged cookie must still be rejected.
+	req = httptest.NewRequest("POST", "/api/shutdown", nil)
+	req.Header.Set(core.GUIRequestHeader, core.NameCLI)
+	req.AddCookie(&http.Cookie{Name: "chemorc_session", Value: "forged-session-id"})
+	rec = httptest.NewRecorder()
+	server.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Errorf("expected 401 for a forged session cookie, got %d", rec.Code)
+	}
+
+	// The real session cookie alone (no Bearer/query token) must authorize
+	// the shutdown request.
+	req = httptest.NewRequest("POST", "/api/shutdown", nil)
+	req.Header.Set(core.GUIRequestHeader, core.NameCLI)
+	req.AddCookie(sessionCookie)
+	rec = httptest.NewRecorder()
+	server.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Errorf("expected 200 shutting-down response via session cookie alone, got %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+// A failed GUI login is a warning in chem_orc.log, and so is the lockout
+// that repeated failures cause; the wrong token itself never is.
+func TestFailedGUILoginIsAWarning(t *testing.T) {
+	buf := captureAPILog(t)
+	origToken, origIssued := APIToken, tokenIssuedAt
+	t.Cleanup(func() {
+		APIToken, tokenIssuedAt = origToken, origIssued
+		authFailuresLock.Lock()
+		authFailures = map[string]*authFailState{}
+		authFailuresLock.Unlock()
+	})
+	SetToken("supersecuretoken123")
+	authFailuresLock.Lock()
+	authFailures = map[string]*authFailState{}
+	authFailuresLock.Unlock()
+
+	server := NewServer()
+	for range authFailureThreshold {
+		req := httptest.NewRequest("GET", "/api/instances?token=wrongguess", nil)
+		req.RemoteAddr = "203.0.113.5:4444"
+		server.ServeHTTP(httptest.NewRecorder(), req)
+	}
+	var failed, lockouts int
+	for line := range strings.SplitSeq(strings.TrimSpace(buf.String()), "\n") {
+		if strings.Contains(line, `"security":"login-failed"`) {
+			failed++
+			if !strings.Contains(line, `"level":"warn"`) || !strings.Contains(line, `"remote":"203.0.113.5"`) {
+				t.Errorf("failed login line = %s", line)
+			}
+		}
+		if strings.Contains(line, `"security":"login-lockout"`) {
+			lockouts++
+		}
+	}
+	if failed != authFailureThreshold || lockouts != 1 {
+		t.Errorf("%d failed-login and %d lockout lines, want %d and 1:\n%s", failed, lockouts, authFailureThreshold, buf)
+	}
+	if strings.Contains(buf.String(), "wrongguess") {
+		t.Errorf("the guessed token reached the log:\n%s", buf)
 	}
 }

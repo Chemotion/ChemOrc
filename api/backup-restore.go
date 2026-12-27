@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"fmt"
 	"strconv"
 	"strings"
@@ -62,6 +63,9 @@ func handleBackupInstance(c *marten.Ctx) error {
 	})
 }
 
+// instanceRestore is a variable so that tests can see what a restore gets.
+var instanceRestore = engine.InstanceRestore
+
 func handleRestoreInstance(c *marten.Ctx) error {
 	defer backup.GivenForRequest()() // the files it is given are for it only
 	var req struct {
@@ -93,19 +97,17 @@ func handleRestoreInstance(c *marten.Ctx) error {
 	if strings.TrimSpace(req.DataFile) == "" {
 		return c.BadRequest("the data archive to restore from is required (dataFile)")
 	}
+	// checked before the port goes into it, which needs a valid address
+	address := cmp.Or(req.AccessAddress, core.AddressDefault)
+	if err := core.AddressValidate(address); err != nil {
+		return c.BadRequest(fmt.Sprintf("address is invalid: %s", err.Error()))
+	}
 	if req.Port = strings.TrimSpace(req.Port); req.Port != "" {
-		if port, errPort := strconv.Atoi(req.Port); errPort != nil || port < 1 || port > core.MaxPort {
+		port, errPort := strconv.Atoi(req.Port)
+		if errPort != nil || port < 1 || port > core.MaxPort {
 			return c.BadRequest(fmt.Sprintf("port is invalid: it must be a number from 1 to %d", core.MaxPort))
 		}
-	}
-	if req.AccessAddress != "" {
-		address := req.AccessAddress
-		if port, errPort := strconv.Atoi(req.Port); errPort == nil && port > 0 {
-			address = core.AddressWithPort(address, port)
-		}
-		if err := core.AddressValidate(address); err != nil {
-			return c.BadRequest(fmt.Sprintf("address is invalid: %s", err.Error()))
-		}
+		address = core.AddressWithPort(address, port)
 	}
 	// A compose file named in the request wins; else the backup's own
 	// (engine.InstanceRestore), else the default.
@@ -114,20 +116,19 @@ func handleRestoreInstance(c *marten.Ctx) error {
 		req.Use = core.ComposeEmbedded
 	}
 
-	details := map[string]string{
-		"givenName":     req.GivenName,
-		"name":          req.GivenName + "-" + core.GetNewUniqueID(),
-		"accessAddress": req.AccessAddress,
-		"port":          req.Port,
-		"use":           req.Use,
-		"secrets":       req.SecretsFile,
+	details := &engine.NewInstance{
+		GivenName:     req.GivenName,
+		Name:          req.GivenName + "-" + core.GetNewUniqueID(),
+		AccessAddress: address,
+		Use:           req.Use,
+		SecretsFile:   req.SecretsFile,
 	}
 	if useExplicit {
-		details[engine.DetailUseExplicit] = "true"
+		details.UseExplicit = true
 	}
 
 	if req.SettingsFile != "" {
-		details[engine.DetailSettings] = req.SettingsFile
+		details.SettingsFile = req.SettingsFile
 	}
 	folder := req.FolderFile
 	if p := backup.SetFileFor(req.DBFile, core.SnapshotFolderSuffix); folder == "" && p != "" && strings.HasSuffix(backup.PlainName(req.DBFile), core.SnapshotDBSuffix) {
@@ -136,7 +137,7 @@ func handleRestoreInstance(c *marten.Ctx) error {
 	if err := useRequestKeyFile(req.KeyFile); err != nil {
 		return c.BadRequest(err.Error())
 	}
-	if err := engine.InstanceRestore(details, req.DBFile, req.DataFile, folder); err != nil {
+	if err := instanceRestore(details, req.DBFile, req.DataFile, folder); err != nil {
 		return restoreError(c, err)
 	}
 

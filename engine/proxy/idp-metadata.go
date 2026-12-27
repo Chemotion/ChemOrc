@@ -179,7 +179,6 @@ func readIdpEntities(r io.Reader) (first *idpEntity, idps, entities int, err err
 	}
 }
 
-// describeIdp is the report of one identity provider.
 // uniqueAddresses joins the lists in order, each address once.
 func uniqueAddresses(lists ...[]string) []string {
 	out := []string{}
@@ -193,6 +192,7 @@ func uniqueAddresses(lists ...[]string) []string {
 	return out
 }
 
+// describe is the report of one identity provider.
 func (e *idpEntity) describe(now time.Time) (IdpReport, error) {
 	report := IdpReport{EntityID: e.id, Name: e.name(), SignInAddresses: uniqueAddresses(e.redirects, e.posts),
 		Scopes: append([]string{}, e.scopes...), Certificates: []IdpCertificate{}, Warnings: []string{}}
