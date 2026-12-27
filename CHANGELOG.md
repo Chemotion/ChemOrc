@@ -71,7 +71,7 @@ command and flag.
 - **One page for all instances** (*All Instances*): the state, containers, active users, optional services and backups
   of every instance in one table that sorts by any column, with what is wrong below its row. On the command line `instance check status --all` says the same.
 - **It shows what a long action is doing**, runs one change at a time, and asks you to type the
-  instance's name before it deletes something.
+  instance's name before it removes an instance or resets its ELN's code.
 - **The dashboard's REST API** is open to your own tools, with the same sign-in.
 
 ### Instances and the ELN

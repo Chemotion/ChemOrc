@@ -10,7 +10,7 @@ chemOrc system maintain update [flags]
 
 ```
       --disable-autocheck[=true|false]   Disable auto-check of latest version for chemOrc.
-      --force[=true|false]               NOW DEPRECATED Force update the chemOrc.
+      --force[=true|false]               Deprecated, does nothing: use --quiet instead.
   -h, --help[=true|false]                help for update
 ```
 

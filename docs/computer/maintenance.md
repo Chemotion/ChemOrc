@@ -179,7 +179,8 @@ snapshot (within ELN 4; there is no rollback to ELN 3 with chemOrc).
 (containers, volumes, and instance folder) before deleting `chem_orc.yml` itself, the
 installation key's copy `.chemorc-installation`, every cron job of this folder (the
 daily check, telemetry, and the instances' backup schedules), chemOrc's own services (the
-reverse proxy and Dozzle, with their folders, and their containers, volumes and networks
+reverse proxy, Dozzle, the Network Dashboard with its visitor figures and the System Dashboard, with their
+folders, and their containers, volumes and networks
 of this installation, even those their folders no longer name), the networks it made for this
 installation, the history of its files (`.chemorc/history.git`, which holds secrets), and its lock files (but not the empty `chemorc/crontab.lock` in your user's cache
 folder, which your other work folders use too). Your backups are kept, in `instances/<internal-name>.removed-<YYYYMMDD-HHMMSS>/`:

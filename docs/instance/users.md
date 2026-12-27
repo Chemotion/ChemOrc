@@ -37,7 +37,7 @@ when neither is tracked; `no limit` when only a used size is known; `n/a` on an 
 those columns). The most recent sign-in comes first. `--inactive <days>` shows only the users
 who did not sign in for at least that many days, never-signed-in users included, for example
 `./chemOrc instance users list --inactive 180`. The dashboard's users page shows the same table
-with an "inactive for" box. The used space is the figure the ELN itself keeps; it is refreshed by
+with a *Not signed in for at least … days* box. The used space is the figure the ELN itself keeps; it is refreshed by
 the ELN's own periodic job, so it can lag behind. In quiet mode (`-q`) nothing is printed.
 
 Without `--password` you're asked for one. In scripts (`-q`) a password is required:

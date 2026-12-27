@@ -7,27 +7,38 @@
 
 ## Tool Initialization: Flow of Control
 
-1. `func main()` [main.go] — sets `api.FrontendDistFS`/`config.DefaultConfigsFS`
-   from the two embedded filesystems, then calls `cli.Execute()`.
-2. `init()` [cli/root.go]
+1. `func init()` [main.go] — sets `api.FrontendDistFS`/`config.DefaultConfigsFS`
+   from the two embedded filesystems. `func main()` then calls `cli.Execute()`.
+2. `init()` [cli/root.go], before both
    1. `core.InitLog()` [core/initialize.go]
    2. `initFlags()` [cli/initialize.go]
-   3. `cobra.OnInitialize(core.InitConf, bindFlags)` [cli/root.go]
-      1. `core.InitConf()` [core/initialize.go] — loads/migrates-if-pending
-         `chem_orc.yml`, validates it against the embedded JSON Schema
+   3. `cobra.OnInitialize(initConf, bindFlags)` [cli/root.go]
+      1. `initConf()` [cli/initialize.go] — `core.InitConf()` [core/initialize.go],
+         except for the few commands that read only their own files
+         (`isStartupFree`). It loads `chem_orc.yml`, notes a pending migration
+         (`core.PendingMigration`) without running it, and validates the file against the embedded JSON Schema
          (`core.ConfigJSONSchema`, `core/initialize.go`).
       2. `bindFlags()` [cli/initialize.go]
    4. `rootCmd.SetVersionTemplate()` [cli/root.go]
 3. `cli.Execute()` → `rootCmd.Execute()` [cli/root.go] — runs the matched
    command's `RunE`. `rootCmd`'s own `PersistentPreRunE` fires first for every
-   invocation (Cobra's `EnableTraverseRunHooks`), guarded by a `menuDepth`
-   check so it only does its real work once per top-level invocation (menu
-   re-dispatch re-enters `Execute` and must not repeat it): handles any
-   pending config migration, backs up `chem_orc.yml` to `chem_orc.debug.yml`
-   and calls `core.LogWhere()` when `--debug` is set, calls
-   `core.ConfirmVirtualizer(core.MinimumVirtualizer)`, validates
-   `core.CurrentInstance` if `-i` was given, and runs the once-per-24h
-   auto-update check.
+   invocation (Cobra's `EnableTraverseRunHooks`):
+   1. shell completion and start-up-free commands return at once;
+   2. it locks the configuration (`lockConfigFor`) and lets the history commit
+      hand edits (`historyBeforeCommand`). A command picked from a menu
+      (`menuDepth > 0`) goes on from here with the ELN guard only, and a
+      client-only command (`gui connect`) with its greeting only;
+   3. Docker and Compose are checked (`core.ConfirmVirtualizer`,
+      `core.ConfirmCompose`), then a pending migration runs
+      (`handlePendingMigration`);
+   4. with `--debug`, `chem_orc.yml` is copied to `chem_orc.debug.yml` and
+      `core.LogWhere()` is called;
+   5. what the admin should know is said: failed scheduled jobs, stale backups,
+      images with known faults; the images in use are recorded;
+   6. the selected instance is validated, whether it was given with `-i` or is
+      the stored one;
+   7. the update check runs (network at most once in 24 hours), then the notes
+      on patches, certificates and upgrades, and the telemetry question.
 
 ## SSH access to a remote GUI server
 
@@ -47,23 +58,22 @@ sequenceDiagram
     participant SSH as your ssh client (-N -L)
     participant Server as Remote chemOrc (gui headless)
 
-    Note over Client,Server: chem_orc.yml on the remote host already has<br/>the GUI's port + one-time token (gui_state)
+    Note over Client,Server: ~/.chemorc_state on the remote host already has<br/>the GUI's port + one-time token (gui_state)
+    Client->>Server: (one ssh command) read the port and the token<br/>unless both are given as flags
     Client->>SSH: ssh -N -L 127.0.0.1:<local>:127.0.0.1:<remote-port> <host>
-    Client->>Server: (via the same ssh connection) read chem_orc.yml's<br/>gui_state.port/token if not given as flags
-    Client->>Browser: open http://127.0.0.1:<local-port>/?token=<token>
+    Client->>Browser: open http://127.0.0.1:<local-port>/?token=<one-time login code>
     Browser->>SSH: GET / (through the tunnel)
     SSH->>Server: forwarded to 127.0.0.1:<remote-port>
 ```
 
-- `cli/ssh-tunnel.go`'s `startSSHTunnel` shells out to the real `ssh`
+- `cli/gui-reconnect.go`'s `startSSHTunnel` shells out to the real `ssh`
   binary (`ssh -N -L 127.0.0.1:<local>:127.0.0.1:<remote> <host>`) —
   mockable via the package-level `sshTunnelCommand` var for tests, but a real
   `ssh` process in production. No custom protocol, no bundled SSH server.
-- `resolveRemotePort`/token resolution: if not given as flags, `gui connect`
-  SSHes into the host with a small remote command to read the port/token
-  back out of the remote `chem_orc.yml`'s `gui_state` section (or
-  `~/.chemorc_state`, see
-  `core/chemorc-state.go`) rather than requiring you to copy them manually.
+- Port and token: unless both are given as flags, `gui connect` runs one `cat`
+  over SSH and reads them from the `gui_state` section of the remote
+  `~/.chemorc_state` (see `core/chemorc-state.go`), or of a `chem_orc.yml` in the
+  login folder for older servers, so nobody has to copy them.
 - The tunnel's local port defaults to the *resolved remote port* (not a fixed
   literal) so the URL printed matches what you'd expect; `gui connect` polls
   the tunnel every 2s to detect the remote server going away (exits the
@@ -98,8 +108,8 @@ sequenceDiagram
 ```
 
 - Reuses `cli/ssh-tunnel.go`'s `runSSHExec` (a one-off non-interactive SSH command,
-  the same primitive `resolveRemotePort` above already uses) and a new `scpToRemote`
-  helper - no new SSH machinery, just a different use of the existing one.
+  with the same SSH options as the tunnel) and `scpToRemote` - no SSH machinery of
+  its own.
 - The remote command is assembled as **one shell string** for `ssh host <command>`
   (unlike every local `exec.Command` call in this codebase, which is argv-only and
   never shell-parsed) - it necessarily crosses a real shell boundary once it reaches

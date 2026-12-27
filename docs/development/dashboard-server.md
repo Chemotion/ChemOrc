@@ -61,13 +61,13 @@ It starts only when `chemOrc gui` or `chemOrc gui headless` runs, binds to
   another instance. The workspace API refuses to save `chem_orc.yml` (403 — not 409, which the frontend reserves for "another operation is running") for
   the same reason.
 - **Secrets in files and logs** — `chem_orc.yml` can hold the GUI session token
-  (`gui_state`) and holds the installation key, so every writer leaves it, its
-  `chem_orc.debug.yml` copy and `gui connect`'s `mirror.*` files at mode `0600`
+  (`gui_state`) and holds the installation key, so every writer leaves it and its
+  `chem_orc.debug.yml` copy at mode `0600`
   (`core.PrivateFileMode`/`core.RestrictToOwner`; `os.WriteFile` and Viper only apply a
   mode when they *create* a file, hence the explicit chmod). Messages that must show the
   user a token (dashboard URL, headless connect command) go through
   `core.InfoWithSecret`: full text on the console, `<redacted>` in `logs/chem_orc.log` — which
-  the dashboard's system maintain files view serves and `gui connect` mirrors.
+  the dashboard's system maintain files view serves.
 - **`core/gui-state.go`** — `gui headless` writes its port and current session
   token into a `gui_state` section of the shared `~/.chemorc_state` file (mode
   `0600` on the whole file, since it can hold a token — see `core/chemorc-state.go`;
@@ -91,9 +91,10 @@ acquire a process-wide gate (a buffered `chan struct{}` of size 1) before its
 handler runs; a second mutating request arriving while one is in flight gets an
 immediate `409 Conflict` with `{"status":"busy","operation":"<method> <path>"}`
 rather than queueing. The frontend responds by showing a blocking overlay instead of
-allowing concurrent docker operations to race each other. `GET`s, `OPTIONS`, and the
-auth-exchange/shutdown endpoints are exempt so status reads and login stay live
-while a long operation (start/stop/upgrade/restore, ...) streams its output to
+allowing concurrent docker operations to race each other. `GET`s and `OPTIONS` are exempt, and
+so are the requests in `gateExemptPaths` and `gateExemptPrefixes` (signing in, shutting
+down, cancelling a download, acknowledging a notice, the onboarding's answers), so status reads
+and login stay live while a long operation (start/stop/upgrade/restore, ...) streams its output to
 another tab. `GET /api/operations/current` lets a client (e.g. after a page reload)
 discover an in-flight operation instead of assuming none is running.
 
@@ -123,7 +124,7 @@ and `compose pull` that goes through `CallVirtualizerDir` is watched:
 standstill).
 
 **Setup after the request** (`api/instance-setup.go`). `POST /instances` with `"background": true`
-makes the instance with `engine.DetailDeferSetup` (everything but the download of the images and
+makes the instance with `NewInstance.DeferSetup` (everything but the download of the images and
 `compose up --no-start`), answers, and starts a goroutine that asks for the gate like a request
 would (it waits while another operation holds it), runs `engine.InstanceSetup` (pull the missing
 images, make the containers) and, if `"start"` is true, `engine.InstanceStart` (absent, the
@@ -179,7 +180,7 @@ not disclose the reusable token, and vice versa. From the browser side
 (`frontend/src/App.svelte`): the dashboard opens with `?token=<four-word-token>` in
 the URL, exchanges it for the cookie on mount, then immediately strips the token
 from the URL bar (`history.replaceState`) so it's never persisted in browser
-history/bookmarks — every request after that authenticates via the cookie alone.
+history/bookmarks — every request after that authenticates with the session id, never with the token.
 
 **Login code** (`api/login-code.go`): `gui` and `gui connect` start the browser with a
 one-time code in place of the token, as a command line can be read by every user of the
@@ -323,21 +324,25 @@ What has a concern of its own is a module in `lib/state/` or `lib/util/`:
 | `instance-forms.svelte.js`, `command-log.svelte.js` | what is typed into the dialogs that act on an instance; the output of a command |
 | `host-info.svelte.js`, `credentials-notice.svelte.js` | the host's details and the notices about it |
 | `logs-page.svelte.js`, `hash-links.js` | what the Logs page shows, and the links `#logs/…` and `#backups` |
-| `system-settings`, `system-tools`, `chemorc-update`, `onboarding`, `workspace`, `users`, `backups`, `recover-site` (`.svelte.js`) | one page or dialog each |
+| `run-request.js` (`lib/util/`) | how an action begins and ends: running, the messages cleared, an error shown |
+| `system-settings.svelte.js` | the Plugins and Advanced pages, joined from `proxy-settings`, `cleanup`, `telemetry`, `web-tool` and the sign-in guides |
+| `system-tools.svelte.js` | the history (Advanced), the support bundle (Help), the parcels (Isolated Installations), the logins removed instances left (Instance) |
+| `chemorc-update`, `onboarding`, `workspace`, `users`, `recover-site` (`.svelte.js`) | one page or dialog each |
+| `backups.svelte.js` | the Backups page, joined with `backup-schedule`, `backup-retention` and `backup-encryption` |
 
 A switch of the instance numbers itself (`switchRun`), and so does every read of an area
 (`createAreaFetcher` in `load-state.svelte.js`): an answer that comes after another instance
 was chosen is dropped. App itself uses full Svelte 5 runes (`$state`/`$derived`), without
 mixing in the legacy reactive-declaration style.
 
-Every extracted domain follows the same shape — a plain (non-Svelte-file) `.js`/
+Every domain follows the same shape: a plain (non-Svelte-file) `.js`/
 `.svelte.js` module exporting one factory function:
 
 ```js
 // frontend/src/lib/state/system-settings.svelte.js
-export function createSettingsState({ backendUrl, notify }) { ... }
+export function createSettingsState({ notify, onInstancesChanged, isReady }) { ... }
 // frontend/src/lib/state/instance-actions.js
-export function createInstanceActionsController({ backendUrl, notify, bindings, callbacks }) { ... }
+export function createInstanceActionsController({ notify, bindings, callbacks }) { ... }
 ```
 
 `App.svelte` calls each factory once at the top level. The `.svelte.js` extension (vs.
@@ -352,22 +357,23 @@ is only called once the page runs.
 
 ### Components (`frontend/src/lib/views/*.svelte`, `frontend/src/lib/components/*.svelte`)
 
-View components, one per tab of the rail (`currentPage` in `App.svelte`): `InstanceView`
-(the Instance tab: header, services and configurations, the Operations list of `OpEntry`
-rows, each with an `InfoTip` — an (i) button whose tooltip shows on hover and keyboard focus
+View components, one per tab of the rail (`currentPage` in `App.svelte`): `GettingStartedView`
+(the first steps of a new installation), `InstanceView`
+(the Instance tab: header with the count of services, and the Operations list of `OpEntry`
+rows, the `.env` and the welcome message among them, each with an `InfoTip` — an (i) button whose tooltip shows on hover and keyboard focus
 and is tied to it by `aria-describedby`), `BackupsPage` (the Backups tab, around
 `BackupsView`, whose parts are in `components/backups/`: the status cards, *Back up now*, the list with
 one row per backup, and the folded settings; `lib/util/backup-join.js` joins the lists of the two places
-and `lib/util/backup-status.js` words the cards and summaries), `ServicesPage` (around `ServicesPanel`), `HelpView` (the links and
+and `lib/util/backup-status.js` words the cards and summaries), `ServicesPage` (around `ServicesPanel`: the services and their files), `HelpView` (the links and
 `SupportBundlePanel`), `OverviewView` (all instances, see below), `UsersView`, `LogsView` (`ServiceLogs` and
 `ChemOrcLog`), `TerminalView`/`TerminalConsole` (the xterm-based PTY console over the
 WebSocket endpoint, kept mounted so consoles survive tab switches), `WorkspaceExplorer`/
-`WorkspaceFileModal`, `PluginsView` (proxy, Dozzle), `AirgapView` (`ParcelRequestCard`, `ParcelPanel`) and `AdvancedView`
+`WorkspaceFileModal`, `PluginsView` (the proxy, Dozzle, GoAccess, Glances, the alerts and the guides `OidcGuide` and `ShibbolethGuide`), `IsolatedView` (`ParcelRequestCard`, `ParcelPanel`) and `AdvancedView`
 (`HistoryPanel`, `CleanupPanel`, `AddressesPanel`, `TelemetryPanel`); `NoInstance` is the empty state of the tabs that need an
 instance. Besides them: `ConfigEditorModal`/`YamlEditor`, `NewInstanceModal`/
 `NewUserModal`, and `LoginGate` (the token-entry screen shown
 whenever the session is invalid, unreachable for 5 minutes, or after logout — see the
-`api`-side session design in section 6). Each is a fairly conventional Svelte
+`api`-side session design in [Auth](#auth-four-word-tokens-session-cookies-and-the-apishutdown-fallback)). Each is a fairly conventional Svelte
 component taking props/callbacks from `App.svelte`; the domain-module split above is
 where the actual state/fetch logic lives, not in these files.
 
@@ -407,7 +413,7 @@ Nothing the user sees is drawn by the browser in a look or a language of its own
   opened list of a dropdown is drawn by chemOrc where the browser allows it; elsewhere it is the
   browser's own in the colours of the theme.
 
-`own-controls.test.js` checks this, and a browser dialog fails every test in `e2e/`.
+`own-controls.test.js` checks this, and a browser dialog fails every test that uses `e2e/fixtures.js`.
 
 ### Button colours
 
@@ -426,11 +432,12 @@ reach WCAG AA contrast (4.5:1) in both themes, and that no component uses the ol
 
 ### Testing
 
-`frontend/src/App.test.js` (Vitest + `@testing-library/svelte`) drives the real
-rendered app against a mocked `window.fetch`, asserting on rendered text/roles and on
-what gets POSTed — this is the primary regression suite for both `App.svelte` and the
+`frontend/src/App.test.js` and the `*-app.test.js` files beside the page, window or
+module they are about (Vitest + `@testing-library/svelte`) drive the real rendered app
+against a mocked `window.fetch`, asserting on rendered text/roles and on what gets
+POSTed. The mocked server and the ways to the pages are in `frontend/test/app.js`.
+Together they are the primary regression suite for both `App.svelte` and the
 domain modules together, since most behavior is only meaningful as their
-interaction. `frontend/e2e/app.spec.js` (Playwright) covers a real-browser smoke
-path. One known gap: the `TerminalConsole`'s xterm renderer can't run under jsdom (no
-real `<canvas>`), so its rendering has never been exercised by an automated test —
-only by manual use.
+interaction. The `*.spec.js` files in `frontend/e2e/` (Playwright) drive the pages in a
+real browser, against the mocked server of `mocks.js`. The `TerminalConsole`'s xterm
+renderer needs a real `<canvas>`, which jsdom lacks: `terminal.spec.js` covers it there.

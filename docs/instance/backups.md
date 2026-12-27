@@ -431,6 +431,10 @@ NAS, copy them from cron, after chemOrc's own jobs have run. Two ways (replace
 0 5 * * * restic -r sftp:backup@nas:/restic/chemorc --password-file ~/.nas-repo.pass copy --from-repo /srv/chemorc/instances/<internal-name>/archive --from-password-file ~/.main-archive.pass
 ```
 
+Both take the backups kept in the instances' own folders. If you chose
+[another folder](#choosing-the-folder-on-this-computer) for an instance's snapshots or archives, copy that folder
+too: `chem_orc.yml` names it under `backup_folders`.
+
 What must travel with the backups, or they can't be used:
 
 - **the archive passwords, remote places and backup keys**: a copy of

@@ -20,10 +20,10 @@ chemOrc gui connect <server> [flags]
 ```
   -h, --help[=true|false]     help for connect
       --local-port int        Local port to run the client GUI proxy on (defaults to the remote GUI port)
-      --remote-gui-port int   Loopback port the GUI server is listening on on remote server (optional, resolved via remote chem_orc.yml if empty)
+      --remote-gui-port int   Loopback port the GUI server listens on at the remote server (optional, read from the server via SSH if empty)
       --ssh-port string       Remote SSH port (default 22) (default "22")
       --ssh-user string       Remote SSH username (optional)
-      --token string          One-time connection token (optional, resolved via remote chem_orc.yml if empty)
+      --token string          One-time connection token (optional, read from the server via SSH if empty)
 ```
 
 ### Options inherited from parent commands

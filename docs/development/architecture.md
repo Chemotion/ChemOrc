@@ -71,7 +71,7 @@ graph TD
 - **`api/`** — an HTTP server (the [Marten](https://github.com/gomarten/marten) Go
   web framework) that is **not a standing service**: it exists only while `chemOrc
   gui`/`gui headless` is running, is loopback-only by default, and shuts itself down
-  after 5 minutes of inactivity ([The GUI server](dashboard-server.md#the-gui-server-idle-shutdown-session-state-and-the-single-operation-gate)). It calls the exact same `engine` functions the
+  after 5 minutes of inactivity (`gui`; `gui headless` stays) ([The GUI server](dashboard-server.md#the-gui-server-idle-shutdown-session-state-and-the-single-operation-gate)). It calls the exact same `engine` functions the
   CLI does — the GUI is a second front end onto `engine`, not a separate
   implementation of instance management.
 - **`frontend/`** — Svelte 5 SPA, embedded into the binary via `//go:embed
@@ -87,19 +87,22 @@ catch a cycle, but the ranks also forbid sideways habits that are legal Go;
 
 | Rank | Package | Imports (inside chemOrc) |
 | --- | --- | --- |
-| 300 | `cli` | `api`, `engine`, `core` (package variables), `engine/proxy` (one sentinel error) |
-| 200 | `api` | `engine`, `core` |
+| 300 | `cli` | `api`, `engine` and its packages, `core` |
+| 200 | `api` | `engine` and its packages, `core` |
 | 100 | `engine` | all packages below |
+| 96 | `engine/signin` | `proxy`, `compose`, `core` |
+| 96 | `engine/takeover` | `backup`, `compose`, `config`, `core` |
 | 95 | `engine/parcel` | `compose`, `config`, `core` |
-| 90 | `engine/patch` | `backup`, `compose`, `core` |
-| 85 | `engine/proxy` | `compose`, `config`, `core` |
+| 90 | `engine/patch` | `backup`, `compose`, `patchfeed`, `core` |
+| 85 | `engine/proxy` | `compose`, `goaccess`, `webtool`, `config`, `core` |
 | 80 | `engine/backup` | `compose`, `core` |
-| 70 | `engine/compose` | `config`, `core` |
+| 70 | `engine/compose` | `dozzle`, `config`, `core` |
+| 60 | `engine/dozzle`, `engine/goaccess`, `engine/glances` | `webtool`, `core` (`dozzle` also `config`) |
+| 55 | `engine/alerts` | `config`, `core` |
 | 55 | `engine/webtool` | `core` |
-| 60 | `engine/dozzle`, `engine/goaccess`, `engine/glances` | `webtool`, `config`, `core` |
 | 50 | `engine/config`, `engine/history` | `core` |
 | 10 | `engine/patchfeed` | nothing |
-| 0 | `engine` | nothing |
+| 0 | `core` | nothing |
 
 The ranks allow more than is used today: a package may import any package of a lower rank.
 `config` and `history` share a rank, so neither may import the other.
@@ -108,6 +111,7 @@ The ranks allow more than is used today: a package may import any package of a l
 | --- | --- |
 | `core` | The foundation. Shared state (`Conf`, `WorkDir`, `CurrentInstance`), every named constant (`core/constants.go`), logging, the `OpError` type, the exec and Docker seams, the `Instance` model, ELN version parsing and the ELN minimum, crontab helpers, `ProxyPublicURL`, `InstanceStatus`, file locks. |
 | `engine/config` | Reading, writing and validating the config files chemOrc edits. |
+| `engine/alerts` | Messages (mail, webhook) when a scheduled job fails. |
 | `engine/history` | The local git history of chemOrc's own files. |
 | `engine/webtool` | What the plugins that are web tools share: a loopback port, start, stop, restart, pull, status, read from the compose file. |
 | `engine/dozzle` | The Dozzle log viewer. |
@@ -170,9 +174,9 @@ companion's compose file is an image source, recorded under its name) and the ke
 constants, the support bundle (its files and the tail of its containers' logs), the history's
 allowlist (`HistoryPatterns`), the plug-in menu, and the reserved instance names (every
 companion's name is reserved). To add a companion: add its entry (constants in
-`engine`), give it a package at a rank below `engine` that sets its hooks and writes its
+`core`), give it a package at a rank below `engine` that sets its hooks and writes its
 compose file with `ComponentLabel` and the installation's label on every container, import
-that package from `engine` (as `system-cleanup.go` does for the two today, so its `init` runs),
+that package from `engine` (as `system-cleanup.go` does for the four today, so its `init` runs),
 and add its `cli` command under `system plugins` with `Use: core.<X>Companion.Name`.
 Tests can add a third entry with `coretest.FakeCompanion`; the uninstall, cleanup, image
 and support-bundle tests do. Not in the registry yet (with the first companion that needs them): proxy routes
@@ -185,7 +189,7 @@ of a new name (the CLI's and the dashboard's); `RefuseReservedName` logs the ref
 decision and is called by every engine entry point that takes a new name before it changes
 anything (`InstanceCreate`, `InstanceRestore`, `InstanceDuplicate`, `InstanceReplace` with a
 new name, `RecoverInstance`; `RecoverySource.Recoverable` says so in the scan). A
-replacement that takes over the old name passes `DetailKeepsName`. Existing instances keep
+replacement that takes over the old name passes `NewInstance.KeepsName`. Existing instances keep
 reserved names; the takeover and `--all-instances` warn once (`ReservedNamesWarning`).
 
 ## Global state: `core.Conf`, `WorkDir`, and why `SafeViper` exists
@@ -316,7 +320,7 @@ against exactly this, so it must never change.
 - **The label.** `net.chemotion.orc.installation=<id>` (`core.InstallationLabel`) is on
   every service and the `chemotion` network in `compose.orc.yml`, on each volume that doesn't
   exist yet (an existing volume keeps the labels it was made with: Docker can't change them
-  and Compose would offer to recreate it), on the proxy's and Dozzle's containers and
+  and Compose would offer to recreate it), on the companions' containers and
   default networks, and on the proxy's instance networks. Existing instances get it at
   their next start.
 - **Who uses it.** `system maintain cleanup` removes only resources whose label names the
@@ -363,7 +367,7 @@ change there, not a hunt through generators.
   ECDSA happens at renewal.
 - **The user's own certificate.** `engine/proxy/custom-certificate.go`. `CheckCustomCertificate` sorts PEM files into the
   certificate that fits the key and the chain behind it; what no web server could use is an error, what browsers
-  complain about a warning. `ConfigureProxyAt` installs it after all other checks. The key is in no answer, log
+  complain about a warning. `ConfigureProxy` installs it after all other checks. The key is in no answer, log
   line or support bundle.
 - **Let's Encrypt.** `engine/proxy/letsencrypt.go`. One certificate per routed host. With nginx and
   Apache, certbot's own folder is `proxy/certbot/conf`; the web server reads
@@ -417,7 +421,8 @@ change there, not a hunt through generators.
   ELN's port on the machine's network addresses.
 - **The guided OpenID Connect sign-in** (`engine/signin/oidc-setup.go`; `GET /system/sign-in/oidc`, `POST
   :i/sign-in/oidc[/disable|/test]`; the dashboard's `OidcGuide.svelte` with `oidc-guide.svelte.js`, in
-  *Sign-in* on the Plugins page, under the reverse proxy; the CLI's `system plugins sign-in oidc`). It reuses the step and
+  *Sign-in* on the Plugins page, under the reverse proxy; the CLI's `system plugins sign-in oidc`; the parts both guides share are
+  `sign-in-guide.svelte.js` and the components `SignIn*.svelte`). It reuses the step and
   check types of the Shibboleth setup and works out each step's state from facts, as it does. It
   does not depend on a proxy of chemOrc's: only the instance's address counts (`ProxyPublicURL`),
   which has to be https, localhost excepted. The ELN's own setting `userProvider` holds the block
@@ -500,7 +505,7 @@ change there, not a hunt through generators.
 ### Mockable execution seams
 
 All process execution and container invocation goes through a small set of
-package-level function variables in `engine`, never direct `exec.Command` calls at
+package-level function variables in `core`, never direct `exec.Command` calls at
 call sites — this is what lets the test suite override system interaction cleanly
 without spawning real processes or requiring Docker:
 
@@ -577,8 +582,8 @@ returns its error, `core.Failure(err, "what failed", …)` where the user needs 
 looked at.
 
 What is left of `core.LogFatal` (`core/log-api.go`) are the checks of the start (`InitConf`:
-there is no configuration to work with) and `GetInternalName`, for an instance that vanished under a
-command. It logs the error and then **panics** with an
+there is no configuration to work with), `GetInternalName`, for an instance that vanished under a
+command, and `SplitAddress` and `ToBool`, for a value that was checked before and is none after all. It logs the error and then **panics** with an
 unexported `*fatalError` type, the one `Failure` returns. The `*fatalError`
 keeps its cause (`Unwrap`), so the boundary can `errors.Is`/`errors.As` it (a lock
 conflict, an `OpError`'s exit code) rather than match text. The command boundary
@@ -731,7 +736,8 @@ expression), or `BackupStaleDays` without one. `announceStaleBackups` (next to
 The schedule is recorded in `chem_orc.yml` by `SetBackupSchedule`/`SetAllInstancesSchedule`
 (the crontab still runs the jobs), so the snapshots' settings files carry it.
 
-**Recovery** (`engine/recover-site.go`, `instance new from-backup --scan`): `ScanForRecovery`
+**Recovery** (`instance new from-backup --scan`; `engine/recover-scan.go`, `recover-prepare.go`,
+`recover-site.go`): `ScanForRecovery`
 reads a folder (sets by the `name` in their settings files, `backup.SnapshotsIn`; archives
 by their folder's name, opened with `backup.ResticRepo` and the password from the credentials
 files given for the run (the scanned folder's own `chem_orc.credentials`, `--credentials-file`),
@@ -750,8 +756,8 @@ logged or answered) and the run scans again; unknown or unrecoverable names are 
 anything is made, a missing key is 422 with `missingKeyIds`, and a run answers 200 with an
 outcome per instance and `failed`. `GET /system/recovery/storages` lists the storages for the
 form, which has no instance to ask. The dashboard's dialog is `RecoverSiteModal.svelte` with
-`recover-site.svelte.js`; its location fields are `ArchiveLocationFields.svelte`, shared with the
-place of an instance's archives.
+`recover-site.svelte.js`; its fields of the place are `PlaceFields.svelte`, shared with the
+places of an instance's snapshots and archives (`BackupPlace.svelte`).
 
 **The support bundle** (`engine.SupportBundle`, `system maintain support-bundle`): the log
 and rotated files, `chem_orc.yml`, each instance's compose files and `docker compose
@@ -926,7 +932,7 @@ folder. It uses the system `git` binary, never a Go git library.
 
 Before the first instance exists, the CLI and the dashboard walk through the same short list
 (`engine.OnboardingSteps`, in that order). The first step, outside that list, is the first
-instance itself: it is made with its image download deferred (`engine.DetailDeferSetup`), and the
+instance itself: it is made with its image download deferred (`NewInstance.DeferSetup`), and the
 optional steps follow while the images come: the history of chemOrc's files, the System Dashboard,
 the reverse proxy, Dozzle, the Network Dashboard, and what to share with the developers. The last
 screen follows the instance's setup (and the plugins') until the instance runs. Core owns
@@ -998,7 +1004,7 @@ copy of the texts.
   step pending and a new `do` runs it again; a dry run describes it and starts none. The POSTs
   go through the single-operation gate and the history hook like every other.
 - **Dashboard** (`frontend/src/lib/state/onboarding.svelte.js`, `GettingStartedView.svelte`). The
-  "Getting started" page is first in the navigation while `Show` is true, and the page opened on
+  "Getting started" page is the first of the installation's pages in the navigation while `Show` is true, and the page opened on
   load then. Its first step is the first instance (the New Instance dialog, `background: true`);
   once it is made the page stays, with the other steps (a plugin's yes sends `background: true`
   and the state polls `toolJobs` every two seconds while one waits or runs) and a last section that

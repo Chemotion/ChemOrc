@@ -173,8 +173,9 @@ Then name your IdP, which switches Shibboleth on, builds the image, and starts t
 ```
 
 The restart of the instance closes its own port to other computers, so that nobody gets around the
-proxy, and tells the ELN its public address. If the proxy was nginx or Traefik before, `idp` changes it
-to Apache and keeps its ports and the kind of certificate.
+proxy, and tells the ELN its public address. If the proxy was nginx before, `idp` changes it
+to Apache and keeps its ports and the kind of certificate. chemOrc doesn't change a Traefik proxy to
+Apache: remove it first (`system plugins proxy remove`) and set the proxy up again with Apache.
 
 | Option of `idp` | Meaning |
 | --- | --- |
@@ -184,7 +185,7 @@ to Apache and keeps its ports and the kind of certificate.
 | `--off` | Takes Shibboleth off again |
 
 What you leave out stays as it was. Changing the proxy's ports or certificate later keeps Shibboleth;
-changing its type to nginx or Traefik ends it.
+its type can't be changed. For nginx or Traefik, take Shibboleth off, remove the proxy and set it up anew.
 
 ### With an Apache of your institution
 

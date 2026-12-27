@@ -76,10 +76,10 @@ from the other and `LogFatal`s if the given name doesn't exist.
   `compose.yml`; a restore takes the set whose stamp it is given (empty: the
   newest full one, which is how a failed upgrade is rolled back).
   The compose files come from the set's compose archive (`prepareCopiedCompose`):
-  `compose.yml` is the user's when named (`DetailUseExplicit`: `--use`, the API's
+  `compose.yml` is the user's when named (`NewInstance.UseExplicit`: `--use`, the API's
   `use`), else the set's when its eln image's version can be read and is not below
   `MinimumELNVersion` (below: refused), else the supported release of the set's line
-  (`SupportedComposeURL`, `DetailELNVersion`), else `details["use"]`. The supported
+  (`SupportedComposeURL`, `ELNVersion`), else `Use`. The supported
   release is the built-in compose file (`embedded`, no download, so a rollback works
   air-gapped) when it is `LatestForThisCLIRelease` and the binary carries its payload,
   else that release's pinned URL; the decision line names which (`source`,
@@ -89,7 +89,7 @@ from the other and `LogFatal`s if the given name doesn't exist.
   empty admin file and one warning. Each choice is one info line with `decision`,
   `choice` and `reason` (`core.LogInstance`).
 - **ELN minimum** (`core/eln-minimum.go`, `core.MinimumELNVersion` = 4.0.0) — chemOrc installs and manages ELN 4 and newer only. Two checks:
-  `refuseImageBelowMinimum` refuses a compose file whose eln image is older, before
+  `RefuseImageBelowMinimum` refuses a compose file whose eln image is older, before
   anything is pulled or written — in `InstanceCreate` (so new, restore, duplicate,
   rollback and parcel import), `InstanceUpgrade` (the target) and `ExportParcel`;
   `SupportedComposeURL` refuses older versions too, so there is no rollback to ELN 3.
@@ -120,8 +120,7 @@ from the other and `LogFatal`s if the given name doesn't exist.
   compares each instance's image tag against `cli_state.latest_eln`, populated by the
   24h self-update check (`engine/system-update.go`'s `AutoCheckUpdate`). It runs before
   every command but only touches the network once every 24 h, and a failed check only
-  warns (its compose download goes through `latestElnVersion`, which returns errors,
-  not through `ParseCompose`, which aborts).
+  warns.
   The steps: `warnOfLostPatches`, `fetchComposeFile`, `readUpgradeTarget`,
   `pullForUpgrade`, `carryPortOver` (nothing of the instance is changed up to here),
   `swapComposeFiles`, `dropPins`, `overrideForUpgrade`, `replaceContainers`,
@@ -294,7 +293,7 @@ instances:
 - **Kept entries.** An entry of a folder that is no instance (`KeptCredentials`: the logins
   `keepNeededCredentials` keeps under `<internal>.removed-<stamp>` for the backups a removal with
   `--with-backups` leaves: remote places, a chosen archive folder, encrypted sets in a chosen
-  snapshot folder; the former place `RemoveLocationKeeping` keeps when the backups go back to
+  snapshot folder; the former place `RemovePlace` keeps when the backups go back to
   this computer, with its password and, for snapshots, the backup keys; an entry that moved
   with kept-aside backups; all named by `Credentials.KeepAside`) is dropped only by `ForgetCredentials` (`system maintain credentials forget`), through
   `UpdateCredentials`, so the copy notice fires. It refuses an instance's entry
@@ -349,11 +348,11 @@ running before, stopped again afterwards. A snapshot with a dump also writes
 `<prefix>.secrets.env` (0600, `KEY=value`): `OTP_SECRET_KEY`, `SECRET_KEY_BASE` and
 `CONVERTER_SECRET_KEY`, read from the instance's override (`InstanceSecrets`). The ELN
 encrypts users' 2FA secrets with `OTP_SECRET_KEY` and wipes them when started with
-another key, so `InstanceRestore` loads the set's keys (`details["secrets"]`, else the
-file next to the dump) into `details`, where `WriteOverrideCompose` takes them for the
-new override; keys already in `details` win (duplicate sets a new `SECRET_KEY_BASE`).
+another key, so `InstanceRestore` loads the set's keys (`NewInstance.SecretsFile`, else the
+file next to the dump) into `NewInstance.Keys`, where `WriteOverrideCompose` takes them for the
+new override; keys already there win (duplicate sets a new `SECRET_KEY_BASE`).
 Every moved file is integrity-checked
-(`VerifyBackupFile` — reads the whole gzip stream; a dump must pass `verifyPgDump`, the
+(`VerifyBackupFile` — reads the whole gzip stream; a dump must pass `VerifyPgDump`, the
 check `RestoreDB` makes, ending with pg_dump's "PostgreSQL database dump complete" trailer, because the image's
 backup script pipes `pg_dump` into `gzip` without `pipefail` and a failed dump still
 exits 0; a tar archive must have valid headers and at least one entry) before being
@@ -362,9 +361,9 @@ registering a broken backup.
 
 `engine/backup/snapshot-manager.go`'s `GetSnapshotsInfo` groups files by timestamp
 (regex-parsed from the filename) into `SnapshotInfo` records and applies the
-retention policy: keep everything from the last 7 days; beyond that, at most 2 per
-calendar week (7–30 days old) and 1 per calendar month (30+ days old); the newest
-restorable snapshot is always kept. Weeks and months are the calendar's, never counted
+retention policy, by default: keep everything from the last 7 days, then 2 per calendar
+week up to 30 days, then 1 per calendar month for the newest 12 months (`keep_days`,
+`keep_weekly`, `keep_monthly`); the newest restorable snapshot is always kept. Weeks and months are the calendar's, never counted
 back from now: counted ones move along with the day, and each prune would drop the
 sets about to reach the next one. The ELN version in a file name may itself contain
 `-` (`4.0.2-rc1`): the stamp is anchored to the end of the name and the version is
@@ -392,9 +391,9 @@ later step fails (`catchFatal` turns a `LogFatal` into an error so the undo stil
    name back, unmark, restore the selection, write the config).
 4. Remove its scheduled jobs (undo: `RestoreScheduleOfInternal` puts them back).
 5. `InstanceRestore` into the new instance with the old address, the proxy routing the old
-   one has now (`DetailNoProxy`, whatever the set says; an instance made from a backup
+   one has now (`NewInstance.NoProxy`, whatever the set says; an instance made from a backup
    takes the recorded one only at the same address), the set's settings
-   and keys (`DetailCopiedFrom` = the retired name) (undo: `RemoveInstance(new)`).
+   and keys (`CopiedFrom` = the retired name) (undo: `RemoveInstance(new)`).
 6. With `MoveBackups`, `moveBackupFolders` renames the set files from the old
    internal-name prefix to the new one and moves `archive/`; the `resticPassword` key
    moves too (undo: move back).
@@ -415,7 +414,7 @@ all-instances jobs skip it, and `system maintain cleanup` suggests removing it
 (`ListRetiredCandidates`, with the space its volumes and images free).
 
 `InstanceRestore` (`engine/instance-restore.go`) creates the new instance: it verifies
-every file first (`verifyPgDump`, `VerifyBackupFile`), loads the dump in one
+every file first (`VerifyPgDump`, `VerifyBackupFile`), loads the dump in one
 transaction (`RestoreDBFromFile`: `psql -X -q -U postgres -d chemotion -v
 ON_ERROR_STOP=1 -f -`, the dump streamed through a Go `gzip.Reader` between `BEGIN`
 and `COMMIT`, so that a stream cut off halfway is rolled back), extracts the data archive and the folder archive, and tears the new
@@ -454,7 +453,7 @@ be parsed.
 
 `ResticBackup` first runs a DB dump (same `chemotion backup` container path as
 snapshot, `BACKUP_WHAT=db`), takes the dump file that run wrote (never a leftover) and
-verifies it (`verifyPgDump`), then runs one `restic backup /archive` with every part mounted read-only,
+verifies it (`VerifyPgDump`), then runs one `restic backup /archive` with every part mounted read-only,
 and removes the dump afterwards (also when archiving fails). Every snapshot has this
 layout (constants `ResticArchive*` in `core/constants.go`):
 
@@ -481,7 +480,7 @@ An archive is restored by turning it into a full snapshot set
 (`ArchiveToSnapshotSet`): the ID is checked (hex, 8–64 characters; the snapshot exists,
 is unambiguous and holds exactly `/archive`), the archive is restored with `--verify`
 into `instances/.<name>.restic-stage` beside the instance folders, checked (a
-`compose.yml`, a data folder, a dump that passes `verifyPgDump`), and a busybox
+`compose.yml`, a data folder, a dump that passes `VerifyPgDump`), and a busybox
 container (`archiveSetScript`) packs data and folder into the set's files under a new
 stamp. The staging folder goes afterwards; a failure leaves no partial set. The set is
 then restored by replacement ([Restore by replacement](#restore-by-replacement-engineinstance-replacego)). `ResticPrune` forgets the archives past the retention of their place, the same rules as for snapshots.
@@ -547,7 +546,7 @@ or instead of the instance's own folder (`RemotePlace.Local`). The design in sho
 
 - **The place is kept in the credentials file.** `places.<kind>` of the instance's entry
   holds the location, the variables restic reads, the key file's content and whether the
-  kind is kept here too (`readPlace`, `savePlace`, `removePlace`). It moves with the
+  kind is kept here too (`readPlace`, `savePlace`, `RemovePlace`). It moves with the
   instance's backups (below); it is in no archive, duplicate, snapshot set or support
   bundle, and the file explorers show only how to see it.
 - **Credentials only through files.** The CLI reads `--storage-logins-file`,
@@ -555,8 +554,8 @@ or instead of the instance's own folder (`RemotePlace.Local`). The design in sho
   value, and the prompts for logins stay out of the debug log (`storageLoginPrompt`).
   Restic gets them as an `--env-file` and a mounted key file, both 0600 and removed
   afterwards, never in the docker argv.
-- **Try before store.** `CheckLocation` runs a read-only `restic snapshots` (with
-  `--no-lock`); `SetLocation` repeats it, makes the repository when there is none
+- **Try before store.** `CheckPlace` runs a read-only `restic snapshots` (with
+  `--no-lock`); `SetPlace` repeats it, makes the repository when there is none
   and only then writes the file. A failure stores nothing.
 - **Stored values never go to another server.** An empty value means "keep the stored one"
   only for the same kind of storage on the same server (`sameStorage`); a changed address

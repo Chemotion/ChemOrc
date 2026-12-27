@@ -20,7 +20,7 @@ the command line too, for terminals and scripts.
    time. On Linux and macOS, make the file executable: `chmod u+x chemOrc` (with the file's own name).
 3. **Start the dashboard** in that folder: `./chemOrc gui` (Windows: `.\chemOrc.exe gui`). Your
    browser opens on it, signed in. Follow **Getting started**, then press **Create your first
-   instance**. When it is ready, the ELN answers at `http://localhost:4000`.
+   instance**. When it is ready, press **Start**; the ELN then answers at `http://localhost:4000`.
 
 Coming from chemCLI 0.2? Put chemOrc into your chemCLI folder and run it there: it converts the
 folder. See [Migrating from chemCLI](https://github.com/Chemotion/chemOrc/blob/main/docs/start/migrating-from-chemcli.md).

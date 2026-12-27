@@ -11,7 +11,10 @@ standard (no date is set). It is kept removable in one piece:
 - Cut the call sites: `main.go`'s embed of `payload/chemcli/*.yml`;
   `handlePendingMigration` in `cli/interactive.go` and its call in `cli/root.go`, and
   `takeoverHint()` in `cli/root.go`'s menu; `core.PendingMigration` and the
-  `PendingMigration` checks in `PersistAirgap` and `PersistAccessible`;
+  checks of it (`git grep PendingMigration`, in `core` and `cli`);
+  `takeover.ChemCLIBackupRegexp` in `engine/recover-site.go`, which finds chemCLI 0.2's loose backup
+  files; the row of `engine/takeover` in `internal/guards/layering_test.go`; `payload/chemcli` in
+  `tools/imagehistory/main.go`;
   `core.ChemCLIRecommended*` and `InstanceEnvFilename` if nothing else uses it; every name
   marked "ChemCLI takeover only" (`git grep "ChemCLI takeover only"` finds them all), among them the
   constants in `core/constants.go` (`ChemCLILabelProject`,

@@ -69,9 +69,9 @@ listed in the [release checklist](release-checklist.md).
   crontab read/write via `SetCrontabMocksForTest`, `stubPrompter` at the CLI layer)
   is a package-level function variable that tests swap out for a stub — never a
   live process or container.
-- **`coreTestFixture`** — a shared test helper (introduced during the item-9 test
-  suite expansion) that sets up a temp `WorkDir`/`Conf` pair, deduping ~140 tests'
-  worth of independently-reinvented save/restore boilerplate. Not every test uses
+- **Shared fixtures** — `core/coretest` holds what the tests of several packages need:
+  `CoreTestFixture` sets up a temporary `WorkDir`/`Conf` pair (`core`'s own tests keep
+  private copies, as they can't import it). Not every test uses
   it — some rely on `os.Chdir` alongside `WorkDir`, which the plain fixture doesn't
   do, so converting those would desync `WorkDir` from the process's actual cwd.
 - **Golden command tree** — `cli/testdata/command_tree.txt` is a snapshot of every
