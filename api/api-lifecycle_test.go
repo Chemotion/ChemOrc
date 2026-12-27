@@ -118,7 +118,7 @@ func TestShutdownBeforeServeIsRemembered(t *testing.T) {
 	t.Cleanup(forgetShutdownRequest)
 	Shutdown()
 	done := make(chan error, 1)
-	go func() { done <- serve("127.0.0.1:0", http.NotFoundHandler()) }()
+	go func() { done <- serve("127.0.0.1:0", http.NotFoundHandler(), nil) }()
 	select {
 	case err := <-done:
 		if err != nil {
@@ -135,7 +135,7 @@ func TestShutdownBeforeServeIsRemembered(t *testing.T) {
 func TestShutdownWhileServing(t *testing.T) {
 	t.Cleanup(forgetShutdownRequest)
 	done := make(chan error, 1)
-	go func() { done <- serve("127.0.0.1:0", http.NotFoundHandler()) }()
+	go func() { done <- serve("127.0.0.1:0", http.NotFoundHandler(), nil) }()
 	deadline := time.After(5 * time.Second)
 	for {
 		Shutdown()
@@ -263,13 +263,13 @@ func TestServeAnnouncedCallsBackOnlyWhenBound(t *testing.T) {
 	}
 	defer taken.Close()
 	called := false
-	if err := serveAnnounced(taken.Addr().String(), http.NotFoundHandler(), func() { called = true }); err == nil || called {
+	if err := serve(taken.Addr().String(), http.NotFoundHandler(), func() { called = true }); err == nil || called {
 		t.Fatalf("an address in use: err = %v, called = %v", err, called)
 	}
 
 	listening := make(chan struct{})
 	done := make(chan error, 1)
-	go func() { done <- serveAnnounced("127.0.0.1:0", http.NotFoundHandler(), func() { close(listening) }) }()
+	go func() { done <- serve("127.0.0.1:0", http.NotFoundHandler(), func() { close(listening) }) }()
 	select {
 	case <-listening:
 	case <-time.After(5 * time.Second):

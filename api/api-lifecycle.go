@@ -129,14 +129,10 @@ var (
 )
 
 // serve listens on addr until Shutdown; it returns nil at once when Shutdown
-// was called before it started.
-func serve(addr string, handler http.Handler) error {
-	return serveAnnounced(addr, handler, nil)
-}
-
-// serveAnnounced is serve that calls listening once the address is bound,
-// before it accepts the first connection; a bind that fails never calls it.
-func serveAnnounced(addr string, handler http.Handler, listening func()) error {
+// was called before it started. It calls listening, if any, once the address
+// is bound, before it accepts the first connection; a bind that fails never
+// calls it.
+func serve(addr string, handler http.Handler, listening func()) error {
 	srvMu.Lock()
 	if shutdownRequested {
 		shutdownRequested = false
@@ -192,9 +188,9 @@ func dashboardURL(host string, port int, token string) string {
 
 func start(host string, port int, headless bool, listening func()) error {
 	core.SetLogInterface(core.IfaceGUI) // this process now serves the dashboard
-	// engine no longer calls os.Exit: logFatal panics a *fatalError, which the
-	// RecoverJSON middleware and streamVirtualizerAction recover into a request
-	// error, so a engine failure never takes the whole server down.
+	// A fatal error of the engine never takes the server down: LogFatal panics
+	// a *fatalError, which the RecoverJSON middleware and
+	// streamVirtualizerAction turn into the request's error.
 
 	// The generated token (~41 bits) is sized for loopback + SSH-tunnel use.
 	// Refuse to expose it on a non-loopback interface unless the operator
@@ -241,7 +237,7 @@ func start(host string, port int, headless bool, listening func()) error {
 	}
 	bindHost = host
 	addr := net.JoinHostPort(host, strconv.Itoa(port))
-	err := serveAnnounced(addr, NewServer(), func() {
+	err := serve(addr, NewServer(), func() {
 		openParcelDownloads()
 		if listening != nil {
 			listening()

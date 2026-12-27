@@ -148,19 +148,20 @@ func handleCreateInstance(c *marten.Ctx) error {
 	if err != nil {
 		return c.BadRequest(err.Error())
 	}
+	// checked before the port goes into it, which needs a valid address
 	addressToUse := req.Address
-	if req.Port > 0 {
-		addressToUse = core.AddressWithPort(req.Address, req.Port)
-	}
 	if err := core.AddressValidate(addressToUse); err != nil {
 		return c.BadRequest(fmt.Sprintf("address is invalid: %s", err.Error()))
 	}
+	if req.Port > 0 {
+		addressToUse = core.AddressWithPort(addressToUse, req.Port)
+	}
 
-	details := map[string]string{
-		"givenName":     req.Name,
-		"name":          fmt.Sprintf("%s-%s", req.Name, core.GetNewUniqueID()),
-		"accessAddress": addressToUse,
-		"use":           req.Use,
+	details := &engine.NewInstance{
+		GivenName:     req.Name,
+		Name:          fmt.Sprintf("%s-%s", req.Name, core.GetNewUniqueID()),
+		AccessAddress: addressToUse,
+		Use:           req.Use,
 	}
 
 	skipModel, err := engine.ServiceModelWithout(req.SkipServices)
@@ -168,17 +169,16 @@ func handleCreateInstance(c *marten.Ctx) error {
 		return c.BadRequest(err.Error())
 	}
 	if skipModel != "" {
-		details[engine.DetailServiceModel] = skipModel
+		details.ServiceModel = skipModel
 	}
 	if req.Proxy != nil && !*req.Proxy {
-		details[engine.DetailNoProxy] = "true"
+		details.NoProxy = new(true)
 	}
 	if req.Background {
 		return createInBackground(c, details, req.Start != nil && *req.Start, admin)
 	}
 
-	// (engine no longer prompts, so no callback stubbing is needed here.)
-	name := details["name"]
+	name := details.Name
 	defer trackActiveOp()()
 
 	fw, cleanup := startStreamWriter(c, name)
@@ -201,22 +201,22 @@ func handleCreateInstance(c *marten.Ctx) error {
 // meanwhile (startSetup); admin, when given, replaces the default admin
 // account once the instance has started (at the end of the setup with start,
 // else after its first start from the dashboard).
-func createInBackground(c *marten.Ctx, details map[string]string, start bool, admin *engine.AdminAccount) error {
-	details[engine.DetailDeferSetup] = "true"
+func createInBackground(c *marten.Ctx, details *engine.NewInstance, start bool, admin *engine.AdminAccount) error {
+	details.DeferSetup = true
 	defer trackActiveOp()()
 	if err := runRecovered(func() error { return engine.InstanceCreate(details) }); err != nil {
 		return c.JSON(http.StatusInternalServerError, marten.M{"error": core.RedactSecrets(err.Error())})
 	}
 	result := "Instance created successfully"
-	if warning := core.PlainHTTPWarningFor(details["accessAddress"]); warning != "" {
+	if warning := core.PlainHTTPWarningFor(details.AccessAddress); warning != "" {
 		result += ". " + warning
 	}
 	if core.DryRun() {
-		return c.OK(marten.M{"message": "[DRY-RUN] would create the instance, download its images and start it", "name": details["givenName"], "state": setupNone})
+		return c.OK(marten.M{"message": "[DRY-RUN] would create the instance, download its images and start it", "name": details.GivenName, "state": setupNone})
 	}
-	setAdminPending(details["givenName"], admin)
-	startSetup(details["givenName"], start)
-	return c.OK(marten.M{"message": result, "name": details["givenName"], "state": setupWaiting})
+	setAdminPending(details.GivenName, admin)
+	startSetup(details.GivenName, start)
+	return c.OK(marten.M{"message": result, "name": details.GivenName, "state": setupWaiting})
 }
 
 func handleDeleteInstance(c *marten.Ctx) error {

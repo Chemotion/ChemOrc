@@ -211,7 +211,7 @@ func getSetup(name string) setupInfo { return instanceSetups.get(name) }
 func waitForGate(label, title string, ready func() bool) (release func()) {
 	for {
 		if ready() {
-			if release, ok := beginTitledOperation(label, title); ok {
+			if release, ok := beginOperation(label, title); ok {
 				return release
 			}
 		}

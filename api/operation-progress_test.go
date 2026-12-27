@@ -73,7 +73,7 @@ func TestCurrentOperationShowsItsProgress(t *testing.T) {
 		}
 		return got
 	}
-	release, ok := beginTitledOperation("POST /api/system/cleanup/images/remove", "Removing unused images")
+	release, ok := beginOperation("POST /api/system/cleanup/images/remove", "Removing unused images")
 	if !ok {
 		t.Fatal("the gate is taken")
 	}

@@ -2,7 +2,6 @@ package api
 
 import (
 	"errors"
-	"strings"
 
 	"github.com/Chemotion/chemOrc/core"
 	"github.com/Chemotion/chemOrc/engine/config"
@@ -25,12 +24,12 @@ type SetStructuredConfigRequest struct {
 	Section string `json:"section"`
 }
 
-// isUnknownConfigKindErr reports whether err is engine's "unknown config kind"
-// error, config.ErrNotEditable (a file chemOrc keeps but doesn't offer
+// isUnknownConfigKindErr reports whether err is config.ErrUnknownKind,
+// config.ErrNotEditable (a file chemOrc keeps but doesn't offer
 // for editing) or config.ErrBadSection, surfaced by the config functions of engine/config/config.go
 // — used to turn an unrecognized kind or file into a 400 instead of a 500.
 func isUnknownConfigKindErr(err error) bool {
-	return err != nil && (errors.Is(err, config.ErrNotEditable) || errors.Is(err, config.ErrBadSection) || errors.Is(err, config.ErrBadWelcomeMessage) || strings.Contains(err.Error(), "unknown config kind"))
+	return errors.Is(err, config.ErrUnknownKind) || errors.Is(err, config.ErrNotEditable) || errors.Is(err, config.ErrBadSection) || errors.Is(err, config.ErrBadWelcomeMessage)
 }
 
 func handleListConfigs(c *marten.Ctx) error {
@@ -170,7 +169,7 @@ func handleGetImageKeys(c *marten.Ctx) error {
 	if err := instanceValidate(name); err != nil {
 		return c.BadRequest(err.Error())
 	}
-	keys, err := config.ImageStructuredKeySections(name, c.Param("kind"))
+	keys, err := config.ImageStructuredKeys(name, c.Param("kind"))
 	if err != nil {
 		if isUnknownConfigKindErr(err) {
 			return c.BadRequest(err.Error())
@@ -183,7 +182,7 @@ func handleGetImageKeys(c *marten.Ctx) error {
 // handleSetStructuredConfig sets one (possibly nested, dotted) key within a
 // structured config kind's map. The response's "wasRunning" reflects the
 // instance's status captured *before* the change is applied (mirroring
-// cli/system-plugins-dozzle.go's dozzleConfigureCmd precedent: capture
+// configureWebTool in cli/system-plugins-tool.go: capture
 // running-state before, changed-state after) so the frontend can decide
 // whether to offer a restart; this handler deliberately never restarts the
 // instance itself.

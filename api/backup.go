@@ -87,6 +87,9 @@ func handlePruneBackups(c *marten.Ctx) error {
 			return c.ServerError(err.Error())
 		}
 		message, warnings := "Deleted the old archives.", []string{}
+		if !backup.KeptLocally(name, core.BackupKindArchive) {
+			message = "Nothing was deleted: the archives are kept only at the remote place."
+		}
 		if len(unsent) > 0 {
 			warnings = append(warnings, backup.UncopiedArchivesWarning(name, unsent))
 			message += " " + warnings[0]
@@ -113,7 +116,7 @@ func handlePruneBackups(c *marten.Ctx) error {
 }
 
 // handleGetBackupVerifications answers the recorded results of the last
-// `instance backup verify`, by key: "snapshot:<stamp>" for a set,
+// `instance check backups`, by key: "snapshot:<stamp>" for a set,
 // "archive" for the archive.
 func handleGetBackupVerifications(c *marten.Ctx) error {
 	name := c.Param("name")

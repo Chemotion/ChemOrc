@@ -100,16 +100,21 @@ func dryRunPerRequest(next marten.Handler) marten.Handler {
 	}
 }
 
-// startStreamWriter applies the shared setup for streamed docker output:
-// chunked headers, a flushing writer, and routing of `name`'s virtualizer
-// output into the response. Defer the returned cleanup.
-func startStreamWriter(c *marten.Ctx, name string) (*flushingWriter, func()) {
+// streamText starts an answer of plain text sent as it is written.
+func streamText(c *marten.Ctx) *flushingWriter {
 	c.Writer.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	c.Writer.Header().Set("Transfer-Encoding", "chunked")
 	c.Writer.Header().Set("X-Content-Type-Options", "nosniff")
 	c.Writer.WriteHeader(http.StatusOK)
 	flusher, _ := c.Writer.(http.Flusher)
-	fw := &flushingWriter{writer: c.Writer, flusher: flusher}
+	return &flushingWriter{writer: c.Writer, flusher: flusher}
+}
+
+// startStreamWriter applies the shared setup for streamed docker output:
+// chunked headers, a flushing writer, and routing of `name`'s virtualizer
+// output into the response. Defer the returned cleanup.
+func startStreamWriter(c *marten.Ctx, name string) (*flushingWriter, func()) {
+	fw := streamText(c)
 	core.InstanceOutputWriters.Store(name, fw)
 	return fw, func() { core.InstanceOutputWriters.Delete(name) }
 }

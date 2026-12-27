@@ -41,12 +41,7 @@ func handleGetServiceLogs(c *marten.Ctx) error {
 		if service == "all" {
 			return c.BadRequest("follow requires a specific service")
 		}
-		c.Writer.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		c.Writer.Header().Set("Transfer-Encoding", "chunked")
-		c.Writer.Header().Set("X-Content-Type-Options", "nosniff")
-		c.Writer.WriteHeader(http.StatusOK)
-		flusher, _ := c.Writer.(http.Flusher)
-		fw := &flushingWriter{writer: c.Writer, flusher: flusher}
+		fw := streamText(c)
 		if err := engine.FollowServiceLogs(c.Request.Context(), name, service, opts, fw); err != nil {
 			_, _ = fw.Write([]byte("\nfollow ended: " + err.Error() + "\n"))
 		}

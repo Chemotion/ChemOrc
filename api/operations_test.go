@@ -35,7 +35,7 @@ func TestSingleOperationGate(t *testing.T) {
 	server := NewServer()
 
 	// occupy the gate as if a long docker operation were streaming
-	release, ok := beginOperation("POST /api/instances/testinst/upgrade")
+	release, ok := beginOperation("POST /api/instances/testinst/upgrade", "POST /api/instances/testinst/upgrade")
 	if !ok {
 		t.Fatalf("gate unexpectedly already held")
 	}

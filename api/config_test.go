@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/Chemotion/chemOrc/core"
+	"github.com/Chemotion/chemOrc/engine/config"
 )
 
 // TestStructuredConfigAPI covers the new structured-config endpoints
@@ -237,5 +238,102 @@ func TestWelcomeMessageAPI(t *testing.T) {
 	}
 	if _, answer := call("GET", ""); answer["content"] != "" {
 		t.Errorf("after removing: %v", answer)
+	}
+}
+
+func TestAPIConfigs(t *testing.T) {
+	teardown := apiTestSetup(t)
+	defer teardown()
+
+	server := NewServer()
+
+	// Ensure instance folder exists
+	instDir := core.JoinPath(core.WorkDir, core.InstancesWord, "testinst-12345")
+	if err := core.MkdirAllDefault(instDir); err != nil {
+		t.Fatalf("failed to create instDir: %v", err)
+	}
+
+	// 1. GET /api/instances/testinst/configs -> list
+	req := httptest.NewRequest("GET", "/api/instances/testinst/configs", nil)
+	rec := httptest.NewRecorder()
+	server.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("Expected 200, got %d. Body: %s", rec.Code, rec.Body.String())
+	}
+	var configs []config.ConfigFileInfo
+	if err := json.Unmarshal(rec.Body.Bytes(), &configs); err != nil {
+		t.Fatalf("failed to unmarshal configs: %v", err)
+	}
+	if len(configs) != len(config.AllowedConfigNames()) {
+		t.Errorf("Expected %d config files, got %d", len(config.AllowedConfigNames()), len(configs))
+	}
+	kinds := map[string]string{}
+	for _, c := range configs {
+		kinds[c.Name] = c.Kind
+	}
+	if kinds["config/ketcher_service.yml"] != "ketcher_service" || kinds["config/converter.yml"] != "converter" || len(kinds) != len(config.AllowedConfigNames()) {
+		t.Errorf("kinds = %v", kinds)
+	}
+
+	// 2. POST /api/instances/testinst/configs/file?filename=config/indigo_service.yml -> save
+	bodyBytes, _ := json.Marshal(SaveConfigRequest{
+		Content: "production:\n  adapter: postgresql",
+	})
+	req = httptest.NewRequest("POST", "/api/instances/testinst/configs/file?filename=config/indigo_service.yml", bytes.NewReader(bodyBytes))
+	req.Header.Set("Content-Type", "application/json")
+	rec = httptest.NewRecorder()
+	server.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("Expected 200, got %d. Body: %s", rec.Code, rec.Body.String())
+	}
+
+	// 3. GET /api/instances/testinst/configs/file?filename=config/indigo_service.yml -> read
+	req = httptest.NewRequest("GET", "/api/instances/testinst/configs/file?filename=config/indigo_service.yml", nil)
+	rec = httptest.NewRecorder()
+	server.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("Expected 200, got %d. Body: %s", rec.Code, rec.Body.String())
+	}
+	var getRes map[string]string
+	_ = json.Unmarshal(rec.Body.Bytes(), &getRes)
+	if getRes["content"] != "production:\n  adapter: postgresql" {
+		t.Errorf("Expected content match, got %q", getRes["content"])
+	}
+
+	// 4. DELETE /api/instances/testinst/configs/file?filename=config/indigo_service.yml
+	// -> the image's own file goes back into the app volume
+	req = httptest.NewRequest("DELETE", "/api/instances/testinst/configs/file?filename=config/indigo_service.yml", nil)
+	rec = httptest.NewRecorder()
+	server.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("Expected 200, got %d. Body: %s", rec.Code, rec.Body.String())
+	}
+	if len(apiTestRestored) != 1 || apiTestRestored[0] != "config/indigo_service.yml" {
+		t.Errorf("restored = %v", apiTestRestored)
+	}
+
+	// 4b. without a copy, GET shows the image's own file
+	apiTestImageFiles["config/indigo_service.yml"] = "production:\n  adapter: image\n"
+	req = httptest.NewRequest("GET", "/api/instances/testinst/configs/file?filename=config/indigo_service.yml", nil)
+	rec = httptest.NewRecorder()
+	server.ServeHTTP(rec, req)
+	_ = json.Unmarshal(rec.Body.Bytes(), &getRes)
+	if getRes["content"] != "production:\n  adapter: image\n" || getRes["source"] != config.SourceImage {
+		t.Errorf("GET without a copy = %v", getRes)
+	}
+
+	// 5. Query parameter validation
+	req = httptest.NewRequest("GET", "/api/instances/testinst/configs/file", nil)
+	rec = httptest.NewRecorder()
+	server.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("Expected 400 when filename parameter is missing, got %d", rec.Code)
+	}
+
+	req = httptest.NewRequest("GET", "/api/instances/testinst/configs/file?filename=../malicious.yml", nil)
+	rec = httptest.NewRecorder()
+	server.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("Expected 400 when path traversal is attempted, got %d", rec.Code)
 	}
 }

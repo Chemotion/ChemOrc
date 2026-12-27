@@ -78,12 +78,12 @@ func handleImportParcel(c *marten.Ctx) error {
 	if err := core.AddressValidate(req.Address); err != nil {
 		return c.BadRequest("address is invalid: " + err.Error())
 	}
-	details := map[string]string{
-		"givenName":     req.Name,
-		"name":          fmt.Sprintf("%s-%s", req.Name, core.GetNewUniqueID()),
-		"accessAddress": req.Address,
+	details := &engine.NewInstance{
+		GivenName:     req.Name,
+		Name:          fmt.Sprintf("%s-%s", req.Name, core.GetNewUniqueID()),
+		AccessAddress: req.Address,
 	}
-	return streamVirtualizerActionResult(c, details["name"], func() (string, error) {
+	return streamVirtualizerActionResult(c, details.Name, func() (string, error) {
 		if err := engine.ImportParcel(req.Path, details); err != nil {
 			return "", err
 		}

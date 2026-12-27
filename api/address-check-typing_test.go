@@ -42,7 +42,7 @@ func TestAddressCheckSaysWhyAnAddressIsRefused(t *testing.T) {
 // Typing in an address field must not wait for, or block, an operation that is running.
 func TestAddressCheckAnswersWhileAnOperationRuns(t *testing.T) {
 	defer apiTestSetup(t)()
-	release, ok := beginTitledOperation("POST /api/test/holding", "Holding")
+	release, ok := beginOperation("POST /api/test/holding", "Holding")
 	if !ok {
 		t.Fatal("no operation should be running yet")
 	}

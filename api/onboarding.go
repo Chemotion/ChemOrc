@@ -95,7 +95,7 @@ func handleOnboardingStep(c *marten.Ctx) error {
 		startToolJob(step)
 		return onboardingAnswer(c, "Setting up "+tool.Title)
 	}
-	release, ok := beginTitledOperation(c.Request.Method+" "+c.Request.URL.Path, "Setting up "+tool.Title)
+	release, ok := beginOperation(c.Request.Method+" "+c.Request.URL.Path, "Setting up "+tool.Title)
 	if !ok {
 		return busyAnswer(c, c.Request.Method, c.Request.URL.Path)
 	}

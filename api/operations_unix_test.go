@@ -30,7 +30,7 @@ func TestBeginOperationRespectsTheOperationLock(t *testing.T) {
 	if err := syscall.Flock(int(other.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		t.Fatal(err)
 	}
-	if release, ok := beginOperation("POST /api/test"); ok {
+	if release, ok := beginOperation("POST /api/test", "POST /api/test"); ok {
 		release()
 		t.Fatal("an operation started while a scheduled backup held the operation lock")
 	}
@@ -39,7 +39,7 @@ func TestBeginOperationRespectsTheOperationLock(t *testing.T) {
 	}
 
 	_ = syscall.Flock(int(other.Fd()), syscall.LOCK_UN)
-	release, ok := beginOperation("POST /api/test")
+	release, ok := beginOperation("POST /api/test", "POST /api/test")
 	if !ok {
 		t.Fatal("operation refused with the lock free")
 	}

@@ -157,7 +157,7 @@ func TestOnboardingAnswersAreNotBlockedByTheInstanceSetup(t *testing.T) {
 	onboardingAPISetup(t)
 	fastGateRetry(t)
 	recordDocker(nil)
-	release, ok := beginTitledOperation("setup first", "Downloading the images of first")
+	release, ok := beginOperation("setup first", "Downloading the images of first")
 	if !ok {
 		t.Fatal("the gate is not free")
 	}

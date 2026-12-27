@@ -110,7 +110,7 @@ func TestServeSetsOnlyAHeaderTimeout(t *testing.T) {
 	forgetShutdownRequest()
 	t.Cleanup(forgetShutdownRequest)
 	done := make(chan error, 1)
-	go func() { done <- serve("127.0.0.1:0", http.NotFoundHandler()) }()
+	go func() { done <- serve("127.0.0.1:0", http.NotFoundHandler(), nil) }()
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		srvMu.Lock()
