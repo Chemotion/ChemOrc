@@ -1,9 +1,11 @@
-// System tools of the Settings page: the history of chemOrc's own files
-// (`system history`), the support bundle (`system maintain support-bundle`)
-// and the air-gap parcels (`system maintain parcel`). Runes state like system-settings.svelte.js; toast/loading
+// System tools of several pages: the history of chemOrc's own files (`system
+// history`, Advanced), the support bundle (`system maintain support-bundle`,
+// Help), the air-gap parcels (`system maintain parcel`, Isolated Installations)
+// and the logins removed instances left (Instance). Runes state like system-settings.svelte.js; toast/loading
 // feedback goes back through the caller's `notify` callbacks.
 import { ask } from "./ask.svelte.js";
 import { errorText, reportError, streamResult, readJSON } from "../util/http-error.js";
+import { runRequest } from "../util/run-request.js";
 import { createLoad } from "./load-state.svelte.js";
 import { apiFetch, getJSON, sendJSON, serverUrl } from "./api.js";
 
@@ -27,11 +29,8 @@ export function createSystemToolsState({ notify, onInstancesChanged }) {
   let keptLogins = $state(null);
   const keptLoginsLoad = createLoad();
 
-  async function call(path, options, failure) {
-    notify.setLoading(true);
-    notify.setError("");
-    notify.setSuccess("");
-    try {
+  function call(path, options, failure) {
+    return runRequest(notify, async () => {
       const res = await apiFetch(`/api/system/history${path}`, options);
       const data = await readJSON(res);
       if (!res.ok) {
@@ -39,12 +38,7 @@ export function createSystemToolsState({ notify, onInstancesChanged }) {
         return null;
       }
       return data;
-    } catch (e) {
-      notify.setError(`${failure}: ${e.message}`);
-      return null;
-    } finally {
-      notify.setLoading(false);
-    }
+    }, `${failure}: `);
   }
 
   const post = (path, body, failure) =>
@@ -149,11 +143,8 @@ export function createSystemToolsState({ notify, onInstancesChanged }) {
   // its streamed answer: the lines of the work, then {"status": ..., "message":
   // ...}. A parcel is large, so it can take minutes; progress is in the log.
   // It returns the status line when the operation succeeded, else null.
-  async function runParcel(path, body, failure) {
-    notify.setLoading(true);
-    notify.setError("");
-    notify.setSuccess("");
-    try {
+  function runParcel(path, body, failure) {
+    return runRequest(notify, async () => {
       const res = await sendJSON(path, "POST", body);
       const text = await res.text();
       if (!res.ok) {
@@ -175,24 +166,20 @@ export function createSystemToolsState({ notify, onInstancesChanged }) {
       }
       notify.setError(errorText(result && { cancelled: result.cancelled, error: result.message }, failure));
       return null;
-    } catch (e) {
-      notify.setError(`${failure}: ${e.message}`);
-      return null;
-    } finally {
-      notify.setLoading(false);
-    }
+    }, `${failure}: `);
   }
 
   const parcelDownloadHref = (id) => serverUrl(`/api/system/parcel/download?id=${encodeURIComponent(id)}`);
 
   // checkParcelDownload says whether the server still keeps a built parcel,
-  // and shows why not.
+  // and shows why not; null when it is gone for good.
   async function checkParcelDownload(id) {
     notify.setError("");
     try {
       const res = await apiFetch(`/api/system/parcel/download?id=${encodeURIComponent(id)}&check=true`);
       if (res.ok) return true;
       reportError(res, await readJSON(res), notify.setError, "Failed to download the parcel");
+      if (res.status === 404) return null;
     } catch (e) {
       notify.setError(`Failed to download the parcel: ${e.message}`);
     }
@@ -214,10 +201,7 @@ export function createSystemToolsState({ notify, onInstancesChanged }) {
   async function forgetKeptLogin(key) {
     const question = `Forget the logins and passwords kept under ${key}? chemOrc can then no longer open its backups at the remote places, nor its archives. Nothing is deleted at the remote places; without the logins nobody can read them. Keep a copy of the credentials file first.`;
     if (!(await ask(question, { action: "Forget", role: "delete", title: "Forget Kept Logins" }))) return;
-    notify.setLoading(true);
-    notify.setError("");
-    notify.setSuccess("");
-    try {
+    await runRequest(notify, async () => {
       const res = await sendJSON("/api/system/credentials/forget", "POST", { key });
       const data = await readJSON(res);
       if (!res.ok) {
@@ -227,11 +211,7 @@ export function createSystemToolsState({ notify, onInstancesChanged }) {
       keptLogins = data.kept;
       if (notify.setCredentials) notify.setCredentials(data.credentials);
       notify.setSuccess(`Forgot the logins kept under ${key}.`);
-    } catch (e) {
-      notify.setError(`Failed to forget the kept logins: ${e.message}`);
-    } finally {
-      notify.setLoading(false);
-    }
+    }, "Failed to forget the kept logins: ");
   }
 
   // reset drops what was read, when the session ends.

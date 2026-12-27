@@ -5,25 +5,10 @@
 // only the controls. The state of the proxy (its type, whether it runs) comes
 // from the proxy's own status answer.
 import { ask } from "./ask.svelte.js";
-import { errorText, readJSON } from "../util/http-error.js";
 import { createLoad } from "./load-state.svelte.js";
-import { restartInstance } from "../util/restart-instance.js";
+import { createGuideBasics, firstUnfinished, reply } from "./sign-in-guide.svelte.js";
 import { saveFile } from "../util/download.js";
 import { apiFetch, getJSON, instancePath, sendJSON, serverUrl } from "./api.js";
-
-// how a state is shown: a word and a sign, so colour is never the only hint
-export const STATE_WORDS = { done: "Done", todo: "To do", waiting: "Waiting", problem: "Problem" };
-export const STATE_SIGNS = { done: "✓", todo: "○", waiting: "◔", problem: "!" };
-
-// firstUnfinished: the key of the first step that is not done, or "".
-export function firstUnfinished(steps) {
-  return (steps || []).find((s) => s.state !== "done")?.key ?? "";
-}
-
-// mailtoLink opens the user's e-mail program with the text of the registration.
-export function mailtoLink(subject, body) {
-  return `mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
-}
 
 const ATTRIBUTE_WORDS = [
   ["uid", "ID of the user"],
@@ -50,20 +35,6 @@ export function describeChange(current, draft) {
   return changes;
 }
 
-// reply: the parsed answer, or an Error with the server's words
-async function reply(res) {
-  // a refusal whose body is no JSON has the status for its words; an
-  // answer that worked but cannot be read is an error of its own
-  if (res.ok) return readJSON(res);
-  let data = null;
-  try {
-    data = await readJSON(res);
-  } catch {
-    data = null;
-  }
-  throw new Error(errorText(data, `The request failed (HTTP ${res.status}).`));
-}
-
 // the Apaches the first step offers, and which of them are the institution's
 export const APACHES = ["chemorc", "own", "own-shibboleth"];
 export const isOwnApache = (apache) => apache === "own" || apache === "own-shibboleth";
@@ -73,8 +44,6 @@ export function download(name, text) {
   saveFile(name, new Blob([text], { type: "text/plain" }));
 }
 
-const idle = () => ({ busy: "", problem: "", checks: null, draft: null, baseline: null, appId: "" });
-
 // notify: the dashboard's messages (setLoading, setError, setSuccess);
 // noteRestartInstances: names the proxy's change left answering 404;
 // onProxyChanged: the proxy form reads its status again.
@@ -83,10 +52,16 @@ export function createShibbolethGuide({ notify, noteRestartInstances, onProxyCha
   let guide = $state(null);
   // the proxy's own status answer: type, running, help text, air-gapped
   let proxy = $state({ status: "Unknown", type: "", airgapped: false });
-  let announcement = $state("");
   let problem = $state(""); // of the proxy, or of reading the checklist
   let busy = $state(""); // which area is working: "proxy", "apache", "idp", "off"
   const load = createLoad();
+  const basics = createGuideBasics({
+    notify,
+    refresh,
+    requestChecks: (name) => apiFetch(instancePath(name, "sign-in", "shibboleth", "check"), { method: "POST" }),
+    more: { appId: "" }
+  });
+  const { announce, patch, restart } = basics;
 
   // the form of the Apache step: a choice not yet saved, or null
   let apacheDraft = $state(null);
@@ -109,37 +84,12 @@ export function createShibbolethGuide({ notify, noteRestartInstances, onProxyCha
   let idpReport = $state(null);
   let idpProblem = $state("");
 
-  // the steps the user opened or closed by hand: key -> bool
-  let opened = $state({});
-  let perInstance = $state({});
-
-  const instanceState = (name) => perInstance[name] ?? idle();
-
-  function announce(text) {
-    announcement = text;
-  }
-
-  // syncDrafts: a form the user has not changed follows the server.
-  function syncDrafts() {
-    const next = { ...perInstance };
-    for (const inst of guide.instances) {
-      const mine = { ...(next[inst.name] ?? idle()) };
-      const clean = !mine.draft || JSON.stringify(mine.draft) === JSON.stringify(mine.baseline);
-      if (clean) {
-        mine.draft = { ...inst.signIn };
-        mine.baseline = { ...inst.signIn };
-      }
-      if (!mine.appId || mine.appIdFrom !== inst.appId) {
-        mine.appId = inst.appId;
-        mine.appIdFrom = inst.appId;
-      }
-      next[inst.name] = mine;
+  // followAppId: the applicationId follows the server when that one changed
+  function followAppId(mine, inst) {
+    if (!mine.appId || mine.appIdFrom !== inst.appId) {
+      mine.appId = inst.appId;
+      mine.appIdFrom = inst.appId;
     }
-    perInstance = next;
-  }
-
-  function patch(name, values) {
-    perInstance = { ...perInstance, [name]: { ...(perInstance[name] ?? idle()), ...values } };
   }
 
   function refresh() {
@@ -154,7 +104,7 @@ export function createShibbolethGuide({ notify, noteRestartInstances, onProxyCha
         if (!idpContact) idpContact = steps.contact || "";
         if (!idpKeyBits) idpKeyBits = steps.keyBitsDefault || 0;
         if (!family || !steps.own?.commands?.some((c) => c.for === family)) family = steps.own?.commands?.[0]?.for ?? "";
-        syncDrafts();
+        basics.syncDrafts(guide.instances, (inst) => ({ ...inst.signIn }), followAppId);
       }
     );
   }
@@ -366,17 +316,8 @@ export function createShibbolethGuide({ notify, noteRestartInstances, onProxyCha
     return serverUrl(instancePath(name, "sign-in", "shibboleth", "metadata"));
   }
 
-  async function copy(text, what) {
-    try {
-      await navigator.clipboard.writeText(text);
-      announce(`Copied ${what}.`);
-    } catch {
-      announce(`Could not copy ${what}. Select the text and copy it yourself.`);
-    }
-  }
-
   function saveAppId(name) {
-    const appId = instanceState(name).appId.trim();
+    const appId = basics.instance(name).appId.trim();
     return act(name, "app-id", async () => reply(await sendJSON(instancePath(name, "sign-in", "shibboleth", "app-id"), "POST", { appId })), () => announce("The applicationId is saved."));
   }
 
@@ -384,17 +325,8 @@ export function createShibbolethGuide({ notify, noteRestartInstances, onProxyCha
     patch(name, { appId: value });
   }
 
-  function editSignIn(name, key, value) {
-    patch(name, { draft: { ...instanceState(name).draft, [key]: value } });
-  }
-
-  function resetSignIn(name) {
-    const mine = instanceState(name);
-    patch(name, { draft: { ...mine.baseline } });
-  }
-
   async function saveSignIn(name) {
-    const mine = instanceState(name);
+    const mine = basics.instance(name);
     await act(
       name,
       "sign-in",
@@ -413,54 +345,13 @@ export function createShibbolethGuide({ notify, noteRestartInstances, onProxyCha
     );
   }
 
-  // restart asks, then restarts the instance: the ELN reads its sign-in
-  // settings only when it starts.
-  async function restart(name) {
-    const question = `Restart ${name} now? The ELN reads the sign-in only when it starts. It is unavailable for a few minutes, and users who are working in it are interrupted.`;
-    if (!(await ask(question, { action: "Restart", role: "stop", title: "Restart the Instance" }))) return;
-    patch(name, { busy: "restart", problem: "" });
-    notify.setLoading(true);
-    try {
-      const failure = await restartInstance(name);
-      if (failure) {
-        patch(name, { busy: "", problem: failure });
-        return;
-      }
-      announce(`${name} restarted.`);
-      await refresh();
-      patch(name, { busy: "" });
-    } catch (e) {
-      patch(name, { busy: "", problem: e.message });
-    } finally {
-      notify.setLoading(false);
-    }
-  }
-
-  async function runChecks(name) {
-    patch(name, { busy: "check", problem: "", checks: null });
-    try {
-      const answer = await reply(await apiFetch(instancePath(name, "sign-in", "shibboleth", "check"), { method: "POST" }));
-      const checks = Array.isArray(answer.checks) ? answer.checks : [];
-      patch(name, { busy: "", checks });
-      const failed = checks.filter((c) => !c.ok).length;
-      announce(failed ? `${failed} of ${checks.length} checks failed.` : `All ${checks.length} checks passed.`);
-      await refresh();
-    } catch (e) {
-      patch(name, { busy: "", problem: e.message });
-    }
-  }
-
   // is a step open: by the user's choice, else the first unfinished one of
   // its list; the steps of the instances only once the proxy is ready
   function isOpen(scope, steps, key) {
-    const mine = opened[`${scope}/${key}`];
+    const mine = basics.openedByHand(scope, key);
     if (mine !== undefined) return mine;
     if (scope !== "setup" && firstUnfinished(guide?.steps) !== "") return false;
     return firstUnfinished(steps) === key;
-  }
-
-  function setOpen(scope, key, value) {
-    opened = { ...opened, [`${scope}/${key}`]: value };
   }
 
   // forget drops everything the guide holds, drafts and the IdP's metadata
@@ -469,7 +360,6 @@ export function createShibbolethGuide({ notify, noteRestartInstances, onProxyCha
     open = false;
     guide = null;
     proxy = { status: "Unknown", type: "", airgapped: false };
-    announcement = "";
     problem = "";
     busy = "";
     load.reset();
@@ -487,8 +377,7 @@ export function createShibbolethGuide({ notify, noteRestartInstances, onProxyCha
     idpKeyBits = 0;
     idpReport = null;
     idpProblem = "";
-    opened = {};
-    perInstance = {};
+    basics.forget();
   }
 
   return {
@@ -514,7 +403,7 @@ export function createShibbolethGuide({ notify, noteRestartInstances, onProxyCha
       return busy;
     },
     get announcement() {
-      return announcement;
+      return basics.announcement;
     },
     get idpChanging() {
       return idpChanging;
@@ -592,7 +481,7 @@ export function createShibbolethGuide({ notify, noteRestartInstances, onProxyCha
     get idpProblem() {
       return idpProblem;
     },
-    instance: instanceState,
+    instance: basics.instance,
     show,
     hide,
     refresh,
@@ -606,17 +495,17 @@ export function createShibbolethGuide({ notify, noteRestartInstances, onProxyCha
     markConfirmed,
     startOver,
     metadataHref,
-    copy,
+    copy: basics.copy,
     saveAppId,
     setAppId,
-    editSignIn,
-    resetSignIn,
+    editSignIn: basics.edit,
+    resetSignIn: basics.undo,
     forget,
     saveSignIn,
     restart,
-    runChecks,
+    runChecks: basics.runChecks,
     isOpen,
-    setOpen,
+    setOpen: basics.setOpen,
     announce
   };
 }

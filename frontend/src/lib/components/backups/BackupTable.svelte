@@ -22,7 +22,7 @@
   const WHERE = { here: "this computer", there: "remote", both: "both", unsent: "this computer, not sent yet", unknown: "not checked" };
 
   async function retryPlace() {
-    await backups.locations[kind].fetchPlace();
+    await backups.places[kind].fetchPlace();
     backups.fetchRemoteList(kind, { keepMessages: true });
   }
 

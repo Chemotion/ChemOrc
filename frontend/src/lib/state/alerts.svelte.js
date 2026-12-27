@@ -3,6 +3,7 @@
 // password keeps the stored one, and the webhook's address is typed anew.
 import { ask } from "./ask.svelte.js";
 import { reportError, readJSON } from "../util/http-error.js";
+import { runRequest } from "../util/run-request.js";
 import { createLoad } from "./load-state.svelte.js";
 import { getJSON, sendJSON } from "./api.js";
 
@@ -38,19 +39,12 @@ export function createAlertsState({ notify }) {
 
   // post sends body and gives the answer to done, unless it is an error.
   async function post(path, body, failure, done) {
-    notify.setLoading(true);
-    notify.setError("");
-    notify.setSuccess("");
-    try {
+    await runRequest(notify, async () => {
       const res = await sendJSON(`/api/system/alerts/${path}`, "POST", body);
       const data = await readJSON(res);
       if (res.ok) done(data);
       else reportError(res, data, notify.setError, failure);
-    } catch (e) {
-      notify.setError(e.message);
-    } finally {
-      notify.setLoading(false);
-    }
+    });
   }
 
   const changed = (way, text) => (data) => {

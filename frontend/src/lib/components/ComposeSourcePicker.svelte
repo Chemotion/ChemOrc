@@ -1,7 +1,7 @@
 <script module>
   let next = 0;
 
-  // The list GET /api/system/compose-sources gives (core.ComposeSources),
+  // The list GET /api/system/compose-sources gives (engine.ComposeSources),
   // reduced to what the picker shows. When it can't be read, the built-in
   // file and the own file are still offered.
   export const fallbackSources = {

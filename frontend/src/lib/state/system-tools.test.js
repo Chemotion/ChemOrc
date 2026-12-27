@@ -80,7 +80,7 @@ describe("history and support bundle panels", () => {
     await waitFor(() => expect(requests).toContain("POST /api/system/history/restore"));
     const sent = globalThis.fetch.mock.calls.find(([u]) => u === "/api/system/history/restore")[1];
     expect(JSON.parse(sent.body)).toEqual({ id: "abc1234" });
-    expect(notify.setSuccess.mock.calls.at(-1)[0]).toMatch(/Restored 1 file\(s\) from abc1234.*a-1/);
+    await waitFor(() => expect(notify.setSuccess.mock.calls.at(-1)[0]).toMatch(/Restored 1 file\(s\) from abc1234.*a-1/));
   });
 
   it("does nothing when the confirmation is declined", async () => {

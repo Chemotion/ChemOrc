@@ -8,7 +8,7 @@
 // the run; it stays in this state only until the dialog is closed or the run
 // is done. A runes module: read by RecoverSiteModal, a runes child.
 
-import { newLocationState, requestBody, schemeOf, clearSecrets, storedFor } from "../util/backup-place.js";
+import { newPlaceState, requestBody, schemeOf, clearSecrets, storedFor } from "../util/backup-place.js";
 import { errorText, isBusyAnswer, readAnswer } from "../util/http-error.js";
 import { startPlaceWait, endPlaceWait } from "./place-wait.svelte.js";
 import { getJSON, sendJSON } from "./api.js";
@@ -24,7 +24,7 @@ export function createRecoverSite({ afterRecovered }) {
     // passwords and keys; read for the recovery only
     credentialsFile: "",
     // the form of a location (backup-place.js); place has the storages
-    where: newLocationState(),
+    where: newPlaceState(),
     storagesError: "",
     working: false,
     error: "",

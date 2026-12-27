@@ -2,17 +2,18 @@
 // client (state/api.js) is the one place that shows that message (it names the
 // operation), so every handler of a non-OK response goes through here and
 // stays silent on it. Other 409s (unsupported, no index, several matches) are
-// real answers and are shown; a retired instance or a change that needs the
-// admin's agreement ("confirm") is the caller's to ask about, not shown here.
+// real answers and are shown, and so are a retired instance and a change that
+// needs the admin's agreement ("confirm") unless the caller asks about them.
 
 // isBusyAnswer: the body of the single-operation gate's refusal.
 export function isBusyAnswer(data) {
   return !!data && data.status === "busy";
 }
 
-// isQuiet409: a 409 the page shows itself, or the caller handles.
+// isQuiet409: the 409 the page shows itself, that another operation runs. Any
+// other one, a question the caller doesn't ask included, is an answer to show.
 export function isQuiet409(res, data) {
-  return res.status === 409 && (isBusyAnswer(data) || !!(data && (data.retired || data.confirm)));
+  return res.status === 409 && isBusyAnswer(data);
 }
 
 // readJSON: the parsed body of an answer. A body that is not JSON (a proxy's

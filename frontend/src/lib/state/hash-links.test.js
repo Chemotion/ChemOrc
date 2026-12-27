@@ -81,6 +81,11 @@ describe("what the Logs page shows", () => {
     expect([logs.instance, logs.service]).toEqual(["", "all"]);
     open();
     expect([logs.instance, logs.service]).toEqual(["other", "eln"]);
+    logs.openService("db");
+    logs.openReference("r/1");
+    expect([logs.service, logs.reference]).toEqual(["eln", ""]);
+    open();
+    expect(logs.reference).toBe("r/1");
   });
 
   it("goes back to the selected instance on a link to it, on another page and on a switch", () => {

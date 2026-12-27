@@ -1,8 +1,9 @@
-// One plugin that is a web tool (Dozzle, the Network Dashboard): its status,
-// port and settings, from /api/system/<name>/status, and its start, stop and
+// One plugin that is a web tool (Dozzle, the Network Dashboard, the System
+// Dashboard): its status, port and settings, from /api/system/<name>/status, and its start, stop and
 // configure. The dashboard's server serves the tool's pages under `path`, so
 // the same link works locally and through `gui connect`.
 import { reportError, readJSON } from "../util/http-error.js";
+import { runRequest } from "../util/run-request.js";
 import { createLoad } from "./load-state.svelte.js";
 import { apiFetch, getJSON, serverUrl } from "./api.js";
 
@@ -40,10 +41,7 @@ export function createWebTool({ notify, name, title, settings: initial = {} }) {
   }
 
   async function post(action, done, failed, body) {
-    notify.setLoading(true);
-    notify.setError("");
-    notify.setSuccess("");
-    try {
+    await runRequest(notify, async () => {
       const options = { method: "POST" };
       if (body) {
         options.headers = { "Content-Type": "application/json" };
@@ -56,11 +54,7 @@ export function createWebTool({ notify, name, title, settings: initial = {} }) {
       } else {
         reportError(res, await readJSON(res), notify.setError, failed);
       }
-    } catch (e) {
-      notify.setError(e.message);
-    } finally {
-      notify.setLoading(false);
-    }
+    });
   }
 
   // reset: the session ended; the next login reads the tool again

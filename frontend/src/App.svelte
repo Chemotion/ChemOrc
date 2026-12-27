@@ -29,7 +29,7 @@
   import { asking } from "./lib/state/ask.svelte.js";
   import OverviewView from "./lib/views/OverviewView.svelte";
   import { createOverview } from "./lib/state/overview.svelte.js";
-  import AirgapView from "./lib/views/AirgapView.svelte";
+  import IsolatedView from "./lib/views/IsolatedView.svelte";
   import {
     apiToken as storeApiToken,
     loggedOut as storeLoggedOut,
@@ -174,8 +174,8 @@
     });
   });
 
-  // Navigation & Page State: the page of the rail that is shown (start, instance,
-  // users, logs, terminal, workspace, plugins, advanced)
+  // Navigation & Page State: the page of the rail that is shown (the keys of the
+  // rail: start, instance, services, backups, overview, plugins, help, …)
   let currentPage = $state("instance");
 
   const sessionController = createSessionController({
@@ -218,9 +218,7 @@
     dashboardStarted = false; // the next login starts the dashboard again
   }
 
-  // Settings domain (reverse proxy, Dozzle, telemetry, cleanup) — state and
-  // actions live in lib/state/system-settings.svelte.js; App only wires shared toast/loading
-  // feedback through, since that infra is still owned here across all domains.
+  // The state of the Plugins and the Advanced page
   const settingsState = createSettingsState({
     onInstancesChanged: () => initDashboard(),
     isReady: () => dashboardStarted,
@@ -363,14 +361,12 @@
     if (serviceSwitches.pending) event.preventDefault();
   }
 
-  // Backup Manager domain — runes module; BackupsView (a runes child) reads
-  // it directly, so unlike instance-actions.js above, this state can safely
-  // live in the module itself. See backups.svelte.js's doc comment.
+  // The state of the Backups page
   const backupsState = createBackupsState({
     notify,
     getSelectedInstance: () => selected.name,
     getCurrentPage: () => currentPage,
-    onArchiveLocationChanged: () => selected.fetchStatus(selected.name),
+    onArchivePlaceChanged: () => selected.fetchStatus(selected.name),
     onPlaceChanged: () => systemToolsState.fetchKeptLogins()
   });
 
@@ -819,7 +815,7 @@
     {:else if currentPage === 'plugins'}
       <PluginsView settings={settingsState} alerts={alertsState} certificateWarnings={host.info?.certificateWarnings ?? []} />
     {:else if currentPage === 'airgap'}
-      <AirgapView settings={settingsState} tools={systemToolsState} />
+      <IsolatedView settings={settingsState} tools={systemToolsState} />
     {:else if currentPage === 'help'}
       <HelpView tools={systemToolsState} instanceNames={instances} />
     {:else if currentPage === 'advanced'}

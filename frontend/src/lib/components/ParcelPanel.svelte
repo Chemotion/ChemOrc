@@ -50,7 +50,9 @@
     event.preventDefault();
     const { id } = download;
     const there = await tools.checkParcelDownload(id);
-    if (download?.id === id && there) startDownload(id);
+    if (download?.id !== id) return;
+    if (there) startDownload(id);
+    else if (there === null) download = null;
   }
 
   // run asks for the parcel of what is chosen.

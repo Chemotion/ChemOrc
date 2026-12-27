@@ -10,7 +10,7 @@
     activeConsoleType = $bindable("shell"),
     BACKEND_URL = "",
     // App keeps this view mounted while other pages are shown, so the consoles
-    // keep running; visible is whether the Console page is the one shown.
+    // keep running; visible is whether the Consoles page is the one shown.
     visible = true,
     // the empty state's "+ New Instance"
     onNewInstance = undefined,

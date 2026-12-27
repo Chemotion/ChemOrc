@@ -117,7 +117,7 @@ test("the Getting started page: the first instance, then the optional steps whil
   await network.getByRole("button", { name: "Skip" }).click();
 
   await page.getByTestId("onboarding-step-telemetry").getByRole("button", { name: "No, thank you" }).click();
-  expect(posts.slice(1)).toEqual(["history=skip", "dozzle=do+background", "goaccess=skip", "telemetry=skip"]);
+  await expect.poll(() => posts.slice(1)).toEqual(["history=skip", "dozzle=do+background", "goaccess=skip", "telemetry=skip"]);
 
   // the instance is set up and the plugin up: the last part says so
   setup = { state: "none", start: false };

@@ -7,10 +7,13 @@
   // steps are the server's; the state is worked out from facts, so the list is
   // right after days of waiting for the IdP's people. See
   // shibboleth-guide.svelte.js.
-  import DataState from "./DataState.svelte";
-  import Lede from "./Lede.svelte";
+  import CopyRow from "./CopyRow.svelte";
   import FileField from "./FileField.svelte";
-  import { STATE_SIGNS, STATE_WORDS, describeChange, isOwnApache, mailtoLink } from "../state/shibboleth-guide.svelte.js";
+  import SignInChecks from "./SignInChecks.svelte";
+  import SignInGuide from "./SignInGuide.svelte";
+  import SignInStep from "./SignInStep.svelte";
+  import { describeChange, isOwnApache } from "../state/shibboleth-guide.svelte.js";
+  import { mailtoLink } from "../state/sign-in-guide.svelte.js";
 
   // guide: the state of shibboleth-guide.svelte.js; settings: the proxy form's
   // state, for the instances the proxy's change leaves to restart
@@ -32,30 +35,12 @@
     onClose();
     queueMicrotask(() => document.getElementById("proxy-type")?.focus());
   }
-
-  let heading = $state();
-  $effect(() => {
-    heading?.focus();
-  });
-
-  function stepOpen(event, scope, key) {
-    const now = event.currentTarget.open;
-    if (now !== guide.isOpen(scope, scope === "setup" ? guide.guide.steps : guide.guide.instances.find((i) => i.name === scope)?.steps, key)) guide.setOpen(scope, key, now);
-  }
 </script>
 
 {#snippet stepCard(number, step, scope, steps, body, subject)}
-  <details class="step" open={guide.isOpen(scope, steps, step.key)} ontoggle={(e) => stepOpen(e, scope, step.key)}>
-    <summary>
-      <span class="number" aria-hidden="true">{number}</span>
-      <span class="step-title"><span class="visually-hidden">Step {number}: </span>{step.title}</span>
-      <span class="state state-{step.state}"><span aria-hidden="true">{STATE_SIGNS[step.state]}</span> {STATE_WORDS[step.state]}</span>
-    </summary>
-    <div class="step-body">
-      <p class="step-text">{step.text}</p>
-      {@render body(subject)}
-    </div>
-  </details>
+  <SignInStep {guide} {number} {step} {scope} {steps}>
+    {@render body(subject)}
+  </SignInStep>
 {/snippet}
 
 {#snippet problem(text)}
@@ -288,14 +273,6 @@
   </div>
 {/snippet}
 
-{#snippet copyRow(label, value, what)}
-  <dt>{label}</dt>
-  <dd class="copy-row">
-    <code>{value}</code>
-    <button type="button" class="btn btn-sm btn-neutral" aria-label={"Copy " + what} onclick={() => guide.copy(value, what)}>Copy</button>
-  </dd>
-{/snippet}
-
 {#snippet registerStep(inst)}
   {@const mine = guide.instance(inst.name)}
   {@const reg = inst.registration}
@@ -303,9 +280,9 @@
     <p class="step-text">Shown once your Apache answers.</p>
   {:else if guide.guide.configured && (guide.guide.idpEntityId || guide.guide.apache === "own-shibboleth")}
     <dl class="values">
-      {@render copyRow("Entity ID", inst.entityId, "the entity ID")}
-      {@render copyRow("ACS address", inst.answersTo, "the ACS address")}
-      {@render copyRow("Metadata address", inst.metadataUrl, "the metadata address")}
+      <CopyRow label="Entity ID" value={inst.entityId} what="the entity ID" copy={guide.copy} />
+      <CopyRow label="ACS address" value={inst.answersTo} what="the ACS address" copy={guide.copy} />
+      <CopyRow label="Metadata address" value={inst.metadataUrl} what="the metadata address" copy={guide.copy} />
     </dl>
     <div class="actions">
       <a class="btn btn-neutral" href={guide.metadataHref(inst.name)} download>Download the metadata file</a>
@@ -420,15 +397,7 @@
     </button>
   </div>
   {#if mine.checks}
-    <ul class="checks" aria-label="Results of the checks">
-      {#each mine.checks as check (check.title)}
-        <li>
-          <span class="state {check.ok ? 'state-done' : 'state-problem'}"><span aria-hidden="true">{check.ok ? "✓" : "!"}</span> {check.ok ? "OK" : "Failed"}</span>
-          <strong>{check.title}</strong>
-          <span class="check-text">{check.text}</span>
-        </li>
-      {/each}
-    </ul>
+    <SignInChecks checks={mine.checks} />
   {/if}
   <p class="hint">The checks can't sign in for you. Do this yourself:</p>
   <ol class="manual">
@@ -443,104 +412,40 @@
   {@render problem(mine.problem)}
 {/snippet}
 
-<section class="guide panel" aria-labelledby="shibboleth-guide-title">
-  <div class="guide-head">
-    <h5 id="shibboleth-guide-title" tabindex="-1" bind:this={heading}>Set up Shibboleth sign-in</h5>
-    <button type="button" class="btn btn-neutral" onclick={() => onClose()}>Close</button>
+<SignInGuide
+  {guide}
+  {onClose}
+  id="shibboleth-guide-title"
+  title="Set up Shibboleth sign-in"
+  about={{
+    short: "Let users sign in with their institution's account. The list shows where you are.",
+    full: "With Shibboleth your users sign in to the ELN with their account at your institution. The people who run your institution's sign-in service (the IdP) have to register each instance, and that can take days. This list shows where you are. You can close it and come back at any time.",
+    label: "Shibboleth sign-in"
+  }}
+>
+  {@const g = guide.guide}
+  <h6 class="group">The Apache</h6>
+  {#each guide.stillOn as name (name)}
+    <div class="alert alert-warning" role="alert">The ELN of {name} still shows the button, which leads nowhere now. Switch it off in its step.</div>
+  {/each}
+  <div class="steps">
+    {#each g.steps as step, i (step.key)}
+      {@render stepCard(i + 1, step, "setup", g.steps, step.key === "apache" ? apacheStep : step.key === "proxy" ? proxyStep : step.key === "install" ? installStep : idpStep, step)}
+    {/each}
   </div>
-  <Lede
-    short="Let users sign in with their institution's account. The list shows where you are."
-    full="With Shibboleth your users sign in to the ELN with their account at your institution. The people who run your institution's sign-in service (the IdP) have to register each instance, and that can take days. This list shows where you are. You can close it and come back at any time."
-    label="Shibboleth sign-in"
-    style="margin: 0; color: var(--text-secondary); font-size: 14px; max-width: 70ch;"
-  />
-  <p class="live" role="status" aria-live="polite">{guide.announcement}</p>
-
-  <DataState
-    loading={guide.loading}
-    error={guide.loadError}
-    empty={!guide.guide}
-    failedText="The list could not be read."
-    onRetry={() => guide.refresh()}
-  >
-    {#if guide.guide}
-      {@const g = guide.guide}
-      <h6 class="group">The Apache</h6>
-      {#each guide.stillOn as name (name)}
-        <div class="alert alert-warning" role="alert">The ELN of {name} still shows the button, which leads nowhere now. Switch it off in its step.</div>
+  {#each g.instances as inst (inst.name)}
+    <h6 class="group">Instance <span class="instance-name">{inst.name}</span> <span class="address">{inst.address}</span></h6>
+    <div class="steps">
+      {#each inst.steps as step, i (step.key)}
+        {@render stepCard(g.steps.length + i + 1, step, inst.name, inst.steps, step.key === "register" ? registerStep : step.key === "sign-in" ? signInStep : testStep, inst)}
       {/each}
-      <div class="steps">
-        {#each g.steps as step, i (step.key)}
-          {@render stepCard(i + 1, step, "setup", g.steps, step.key === "apache" ? apacheStep : step.key === "proxy" ? proxyStep : step.key === "install" ? installStep : idpStep, step)}
-        {/each}
-      </div>
-      {#each g.instances as inst (inst.name)}
-        <h6 class="group">Instance <span class="instance-name">{inst.name}</span> <span class="address">{inst.address}</span></h6>
-        <div class="steps">
-          {#each inst.steps as step, i (step.key)}
-            {@render stepCard(g.steps.length + i + 1, step, inst.name, inst.steps, step.key === "register" ? registerStep : step.key === "sign-in" ? signInStep : testStep, inst)}
-          {/each}
-        </div>
-      {:else}
-        <p class="hint">No instance has a public address yet. Give one a public address, such as https://eln.example.org, in its settings.</p>
-      {/each}
-    {/if}
-  </DataState>
-</section>
+    </div>
+  {:else}
+    <p class="hint">No instance has a public address yet. Give one a public address, such as https://eln.example.org, in its settings.</p>
+  {/each}
+</SignInGuide>
 
 <style>
-  .guide { padding: 20px; display: flex; flex-direction: column; gap: 12px; }
-  .guide-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
-  .guide-head h5 { margin: 0; font-size: 20px; font-weight: 600; }
-  .intro { margin: 0; color: var(--text-secondary); font-size: 14px; max-width: 70ch; }
-  .live { margin: 0; min-height: 1.4em; font-size: 13px; color: var(--text-secondary); }
-  .group { margin: 12px 0 0; font-size: 15px; font-weight: 600; }
-  .address { font-weight: 400; color: var(--text-muted); font-size: 13px; }
-  .steps { display: flex; flex-direction: column; gap: 8px; }
-  .step { border: 1px solid var(--border-color); border-radius: var(--radius-md); background-color: var(--bg-primary); }
-  .step > summary { display: flex; align-items: center; gap: 10px; padding: 12px 14px; }
-  .step > summary::before { flex: none; margin-bottom: 0; }
-  .number {
-    flex: none;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 24px;
-    height: 24px;
-    border-radius: 50%;
-    border: 1px solid var(--border-color);
-    font-size: 13px;
-    font-weight: 600;
-  }
-  .step-title { flex: 1; font-weight: 600; font-size: 14px; }
-  .state {
-    flex: none;
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 2px 10px;
-    border-radius: 20px;
-    border: 1px solid var(--border-color);
-    font-size: 12px;
-    font-weight: 600;
-  }
-  .state-done { color: var(--color-success); border-color: var(--color-success); }
-  .state-problem { color: var(--color-danger); border-color: var(--color-danger); }
-  .state-waiting { color: var(--color-warning); border-color: var(--color-warning); }
-  .state-todo { color: var(--text-secondary); }
-  .step-body { padding: 0 14px 14px 48px; display: flex; flex-direction: column; gap: 12px; }
-  @media (max-width: 600px) {
-    .step-body { padding-left: 14px; }
-  }
-  .step-text { margin: 0; font-size: 14px; max-width: 70ch; }
-  .hint { margin: 0; font-size: 12px; color: var(--text-secondary); max-width: 70ch; }
-  .actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
-  .actions:empty { display: none; }
-  .values { display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; margin: 0; font-size: 13px; align-items: center; }
-  .values dt { color: var(--text-secondary); }
-  .values dd { margin: 0; overflow-wrap: anywhere; }
-  .copy-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-  .copy-row code { font-family: var(--font-mono); font-size: 12px; overflow-wrap: anywhere; }
   .choice { border: 0; padding: 0; margin: 0; display: flex; gap: 18px; flex-wrap: wrap; }
   .choice.stack { flex-direction: column; gap: 10px; }
   .code-block { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
@@ -549,25 +454,7 @@
   .reason { display: block; }
   .choice legend { font-size: 13px; color: var(--text-muted); padding: 0; margin-bottom: 6px; }
   .report { border: 1px solid var(--border-color); border-radius: var(--radius-sm); padding: 12px; display: flex; flex-direction: column; gap: 10px; font-size: 13px; }
-  .mail { display: flex; flex-direction: column; gap: 8px; }
-  .mail-text { font-family: var(--font-mono); font-size: 12px; resize: vertical; }
   .advanced { border-top: 1px solid var(--border-color); padding-top: 10px; display: flex; flex-direction: column; gap: 10px; }
   .advanced > summary { font-size: 13px; color: var(--text-secondary); }
-  .login-preview {
-    align-self: flex-start;
-    padding: 6px 14px;
-    border: 1px solid var(--border-color);
-    border-radius: var(--radius-sm);
-    background-color: var(--bg-secondary);
-    font-size: 13px;
-  }
-  .change { border-left: 3px solid var(--color-primary); padding: 4px 12px; font-size: 13px; }
-  .change ul { margin: 6px 0; padding-left: 18px; }
-  .checks { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
-  .checks li { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; font-size: 13px; }
-  .check-text { flex-basis: 100%; color: var(--text-secondary); }
-  .manual { margin: 0; padding-left: 20px; font-size: 13px; display: flex; flex-direction: column; gap: 4px; }
-  .accounts { margin: 0; font-size: 13px; }
   .restart-button { margin-top: 8px; display: block; }
-  .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 </style>

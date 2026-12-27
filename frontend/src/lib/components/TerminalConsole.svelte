@@ -9,7 +9,7 @@
     activeConsoleType = "shell", // 'shell', 'railsc', 'psql'
     apiToken = "",
     BACKEND_URL = "",
-    // A hidden console keeps running (the Console page hides its consoles
+    // A hidden console keeps running (the Consoles page hides its consoles
     // while another page is shown); it is fitted again once shown.
     visible = true
   } = $props();
@@ -27,8 +27,7 @@
   let closed = $state(false); // the connection ended and none took its place
 
   // The console connects for one instance and type. Changing either (the
-  // Console page's Shell/Rails/PostgreSQL buttons) must reconnect: before,
-  // the component connected only on mount and kept the old console.
+  // Consoles page's Shell/Rails/PostgreSQL buttons) must reconnect.
   let connectedKey = null;
   let consoleKey = $derived(`${selectedInstance}\n${activeConsoleType}`);
   // runs once the element is there; initTerminal's reads are not dependencies

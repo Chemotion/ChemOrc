@@ -2,13 +2,12 @@
  * design-tokens.css — single source of truth for the ChemOrc palette & type.
  *
  * Imported once from main.js AFTER app.css so these :root values are the
- * authority (app.css keeps only body/scrollbar/base-element rules now).
+ * authority (app.css has the rules that use them).
  *
- * Values come from the Claude Design project "Dashboard.dc.html". Each legacy
- * variable name the app already styles through is redefined here and mapped to
- * the design's own token (shown in the trailing comment) so every view and
- * modal shifts together. The design's vocabulary (--accent, --panel, --ink, …)
- * is also exposed for the redesigned DashboardView to use directly.
+ * The design has names of its own; each variable name the app styles through
+ * is mapped here to the design's token (shown in the trailing comment), so
+ * every view and modal shifts together. The design's vocabulary (--accent, --panel, --ink, …)
+ * is there as well, for the pages to use directly.
  *
  * Dark is the default (:root); [data-theme="light"] is the light palette,
  * switched by the rail's theme toggle (App.svelte).
@@ -124,7 +123,6 @@
   --shadow-sm: 0 1px 2px 0 rgba(0, 0, 0, 0.20);
   --shadow-md: 0 4px 10px -2px rgba(0, 0, 0, 0.30);
   --shadow-lg: 0 12px 30px -6px rgba(0, 0, 0, 0.42);
-  --shadow-glow: 0 0 18px 0 var(--color-primary-glow);
 
   --radius-sm: 6px;
   --radius-md: 9px;
@@ -138,7 +136,7 @@
      process · stop: stops or turns off · apply: changes a setting ·
      delete: data goes away · neutral: cancel, close, open, scan, view,
      download. Every text/background pair keeps 4.5:1 or more
-     (design-tokens.test.js checks it). */
+     (button-roles.test.js checks it). */
   --btn-save-bg: #2563eb;
   --btn-save-ink: #ffffff;
   --btn-save-border: #2563eb;

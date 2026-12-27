@@ -1,9 +1,9 @@
 import { test, expect, toasts } from "./fixtures.js";
 import { apiError, streamOk, streamFail } from "./mocks.js";
 
-// The Advanced page (cleanup in two steps, the history of chemOrc's files)
-// and the system tools that live on other pages: air-gap parcels (Isolated Installations),
-// the telemetry card (Advanced) and the support bundle (Help).
+// The Advanced page (cleanup in two steps, the history of chemOrc's files,
+// telemetry) and the system tools that live on other pages: air-gap parcels (Isolated
+// Installations), kept logins (Instance) and the support bundle (Help).
 
 async function openAdvanced(app) {
   await app.open("Advanced");

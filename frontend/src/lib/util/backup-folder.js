@@ -54,9 +54,20 @@ export async function fetchChosenFolders(name) {
 export function createLocalFolderController({ getInstance, notify, state, afterChange }) {
   const folderLoad = createLoad();
   const kinds = KIND_WORDS[state.kind];
+  let run = 0; // the newest request; an older one still under way ends nothing
+
+  // begin marks the form as working, and gives what ends that
+  function begin() {
+    const mine = ++run;
+    state.working = true;
+    return () => {
+      if (mine === run) state.working = false;
+    };
+  }
 
   function reset() {
     folderLoad.reset();
+    run++;
     state.folder = null;
     state.open = false;
     state.path = "";
@@ -89,16 +100,17 @@ export function createLocalFolderController({ getInstance, notify, state, afterC
   // post: one request; resolves {res, data}, or null when it could not be
   // made (the error is in the result).
   async function post(url, body) {
-    state.working = true;
+    const name = getInstance();
+    const end = begin();
     try {
       const res = await sendJSON(url, "POST", body);
       const data = await readAnswer(res);
       return { res, data };
     } catch (e) {
-      state.result = { ok: false, text: "Request failed: " + e.message };
+      if (getInstance() === name) state.result = { ok: false, text: "Request failed: " + e.message };
       return null;
     } finally {
-      state.working = false;
+      end();
     }
   }
 

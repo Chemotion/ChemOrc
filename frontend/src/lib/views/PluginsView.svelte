@@ -1,7 +1,7 @@
 <script>
   // The Plugins page: the reverse proxy and the web tools (`system plugins
-  // proxy`, `dozzle`, `goaccess` and `glances`), and the alerts about failed
-  // scheduled jobs (`alerts`).
+  // proxy`, `dozzle`, `goaccess` and `glances`), the alerts about failed
+  // scheduled jobs (`alerts`) and the guided sign-ins (`sign-in`).
   import { loading } from "../state/app-state.js";
   import OpenToolButton from "../components/OpenToolButton.svelte";
   import PluginBadge from "../components/PluginBadge.svelte";

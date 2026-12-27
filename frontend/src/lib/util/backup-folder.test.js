@@ -3,7 +3,7 @@ import { render, fireEvent, within } from "@testing-library/svelte";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import BackupsView from "../views/BackupsView.svelte";
 import { createBackupsState } from "../state/backups.svelte.js";
-import { changeText, folderNote, keptFolderLines } from "./backup-folder.js";
+import { changeText, createLocalFolderController, folderNote, keptFolderLines, newFolderState } from "./backup-folder.js";
 import RemoveInstanceModal from "../components/modals/RemoveInstanceModal.svelte";
 import { selectedInstance } from "../state/app-state.js";
 import { ask } from "../state/ask.svelte.js";
@@ -178,4 +178,38 @@ describe("the removal of an instance", () => {
       vi.unstubAllGlobals();
     }
   });
+});
+
+it("tells no other instance that a request for the first one failed", async () => {
+  let name = "one";
+  const before = globalThis.fetch;
+  globalThis.fetch = vi.fn(async () => {
+    name = "two";
+    throw new Error("connection lost");
+  });
+  const state = newFolderState("snapshot");
+  const folder = createLocalFolderController({ notify: { setError() {}, setSuccess() {}, setLoading() {} }, getInstance: () => name, state });
+  await folder.check();
+  expect([state.result, state.working]).toEqual([null, false]);
+  globalThis.fetch = before;
+});
+
+it("stays busy with the request of the instance chosen since", async () => {
+  let name = "one";
+  const before = globalThis.fetch;
+  const ends = {};
+  globalThis.fetch = vi.fn((url) => new Promise((done) => (ends[url.includes("/one/") ? "one" : "two"] = () => done(new Response("{}")))));
+  const state = newFolderState("snapshot");
+  const folder = createLocalFolderController({ notify: { setError() {}, setSuccess() {}, setLoading() {} }, getInstance: () => name, state });
+  const first = folder.check();
+  name = "two";
+  folder.reset();
+  const second = folder.check();
+  ends.one();
+  await first;
+  expect(state.working).toBe(true);
+  ends.two();
+  await second;
+  expect(state.working).toBe(false);
+  globalThis.fetch = before;
 });

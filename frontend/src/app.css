@@ -1,7 +1,7 @@
 /*
- * Design tokens (the :root palette, type scale, radii, shadows) now live in
- * ./lib/design-tokens.css, which main.js imports right after this file so it is
- * the single source of truth. This file keeps only base/body/scrollbar rules.
+ * The base elements, the layout and the styles that pages share. The design
+ * tokens (the :root palette, type scale, radii, shadows) are in
+ * ./lib/design-tokens.css, which main.js imports right after this file.
  */
 
 * {
@@ -725,16 +725,6 @@ input:disabled + .slider {
   animation: pulseGlow 1.8s infinite;
 }
 
-
-.grid-layout {
-  display: grid;
-  grid-template-columns: 1fr;
-  max-width: 1000px;
-  margin: 0 auto;
-  width: 100%;
-  gap: 24px;
-}
-
 .panel {
   background-color: var(--bg-secondary);
   border: 1px solid var(--border-color);
@@ -759,90 +749,7 @@ input:disabled + .slider {
   color: var(--text-main);
 }
 
-/* Forms & Controls */
-.selector-box {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.custom-select-wrapper {
-  position: relative;
-  width: 100%;
-}
-
-.custom-select-wrapper select {
-  width: 100%;
-}
-
-.instance-details-card {
-  background-color: var(--bg-tertiary);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-md);
-  padding: 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.card-row {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-
-.card-row .label {
-  color: var(--text-muted);
-  font-size: 14px;
-}
-
-.card-row .value {
-  font-weight: 500;
-}
-
-.font-highlight {
-  font-family: var(--font-heading);
-  color: var(--color-primary);
-}
-
-.control-actions-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 12px;
-}
-
-.control-actions-flex {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-  width: 100%;
-}
-
-.control-actions-flex button {
-  flex: 1 1 0px;
-  min-width: 100px;
-}
-
-.dashboard-columns {
-  display: flex;
-  flex-direction: row;
-  gap: 24px;
-  width: 100%;
-  border-top: 1px solid var(--border-color);
-  padding-top: 16px;
-}
-
-.dashboard-columns > .volume-tools-section {
-  flex: 1 1 0px;
-  min-width: 0;
-  border-top: none;
-  padding-top: 0;
-}
-
 @media (max-width: 1024px) {
-  .grid-layout {
-    grid-template-columns: 1fr;
-  }
   .users-split {
     height: auto;
     grid-template-columns: 1fr;
@@ -854,88 +761,6 @@ input:disabled + .slider {
     padding-bottom: 16px;
     max-height: 200px;
   }
-}
-
-@media (max-width: 768px) {
-  .dashboard-columns {
-    flex-direction: column;
-    gap: 24px;
-    border-top: none;
-    padding-top: 0;
-  }
-
-  .dashboard-columns > .volume-tools-section {
-    border-top: 1px solid var(--border-color);
-    padding-top: 16px;
-  }
-}
-
-.volume-tools-section {
-  border-top: 1px solid var(--border-color);
-  padding-top: 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.volume-tools-section h3 {
-  font-size: 14px;
-  color: var(--text-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  margin-bottom: 4px;
-}
-
-.volume-tool-card {
-  background-color: rgba(255, 255, 255, 0.02);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-md);
-  padding: 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.volume-type-label {
-  font-size: 11px;
-  font-weight: 700;
-  color: var(--text-dark);
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-}
-
-.backup-status-hint {
-  font-size: 10px;
-  font-weight: 600;
-  color: var(--color-success);
-  margin-top: 4px;
-  text-transform: uppercase;
-  letter-spacing: 0.02em;
-}
-
-.backup-status-hint.warning {
-  color: var(--color-warning);
-}
-
-.danger-zone {
-  border-top: 1px solid var(--border-color);
-  padding-top: 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.danger-zone h3 {
-  font-size: 14px;
-  color: var(--color-danger);
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-}
-
-.danger-actions {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
 }
 
 /* User Split Layout */
@@ -1076,8 +901,7 @@ input:disabled + .slider {
   cursor: not-allowed;
 }
 
-/* Host diagnostics — compact rail-foot block (moved above the connection
-   indicator, per user request; condensed from the old card-grid footer) */
+/* Host diagnostics: the compact block at the foot of the rail */
 .rail-diag {
   display: flex;
   flex-direction: column;

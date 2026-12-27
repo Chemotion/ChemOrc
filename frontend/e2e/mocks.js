@@ -1,9 +1,9 @@
 // Shared API route mocking for Playwright specs — mirrors the fetch-mock
-// shapes used in src/App.test.js so behavior stays consistent between the
+// shapes used in test/app.js so behavior stays consistent between the
 // jsdom (vitest) and real-browser (Playwright) suites. `state` is a plain
 // mutable object the caller can adjust mid-test (e.g. flipping
 // `state.instancesStatus` to 401) to drive state transitions.
-// corebase.SchedulePeriods: the cron expression of each period of each job
+// core.SchedulePeriods: the cron expression of each period of each job
 export const SCHEDULE_PERIODS = {
   snapshot: { hourly: "0 * * * *", daily: "0 2 * * *", weekly: "0 2 * * 0", monthly: "0 2 1 * *" },
   archive: { hourly: "30 * * * *", daily: "0 3 * * *", weekly: "0 3 * * 0", monthly: "0 3 1 * *" },

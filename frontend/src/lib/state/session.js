@@ -2,7 +2,7 @@
 // module: App.svelte's own markup and reactive blocks branch on connection
 // state directly, so the state stays in App's own local $state vars and this
 // is state-free logic that mutates them via callbacks, the same way the
-// other extracted domains report back through `notify`.
+// other state modules report back through `notify`.
 //
 // Three connection states, matching what the user sees:
 //   "connected"    — authenticated and the server is answering.

@@ -107,3 +107,66 @@ describe("after a run or a prune of one kind", () => {
     expect(listReads(globalThis.fetch)).toEqual(read);
   });
 });
+
+describe("the old archives of an instance that keeps them only at the remote place", () => {
+  it.each([[false, "remote-archive"], [true, "archive"]])("kept here too: %s, are deleted where they are", async (local, type) => {
+    globalThis.fetch = vi.fn((url) => {
+      if (url.includes("/backups/location")) return reply({ location: "s3:https://s3.example.org/bucket/eln", local });
+      if (url.includes("/prune")) return reply({ message: "done" });
+      return reply([]);
+    });
+    const { backups } = make("inst");
+    await backups.fetchPlaces();
+    await backups.executePruneArchives();
+    expect(globalThis.fetch.mock.calls.map(([url]) => url).filter((u) => u.includes("/prune"))).toEqual([expect.stringMatching(new RegExp(`type=${type}$`))]);
+  });
+});
+
+describe("how long backups are kept, saved while another instance is chosen", () => {
+  it("sends the schedule of the first one, not of the other", async () => {
+    let name = "one";
+    let answer; // ends the save of the numbers
+    const posts = [];
+    const stored = (hour) => ({ supported: true, snapshotEnabled: true, snapshotCron: `0 ${hour} * * *`, archiveEnabled: false, pruneJobs: { "snapshot-local": "prune" }, prunes: { "snapshot-local": { enabled: false, cron: "0 4 * * *" } }, periods: { snapshot: {}, archive: {}, prune: { daily: "0 4 * * *" } } });
+    const numbers = { retention: { keepDays: 7 }, defaults: { keepDays: 7 } };
+    globalThis.fetch = vi.fn((url, options) => {
+      if (options?.method === "POST") {
+        posts.push([url, JSON.parse(options.body)]);
+        return url.includes("retention") ? new Promise((done) => (answer = () => done({ ok: true, status: 200, json: async () => ({}) }))) : reply({});
+      }
+      if (url.includes("retention")) return reply(numbers);
+      if (url.includes("schedule")) return reply(stored(url.includes("/two/") ? 22 : 1));
+      return reply([]);
+    });
+    const notify = { setLoading: vi.fn(), setError: vi.fn(), setSuccess: vi.fn() };
+    const backups = createBackupsState({ notify, getSelectedInstance: () => name, getCurrentPage: () => "backups" });
+    const place = "snapshot-local";
+    await backups.fetchBackupSchedule();
+    await backups.fetchBackupRetention(place);
+    backups.draftOf(place).keepDays = 3;
+    backups.handlePruneChange(place, "daily");
+    const saving = backups.saveKept(place);
+    await vi.waitFor(() => expect(answer).toBeTruthy());
+    name = "two";
+    await backups.fetchBackupSchedule();
+    answer();
+    await saving;
+    const [url, body] = posts.at(-1);
+    expect(url).toContain("/one/backups/schedule");
+    expect(body.snapshotCron).toBe("0 1 * * *");
+    expect(body.prunes[place]).toEqual({ enabled: true, cron: "0 4 * * *" });
+  });
+});
+
+describe("the schedule of the instance shown before", () => {
+  it("is gone once another one is chosen", async () => {
+    const stored = { supported: false, snapshotEnabled: true, snapshotCron: "7 7 * * *", snapshotVerify: true, archiveEnabled: true, archiveCron: "8 8 * * *", pruneJobs: { "snapshot-local": "prune" }, prunes: { "snapshot-local": { enabled: true, cron: "9 9 * * *" } }, periods: {} };
+    globalThis.fetch = vi.fn(() => reply(stored));
+    const { backups } = make("one");
+    await backups.fetchBackupSchedule();
+    expect(backups.backupCronValue).toBe("7 7 * * *");
+    backups.resetForInstanceSwitch();
+    expect([backups.backupCronEnabled, backups.backupCronValue, backups.snapshotVerify, backups.archiveCronEnabled, backups.archiveCronValue]).toEqual([false, "", false, false, ""]);
+    expect([backups.pruneOf("snapshot-local").enabled, backups.prunePeriodOf("snapshot-local"), backups.backupScheduleSupported]).toEqual([false, "disabled", true]);
+  });
+});
