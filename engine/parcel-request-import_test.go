@@ -92,7 +92,7 @@ func requestParcel(t *testing.T, services map[string]string, target string) stri
 func TestImportParcelRefusesMissingImage(t *testing.T) {
 	d := parcelCheckFixture(t)
 	p := requestParcel(t, map[string]string{"eln": "test/chemotion:eln-4.0.0", "worker": "test/chemotion:eln-4.0.0"}, core.LatestForThisCLIRelease)
-	details := map[string]string{"givenName": "fresh", "name": "fresh-1", "accessAddress": "http://localhost"}
+	details := &NewInstance{GivenName: "fresh", Name: "fresh-1", AccessAddress: "http://localhost"}
 	err := ImportParcel(p, details)
 	if err == nil || !strings.Contains(err.Error(), "db (postgres:15)") || !strings.Contains(err.Error(), "nothing was changed") {
 		t.Fatalf("expected a refusal naming the missing db image, got %v", err)
@@ -132,7 +132,7 @@ func TestParcelConsumersRefuseOtherPlatform(t *testing.T) {
 		t.Fatal(err)
 	}
 	d.platform = core.PlatformLinuxAmd64
-	details := map[string]string{"givenName": "fresh", "name": "fresh-1", "accessAddress": "http://localhost"}
+	details := &NewInstance{GivenName: "fresh", Name: "fresh-1", AccessAddress: "http://localhost"}
 	for name, run := range map[string]func() error{
 		"import":  func() error { return ImportParcel(p, details) },
 		"upgrade": func() error { return UpgradeFromParcel(p, "air") },
@@ -155,7 +155,7 @@ func TestImportParcelFullParcelPassesImageCheck(t *testing.T) {
 	if err := parcel.ExportParcel("embedded", p, "", ""); err != nil {
 		t.Fatal(err)
 	}
-	details := map[string]string{"givenName": "fresh", "name": "fresh-1", "accessAddress": "http://localhost"}
+	details := &NewInstance{GivenName: "fresh", Name: "fresh-1", AccessAddress: "http://localhost"}
 	if err := ImportParcel(p, details); err != nil {
 		t.Fatal(err)
 	}

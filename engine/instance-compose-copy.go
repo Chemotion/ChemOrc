@@ -14,65 +14,9 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// Keys of the details of InstanceRestore (and InstanceCreate) that say where
-// a new instance's compose files come from.
-const (
-	// DetailUseExplicit: "true" when the user named the compose file
-	// ("use"): it is used as it is, not the snapshot's.
-	DetailUseExplicit = "useExplicit"
-	// DetailComposeArchive: the set's compose archive
-	// (SnapshotComposeSuffix); default: the one next to the dump.
-	DetailComposeArchive = "composeArchive"
-	// DetailCopiedFrom: the given name of the instance the files come from,
-	// for the labels of tied entries; default: the archive's project name.
-	DetailCopiedFrom = "copiedFrom"
-	// DetailKeepsName: "true" when the new instance takes the name of the
-	// instance it replaces (InstanceReplace): a reserved name it had is
-	// kept, not refused as a new one.
-	DetailKeepsName = "keepsName"
-	// DetailKeepsPort: "true" when the new instance takes over the port of
-	// the instance it replaces (InstanceReplace): that one is off or retired
-	// by then, so the port is no collision.
-	DetailKeepsPort = "keepsPort"
-	// DetailKeptPort and DetailKeptBind: the host port and the bind address
-	// prefix ("127.0.0.1:" or "") the replaced instance publishes, for a new
-	// instance whose address names no port (InstanceReplace): it publishes
-	// the same, so what reaches the old port reaches the new instance.
-	DetailKeptPort = "keptPort"
-	DetailKeptBind = "keptBind"
-	// DetailComposeOrigin: what the files are called in messages: "the
-	// snapshot's" (default) or, for a duplicate, "the source's".
-	DetailComposeOrigin = "composeOrigin"
-	// DetailELNVersion: the ELN version of the set; when its compose file
-	// can't be used, the supported release of that line is
-	// (SupportedComposeURL: the built-in file when it is that release, else
-	// its pinned URL) instead of "use".
-	DetailELNVersion = "elnVersion"
-	// DetailAdminCompose: a prepared compose.override.yml InstanceCreate
-	// puts into the new instance instead of an empty one.
-	DetailAdminCompose = "adminCompose"
-	// DetailServiceModel: the service model (JSON) the new instance starts
-	// from, read from the set's compose.orc.yml (compose.ServiceModelFromOrc):
-	// services that were off stay off, pinned images stay pinned.
-	DetailServiceModel = "serviceModel"
-	// DetailNetworks: the networks setting the new instance starts with,
-	// read from the set's compose.orc.yml (compose.NetworksFromOrc).
-	DetailNetworks = "networks"
-	// DetailPrivileges: the privileges the new instance starts with, read
-	// from the set's compose.orc.yml (compose.PrivilegesFromOrc).
-	DetailPrivileges = "privileges"
-	// DetailNoProxy "true": the new instance is kept out of chemOrc's
-	// reverse proxy (core.NoProxyKey). "false": it is routed, whatever the
-	// settings of a backup say; absent: they decide (carryRoutingDetail).
-	DetailNoProxy = "noProxy"
-)
-
-// originSource is DetailComposeOrigin of a duplicate.
-const originSource = "source"
-
 // composeOriginOf is how messages name the files' origin.
-func composeOriginOf(details map[string]string) (owner, decision string) {
-	if details[DetailComposeOrigin] == originSource {
+func composeOriginOf(details *NewInstance) (owner, decision string) {
+	if details.Duplicate {
 		return "the source's", "source"
 	}
 	return "the snapshot's", "snapshot"
@@ -83,21 +27,21 @@ func composeOriginOf(details map[string]string) (owner, decision string) {
 // files come from, and prepares them in scratch (a private folder the
 // caller removes):
 //
-//   - compose.yml: the one the user named (DetailUseExplicit); else the
+//   - compose.yml: the one the user named (UseExplicit); else the
 //     set's own when its ELN version can be read (one below the minimum is
 //     refused: no way back to ELN 3; so is one newer than this chemOrc
 //     ships, unless the instance copied from already runs such an ELN); else the supported release of the set's
-//     line (DetailELNVersion), else "use" as given. details["use"] is set to it.
+//     line (ELNVersion), else Use as given. details.Use is set to it.
 //   - compose.override.yml: the set's copied whole, with its entries tied
 //     to the old instance labelled (compose.LabelTiedEntries); InstanceCreate
-//     takes it from DetailAdminCompose. A set from before chemOrc stored the
+//     takes it from AdminCompose. A set from before chemOrc stored the
 //     compose files gets an empty one, with one warning.
 //
 // Every decision is one info line with its reason.
-func prepareCopiedCompose(details map[string]string, db, scratch string) error {
-	givenName := details["givenName"]
+func prepareCopiedCompose(details *NewInstance, db, scratch string) error {
+	givenName := details.GivenName
 	owner, origin := composeOriginOf(details)
-	archive := details[DetailComposeArchive]
+	archive := details.ComposeArchive
 	if archive == "" {
 		if p := backup.ComposeArchiveForFile(db); p != "" && core.ExistingFile(p) {
 			archive = p
@@ -125,10 +69,10 @@ func prepareCopiedCompose(details map[string]string, db, scratch string) error {
 			core.LogWarn(err, "%s %s can't be read as YAML; %s starts with every service on", owner, core.OrcComposeFilename, givenName)
 		} else if len(models) > 0 {
 			encoded, _ := json.Marshal(models)
-			details[DetailServiceModel] = string(encoded)
+			details.ServiceModel = string(encoded)
 		}
-		details[DetailNetworks] = compose.NetworksFromOrc(orc)
-		details[DetailPrivileges] = compose.PrivilegesFromOrc(orc)
+		details.Networks = compose.NetworksFromOrc(orc)
+		details.Privileges = compose.PrivilegesFromOrc(orc)
 	}
 
 	// compose.override.yml
@@ -141,7 +85,7 @@ func prepareCopiedCompose(details map[string]string, db, scratch string) error {
 			Str("reason", "none stored").Msgf("%s holds no %s; %s gets an empty one.", filepath.Base(archive), core.AdminComposeFilename, givenName)
 		return nil
 	}
-	oldName := details[DetailCopiedFrom]
+	oldName := details.CopiedFrom
 	if oldName == "" {
 		oldName = projectNameOf(members[core.OrcComposeFilename])
 	}
@@ -167,7 +111,7 @@ func prepareCopiedCompose(details map[string]string, db, scratch string) error {
 	if err := os.WriteFile(path, labelled, core.PrivateFileMode); err != nil {
 		return core.ToError("cannot prepare the admin compose file: %w", err)
 	}
-	details[DetailAdminCompose] = path
+	details.AdminCompose = path
 	core.LogInstance(givenName, zerolog.InfoLevel).Str("decision", "admin compose file").Str("choice", "copied").Str("from", origin).Int("tied_entries", len(tied)).
 		Msgf("%s gets %s %s, copied whole.", givenName, owner, core.AdminComposeFilename)
 	for _, t := range tied {
@@ -178,16 +122,16 @@ func prepareCopiedCompose(details map[string]string, db, scratch string) error {
 	return nil
 }
 
-// chooseComposeFile sets details["use"] for prepareCopiedCompose: the
+// chooseComposeFile sets details.Use for prepareCopiedCompose: the
 // user's, the set's own (setCompose, written to scratch), or the supported
 // release of the set's line.
-func chooseComposeFile(details map[string]string, setCompose []byte, owner, origin, scratch string) error {
-	givenName := details["givenName"]
+func chooseComposeFile(details *NewInstance, setCompose []byte, owner, origin, scratch string) error {
+	givenName := details.GivenName
 	decide := func(choice, reason string) *zerolog.Event {
 		return core.LogInstance(givenName, zerolog.InfoLevel).Str("decision", core.ComposeFilename).Str("choice", choice).Str("reason", reason)
 	}
-	if details[DetailUseExplicit] == "true" {
-		decide("named", "named by the user").Msgf("%s uses the %s it was given: %s", givenName, core.ComposeFilename, details["use"])
+	if details.UseExplicit {
+		decide("named", "named by the user").Msgf("%s uses the %s it was given: %s", givenName, core.ComposeFilename, details.Use)
 		return nil
 	}
 	reason := "none stored"
@@ -201,7 +145,7 @@ func chooseComposeFile(details map[string]string, setCompose []byte, owner, orig
 			core.LogWarn(err, "%s %s can't be read", owner, core.ComposeFilename)
 		case core.ELNBelowMinimum(version):
 			return core.RefuseImageBelowMinimum(image, "make an instance with")
-		case core.ELNNewerThanShipped(version) && !runsNewerELN(details[DetailCopiedFrom]):
+		case core.ELNNewerThanShipped(version) && !runsNewerELN(details.CopiedFrom):
 			return core.RefuseNewerELN(version)
 		case version == "" || errVersion != nil:
 			reason = "ELN version unreadable"
@@ -210,23 +154,23 @@ func chooseComposeFile(details map[string]string, setCompose []byte, owner, orig
 			if err := os.WriteFile(path, setCompose, core.PrivateFileMode); err != nil {
 				return core.ToError("cannot prepare the compose file: %w", err)
 			}
-			details["use"] = path
+			details.Use = path
 			decide(origin, "supported ELN version").Str("eln_version", version).
 				Msgf("%s uses %s %s (ELN %s).", givenName, owner, core.ComposeFilename, version)
 			return nil
 		}
 	}
-	if version := details[DetailELNVersion]; version != "" {
+	if version := details.ELNVersion; version != "" {
 		supported, url, err := core.SupportedComposeURL(version, config.DefaultConfigsFS != nil)
 		if err != nil {
 			return err
 		}
-		details["use"] = url
+		details.Use = url
 		decide("supported release", reason).Str("eln_version", supported).Str("source", ComposeSourceKindOf(url)).Str("source_reason", composeSourceReason(url)).
 			Msgf("%s uses the %s of the supported ELN %s: %s (%s %s: %s).", givenName, core.ComposeFilename, supported, composeSourceReason(url), owner, core.ComposeFilename, reason)
 		return nil
 	}
-	decide("given", reason).Msgf("%s uses the %s %s (%s %s: %s).", givenName, core.ComposeFilename, details["use"], owner, core.ComposeFilename, reason)
+	decide("given", reason).Msgf("%s uses the %s %s (%s %s: %s).", givenName, core.ComposeFilename, details.Use, owner, core.ComposeFilename, reason)
 	return nil
 }
 

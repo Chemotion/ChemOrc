@@ -56,17 +56,17 @@ func TestConfigureRefusesUnsupportedSwitch(t *testing.T) {
 	coretest.CoreTestFixture(t)
 	setProxyTestInstances(t, map[string]string{"alpha": "https://a.example.org"})
 	stubNetworkDocker(t, nil)
-	if err := ConfigureProxy("traefik", 80, 443, "none", "", false, "", 0); err != nil {
+	if err := ConfigureProxy(ProxySettings{Type: "traefik", HTTPPort: 80, HTTPSPort: 443, SSL: "none"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	before, _ := os.ReadFile(core.ProxyCompanion.ComposePath())
-	if err := ConfigureProxy("nginx", 80, 443, "none", "", false, "", 0); err == nil {
+	if err := ConfigureProxy(ProxySettings{Type: "nginx", HTTPPort: 80, HTTPSPort: 443, SSL: "none"}, nil); err == nil {
 		t.Fatal("traefik -> nginx was accepted")
 	}
 	if after, _ := os.ReadFile(core.ProxyCompanion.ComposePath()); string(after) != string(before) {
 		t.Error("the refused switch changed the proxy's compose file")
 	}
-	if err := ConfigureProxy("traefik", 8080, 443, "none", "", false, "", 0); err != nil {
+	if err := ConfigureProxy(ProxySettings{Type: "traefik", HTTPPort: 8080, HTTPSPort: 443, SSL: "none"}, nil); err != nil {
 		t.Errorf("configuring Traefik again was refused: %v", err)
 	}
 }
@@ -76,11 +76,13 @@ func TestConfigureDryRunRefusesUnsupportedSwitch(t *testing.T) {
 	coretest.CoreTestFixture(t)
 	setProxyTestInstances(t, map[string]string{"alpha": "https://a.example.org"})
 	stubNetworkDocker(t, nil)
-	if err := ConfigureProxy("traefik", 80, 443, "none", "", false, "", 0); err != nil {
+	if err := ConfigureProxy(ProxySettings{Type: "traefik", HTTPPort: 80, HTTPSPort: 443, SSL: "none"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	var err error
-	core.RunDry(func() { err = ConfigureProxy("apache", 80, 443, "none", "", false, "", 0) })
+	core.RunDry(func() {
+		err = ConfigureProxy(ProxySettings{Type: "apache", HTTPPort: 80, HTTPSPort: 443, SSL: "none"}, nil)
+	})
 	if err == nil {
 		t.Error("traefik -> apache was accepted in a dry run")
 	}
@@ -93,7 +95,7 @@ func TestSharedNetworkOnlyWithTraefik(t *testing.T) {
 	coretest.CoreTestFixture(t)
 	setProxyTestInstances(t, map[string]string{"local": "http://localhost:4300"})
 	fake := stubNetworkDocker(t, nil)
-	if err := ConfigureProxy("traefik", 80, 443, "none", "", false, "", 0); err != nil {
+	if err := ConfigureProxy(ProxySettings{Type: "traefik", HTTPPort: 80, HTTPSPort: 443, SSL: "none"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	compose, _ := os.ReadFile(core.ProxyCompanion.ComposePath())
@@ -107,7 +109,7 @@ func TestSharedNetworkOnlyWithTraefik(t *testing.T) {
 	}
 	forgetProxySettings(t)
 	for _, proxyType := range []string{"nginx", "apache"} {
-		if err := ConfigureProxy(proxyType, 80, 443, "none", "", false, "", 0); err != nil {
+		if err := ConfigureProxy(ProxySettings{Type: proxyType, HTTPPort: 80, HTTPSPort: 443, SSL: "none"}, nil); err != nil {
 			t.Fatal(err)
 		}
 		if compose, _ := os.ReadFile(core.ProxyCompanion.ComposePath()); strings.Contains(string(compose), SharedNetworkName()) {
@@ -123,7 +125,7 @@ func TestOtherContainers(t *testing.T) {
 	coretest.CoreTestFixture(t)
 	setProxyTestInstances(t, map[string]string{"alpha": "https://a.example.org"})
 	stubNetworkDocker(t, nil)
-	if err := ConfigureProxy("traefik", 80, 443, "none", "", false, "", 0); err != nil {
+	if err := ConfigureProxy(ProxySettings{Type: "traefik", HTTPPort: 80, HTTPSPort: 443, SSL: "none"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	orig := core.ExecCommand
@@ -161,7 +163,7 @@ func TestOtherContainers(t *testing.T) {
 func TestOtherContainersOnlyWithTraefik(t *testing.T) {
 	coretest.CoreTestFixture(t)
 	stubNetworkDocker(t, nil)
-	if err := ConfigureProxy("nginx", 80, 443, "none", "", false, "", 0); err != nil {
+	if err := ConfigureProxy(ProxySettings{Type: "nginx", HTTPPort: 80, HTTPSPort: 443, SSL: "none"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if names, err := OtherContainers(); names != nil || err != nil {
@@ -177,7 +179,7 @@ func TestRemoveProxy(t *testing.T) {
 	setProxyTestInstances(t, map[string]string{"alpha": "https://a.example.org", "beta": "https://b.example.org"})
 	stubNetworkDocker(t, nil)
 	stubInstanceStatus(t, map[string]string{"alpha": core.StatusUp})
-	if err := ConfigureProxy("traefik", 80, 443, "none", "", false, "", 0); err != nil {
+	if err := ConfigureProxy(ProxySettings{Type: "traefik", HTTPPort: 80, HTTPSPort: 443, SSL: "none"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	alpha := core.WorkPath(core.InstancesWord, "alpha-123")
@@ -242,7 +244,7 @@ func TestRemoveProxyTwiceInOneSecondKeepsBothFolders(t *testing.T) {
 	t.Cleanup(func() { core.CallVirtualizerDir = origDir })
 	core.CallVirtualizerDir = func(string, []string) error { return nil }
 	for i := range 2 {
-		if err := ConfigureProxy("traefik", 80, 443, "none", "", false, "", 0); err != nil {
+		if err := ConfigureProxy(ProxySettings{Type: "traefik", HTTPPort: 80, HTTPSPort: 443, SSL: "none"}, nil); err != nil {
 			t.Fatal(err)
 		}
 		// the same name for the first as for the second, whatever the clock says

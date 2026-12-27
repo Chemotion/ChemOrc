@@ -36,7 +36,7 @@ func TestInstanceRestore_RefusesDamagedEncryptedSetBeforeChanging(t *testing.T) 
 	core.CallVirtualizer = func(args []string) error { calls++; return origVirt(args) }
 	core.CallVirtualizerDir = func(dir string, args []string) error { calls++; return origVirtDir(dir, args) }
 
-	details := map[string]string{"givenName": "copy", "name": "copy-1", "accessAddress": "http://localhost:4011"}
+	details := &NewInstance{GivenName: "copy", Name: "copy-1", AccessAddress: "http://localhost:4011"}
 	err = InstanceRestore(details, set.DB, set.Data, set.Folder)
 	if err == nil || !strings.Contains(err.Error(), "damaged or cut short") || !strings.Contains(err.Error(), filepath.Base(set.Data)) {
 		t.Fatalf("want a damaged-file refusal naming %s, got %v", filepath.Base(set.Data), err)

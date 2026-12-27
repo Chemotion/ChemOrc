@@ -42,7 +42,7 @@ func TestWriteOverrideCompose_NoExecutorService(t *testing.T) {
 		t.Fatal(err)
 	}
 	overridePath := core.JoinPath(instDir, core.OrcComposeFilename)
-	details := map[string]string{"name": "fresh-123", "accessAddress": "http://localhost:4000"}
+	details := composepkg.OrcInput{Name: "fresh-123", AccessAddress: "http://localhost:4000"}
 
 	type override struct {
 		Services map[string]struct {
@@ -154,7 +154,7 @@ func TestWriteOverrideCompose_DryRunWritesNothing(t *testing.T) {
 	if err := os.WriteFile(core.JoinPath(instDir, core.ComposeFilename), []byte("services:\n  eln:\n    image: x\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	if err := composepkg.WriteOverrideCompose("dry", map[string]string{"name": "dry-123"}); err != nil {
+	if err := composepkg.WriteOverrideCompose("dry", composepkg.OrcInput{Name: "dry-123"}); err != nil {
 		t.Fatalf("dry-run WriteOverrideCompose: %v", err)
 	}
 	for _, p := range []string{core.OrcComposeFilename, "shared"} {

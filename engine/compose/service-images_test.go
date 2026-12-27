@@ -101,7 +101,7 @@ func orcImages(t *testing.T, dir string) map[string]string {
 
 func generate(t *testing.T) {
 	t.Helper()
-	if err := WriteOverrideCompose("img", map[string]string{"name": "img-1"}); err != nil {
+	if err := WriteOverrideCompose("img", OrcInput{Name: "img-1"}); err != nil {
 		t.Fatal(err)
 	}
 }

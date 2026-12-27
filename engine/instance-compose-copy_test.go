@@ -351,7 +351,7 @@ func TestRestoreToNewWithANamedComposeFile(t *testing.T) {
 	named := core.WorkPath("named.yml")
 	_ = os.WriteFile(named, []byte("services:\n  eln:\n    image: eln-test:4.0.9\n    ports:\n      - \"4000:4000\"\n"), 0644)
 	prefix := core.WorkPath(core.InstancesWord, "main-123", core.InstanceBackupFolder, "main-123-4.0.2-"+stamp)
-	details := map[string]string{"givenName": "fromfile", "name": "fromfile-1", "accessAddress": "http://localhost", "use": named, DetailUseExplicit: "true"}
+	details := &NewInstance{GivenName: "fromfile", Name: "fromfile-1", AccessAddress: "http://localhost", Use: named, UseExplicit: true}
 	if err := InstanceRestore(details, prefix+core.SnapshotDBSuffix, prefix+core.SnapshotDataSuffix, ""); err != nil {
 		t.Fatal(err)
 	}

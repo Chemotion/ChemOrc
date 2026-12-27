@@ -274,8 +274,7 @@ func SetNetworks(givenName, mode string) (changed bool, err error) {
 	if name == "" {
 		return false, core.ToError("invalid instance name")
 	}
-	inst, err := core.GetInstance(givenName)
-	if err != nil {
+	if _, err := core.GetInstance(givenName); err != nil {
 		return false, err
 	}
 	instanceDir := core.WorkPath(core.InstancesWord, name)
@@ -302,7 +301,7 @@ func SetNetworks(givenName, mode string) (changed bool, err error) {
 		if err := c.KeepFile(orcPath); err != nil {
 			return err
 		}
-		return WriteOverrideCompose(givenName, map[string]string{"name": name, "accessAddress": inst.AccessAddress})
+		return RewriteOrcFile(givenName)
 	})
 	if err != nil {
 		return false, err

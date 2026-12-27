@@ -92,14 +92,9 @@ func withCronFailures(create bool, change func([]CronFailure) []CronFailure) ([]
 }
 
 // RecordCronFailure remembers that job failed for instance with err,
-// replacing an earlier failure of the same job.
-func RecordCronFailure(job, instance, ref string, err error) error {
-	_, errRecord := RecordedCronFailure(job, instance, ref, err)
-	return errRecord
-}
-
-// RecordedCronFailure is RecordCronFailure, and returns what is remembered.
-func RecordedCronFailure(job, instance, ref string, err error) (CronFailure, error) {
+// replacing an earlier failure of the same job, and returns what is
+// remembered.
+func RecordCronFailure(job, instance, ref string, err error) (CronFailure, error) {
 	reason := ""
 	if err != nil {
 		reason = RedactSecrets(err.Error())

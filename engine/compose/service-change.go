@@ -479,11 +479,7 @@ func writeServiceModels(givenName string, models map[string]core.ServiceModel) e
 		if err := c.KeepFile(core.WorkPath(core.InstancesWord, name, core.OrcComposeFilename)); err != nil {
 			return err
 		}
-		details := map[string]string{"name": name}
-		if inst, errInst := core.GetInstance(givenName); errInst == nil {
-			details["accessAddress"] = inst.AccessAddress
-		}
-		return WriteOverrideCompose(givenName, details)
+		return RewriteOrcFile(givenName)
 	})
 }
 

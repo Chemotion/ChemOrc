@@ -42,7 +42,7 @@ type orcCase struct {
 	// compose.override.yml.
 	orc, admin string
 	// details of the call; nil for the name and the access address.
-	details map[string]string
+	details *OrcInput
 	// set changes the configuration and the folder before the call.
 	set []func(t *testing.T, dir string)
 	// then changes them again and calls once more: the golden file holds
@@ -295,9 +295,8 @@ func orcCases() []orcCase {
 	route := &core.ProxyRoute{Labels: []string{"traefik.enable=true", "traefik.http.routers.g.rule=Host(`eln.example.org`)"}, NetworkName: "chemorc-proxy-g-1", Alias: "g-1-eln"}
 	bare := &core.ProxyRoute{NetworkName: "chemorc-proxy-g-1", Alias: "g-1-eln"}
 	type set = []func(*testing.T, string)
-	address := func(a string) map[string]string { return map[string]string{"name": "g-1", "accessAddress": a} }
-	secrets := map[string]string{"name": "g-1", "accessAddress": "http://localhost:4000",
-		"secret_key_base": "given-secret", "otp_secret_key": "given-otp", "converter_secret": "given-converter"}
+	address := func(a string) *OrcInput { return &OrcInput{Name: "g-1", AccessAddress: a} }
+	secrets := &OrcInput{Name: "g-1", AccessAddress: "http://localhost:4000", Keys: InstanceKeys{SecretKeyBase: "given-secret", OTPSecretKey: "given-otp", ConverterSecret: "given-converter"}}
 	volumes := map[string]string{
 		"g-1_chemotion_app":     "|\n",
 		"g-1_chemotion_data":    "g-1|abc123|true\n",
@@ -310,7 +309,7 @@ func orcCases() []orcCase {
 		{name: "rewrite-unchanged", then: set{}},
 		{name: "existing", orc: richOrc},
 		{name: "existing-over-details", orc: richOrc, details: secrets},
-		{name: "existing-address-kept", orc: richOrc, details: map[string]string{"name": "g-1"}},
+		{name: "existing-address-kept", orc: richOrc, details: &OrcInput{Name: "g-1"}},
 		{name: "existing-empty", orc: "# nothing\n"},
 		{name: "existing-no-bytes", set: set{func(t *testing.T, dir string) {
 			t.Helper()
@@ -323,10 +322,10 @@ func orcCases() []orcCase {
 		{name: "existing-scalar", orc: "null\n"},
 		{name: "existing-services-list", orc: "services:\n  - eln\n"},
 		{name: "existing-mode", orc: richOrc, set: set{mode(core.OrcComposeFilename, 0o644)}},
-		{name: "details-without-name", details: map[string]string{}},
+		{name: "details-without-name", details: &OrcInput{}},
 		{name: "admin-file", admin: "services:\n  eln:\n    labels:\n      - mine=1\n"},
 
-		{name: "address-from-config", details: map[string]string{"name": "g-1"}, set: set{publicAddress}},
+		{name: "address-from-config", details: &OrcInput{Name: "g-1"}, set: set{publicAddress}},
 		{name: "address-public", details: address("https://eln.example.org")},
 		{name: "address-not-a-url", details: address("localhost")},
 		{name: "public-behind-proxy", details: address("http://eln.example.org:4000"), set: set{proxyServes("https", "443")}},
@@ -505,11 +504,10 @@ func runOrcCase(t *testing.T, tc orcCase, payload string) []byte {
 	}
 	details := tc.details
 	if details == nil {
-		details = map[string]string{"name": "g-1", "accessAddress": "http://localhost:4000"}
+		details = &OrcInput{Name: "g-1", AccessAddress: "http://localhost:4000"}
 	}
-	given := fmt.Sprintf("%q", details)
 	if tc.then != nil {
-		if err := WriteOverrideCompose("g", details); err != nil {
+		if err := WriteOverrideCompose("g", *details); err != nil {
 			t.Fatal(err)
 		}
 		for _, f := range tc.then {
@@ -522,10 +520,7 @@ func runOrcCase(t *testing.T, tc orcCase, payload string) []byte {
 	before, _ := os.ReadFile(orcPath)
 	config := allSettings()
 	logged, notified := coretest.CaptureLog(t)
-	err := WriteOverrideCompose("g", details)
-	if now := fmt.Sprintf("%q", details); now != given {
-		t.Errorf("details changed: %s", now)
-	}
+	err := WriteOverrideCompose("g", *details)
 	// onRoute is the only thing that changes the configuration.
 	if now := allSettings(); tc.onRoute == nil && now != config {
 		t.Errorf("the configuration changed:\n%s\n%s", config, now)

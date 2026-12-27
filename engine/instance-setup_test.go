@@ -61,7 +61,7 @@ const setupTestCompose = `services:
     image: chemotion/spectra:1
 `
 
-func setupTestInstance(t *testing.T, details map[string]string) (calls *[]string) {
+func setupTestInstance(t *testing.T, details *NewInstance) (calls *[]string) {
 	t.Helper()
 	coretest.CoreTestFixture(t)
 	core.Conf.SetConfigFile(core.WorkPath(core.DefaultConfigFilepath))
@@ -79,7 +79,7 @@ func setupTestInstance(t *testing.T, details map[string]string) (calls *[]string
 	if err := core.WriteFileDefault(compose, []byte(setupTestCompose)); err != nil {
 		t.Fatal(err)
 	}
-	details["givenName"], details["name"], details["accessAddress"], details["use"] = "late", "late-abc12", "http://localhost", compose
+	details.GivenName, details.Name, details.AccessAddress, details.Use = "late", "late-abc12", "http://localhost", compose
 	if err := InstanceCreate(details); err != nil {
 		t.Fatalf("InstanceCreate: %v", err)
 	}
@@ -87,7 +87,7 @@ func setupTestInstance(t *testing.T, details map[string]string) (calls *[]string
 }
 
 func TestInstanceCreateCanLeaveTheDownloadForLater(t *testing.T) {
-	calls := setupTestInstance(t, map[string]string{DetailDeferSetup: "true"})
+	calls := setupTestInstance(t, &NewInstance{DeferSetup: true})
 	for _, c := range *calls {
 		if strings.Contains(c, "pull") || strings.Contains(c, "up") {
 			t.Errorf("a deferred creation ran %q", c)
@@ -106,7 +106,7 @@ func TestInstanceCreateWithoutOptionalServicesTurnsThemOff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	setupTestInstance(t, map[string]string{DetailServiceModel: raw, DetailDeferSetup: "true"})
+	setupTestInstance(t, &NewInstance{ServiceModel: raw, DeferSetup: true})
 	models, err := core.ServiceModels("late")
 	if err != nil {
 		t.Fatal(err)
@@ -120,7 +120,7 @@ func TestInstanceCreateWithoutOptionalServicesTurnsThemOff(t *testing.T) {
 }
 
 func TestInstanceSetupDownloadsTheImagesAndMakesTheContainers(t *testing.T) {
-	calls := setupTestInstance(t, map[string]string{DetailDeferSetup: "true"})
+	calls := setupTestInstance(t, &NewInstance{DeferSetup: true})
 	*calls = nil
 	if err := InstanceSetup("late"); err != nil {
 		t.Fatal(err)
@@ -132,7 +132,7 @@ func TestInstanceSetupDownloadsTheImagesAndMakesTheContainers(t *testing.T) {
 }
 
 func TestInstanceSetupReportsAFailedStep(t *testing.T) {
-	setupTestInstance(t, map[string]string{DetailDeferSetup: "true"})
+	setupTestInstance(t, &NewInstance{DeferSetup: true})
 	core.CallVirtualizerDir = func(_ string, args []string) error {
 		if slices.Contains(args, "up") {
 			return coretest.ErrStubFailed

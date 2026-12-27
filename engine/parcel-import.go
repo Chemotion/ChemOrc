@@ -25,14 +25,14 @@ func embeddedCompose() ([]byte, error) {
 // them using the local chemOrc's own embedded compose file - safe because
 // VerifyParcel already guaranteed both sides run the exact same chemOrc
 // version. A refusal before the load changes nothing.
-func ImportParcel(parcelPath string, details map[string]string) (err error) {
-	done := core.ActionStart("parcel import", details["name"])
+func ImportParcel(parcelPath string, details *NewInstance) (err error) {
+	done := core.ActionStart("parcel import", details.Name)
 	defer func() { done(err, recover()) }()
 	if core.DryRun() {
-		core.LogInfo("[DRY-RUN] Would verify the parcel %s, load its images and create the instance %s from them.", parcelPath, details["givenName"])
+		core.LogInfo("[DRY-RUN] Would verify the parcel %s, load its images and create the instance %s from them.", parcelPath, details.GivenName)
 		return nil
 	}
-	manifest, imagesTarPath, err := verifyParcelWithSpace(parcelPath, details["givenName"])
+	manifest, imagesTarPath, err := verifyParcelWithSpace(parcelPath, details.GivenName)
 	if err != nil {
 		return err
 	}
@@ -45,15 +45,15 @@ func ImportParcel(parcelPath string, details map[string]string) (err error) {
 	if err != nil {
 		return err
 	}
-	if err := parcel.CheckParcelImages(manifest, needed, details["givenName"]); err != nil {
+	if err := parcel.CheckParcelImages(manifest, needed, details.GivenName); err != nil {
 		return err
 	}
 
-	if err := loadParcelImages(manifest, imagesTarPath, details["givenName"]); err != nil {
+	if err := loadParcelImages(manifest, imagesTarPath, details.GivenName); err != nil {
 		return err
 	}
 
-	details["use"] = "embedded"
+	details.Use = "embedded"
 	return InstanceCreate(details)
 }
 

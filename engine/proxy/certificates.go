@@ -1,9 +1,15 @@
 package proxy
 
 import (
+	"crypto/ecdsa"
+	"crypto/rand"
+	"crypto/rsa"
 	"crypto/tls"
 	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/pem"
+	"fmt"
+	"math/big"
 	"net"
 	"os"
 	"path/filepath"
@@ -13,6 +19,7 @@ import (
 	"time"
 
 	"github.com/Chemotion/chemOrc/core"
+	"github.com/rs/zerolog"
 )
 
 // readCertificate parses the first certificate of a PEM file.
@@ -226,4 +233,201 @@ var certificateServedFor = func(host string, port int) (*x509.Certificate, error
 		return nil, core.ToError("%s:%d sent no certificate", host, port)
 	}
 	return certs[0], nil
+}
+
+// logProxyCryptoDecisions records, at configure, the TLS policy the proxy
+// was given and the key of its certificate (only descriptions, never key
+// material). A certificate that exists keeps its key: it is replaced at its
+// next renewal (certbot, Traefik's ACME client) or when regenerated, never
+// by a forced reissue. The same holds for the Shibboleth SP key, whose
+// replacement means registering the SP with the IdP again.
+func logProxyCryptoDecisions(settings ProxySettings) {
+	if settings.Shibboleth {
+		spCertPath := core.JoinPath(core.ProxyCompanion.Dir(), "sp-cert.pem")
+		have, wanted := core.CertKeyDescription(spCertPath), core.ToSprintf("%s %d", core.ShibbolethSPKeyAlgorithm, settings.spKeyBits())
+		if have == wanted {
+			core.LogDecision("", "shibboleth sp key").Str("certificate", spCertPath).Str("key", have).Int("bits", settings.spKeyBits()).
+				Str("choice", wanted).Str("reason", "RSA: the SP signs with RSA-SHA256 and IdPs encrypt to an RSA key; the size is the proxy setting").
+				Msgf("The Shibboleth SP key is %s.", have)
+		} else {
+			// shown: the admin has asked for another size
+			core.LogInstance("", zerolog.InfoLevel).Str("decision", "shibboleth sp key").Str("certificate", spCertPath).Str("key", have).Int("bits", settings.spKeyBits()).
+				Str("choice", "kept").Str("wanted", wanted).
+				Str("reason", "replacing the SP key means registering the SP with the IdP again, so an existing key is kept").
+				Msgf("Keeping the Shibboleth SP key (%s); the setting asks for %s, which a new key gets (delete sp-cert.pem and sp-key.pem in %s, configure the proxy again and register the new metadata with the IdP).", have, wanted, filepath.Dir(spCertPath))
+		}
+	}
+	sslType := settings.SSL
+	if !core.ProxyHTTPS(sslType) {
+		return
+	}
+	core.LogDecision("", "proxy tls policy").Str("proxy", settings.Type).Strs("versions", core.TLSVersions).
+		Strs("groups", core.TLSGroups).Str("reason", "hybrid post-quantum key exchange first; TLS 1.0/1.1 refused; written explicitly so an image update can't change it").
+		Msgf("The %s proxy uses %s.", settings.Type, core.TLSPolicySummary())
+	wanted := core.CertKeyWanted()
+	if sslType == core.SSLLetsEncrypt {
+		requester := "certbot"
+		if settings.Type == "traefik" {
+			requester = "Traefik's ACME client"
+			if core.TraefikACMEKeyType == "" {
+				wanted = "Traefik's default"
+			}
+		}
+		core.LogDecision("", "certificate key").Str("proxy", settings.Type).Str("choice", wanted).Str("requester", requester).
+			Str("reason", "the key type chemOrc names for its certificates (CertKeyCurve); existing certificates get it at their next renewal, no forced reissue").
+			Msgf("%s requests Let's Encrypt certificates with %s keys; existing ones keep theirs until renewed.", requester, wanted)
+		return
+	}
+	certPath := core.JoinPath(core.ProxyCompanion.Dir(), "ssl", "cert.pem")
+	have := core.CertKeyDescription(certPath)
+	event := core.LogDecision("", "certificate key").Str("proxy", settings.Type).Str("certificate", certPath).Str("key", have)
+	switch {
+	case sslType == core.SSLCustom:
+		event.Str("choice", "user's certificate").Str("reason", "a custom certificate is used as given").
+			Msgf("The proxy serves the certificate in %s (%s key) as given.", certPath, have)
+	case have == wanted:
+		event.Str("choice", wanted).Str("reason", "the key type chemOrc names for its certificates (CertKeyCurve)").
+			Msgf("The proxy's self-signed certificate has an %s key.", have)
+	default:
+		event.Str("choice", "kept").Str("wanted", wanted).
+			Str("reason", "an existing certificate is replaced only when regenerated, never by a forced reissue").
+			Msgf("Keeping the proxy's self-signed certificate %s (%s key); a regenerated one gets an %s key (delete cert.pem and key.pem in %s and configure the proxy again).", certPath, have, wanted, filepath.Dir(certPath))
+	}
+}
+
+// ensureProxyCertificate makes the certificate the web server (server, for
+// messages) needs for sslType when there is none: chemOrc's self-signed one
+// in proxy/ssl for "self-signed" (and for "custom" while the user's files
+// are missing), the placeholders for Let's Encrypt's
+// (ensureServedCertificates). A
+// certificate that exists is kept whatever its key: a new key type arrives
+// with the next renewal or regeneration (logProxyCryptoDecisions says so).
+func ensureProxyCertificate(proxyDir, sslType, server string) error {
+	switch sslType {
+	case core.SSLSelfSigned, core.SSLCustom:
+		sslDir := filepath.Join(proxyDir, "ssl")
+		if err := os.MkdirAll(sslDir, 0755); err != nil {
+			return err
+		}
+		certPath := filepath.Join(sslDir, "cert.pem")
+		keyPath := filepath.Join(sslDir, "key.pem")
+		if _, err := os.Stat(certPath); !os.IsNotExist(err) {
+			_, errRenew := renewOwnCertificate(certPath, keyPath, server, time.Now())
+			return errRenew
+		}
+		if sslType == core.SSLCustom {
+			core.LogWarn(nil, "Custom certificate/key files not found in proxy/ssl. Generating self-signed fallback certificate for %s reverse proxy...", server)
+		} else {
+			core.LogInfo("Generating self-signed certificate for %s HTTPS reverse proxy...", server)
+		}
+		if err := GenerateSelfSignedCert(certPath, keyPath); err != nil {
+			return fmt.Errorf("failed to generate self-signed certificate: %w", err)
+		}
+	case core.SSLLetsEncrypt:
+		return ensureServedCertificates(proxyDir, server)
+	}
+	return nil
+}
+
+// GenerateSelfSignedCert writes a fresh self-signed certificate and key,
+// ECDSA on core.CertKeyCurve. It has no dry run of its own: its callers don't
+// get here in one.
+func GenerateSelfSignedCert(certPath, keyPath string) error {
+	curve, err := core.CertCurve()
+	if err != nil {
+		return err
+	}
+	priv, err := ecdsa.GenerateKey(curve, rand.Reader)
+	if err != nil {
+		return err
+	}
+	core.LogDecision("", "certificate key").Str("choice", core.CertKeyWanted()).Str("certificate", certPath).
+		Str("reason", "the key type chemOrc names for its certificates (CertKeyCurve)").Msgf("New self-signed certificate %s with an %s key.", certPath, core.CertKeyWanted())
+
+	notBefore := time.Now()
+	notAfter := notBefore.AddDate(0, 0, core.SelfSignedCertDays)
+
+	serialNumberLimit := new(big.Int).Lsh(big.NewInt(1), 128)
+	serialNumber, err := rand.Int(rand.Reader, serialNumberLimit)
+	if err != nil {
+		return err
+	}
+
+	template := x509.Certificate{
+		SerialNumber: serialNumber,
+		Subject: pkix.Name{
+			Organization: []string{core.ProxyCertOrganization},
+		},
+		NotBefore:             notBefore,
+		NotAfter:              notAfter,
+		KeyUsage:              x509.KeyUsageKeyEncipherment | x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		BasicConstraintsValid: true,
+	}
+
+	derBytes, err := x509.CreateCertificate(rand.Reader, &template, &template, &priv.PublicKey, priv)
+	if err != nil {
+		return err
+	}
+
+	privBytes, err := x509.MarshalECPrivateKey(priv)
+	if err != nil {
+		return err
+	}
+	// Each file appears whole or not at all, the key first: a certificate
+	// is never left without its key, nor a half-written one in place.
+	if err := core.WriteFileAtomic(keyPath, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: privBytes}), 0600); err != nil {
+		return err
+	}
+	return core.WriteFileAtomic(certPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: derBytes}), 0644)
+}
+
+// GenerateShibbolethSPCert writes the Shibboleth SP's signing/encryption key
+// pair: RSA of bits bits (default 3072, what Shibboleth's own keygen makes;
+// a proxy setting), valid 10 years. Not
+// ECDSA like the TLS placeholder: the SP signs requests with RSA-SHA256 by
+// default, and IdPs encrypt assertions to an RSA key; an ECDSA key failed
+// every login against Keycloak ("Unknown or key-incompatible URI ...
+// rsa-sha256").
+func GenerateShibbolethSPCert(certPath, keyPath string, bits int) error {
+	priv, err := rsa.GenerateKey(rand.Reader, bits)
+	if err != nil {
+		return err
+	}
+	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
+	if err != nil {
+		return err
+	}
+	notBefore := time.Now()
+	template := x509.Certificate{
+		SerialNumber:          serial,
+		Subject:               pkix.Name{Organization: []string{"Chemotion Managed Proxy"}, CommonName: "Shibboleth SP"},
+		NotBefore:             notBefore,
+		NotAfter:              notBefore.AddDate(core.ShibbolethSPCertYears, 0, 0),
+		KeyUsage:              x509.KeyUsageKeyEncipherment | x509.KeyUsageDigitalSignature,
+		BasicConstraintsValid: true,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, &template, &template, &priv.PublicKey, priv)
+	if err != nil {
+		return err
+	}
+	// the key first: a certificate that is there counts as a whole pair
+	if err := core.WriteFileAtomic(keyPath, pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(priv)}), core.PrivateFileMode); err != nil {
+		return err
+	}
+	return core.WriteFileAtomic(certPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0644)
+}
+
+// RsaCertificate reports whether the PEM certificate at path has an RSA key.
+func RsaCertificate(path string) bool {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	block, _ := pem.Decode(b)
+	if block == nil {
+		return false
+	}
+	cert, err := x509.ParseCertificate(block.Bytes)
+	return err == nil && cert.PublicKeyAlgorithm == x509.RSA
 }

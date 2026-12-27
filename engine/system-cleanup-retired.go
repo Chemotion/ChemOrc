@@ -7,8 +7,8 @@ import (
 	"github.com/Chemotion/chemOrc/core"
 )
 
-// RetiredCandidate is a retired instance cleanup suggests removing (item
-// 51), with the space that frees: its volumes and the images only it uses
+// RetiredCandidate is a retired instance cleanup suggests removing,
+// with the space that frees: its volumes and the images only it uses
 // (which the image cleanup then offers).
 type RetiredCandidate struct {
 	GivenName   string   `json:"givenName"`

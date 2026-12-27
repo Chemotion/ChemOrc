@@ -71,7 +71,7 @@ func read(t *testing.T, name string) string {
 
 func fail(t *testing.T) core.CronFailure {
 	t.Helper()
-	f, err := core.RecordedCronFailure("instance backup snapshot", "main", "run1/op1", errors.New("disk full"))
+	f, err := core.RecordCronFailure("instance backup snapshot", "main", "run1/op1", errors.New("disk full"))
 	if err != nil {
 		t.Fatal(err)
 	}

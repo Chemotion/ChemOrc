@@ -119,7 +119,7 @@ func TestInstanceCreateFolderThatStays(t *testing.T) {
 	s.during["compose up"] = func() { _ = os.Chmod(locked, 0o500) }
 	s.fail["compose up"] = coretest.ErrStubFailed
 	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
-	r := runTraced(t, s, func() error { return InstanceCreate(createDetails()) })
+	r := runTraced(t, s, func() error { return InstanceCreate(createDetails(nil)) })
 	r.wantError(t, false, "Failed to setup an instance of Chemotion ELN")
 	if !slices.Contains(r.changes, "created: instances/gamma-0a0b0c/shared/pullin") || strings.Contains(r.config, "gamma") {
 		t.Errorf("changes %v, in memory %s", r.changes, r.config)

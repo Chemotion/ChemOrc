@@ -1,7 +1,6 @@
 package core
 
 import (
-	"bytes"
 	"os"
 	"strconv"
 	"strings"
@@ -116,14 +115,9 @@ func rewriteFirstPortMapping(filename string, hostSide func(prefix string) (newP
 	// the encoder doesn't drop the quotes from e.g. "127.0.0.1:4100:4000".
 	portScalar.Tag = "!!str"
 
-	var buf bytes.Buffer
-	enc := yaml.NewEncoder(&buf)
-	enc.SetIndent(2)
-	if err := enc.Encode(doc); err != nil {
+	content, err := EncodeYaml(doc)
+	if err != nil {
 		return err
 	}
-	if err := enc.Close(); err != nil {
-		return err
-	}
-	return WriteFileDefault(filename, buf.Bytes())
+	return WriteFileDefault(filename, content)
 }

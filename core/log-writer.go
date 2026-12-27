@@ -21,7 +21,7 @@ import (
 // shift up, up to the keep count), compressed with gzip and without its
 // trace lines, so --debug's noise stays out of history. A rotated file that
 // could not be compressed stays as chem_orc.log.1 and is shifted like the
-// others; readers take both forms (ReadLogParts).
+// others; readers take both forms (OpenLogParts).
 //
 // The idea comes from ChemDesktop's engine/logging.go (same organisation); this
 // is a reimplementation for chemOrc's case, where several processes append to

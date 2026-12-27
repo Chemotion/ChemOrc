@@ -2,12 +2,14 @@ package proxy
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/Chemotion/chemOrc/core"
 )
 
-// generateNginxConf: httpsPort is the published HTTPS port, which the
+// GenerateNginxConf writes nginx.conf. httpsPort is the published HTTPS port, which the
 // HTTP→HTTPS redirect must name when it isn't 443.
 func GenerateNginxConf(sslType string, httpPort, httpsPort int) string {
 	// $host has no port, and the ELN builds its redirects from the Host it
@@ -197,4 +199,22 @@ func generateNginxCompose(httpPort, httpsPort int, sslType string, sslEmail stri
 		sb.WriteString("\n" + block)
 	}
 	return sb.String()
+}
+
+// writeNginxFiles writes what nginx needs (see writeProxyFiles).
+func writeNginxFiles(proxyDir string, settings ProxySettings) error {
+	// Generate self-signed certificate if SSL is enabled and cert doesn't exist
+	if err := ensureProxyCertificate(proxyDir, settings.SSL, "Nginx"); err != nil {
+		return err
+	}
+
+	// Generate Nginx configuration
+	nginxConfContent := GenerateNginxConf(settings.SSL, settings.HTTPPort, settings.HTTPSPort)
+	if err := os.WriteFile(filepath.Join(proxyDir, "nginx.conf"), []byte(nginxConfContent), 0644); err != nil {
+		return err
+	}
+
+	// Generate Compose content
+	composeContent := generateNginxCompose(settings.HTTPPort, settings.HTTPSPort, settings.SSL, settings.SSLEmail)
+	return writeProxyCompose(proxyDir, composeContent, settings)
 }

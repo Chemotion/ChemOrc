@@ -323,7 +323,7 @@ func TestRemovedLocationForgetsTheSharedLook(t *testing.T) {
 	if len(sharedListings) != 1 {
 		t.Fatalf("%d looks are kept, want 1", len(sharedListings))
 	}
-	if _, err := RemoveLocationKeeping("inst1", core.BackupKindSnapshot); err != nil {
+	if _, err := RemovePlace("inst1", core.BackupKindSnapshot); err != nil {
 		t.Fatal(err)
 	}
 	if len(sharedListings) != 0 {

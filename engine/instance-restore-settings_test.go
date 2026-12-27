@@ -51,7 +51,7 @@ func TestFullSnapshotCarriesTheSettings(t *testing.T) {
 		t.Errorf("the settings file is not private: %v %v", info, err)
 	}
 
-	details := map[string]string{"givenName": "copy", "name": "copy-1", "accessAddress": "http://localhost:4100"}
+	details := &NewInstance{GivenName: "copy", Name: "copy-1", AccessAddress: "http://localhost:4100"}
 	if err := InstanceRestore(details, set.DB, set.Data, set.Folder); err != nil {
 		t.Fatal(err)
 	}
@@ -172,7 +172,7 @@ func TestFullSnapshotCarriesTheRetention(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	details := map[string]string{"givenName": "copy", "name": "copy-1", "accessAddress": "http://localhost:4100"}
+	details := &NewInstance{GivenName: "copy", Name: "copy-1", AccessAddress: "http://localhost:4100"}
 	if err := InstanceRestore(details, set.DB, set.Data, set.Folder); err != nil {
 		t.Fatal(err)
 	}

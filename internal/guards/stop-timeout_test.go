@@ -15,7 +15,7 @@ import (
 func TestDataKeepingStopsUseTimeout(t *testing.T) {
 	exempt := map[string]string{
 		"engine/instance-remove.go": "down --volumes deletes the data anyway",
-		"engine/proxy/proxy.go":     "the proxy containers keep no data",
+		"engine/proxy/running.go":   "the proxy containers keep no data",
 	}
 	call := regexp.MustCompile(`"compose",\s*"(stop|down|restart)"`)
 	timeout := regexp.MustCompile(`"--timeout", (core\.)?StopTimeoutSeconds`)

@@ -58,9 +58,9 @@ volumes:
 	}
 
 	// 2. Test WriteOverrideCompose (new instance setup)
-	details := map[string]string{
-		"name":          "testyaml-123",
-		"accessAddress": "http://localhost:4000",
+	details := OrcInput{
+		Name:          "testyaml-123",
+		AccessAddress: "http://localhost:4000",
 	}
 	if err := WriteOverrideCompose(instName, details); err != nil {
 		t.Fatalf("WriteOverrideCompose failed: %v", err)
@@ -200,8 +200,8 @@ services:
 	stubComposeRm(t, &removed)
 
 	// Disable ketchersvc: its container is stopped and removed
-	if err := ConfigureService(instName, "ketchersvc", false); err != nil {
-		t.Fatalf("ConfigureService disable failed: %v", err)
+	if _, err := ToggleService(instName, "ketchersvc", false); err != nil {
+		t.Fatalf("ToggleService disable failed: %v", err)
 	}
 
 	// Verify status after disabling
@@ -230,12 +230,12 @@ services:
 		t.Errorf("containers removed on disable: %q", removed)
 	}
 	// Turning it off again removes nothing more
-	if err := ConfigureService(instName, "ketchersvc", false); err != nil {
+	if _, err := ToggleService(instName, "ketchersvc", false); err != nil {
 		t.Fatal(err)
 	}
 	// Re-enable ketchersvc
-	if err := ConfigureService(instName, "ketchersvc", true); err != nil {
-		t.Fatalf("ConfigureService enable failed: %v", err)
+	if _, err := ToggleService(instName, "ketchersvc", true); err != nil {
+		t.Fatalf("ToggleService enable failed: %v", err)
 	}
 	if len(removed) != 1 {
 		t.Errorf("containers removed: %q", removed)
@@ -253,8 +253,8 @@ services:
 	}
 
 	// Disable spectra (should also disable msconvert under the hood)
-	if err := ConfigureService(instName, "spectra", false); err != nil {
-		t.Fatalf("ConfigureService spectra disable failed: %v", err)
+	if _, err := ToggleService(instName, "spectra", false); err != nil {
+		t.Fatalf("ToggleService spectra disable failed: %v", err)
 	}
 	models, _ := core.ServiceModels(instName)
 	if models["spectra"].Enabled || models["msconvert"].Enabled {
@@ -265,8 +265,8 @@ services:
 	}
 
 	// Re-enable spectra
-	if err := ConfigureService(instName, "spectra", true); err != nil {
-		t.Fatalf("ConfigureService spectra enable failed: %v", err)
+	if _, err := ToggleService(instName, "spectra", true); err != nil {
+		t.Fatalf("ToggleService spectra enable failed: %v", err)
 	}
 	models, _ = core.ServiceModels(instName)
 	if !models["spectra"].Enabled || !models["msconvert"].Enabled {
@@ -277,13 +277,13 @@ services:
 	}
 
 	// Try disabling core services (eln, worker or db) - should fail
-	if err := ConfigureService(instName, "eln", false); err == nil {
+	if _, err := ToggleService(instName, "eln", false); err == nil {
 		t.Errorf("Expected error when trying to disable eln, got nil")
 	}
-	if err := ConfigureService(instName, "worker", false); err == nil {
+	if _, err := ToggleService(instName, "worker", false); err == nil {
 		t.Errorf("Expected error when trying to disable worker, got nil")
 	}
-	if err := ConfigureService(instName, "db", false); err == nil {
+	if _, err := ToggleService(instName, "db", false); err == nil {
 		t.Errorf("Expected error when trying to disable db, got nil")
 	}
 }
@@ -360,8 +360,8 @@ services:
 	// Disable spectra: eln and worker's merged depends_on must no longer
 	// reference it, and must be tagged !override so compose actually
 	// replaces (rather than unions) the base file's list.
-	if err := ConfigureService(instName, "spectra", false); err != nil {
-		t.Fatalf("ConfigureService spectra disable failed: %v", err)
+	if _, err := ToggleService(instName, "spectra", false); err != nil {
+		t.Fatalf("ToggleService spectra disable failed: %v", err)
 	}
 	overridePath := core.JoinPath(instDir, core.OrcComposeFilename)
 	content, err := os.ReadFile(overridePath)
@@ -397,11 +397,11 @@ services:
 
 	// Re-enable spectra, then disable msconvert instead: spectra's OWN
 	// depends_on must now be overridden to exclude msconvert.
-	if err := ConfigureService(instName, "spectra", true); err != nil {
-		t.Fatalf("ConfigureService spectra re-enable failed: %v", err)
+	if _, err := ToggleService(instName, "spectra", true); err != nil {
+		t.Fatalf("ToggleService spectra re-enable failed: %v", err)
 	}
-	if err := ConfigureService(instName, "msconvert", false); err != nil {
-		t.Fatalf("ConfigureService msconvert disable failed: %v", err)
+	if _, err := ToggleService(instName, "msconvert", false); err != nil {
+		t.Fatalf("ToggleService msconvert disable failed: %v", err)
 	}
 	assertOverriddenDeps("spectra", "msconvert")
 }
@@ -438,7 +438,7 @@ func TestOrcCarriesProxyRouting(t *testing.T) {
 		}
 		return route, nil
 	}
-	details := map[string]string{"name": "web-123", "accessAddress": "https://eln.example.org"}
+	details := OrcInput{Name: "web-123", AccessAddress: "https://eln.example.org"}
 	orc := func() *yaml.Node {
 		t.Helper()
 		doc, err := core.ReadYamlNode(core.JoinPath(dir, core.OrcComposeFilename))
@@ -530,7 +530,7 @@ func TestOrcBindsProxiedPortToLoopback(t *testing.T) {
 	origRoute := core.ProxyRouteFor
 	t.Cleanup(func() { core.ProxyRouteFor = origRoute })
 	core.ProxyRouteFor = func(string) (*core.ProxyRoute, error) { return route, nil }
-	details := map[string]string{"name": "web-123", "accessAddress": "https://eln.example.org"}
+	details := OrcInput{Name: "web-123", AccessAddress: "https://eln.example.org"}
 	ports := func() *yaml.Node {
 		t.Helper()
 		doc, err := core.ReadYamlNode(core.JoinPath(dir, core.OrcComposeFilename))
@@ -588,7 +588,7 @@ func TestOrcLeavesUnreadablePortsAlone(t *testing.T) {
 		return &core.ProxyRoute{NetworkName: "n", Alias: "a"}, nil
 	}
 	buf, _ := coretest.CaptureLog(t)
-	if err := WriteOverrideCompose("web", map[string]string{"name": "web-123", "accessAddress": "https://eln.example.org"}); err != nil {
+	if err := WriteOverrideCompose("web", OrcInput{Name: "web-123", AccessAddress: "https://eln.example.org"}); err != nil {
 		t.Fatal(err)
 	}
 	doc, err := core.ReadYamlNode(core.JoinPath(dir, core.OrcComposeFilename))
@@ -645,7 +645,7 @@ func TestOrcCarriesInstallationLabel(t *testing.T) {
 	if err := core.WriteFileDefault(core.JoinPath(dir, core.ComposeFilename), []byte(compose)); err != nil {
 		t.Fatal(err)
 	}
-	if err := WriteOverrideCompose("lab", map[string]string{"name": "lab-1", "accessAddress": "http://localhost:4000"}); err != nil {
+	if err := WriteOverrideCompose("lab", OrcInput{Name: "lab-1", AccessAddress: "http://localhost:4000"}); err != nil {
 		t.Fatal(err)
 	}
 	doc, err := core.ReadYamlNode(core.JoinPath(dir, core.OrcComposeFilename))
@@ -721,7 +721,7 @@ func TestNewInstanceVolumesWarnOnlyWhenTheEngineCannotBeAsked(t *testing.T) {
 		if err := core.WriteFileDefault(core.JoinPath(dir, core.ComposeFilename), []byte(compose)); err != nil {
 			t.Fatal(err)
 		}
-		if err := WriteOverrideCompose("lab", map[string]string{"name": "lab-1", "accessAddress": "http://localhost:4000"}); err != nil {
+		if err := WriteOverrideCompose("lab", OrcInput{Name: "lab-1", AccessAddress: "http://localhost:4000"}); err != nil {
 			t.Fatal(err)
 		}
 		for _, line := range coretest.LogLines(t, buf) {
@@ -762,7 +762,7 @@ func TestOrcLabelsTheDBUpgradeOneOff(t *testing.T) {
 	if err := core.WriteFileDefault(core.JoinPath(dir, core.ComposeFilename), []byte(compose)); err != nil {
 		t.Fatal(err)
 	}
-	if err := WriteOverrideCompose("web", map[string]string{"name": "web-123", "accessAddress": "http://localhost:4000"}); err != nil {
+	if err := WriteOverrideCompose("web", OrcInput{Name: "web-123", AccessAddress: "http://localhost:4000"}); err != nil {
 		t.Fatal(err)
 	}
 	doc, err := core.ReadYamlNode(core.JoinPath(dir, core.OrcComposeFilename))
@@ -826,7 +826,7 @@ func TestOverrideComposeLabelsOnlyTheELNWithDozzleURL(t *testing.T) {
 	has := func(labels []string, want string) bool { return slices.Contains(labels, want) }
 
 	// an address that is not absolute http(s) leaves the label out
-	if err := WriteOverrideCompose("web", map[string]string{"name": "web-123", "accessAddress": "localhost"}); err != nil {
+	if err := WriteOverrideCompose("web", OrcInput{Name: "web-123", AccessAddress: "localhost"}); err != nil {
 		t.Fatal(err)
 	}
 	for _, l := range labelsOf("eln") {
@@ -835,7 +835,7 @@ func TestOverrideComposeLabelsOnlyTheELNWithDozzleURL(t *testing.T) {
 		}
 	}
 
-	if err := WriteOverrideCompose("web", map[string]string{"name": "web-123", "accessAddress": "http://localhost:4100"}); err != nil {
+	if err := WriteOverrideCompose("web", OrcInput{Name: "web-123", AccessAddress: "http://localhost:4100"}); err != nil {
 		t.Fatal(err)
 	}
 	if !has(labelsOf("eln"), "dev.dozzle.url=http://localhost:4100") {
@@ -848,7 +848,7 @@ func TestOverrideComposeLabelsOnlyTheELNWithDozzleURL(t *testing.T) {
 	}
 
 	// the label follows the address
-	if err := WriteOverrideCompose("web", map[string]string{"name": "web-123", "accessAddress": "https://eln.example.org"}); err != nil {
+	if err := WriteOverrideCompose("web", OrcInput{Name: "web-123", AccessAddress: "https://eln.example.org"}); err != nil {
 		t.Fatal(err)
 	}
 	if l := labelsOf("eln"); !has(l, "dev.dozzle.url=https://eln.example.org") || has(l, "dev.dozzle.url=http://localhost:4100") {
@@ -913,13 +913,13 @@ func TestConfigureServiceReEnableClearsDependsOnOverride(t *testing.T) {
   spectra:
     image: complat/chemotion:spectra-4.0.2
 `)
-	if err := ConfigureService(inst, "spectra", false); err != nil {
+	if _, err := ToggleService(inst, "spectra", false); err != nil {
 		t.Fatal(err)
 	}
 	if core.FindMapValue(overrideService(t, override, "eln"), "depends_on") == nil {
 		t.Fatal("disabling spectra did not override eln's depends_on")
 	}
-	if err := ConfigureService(inst, "spectra", true); err != nil {
+	if _, err := ToggleService(inst, "spectra", true); err != nil {
 		t.Fatal(err)
 	}
 	if deps := core.FindMapValue(overrideService(t, override, "eln"), "depends_on"); deps != nil {
@@ -943,7 +943,7 @@ func TestConfigureServiceDependsOnMapForm(t *testing.T) {
   spectra:
     image: complat/chemotion:spectra-4.0.2
 `)
-	if err := ConfigureService(inst, "spectra", false); err != nil {
+	if _, err := ToggleService(inst, "spectra", false); err != nil {
 		t.Fatal(err)
 	}
 	deps := core.FindMapValue(overrideService(t, override, "eln"), "depends_on")
@@ -978,7 +978,7 @@ func TestContainersAreRemovedAfterTheChangeIsWritten(t *testing.T) {
 		}
 		return errors.New("no answer")
 	}
-	if err := ConfigureService(instName, "ketchersvc", false); err != nil {
+	if _, err := ToggleService(instName, "ketchersvc", false); err != nil {
 		t.Errorf("a container that can't be removed made the change fail: %v", err)
 	}
 	if !asked {

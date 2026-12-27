@@ -31,7 +31,7 @@ func TestRestoreRefusesANewerELN(t *testing.T) {
 	buf, _ := coretest.CaptureLog(t)
 	stamp := writeTestSet(t, "main-123", "99.0.0", time.Hour, map[string]string{core.ComposeFilename: newerELNCompose})
 	prefix := core.WorkPath(core.InstancesWord, "main-123", core.InstanceBackupFolder, "main-123-99.0.0-"+stamp)
-	details := map[string]string{"givenName": "newer", "name": "newer-1", "accessAddress": "http://localhost", "use": core.ComposeEmbedded}
+	details := &NewInstance{GivenName: "newer", Name: "newer-1", AccessAddress: "http://localhost", Use: core.ComposeEmbedded}
 	err := InstanceRestore(details, prefix+core.SnapshotDBSuffix, prefix+core.SnapshotDataSuffix, "")
 	if !errors.Is(err, core.ErrELNNewerThanShipped) || !strings.Contains(err.Error(), "system maintain update") {
 		t.Fatalf("InstanceRestore = %v, want a refusal that says to update", err)
@@ -44,7 +44,7 @@ func TestRestoreRefusesANewerELN(t *testing.T) {
 	if err := os.WriteFile(named, []byte(newerELNCompose), 0600); err != nil {
 		t.Fatal(err)
 	}
-	details = map[string]string{"givenName": "newer", "name": "newer-2", "accessAddress": "http://localhost", "use": named, DetailUseExplicit: "true"}
+	details = &NewInstance{GivenName: "newer", Name: "newer-2", AccessAddress: "http://localhost", Use: named, UseExplicit: true}
 	if err := InstanceRestore(details, prefix+core.SnapshotDBSuffix, prefix+core.SnapshotDataSuffix, ""); err != nil {
 		t.Fatal(err)
 	}

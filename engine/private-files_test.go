@@ -94,7 +94,7 @@ func TestWriteOverrideComposeMakesOverrideOwnerOnly(t *testing.T) {
 	if err := os.WriteFile(overridePath, []byte("services:\n  eln:\n    environment:\n      - OTP_SECRET_KEY=x\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	if err := composepkg.WriteOverrideCompose("web", map[string]string{"name": "web-123", "accessAddress": "http://localhost:4000"}); err != nil {
+	if err := composepkg.WriteOverrideCompose("web", composepkg.OrcInput{Name: "web-123", AccessAddress: "http://localhost:4000"}); err != nil {
 		t.Fatal(err)
 	}
 	assertOwnerOnly(t, overridePath)

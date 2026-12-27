@@ -85,10 +85,7 @@ func orcAccessAddress(givenName, given, kept string) string {
 	if kept != "" {
 		return kept
 	}
-	if inst, errInst := core.GetInstance(givenName); errInst == nil {
-		return inst.AccessAddress
-	}
-	return core.Conf.GetString(core.JoinKey(core.InstancesWord, givenName, "accessAddress"))
+	return core.AccessAddressOf(givenName)
 }
 
 // elnEnvironment is the environment of eln and worker. Behind a configured

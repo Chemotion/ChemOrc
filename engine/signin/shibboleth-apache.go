@@ -161,7 +161,7 @@ func rewritePortBindings() (changed []string) {
 		}
 		path := core.JoinPath(dir, core.OrcComposeFilename)
 		before, _ := os.ReadFile(path)
-		if err := compose.WriteOverrideCompose(name, map[string]string{"name": inst.Name, "accessAddress": inst.AccessAddress}); err != nil {
+		if err := compose.RewriteOrcFile(name); err != nil {
 			core.LogWarn(err, "Could not update the port of %s", name)
 			continue
 		}
@@ -231,7 +231,7 @@ func DisableShibboleth() (stillOn []string, err error) {
 		return stillOn, proxy.WriteOwnApacheFiles()
 	}
 	wasRunning := len(proxy.OwnPorts()) > 0
-	if err := proxy.ConfigureProxyAt(0, "apache", f.proxy.HTTPPort, f.proxy.HTTPSPort, f.proxy.SSL, f.proxy.SSLEmail, false, "", 0, "", nil); err != nil {
+	if err := proxy.ConfigureProxy(proxy.ProxySettings{Type: "apache", HTTPPort: f.proxy.HTTPPort, HTTPSPort: f.proxy.HTTPSPort, SSL: f.proxy.SSL, SSLEmail: f.proxy.SSLEmail}, nil); err != nil {
 		return stillOn, err
 	}
 	if !wasRunning {

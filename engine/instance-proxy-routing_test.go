@@ -21,7 +21,7 @@ func proxyRoutingFixture(t *testing.T) {
 	origLookup := core.LookupHost
 	core.LookupHost = func(string) ([]string, error) { return []string{"192.0.2.1"}, nil }
 	t.Cleanup(func() { core.LookupHost = origLookup })
-	if err := proxy.ConfigureProxy("nginx", 80, 443, "letsencrypt", "admin@example.org", false, "", 0); err != nil {
+	if err := proxy.ConfigureProxy(proxy.ProxySettings{Type: "nginx", HTTPPort: 80, HTTPSPort: 443, SSL: "letsencrypt", SSLEmail: "admin@example.org"}, nil); err != nil {
 		t.Fatalf("ConfigureProxy: %v", err)
 	}
 	if _, _, err := InstanceSetAddress("alpha", "http://alpha.example.org:4000"); err != nil {
@@ -93,13 +93,13 @@ func TestInstancePublicURLHonoursNoProxy(t *testing.T) {
 	}
 }
 
-// A new instance made with DetailNoProxy is marked, and its compose.orc.yml
+// A new instance made with NoProxy is marked, and its compose.orc.yml
 // has its own address even with the proxy configured.
 func TestInstanceCreateWithNoProxy(t *testing.T) {
 	coretest.AllPortsFree(t)
 	proxyRoutingFixture(t)
 	compose := writeTestCompose(t)
-	details := map[string]string{"givenName": "gamma", "name": "gamma-x1y2z3", "accessAddress": "http://gamma.example.org:4321", "use": compose, DetailNoProxy: "true", DetailDeferSetup: "true"}
+	details := &NewInstance{GivenName: "gamma", Name: "gamma-x1y2z3", AccessAddress: "http://gamma.example.org:4321", Use: compose, NoProxy: new(true), DeferSetup: true}
 	if err := InstanceCreate(details); err != nil {
 		t.Fatal(err)
 	}

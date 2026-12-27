@@ -10,6 +10,7 @@ import (
 
 	"github.com/Chemotion/chemOrc/core"
 	"github.com/Chemotion/chemOrc/engine/history"
+	"github.com/Chemotion/chemOrc/engine/parcel"
 	"github.com/Chemotion/chemOrc/engine/proxy"
 )
 
@@ -64,12 +65,14 @@ func AdvancedUninstall(removeLogfile bool) (err error) {
 	if err := os.Remove(core.ImageRecordPath()); err != nil && !os.IsNotExist(err) {
 		core.LogWarn(err, "Failed to delete %s.", core.ImageRecordPath())
 	}
-	// and the memory of failed scheduled jobs
+	// and the patch feed's cache and state
 	for _, name := range []string{core.PatchFeedCacheFilename, core.PatchFeedStateFilename} {
 		if err := os.Remove(core.WorkPath(name)); err != nil && !os.IsNotExist(err) {
 			core.LogWarn(err, "Failed to delete %s.", name)
 		}
 	}
+	parcel.RemoveLeftoverDownloads()
+	// and the memory of failed scheduled jobs
 	if err := os.Remove(core.CronFailuresPath()); err != nil && !os.IsNotExist(err) {
 		core.LogWarn(err, "Failed to delete %s.", core.CronFailuresPath())
 	}
@@ -272,7 +275,7 @@ func removeCompanionLeftovers(c *core.Companion, installationIDs []string) {
 func uninstallLockFiles() []string {
 	cfg := core.Conf.ConfigFileUsed()
 	dir := filepath.Dir(cfg)
-	// the pre-hidden names go too, in case an older run left them
+	// the names without a leading dot go too
 	return []string{
 		core.SidecarLockPath(cfg), core.SidecarLockPath(core.ImageRecordPath()), filepath.Join(dir, core.ConfigLockFilename), filepath.Join(dir, core.OpsLockFilename),
 		cfg + core.LockFileSuffix, filepath.Join(dir, "chem_orc"+core.LockFileSuffix), filepath.Join(dir, "chem_orc.ops"+core.LockFileSuffix),

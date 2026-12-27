@@ -62,7 +62,7 @@ func newStartScene(t *testing.T) *startScene {
 
 func configured(t *testing.T, proxyType string, port int) {
 	t.Helper()
-	if err := ConfigureProxy(proxyType, port, 443, "none", "", false, "", 0); err != nil {
+	if err := ConfigureProxy(ProxySettings{Type: proxyType, HTTPPort: port, HTTPSPort: 443, SSL: "none"}, nil); err != nil {
 		t.Fatal(err)
 	}
 }

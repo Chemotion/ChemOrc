@@ -170,16 +170,8 @@ func PrivilegesCompose(services []string) (string, error) {
 		setServicePrivileges(svc, set)
 		core.SetMapValue(servicesNode, s, svc)
 	}
-	var buf bytes.Buffer
-	enc := yaml.NewEncoder(&buf)
-	enc.SetIndent(2)
-	if err := enc.Encode(doc); err != nil {
-		return "", err
-	}
-	if err := enc.Close(); err != nil {
-		return "", err
-	}
-	return buf.String(), nil
+	content, err := core.EncodeYaml(doc)
+	return string(content), err
 }
 
 // PrivilegesFromOrc is the privileges a compose.orc.yml (content) stands
@@ -412,8 +404,7 @@ func SetPrivileges(givenName, level string) (state PrivilegesState, changed bool
 	if name == "" {
 		return state, false, core.ToError("invalid instance name")
 	}
-	inst, err := core.GetInstance(givenName)
-	if err != nil {
+	if _, err := core.GetInstance(givenName); err != nil {
 		return state, false, err
 	}
 	dir := core.WorkPath(core.InstancesWord, name)
@@ -432,7 +423,7 @@ func SetPrivileges(givenName, level string) (state PrivilegesState, changed bool
 		if err := c.KeepFile(orcPath); err != nil {
 			return err
 		}
-		return WriteOverrideCompose(givenName, map[string]string{"name": name, "accessAddress": inst.AccessAddress})
+		return RewriteOrcFile(givenName)
 	})
 	if err != nil {
 		return state, false, err

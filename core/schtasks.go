@@ -451,7 +451,7 @@ var (
 )
 
 // CronFromTaskXML is the cron expression of the schedule in a task's XML,
-// the reverse of CronToSchtasks; false when the XML holds no schedule of
+// the reverse of TaskXML; false when the XML holds no schedule of
 // those shapes.
 func CronFromTaskXML(data []byte) (string, bool) {
 	dec := xml.NewDecoder(strings.NewReader(string(data)))

@@ -170,9 +170,8 @@ func ConsoleError(err error, format string, args ...any) {
 // InfoWithSecret shows message on the console (unless --quiet) but writes it
 // to the log file with secret replaced by "<redacted>". For messages the user
 // must see that carry a GUI session token (the dashboard URL, the headless
-// connect command): chem_orc.log is served by the dashboard's workspace view
-// and mirrored by `gui connect`, so a token logged there leaks to anyone who
-// can read either.
+// connect command): chem_orc.log is served by the dashboard's workspace view,
+// so a token logged there leaks to anyone who can read it.
 func InfoWithSecret(message, secret string) {
 	logged := message
 	if secret != "" {

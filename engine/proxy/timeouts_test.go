@@ -3,6 +3,8 @@ package proxy
 import (
 	"strings"
 	"testing"
+
+	"github.com/Chemotion/chemOrc/core"
 )
 
 // Each proxy gives the ELN five minutes to answer, and an upload the time it
@@ -18,7 +20,7 @@ func TestProxyTimeouts(t *testing.T) {
 				t.Errorf("Apache, %s, Shibboleth %v: no answer timeout in\n%s", ssl, shibboleth, got)
 			}
 		}
-		got := GenerateTraefikCompose(80, 443, ssl, "")
+		got := GenerateTraefikCompose(core.TraefikDashboardDefaultPort, 80, 443, ssl, "")
 		for _, entrypoint := range []string{"web", "websecure"} {
 			want := ssl != "none" || entrypoint == "web"
 			if has := strings.Contains(got, `"--entrypoints.`+entrypoint+`.transport.respondingtimeouts.readtimeout=3600s"`); has != want {

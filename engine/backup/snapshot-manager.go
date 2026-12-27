@@ -142,7 +142,7 @@ func SnapshotsIn(dir, name string) ([]SnapshotInfo, error) {
 		}
 		elnVer := matches[1]
 		stamp := matches[2]
-		fileType := matches[3] // sql.gz, external.tar.gz or data.tar.gz (or data.data.tar.gz)
+		fileType := matches[3] // the suffix of the set's file (SnapshotFileRegexp)
 
 		info, exists := groupsMap[stamp]
 		if !exists {
@@ -305,10 +305,6 @@ func markRetention(backups []SnapshotInfo, now time.Time, r Retention) {
 
 	for idx := range backups {
 		b := &backups[idx]
-		// No "active symlink target" safeguard: chemOrc never puts a
-		// backup.sql.gz/backup.data.tar.gz symlink into backups/<name>/ (the
-		// image's backup script makes them in the instance's shared/backup,
-		// and the snapshot removes them there), so it never fired.
 		ageDays := int(now.Sub(b.Time).Hours() / 24)
 		year, weekNum := b.Time.ISOWeek()
 		week := core.ToSprintf("week %d of %d", weekNum, year)

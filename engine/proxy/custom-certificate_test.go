@@ -159,7 +159,7 @@ func TestConfigureProxyInstallsTheCustomCertificate(t *testing.T) {
 	stubNetworkDocker(t, nil)
 	other := newTestCert(t, "other", &inter, false, time.Now().AddDate(1, 0, 0), "a.example.org", "b.example.org")
 	configure := func(ssl string, c *CustomCertificate) error {
-		return ConfigureProxyAt(0, "nginx", 80, 443, ssl, "", false, "", 0, "", c)
+		return ConfigureProxy(ProxySettings{Type: "nginx", HTTPPort: 80, HTTPSPort: 443, SSL: ssl}, c)
 	}
 	dir := core.JoinPath(core.ProxyCompanion.Dir(), "ssl")
 	certPath, keyPath := filepath.Join(dir, "cert.pem"), filepath.Join(dir, "key.pem")

@@ -259,7 +259,7 @@ func TestKeyNamedLikeASectionSurvivesRebuild(t *testing.T) {
 
 func TestImageKeySections(t *testing.T) {
 	converterSetup(t)
-	k, err := ImageStructuredKeySections("alpha", "converter")
+	k, err := ImageStructuredKeys("alpha", "converter")
 	if err != nil {
 		t.Fatal(err)
 	}

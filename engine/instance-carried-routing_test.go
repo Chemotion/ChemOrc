@@ -20,7 +20,7 @@ func routedMain(t *testing.T) {
 	origLookup := core.LookupHost
 	core.LookupHost = func(string) ([]string, error) { return []string{"192.0.2.1"}, nil }
 	t.Cleanup(func() { core.LookupHost = origLookup })
-	if err := proxy.ConfigureProxy("nginx", 80, 443, "none", "", false, "", 0); err != nil {
+	if err := proxy.ConfigureProxy(proxy.ProxySettings{Type: "nginx", HTTPPort: 80, HTTPSPort: 443, SSL: "none"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := InstanceSetAddress("main", carriedAddress); err != nil {
@@ -154,7 +154,7 @@ func TestInstanceRestore_CarriesTheRoutingAtTheSameAddress(t *testing.T) {
 			routedMain(t)
 			setRouting(t, tc.inSet)
 			set := fullSnapshotOfMain(t)
-			details := map[string]string{"givenName": "copy", "name": "copy-1", "accessAddress": tc.address, DetailSettings: set.Settings, DetailKeepsPort: "true"}
+			details := &NewInstance{GivenName: "copy", Name: "copy-1", AccessAddress: tc.address, SettingsFile: set.Settings, KeepsPort: true}
 			if err := InstanceRestore(details, set.DB, set.Data, set.Folder); err != nil {
 				t.Fatal(err)
 			}

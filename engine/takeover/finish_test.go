@@ -42,7 +42,7 @@ func TestFinishTakeoverWritesChemOrcsComposeFile(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := compose.WriteOverrideCompose(given, map[string]string{"name": internal, "accessAddress": inst.AccessAddress}); err != nil {
+		if err := compose.WriteOverrideCompose(given, compose.OrcInput{Name: internal, AccessAddress: inst.AccessAddress}); err != nil {
 			t.Fatal(err)
 		}
 		if after, _ := os.ReadFile(orc); string(after) != string(before) {

@@ -42,7 +42,7 @@ func TestCancelledPullCreatesNoInstance(t *testing.T) {
 	if err := os.WriteFile(compose, []byte("services:\n  eln:\n    image: eln:4\n    ports:\n      - \"4000:4000\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	err := InstanceCreate(map[string]string{"givenName": "beta", "name": "beta-d4e5f6", "accessAddress": "http://localhost", "use": compose})
+	err := InstanceCreate(&NewInstance{GivenName: "beta", Name: "beta-d4e5f6", AccessAddress: "http://localhost", Use: compose})
 	if !errors.Is(err, core.ErrPullCancelled) {
 		t.Fatalf("%v", err)
 	}

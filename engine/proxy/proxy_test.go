@@ -39,7 +39,7 @@ func TestConfigureProxyCertbotAndCustom(t *testing.T) {
 	writeProxyTestCompose(t, instDir)
 
 	// 1. Test Nginx with Certbot
-	err := ConfigureProxy("nginx", 80, 443, "letsencrypt", "admin@eln.example.org", false, "", 0)
+	err := ConfigureProxy(ProxySettings{Type: "nginx", HTTPPort: 80, HTTPSPort: 443, SSL: "letsencrypt", SSLEmail: "admin@eln.example.org"}, nil)
 	if err != nil {
 		t.Fatalf("ConfigureProxy certbot failed: %v", err)
 	}
@@ -75,7 +75,7 @@ func TestConfigureProxyCertbotAndCustom(t *testing.T) {
 	}
 
 	// 2. Test Traefik with Certbot
-	err = ConfigureProxy("traefik", 80, 443, "letsencrypt", "admin@eln.example.org", false, "", 0)
+	err = ConfigureProxy(ProxySettings{Type: "traefik", HTTPPort: 80, HTTPSPort: 443, SSL: "letsencrypt", SSLEmail: "admin@eln.example.org"}, nil)
 	if err != nil {
 		t.Fatalf("ConfigureProxy traefik certbot failed: %v", err)
 	}
@@ -92,7 +92,7 @@ func TestConfigureProxyCertbotAndCustom(t *testing.T) {
 
 	// 3. Test Apache with Certbot
 	forgetProxySettings(t) // a switch of the type goes through removing the proxy
-	err = ConfigureProxy("apache", 80, 443, "letsencrypt", "admin@eln.example.org", false, "", 0)
+	err = ConfigureProxy(ProxySettings{Type: "apache", HTTPPort: 80, HTTPSPort: 443, SSL: "letsencrypt", SSLEmail: "admin@eln.example.org"}, nil)
 	if err != nil {
 		t.Fatalf("ConfigureProxy apache certbot failed: %v", err)
 	}
@@ -155,7 +155,7 @@ func TestProxyNamesArePerInstallation(t *testing.T) {
 	for name, compose := range map[string]string{
 		"nginx":   generateNginxCompose(80, 443, "letsencrypt", ""),
 		"apache":  GenerateApacheCompose(80, 443, "letsencrypt", "", false, ""),
-		"traefik": GenerateTraefikCompose(80, 443, "none", ""),
+		"traefik": GenerateTraefikCompose(core.TraefikDashboardDefaultPort, 80, 443, "none", ""),
 	} {
 		if !strings.HasPrefix(compose, "name: "+project+"\n") {
 			t.Errorf("%s compose should start with the per-work-folder project name, got:\n%s", name, compose)
@@ -168,7 +168,7 @@ func TestProxyNamesArePerInstallation(t *testing.T) {
 		}
 	}
 
-	traefik := GenerateTraefikCompose(80, 443, "none", "")
+	traefik := GenerateTraefikCompose(core.TraefikDashboardDefaultPort, 80, 443, "none", "")
 	if network := proxyNetworkName("inst1-x"); network != project+"-inst1-x" {
 		t.Errorf("an instance's proxy network = %q, want it named after the work folder's proxy", network)
 	}
@@ -202,7 +202,7 @@ func TestRenamedProxyIsRecreatedUnderItsNewName(t *testing.T) {
 			calls = append(calls, strings.Join(args, " "))
 			return nil
 		}
-		if err := ConfigureProxy("nginx", 80, 443, "none", "", false, "", 0); err != nil {
+		if err := ConfigureProxy(ProxySettings{Type: "nginx", HTTPPort: 80, HTTPSPort: 443, SSL: "none"}, nil); err != nil {
 			t.Fatal(err)
 		}
 		if len(calls) != 0 {
@@ -212,7 +212,7 @@ func TestRenamedProxyIsRecreatedUnderItsNewName(t *testing.T) {
 		if err := core.SetInstallation(seed, nil); err != nil {
 			t.Fatal(err)
 		}
-		if err := ConfigureProxy("nginx", 80, 443, "none", "", false, "", 0); err != nil {
+		if err := ConfigureProxy(ProxySettings{Type: "nginx", HTTPPort: 80, HTTPSPort: 443, SSL: "none"}, nil); err != nil {
 			t.Fatal(err)
 		}
 		want := []string{"compose down"}
@@ -247,7 +247,7 @@ func TestProxyCarriesInstallationLabel(t *testing.T) {
 	for name, compose := range map[string]string{
 		"nginx":   generateNginxCompose(80, 443, "letsencrypt", "admin@example.org"),
 		"apache":  GenerateApacheCompose(80, 443, "letsencrypt", "admin@example.org", false, ""),
-		"traefik": GenerateTraefikCompose(80, 443, "none", ""),
+		"traefik": GenerateTraefikCompose(core.TraefikDashboardDefaultPort, 80, 443, "none", ""),
 	} {
 		minimum := 2 // the proxy and certbot, or Traefik and its state pages
 		services := strings.Count(compose, "\n    labels:\n      - net.chemotion.orc.component=")
@@ -320,7 +320,7 @@ func TestProxyPublicURL(t *testing.T) {
 		{"nginx", "none", 80, 443, "http://chemotion1.example.org", "web"},
 	} {
 		forgetProxySettings(t) // a switch of the type goes through removing the proxy
-		if err := ConfigureProxy(tc.proxyType, tc.httpPort, tc.httpsPort, tc.sslType, "admin@example.org", false, "", 0); err != nil {
+		if err := ConfigureProxy(ProxySettings{Type: tc.proxyType, HTTPPort: tc.httpPort, HTTPSPort: tc.httpsPort, SSL: tc.sslType, SSLEmail: "admin@example.org"}, nil); err != nil {
 			t.Fatalf("%s/%s: ConfigureProxy: %v", tc.proxyType, tc.sslType, err)
 		}
 		if got := publicURL("web-123"); got != tc.wantWeb {
@@ -340,7 +340,7 @@ func TestProxyPublicURL(t *testing.T) {
 	if err := os.Remove(core.WorkPath("proxy", core.ComposeFilename)); err != nil {
 		t.Fatal(err)
 	}
-	if err := compose.WriteOverrideCompose("web", map[string]string{"name": "web-123", "accessAddress": domainAddr}); err != nil {
+	if err := compose.WriteOverrideCompose("web", compose.OrcInput{Name: "web-123", AccessAddress: domainAddr}); err != nil {
 		t.Fatal(err)
 	}
 	if got := publicURL("web-123"); got != domainAddr {
@@ -401,7 +401,7 @@ func TestProxyWarnsAboutEnvPublicURL(t *testing.T) {
 		return out
 	}
 
-	if err := ConfigureProxy("nginx", 80, 443, "letsencrypt", "admin@example.org", false, "", 0); err != nil {
+	if err := ConfigureProxy(ProxySettings{Type: "nginx", HTTPPort: 80, HTTPSPort: 443, SSL: "letsencrypt", SSLEmail: "admin@example.org"}, nil); err != nil {
 		t.Fatalf("ConfigureProxy: %v", err)
 	}
 	got := warnings()
@@ -433,7 +433,7 @@ func TestProxyPublishesOnlyItsWebPortsToTheNetwork(t *testing.T) {
 	published := regexp.MustCompile(`(?m)^      - "([0-9.:]+)"$`)
 	for _, proxyType := range []string{"nginx", "traefik", "apache"} {
 		forgetProxySettings(t) // a switch of the type goes through removing the proxy
-		if err := ConfigureProxy(proxyType, 80, 443, "self-signed", "", false, "", 0); err != nil {
+		if err := ConfigureProxy(ProxySettings{Type: proxyType, HTTPPort: 80, HTTPSPort: 443, SSL: "self-signed"}, nil); err != nil {
 			t.Fatalf("%s: %v", proxyType, err)
 		}
 		b, err := os.ReadFile(core.WorkPath("proxy", core.ComposeFilename))
@@ -486,13 +486,13 @@ func TestStartProxyAppliesAChangedConfiguration(t *testing.T) {
 		}
 	}
 	const up = "compose up -d --remove-orphans"
-	if err := ConfigureProxy("nginx", 80, 443, "none", "", false, "", 0); err != nil {
+	if err := ConfigureProxy(ProxySettings{Type: "nginx", HTTPPort: 80, HTTPSPort: 443, SSL: "none"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	start(up)
 	status = "Up 2 minutes"
 	start(up)
-	if err := ConfigureProxy("nginx", 80, 443, "self-signed", "", false, "", 0); err != nil {
+	if err := ConfigureProxy(ProxySettings{Type: "nginx", HTTPPort: 80, HTTPSPort: 443, SSL: "self-signed"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	start(up, "compose restart nginx")

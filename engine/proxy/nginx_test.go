@@ -39,7 +39,7 @@ func TestConfigureProxyNginx(t *testing.T) {
 	_ = core.MkdirAllDefault(instDir)
 
 	// Configure Nginx with SSL
-	err := ConfigureProxy("nginx", 80, 443, "self-signed", "", false, "", 0)
+	err := ConfigureProxy(ProxySettings{Type: "nginx", HTTPPort: 80, HTTPSPort: 443, SSL: "self-signed"}, nil)
 	if err != nil {
 		t.Fatalf("ConfigureProxy failed: %v", err)
 	}

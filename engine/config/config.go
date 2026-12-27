@@ -22,6 +22,9 @@ import (
 // test.
 var DefaultConfigsFS fs.FS
 
+// ErrUnknownKind: no file of the ELN is called that.
+var ErrUnknownKind = errors.New("unknown config kind")
+
 // configFile is one file of the ELN's app folder that chemOrc edits. Name is
 // its path in the app folder (and under PullinFolder), unless Path gives
 // another one; Kind is set for the
@@ -143,7 +146,7 @@ func editableByName(name string) (configFile, error) {
 func editableByKind(kind string) (configFile, error) {
 	f, ok := fileByKind(kind)
 	if !ok {
-		return configFile{}, core.ToError("unknown config kind %q", kind)
+		return configFile{}, core.ToError("%w %q", ErrUnknownKind, kind)
 	}
 	if !f.Editable() {
 		return configFile{}, notEditable(f.Name)

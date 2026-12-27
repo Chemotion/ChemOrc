@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -15,11 +16,11 @@ import (
 )
 
 // createDetails are the details of an instance like the one of createSteps,
-// with more put over them, in pairs of key and value.
-func createDetails(more ...string) map[string]string {
-	details := map[string]string{"givenName": "gamma", "name": "gamma-0a0b0c", "accessAddress": "http://localhost", "use": core.WorkPath("candidate.compose.yml")}
-	for i := 0; i+1 < len(more); i += 2 {
-		details[more[i]] = strings.ReplaceAll(more[i+1], "<work>", core.WorkDir)
+// changed by change, unless that is nil.
+func createDetails(change func(d *NewInstance)) *NewInstance {
+	details := &NewInstance{GivenName: "gamma", Name: "gamma-0a0b0c", AccessAddress: "http://localhost", Use: core.WorkPath("candidate.compose.yml")}
+	if change != nil {
+		change(details)
 	}
 	return details
 }
@@ -86,7 +87,7 @@ var createSuccess = []string{
 // The instances in memory and the selected one are always as before.
 type createFailure struct {
 	name     string
-	details  []string // put over those of createDetails
+	details  func(d *NewInstance) // changes those of createDetails
 	setup    func(t *testing.T, s *stepTrace)
 	fatal    bool     // it ends by LogFatal
 	err      []string // texts of the error
@@ -98,7 +99,7 @@ type createFailure struct {
 
 func (tc createFailure) run(t *testing.T) {
 	s := createSteps(t)
-	details := createDetails(tc.details...)
+	details := createDetails(tc.details)
 	if tc.setup != nil {
 		tc.setup(t, s)
 	}
@@ -124,7 +125,7 @@ func (tc createFailure) run(t *testing.T) {
 	if tc.repair != nil {
 		tc.repair(t)
 	}
-	r = runTraced(t, s, func() error { return InstanceCreate(createDetails()) })
+	r = runTraced(t, s, func() error { return InstanceCreate(createDetails(nil)) })
 	if r.err != nil {
 		t.Fatalf("the second try: %v", r.err)
 	}
@@ -168,34 +169,34 @@ func TestInstanceCreateFailuresAtEveryStep(t *testing.T) {
 	for _, tc := range []createFailure{
 		{
 			name:    "the folder name is no name",
-			details: []string{"name", "../gamma"},
+			details: func(d *NewInstance) { d.Name = "../gamma" },
 			err:     []string{"the instance's folder name: \"../gamma\" has a path separator"},
 		},
 		{
 			name:    "the name is reserved",
-			details: []string{"givenName", "dozzle"},
+			details: func(d *NewInstance) { d.GivenName = "dozzle" },
 			err:     []string{"dozzle"},
 		},
 		{
 			name:    "the address is none",
-			details: []string{"accessAddress", "nonsense"},
+			details: func(d *NewInstance) { d.AccessAddress = "nonsense" },
 			fatal:   true,
 			err:     []string{"Given address nonsense is invalid: "},
 		},
 		{
 			name:    "the port is another instance's",
-			details: []string{"accessAddress", "http://localhost:4100"},
+			details: func(d *NewInstance) { d.AccessAddress = "http://localhost:4100" },
 			err:     []string{"port 4100 is taken by the instance beta of this work folder"},
 		},
 		{
 			name:    "no built-in compose file",
-			details: []string{"use", core.ComposeEmbedded},
+			details: func(d *NewInstance) { d.Use = core.ComposeEmbedded },
 			setup:   func(*testing.T, *stepTrace) { config.DefaultConfigsFS = nil },
 			err:     []string{"Failed to load embedded compose template: embedded filesystem is not initialized"},
 		},
 		{
 			name:    "the built-in compose file can't be written",
-			details: []string{"use", core.ComposeEmbedded},
+			details: func(d *NewInstance) { d.Use = core.ComposeEmbedded },
 			setup: func(t *testing.T, s *stepTrace) {
 				config.DefaultConfigsFS = fstest.MapFS{"payload/compose.yml": &fstest.MapFile{Data: []byte(stepsNewCompose)}}
 				nowhere(t, s)
@@ -209,7 +210,7 @@ func TestInstanceCreateFailuresAtEveryStep(t *testing.T) {
 		},
 		{
 			name:    "the download fails",
-			details: []string{"use", "https://example.org/compose.yml"},
+			details: func(d *NewInstance) { d.Use = "https://example.org/compose.yml" },
 			setup: func(*testing.T, *stepTrace) {
 				core.DownloadFile = func(string, string) (string, error) { return "", coretest.ErrStubFailed }
 			},
@@ -255,7 +256,7 @@ func TestInstanceCreateFailuresAtEveryStep(t *testing.T) {
 		},
 		{
 			name:    "the admin's file can't be copied",
-			details: []string{DetailAdminCompose, "<work>/missing.yml"},
+			details: func(d *NewInstance) { d.AdminCompose = core.WorkDir + "/missing.yml" },
 			err:     []string{"Failed to put the copied compose.override.yml into instance folder gamma-0a0b0c: open <work>/missing.yml"},
 		},
 		{
@@ -270,7 +271,7 @@ func TestInstanceCreateFailuresAtEveryStep(t *testing.T) {
 		},
 		{
 			name:    "the services to carry over can't be read",
-			details: []string{DetailServiceModel, "{"},
+			details: func(d *NewInstance) { d.ServiceModel = "{" },
 			err:     []string{"unreadable service model to carry over: unexpected end of JSON input"},
 		},
 		{
@@ -287,7 +288,7 @@ func TestInstanceCreateFailuresAtEveryStep(t *testing.T) {
 		},
 		{
 			name:    "another instance has the same volume",
-			details: []string{DetailAdminCompose, "<work>/admin.yml"},
+			details: func(d *NewInstance) { d.AdminCompose = core.WorkDir + "/admin.yml" },
 			setup: func(t *testing.T, _ *stepTrace) {
 				writeInWork(t, "instances/alpha-a1b2c3/compose.override.yml", "volumes:\n  chemotion_db:\n    name: lab-db\n")
 			},
@@ -339,7 +340,7 @@ func TestInstanceCreateFailuresAtEveryStep(t *testing.T) {
 		},
 		{
 			name:    "chem_orc.yml can't be written, the setup deferred",
-			details: []string{DetailDeferSetup, "true"},
+			details: func(d *NewInstance) { d.DeferSetup = true },
 			setup:   func(t *testing.T, s *stepTrace) { s.anotherProcessWrites(t) },
 			err:     []string{"Failed to write config file: " + core.ErrConfigLocked.Error()},
 		},
@@ -421,7 +422,7 @@ func TestInstanceCreateVariants(t *testing.T) {
 	const suggested = "warn: You suggested a port while running on localhost. We strongly recommend that you use the default schema i.e. do not assign a specific port."
 	for _, tc := range []struct {
 		name      string
-		details   []string
+		details   func(d *NewInstance)
 		setup     func(t *testing.T, s *stepTrace)
 		events    []string
 		changes   []string // default: createSuccess
@@ -452,12 +453,12 @@ func TestInstanceCreateVariants(t *testing.T) {
 		},
 		{
 			name:    "the setup deferred",
-			details: []string{DetailDeferSetup, "true"},
+			details: func(d *NewInstance) { d.DeferSetup = true },
 			events:  append(append(slices.Clone(createEvents[:7]), "decision images (later)"), createEvents[11:]...),
 		},
 		{
 			name:    "from the built-in compose file",
-			details: []string{"use", core.ComposeEmbedded},
+			details: func(d *NewInstance) { d.Use = core.ComposeEmbedded },
 			setup: func(*testing.T, *stepTrace) {
 				config.DefaultConfigsFS = fstest.MapFS{"payload/compose.yml": &fstest.MapFile{Data: []byte(stepsNewCompose)}}
 			},
@@ -465,7 +466,7 @@ func TestInstanceCreateVariants(t *testing.T) {
 		},
 		{
 			name:    "from a downloaded compose file",
-			details: []string{"use", "https://example.org/compose.yml"},
+			details: func(d *NewInstance) { d.Use = "https://example.org/compose.yml" },
 			setup: func(*testing.T, *stepTrace) {
 				core.DownloadFile = func(_, to string) (string, error) { return to, core.WriteFileDefault(to, []byte(stepsNewCompose)) }
 			},
@@ -473,42 +474,54 @@ func TestInstanceCreateVariants(t *testing.T) {
 		},
 		{
 			name:      "at a port of the user's choice",
-			details:   []string{"accessAddress", "http://localhost:4321"},
+			details:   func(d *NewInstance) { d.AccessAddress = "http://localhost:4321" },
 			events:    slices.Insert(slices.Clone(createEvents), 1, suggested),
 			config:    made("http://localhost:4321", 4321, plain),
 			published: "4321",
 		},
 		{
 			name:    "at a host name, kept out of the proxy",
-			details: []string{"accessAddress", "https://eln.example.org", DetailNoProxy, "true"},
+			details: func(d *NewInstance) { d.AccessAddress = "https://eln.example.org"; d.NoProxy = new(true) },
 			events:  slices.Insert(slices.Clone(createEvents), 2, "decision proxy routing (own port)"),
 			config:  made("https://eln.example.org", 4001, `"no_proxy":true,`+plain),
 		},
 		{
 			name:    "at a host name without encryption",
-			details: []string{"accessAddress", "http://eln.example.org"},
+			details: func(d *NewInstance) { d.AccessAddress = "http://eln.example.org" },
 			events:  slices.Insert(slices.Clone(createEvents), 1, "warn: "+core.PlainHTTPWarningFor("http://eln.example.org")),
 			config:  made("http://eln.example.org", 4001, plain),
 		},
 		{
-			name:      "in place of another, at its port and address",
-			details:   []string{"accessAddress", "https://eln.example.org", DetailKeptPort, "4100", DetailKeptBind, "127.0.0.1:", DetailKeepsPort, "true"},
+			name: "in place of another, at its port and address",
+			details: func(d *NewInstance) {
+				d.AccessAddress = "https://eln.example.org"
+				d.KeptPort = 4100
+				d.KeptBind = "127.0.0.1:"
+				d.KeepsPort = true
+			},
 			events:    slices.Insert(slices.Clone(createEvents), 7, "decision clash (<nil>)"), // beta has that port here
 			config:    made("https://eln.example.org", 4100, plain),
 			published: "127.0.0.1:4100",
 		},
 		{
-			name:      "in place of another, whose address names the port",
-			details:   []string{"accessAddress", "http://localhost:4100", DetailKeptPort, "4100", DetailKeptBind, "127.0.0.1:", DetailKeepsPort, "true"},
+			name: "in place of another, whose address names the port",
+			details: func(d *NewInstance) {
+				d.AccessAddress = "http://localhost:4100"
+				d.KeptPort = 4100
+				d.KeptBind = "127.0.0.1:"
+				d.KeepsPort = true
+			},
 			events:    slices.Insert(slices.Insert(slices.Clone(createEvents), 7, "decision clash (<nil>)"), 1, suggested),
 			config:    made("http://localhost:4100", 4100, plain),
 			published: "127.0.0.1:4100",
 		},
 		{
 			name: "as another is: its services, networks, privileges and admin file",
-			details: []string{
-				DetailServiceModel, `{"ketchersvc":{"enabled":false},"gone":{"enabled":true}}`, DetailNetworks, core.NetworksPerLink,
-				DetailPrivileges, core.PrivilegesMinimal, DetailAdminCompose, "<work>/admin.yml",
+			details: func(d *NewInstance) {
+				d.ServiceModel = `{"ketchersvc":{"enabled":false},"gone":{"enabled":true}}`
+				d.Networks = core.NetworksPerLink
+				d.Privileges = core.PrivilegesMinimal
+				d.AdminCompose = core.WorkDir + "/admin.yml"
 			},
 			events: with(map[string][]string{
 				createEvents[2]: {
@@ -550,7 +563,7 @@ func TestInstanceCreateVariants(t *testing.T) {
 				tc.setup(t, s)
 			}
 			before := instancesInMemory(t)
-			details := createDetails(tc.details...)
+			details := createDetails(tc.details)
 			r := runTraced(t, s, func() error { return InstanceCreate(details) })
 			if r.err != nil {
 				t.Fatal(r.err)
@@ -584,11 +597,11 @@ func TestInstanceCreateVariants(t *testing.T) {
 			}
 			if prefix, port, _, err := core.PublishedExposure(core.WorkPath("instances/gamma-0a0b0c/compose.yml")); err != nil || prefix+port != tc.published {
 				t.Errorf("published at %s%s (%v), want %s", prefix, port, err, tc.published)
-			} else if details["port"] != port {
-				t.Errorf("the details tell the caller port %s, published is %s", details["port"], port)
+			} else if strconv.FormatUint(details.Port, 10) != port {
+				t.Errorf("the details tell the caller port %d, published is %s", details.Port, port)
 			}
-			if !strings.Contains(r.config, `"gamma":{"accessaddress":"`+details["accessAddress"]+`"`) {
-				t.Errorf("the details tell the caller the address %s, in memory is\n%s", details["accessAddress"], r.config)
+			if !strings.Contains(r.config, `"gamma":{"accessaddress":"`+details.AccessAddress+`"`) {
+				t.Errorf("the details tell the caller the address %s, in memory is\n%s", details.AccessAddress, r.config)
 			}
 		})
 	}

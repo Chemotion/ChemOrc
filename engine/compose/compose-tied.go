@@ -1,7 +1,6 @@
 package compose
 
 import (
-	"bytes"
 	"regexp"
 	"strings"
 
@@ -210,16 +209,10 @@ func LabelTiedEntries(content []byte, oldGivenName string) ([]byte, []TiedEntry,
 		comment := tiedComment.ReplaceAllString(t.node.LineComment, "")
 		t.node.LineComment = strings.TrimSpace(comment + " " + core.ToSprintf("# tied to %q: same %s", oldGivenName, t.what))
 	}
-	var buf bytes.Buffer
-	enc := yaml.NewEncoder(&buf)
-	enc.SetIndent(2)
-	if err := enc.Encode(&doc); err != nil {
+	out, err := core.EncodeYaml(&doc)
+	if err != nil {
 		return nil, nil, err
 	}
-	if err := enc.Close(); err != nil {
-		return nil, nil, err
-	}
-	out := buf.Bytes()
 
 	// the lines of the labels, in the order they were set (file order)
 	marker := core.ToSprintf("# tied to %q: same ", oldGivenName)

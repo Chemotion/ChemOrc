@@ -27,8 +27,8 @@ import (
 )
 
 // Telemetry: with the user's consent chemOrc reports, once a month, how many
-// instances it manages, their ELN versions and how many users were active in
-// each running instance, and each instance's address. The wire format and
+// instances it manages, their ELN versions and how many users each running
+// instance has and how many were active, and each instance's address. The wire format and
 // the receiver's checks are telemetry contract v1, in the receiver's
 // CONTRACT.md; what users are told is docs/reference/privacy-telemetry.md. Air-gap
 // wins over consent, always.
@@ -441,7 +441,7 @@ type TelemetrySendResult int
 const (
 	TelemetrySkipped   TelemetrySendResult = iota // nothing sent: off, air-gapped, no endpoint, dry run or not due
 	TelemetryDelivered                            // the receiver accepted it, or already had today's report
-	TelemetryDeferred                             // the receiver is limited (429, 503): not sent, tried again at the next run
+	TelemetryDeferred                             // the receiver does not answer or is limited (429, 503): not sent, tried again at the next run
 )
 
 // telemetrySkipReason says why nothing may be sent now, "" if it may.

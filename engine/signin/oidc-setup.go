@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"maps"
 	"net/http"
@@ -264,14 +263,8 @@ SELECT json_build_object(
 // readELNOIDC asks the instance's database.
 func readELNOIDC(givenName string) (elnOIDCState, error) {
 	var found elnOIDCState
-	dir := core.WorkPath(core.InstancesWord, core.GetInternalName(givenName))
-	out, err := core.ExecCommandDir(dir, nil, core.Virtualizer, "compose", "exec", "-T", core.ServiceDB,
-		"psql", "-X", "-U", "postgres", "-d", core.ElnDatabaseName, "-v", "ON_ERROR_STOP=1", "-tA", "-c", elnOIDCQuery)
-	if err != nil {
-		return found, core.ToError("could not read the sign-in settings of %s: %w", givenName, err)
-	}
-	if err := json.Unmarshal([]byte(strings.TrimSpace(string(out))), &found); err != nil {
-		return found, core.ToError("could not understand the sign-in settings of %s: %w", givenName, err)
+	if err := askELNDatabase(givenName, elnOIDCQuery, &found); err != nil {
+		return found, err
 	}
 	if found.Others == nil {
 		found.Others = []string{}
@@ -283,32 +276,7 @@ func readELNOIDC(givenName string) (elnOIDCState, error) {
 // button, "" when it shows none: the ELN reads its setting only when it
 // starts. It asks the instance's own published port. A seam for tests.
 var elnOIDCButton = func(givenName string) (label string, err error) {
-	client := core.NetClient()
-	client.Timeout = core.ShibbolethCheckTimeout
-	resp, err := client.Get(strings.TrimRight(core.InstancePingURL(givenName), "/") + core.ELNSignInServicesPath)
-	if err != nil {
-		return "", err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("the ELN answered %s", resp.Status)
-	}
-	var answer struct {
-		Providers map[string]struct {
-			Label string `json:"label"`
-		} `json:"omniauth_providers"`
-	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, core.IdpMetadataMaxBytes)).Decode(&answer); err != nil {
-		return "", err
-	}
-	button, ok := answer.Providers[core.ELNOIDCKey]
-	if !ok {
-		return "", nil
-	}
-	if button.Label == "" {
-		return core.OIDCDefaultLabel, nil
-	}
-	return button.Label, nil
+	return elnButtonLabel(givenName, core.ELNOIDCKey, core.OIDCDefaultLabel)
 }
 
 // oidcStartAnswer is what the ELN answers to the start of a sign-in.
@@ -363,7 +331,7 @@ func OIDCSetup() (OIDCGuide, error) {
 			}
 		}
 		inst.registrationMail()
-		inst.Steps = []SetupStep{oidcAddressStep(inst), oidcRegisterStep(inst), oidcSignInStep(inst, button, errELN), oidcTestStep(inst, button)}
+		inst.Steps = []SetupStep{oidcAddressStep(inst), oidcRegisterStep(inst), oidcSignInStep(inst, button, errELN), signInTestStep("OpenID Connect", inst.Accounts, button)}
 		guide.Instances = append(guide.Instances, inst)
 	}
 	return guide, nil
@@ -423,21 +391,6 @@ func oidcSignInStep(inst OIDCInstance, button string, err error) SetupStep {
 		step.Text = "The sign-in is saved but switched off."
 	default:
 		step.Text = "The ELN shows no OpenID Connect button yet. Give it the issuer, the client ID and the client secret, and restart the instance. " + oidcMailWarning
-	}
-	return step
-}
-
-func oidcTestStep(inst OIDCInstance, button string) SetupStep {
-	step := SetupStep{Key: "test", Title: "Try it", State: StepTodo}
-	switch {
-	case inst.Accounts == 1:
-		step.State, step.Text = StepDone, "1 account has signed in with OpenID Connect."
-	case inst.Accounts > 1:
-		step.State, step.Text = StepDone, core.ToSprintf("%d accounts have signed in with OpenID Connect.", inst.Accounts)
-	case button == "":
-		step.Text = "This comes after the ELN shows its button."
-	default:
-		step.Text = "Nobody has signed in with OpenID Connect yet. Run the checks, then sign in yourself in a private browser window."
 	}
 	return step
 }

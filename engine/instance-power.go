@@ -14,7 +14,6 @@ import (
 	"github.com/Chemotion/chemOrc/engine/proxy"
 )
 
-// IsInstancePingable periodically pings the instance url and checks if it's responsive.
 // pingKey names the values the ping reads from its context.
 type pingKey string
 
@@ -23,6 +22,10 @@ const (
 	pingLastResponseKey pingKey = "lastResponse"
 )
 
+// errUnknownAuthority: the instance answers, with a certificate of its own.
+var errUnknownAuthority = errors.New("ping failed because: certificate signed by unknown authority")
+
+// IsInstancePingable waits until the instance named in ctx answers.
 func IsInstancePingable(ctx context.Context) (err error) {
 	givenName := ctx.Value(pingInstanceKey).(string)
 	lastResponse, _ := ctx.Value(pingLastResponseKey).(*string)
@@ -37,7 +40,7 @@ func IsInstancePingable(ctx context.Context) (err error) {
 			return
 		}
 		if strings.Contains(response, "x509") {
-			err = core.ToError("ping failed because: certificate signed by unknown authority")
+			err = errUnknownAuthority
 			return
 		}
 		if strings.Contains(response, "unsupported protocol scheme") ||
@@ -77,61 +80,14 @@ func InstanceStart(givenName string) (err error) {
 		return nil
 	}
 
-	// Create host directories before starting containers to prevent Docker daemon from creating them as root-owned
 	name := core.GetInternalName(givenName)
-	for _, folder := range core.InstanceHostFolders {
-		dirPath := core.WorkPath(core.InstancesWord, name, folder)
-		if folder == core.InstanceBackupFolder {
-			dirPath = core.InstanceBackupDir(name) // the one mounted at /backup
-		}
-		if err := os.MkdirAll(dirPath, 0755); err != nil {
-			return core.Failure(err, "Could not create directory %s on the host system. Please check folder permissions.", dirPath)
-		}
+	accessAddr := core.AccessAddressOf(givenName)
+	if err := prepareStart(givenName, name); err != nil {
+		return err
 	}
-
-	accessAddr := ""
-	if inst, errInst := core.GetInstance(givenName); errInst == nil {
-		accessAddr = inst.AccessAddress
-	} else {
-		core.LogDebugErr(errInst, "GetInstance(%s) failed; falling back to the raw config lookup for accessAddress", givenName)
-		accessAddr = core.Conf.GetString(core.JoinKey(core.InstancesWord, givenName, "accessAddress"))
-	}
-
-	// Update/correct compose.orc.yml before starting if compose.yml exists
-	composePath := core.WorkPath(core.InstancesWord, name, core.ComposeFilename)
-	if exists, _ := core.PathExists(composePath); exists {
-		details := map[string]string{
-			"name":          name,
-			"accessAddress": accessAddr,
-		}
-		if err := compose.WriteOverrideCompose(givenName, details); err != nil {
-			return core.Failure(err, "Could not update the docker compose override configuration file for %s.", givenName)
-		}
-	}
-
-	// chemOrc mounts the snapshot folder at /backup; the admin's file may not
-	if err := backup.CheckBackupMount(givenName); err != nil {
-		return core.Failure(err, "Refusing to start the instance '%s'", givenName)
-	}
-
-	// What the compose files claim on the host that another instance
-	// claims too: each clash is named; a shared named volume refuses.
-	if err := compose.CheckClashes(givenName); err != nil {
-		return core.Failure(err, "Refusing to start the instance '%s'", givenName)
-	}
-
-	// A program other than this instance already answering on its published
-	// port would pass the startup check below, whatever Docker does with the
-	// mapping (Docker Desktop publishes a port that WSL already uses).
 	if status != core.StatusUp {
-		if url, server, answered := PortAnswered(givenName); answered {
-			who := "another program"
-			if server != "" {
-				who = "a server announcing itself as '" + server + "'"
-			}
-			return core.Failure(&core.OpError{Op: "startup check", OpID: core.CurrentOpID(), Instance: givenName, Output: server,
-				Err: core.ToError("%s already answers at %s before the instance was started", who, url)},
-				"Refusing to start the instance '%s': %s already answers at %s, the port the instance is published on, so the startup check could not tell the two apart. Stop that program, or change the instance's port.", givenName, who, url)
+		if err := refuseAnsweredPort(givenName); err != nil {
+			return err
 		}
 	}
 
@@ -148,6 +104,78 @@ func InstanceStart(givenName string) (err error) {
 		return core.Failure(err, "Could not download the images of the instance '%s'", givenName)
 	}
 	defer compose.EndStartWait(givenName)
+	if err := startContainers(givenName, instanceDir); err != nil {
+		return err
+	}
+	// networks left behind by a switch of its networks (per-link/shared)
+	compose.PruneStaleNetworks(givenName)
+	proxy.LeftProxyNetwork(givenName)
+	// compose does not wait when no service depends on eln's health
+	compose.WaitWhileStarting(givenName)
+	timedWait := core.TimeStep(givenName, "wait for the instance to answer")
+	lastResponse, err := waitForAnswer(givenName, waitFor)
+	waitTime := int(time.Since(startTime).Seconds())
+	timedWait(err)
+	if err != nil {
+		return startupCheckError(givenName, accessAddr, lastResponse, waitTime, err)
+	}
+
+	core.LogDone("Successfully started instance called %s in %d seconds at %s.", "start the instance called %s (then wait %d seconds for it at %s)", givenName, waitTime, accessAddr)
+	return nil
+}
+
+// prepareStart makes the host folders of the instance whose folder is name,
+// writes compose.orc.yml again, and refuses files that can't be started.
+func prepareStart(givenName, name string) error {
+	// Create host directories before starting containers to prevent Docker daemon from creating them as root-owned
+	for _, folder := range core.InstanceHostFolders {
+		dirPath := core.WorkPath(core.InstancesWord, name, folder)
+		if folder == core.InstanceBackupFolder {
+			dirPath = core.InstanceBackupDir(name) // the one mounted at /backup
+		}
+		if err := os.MkdirAll(dirPath, 0755); err != nil {
+			return core.Failure(err, "Could not create directory %s on the host system. Please check folder permissions.", dirPath)
+		}
+	}
+
+	// Update/correct compose.orc.yml before starting if compose.yml exists
+	if err := compose.RewriteOrcFile(givenName); err != nil {
+		return core.Failure(err, "Could not update the docker compose override configuration file for %s.", givenName)
+	}
+
+	// chemOrc mounts the snapshot folder at /backup; the admin's file may not
+	if err := backup.CheckBackupMount(givenName); err != nil {
+		return core.Failure(err, "Refusing to start the instance '%s'", givenName)
+	}
+
+	// What the compose files claim on the host that another instance
+	// claims too: each clash is named; a shared named volume refuses.
+	if err := compose.CheckClashes(givenName); err != nil {
+		return core.Failure(err, "Refusing to start the instance '%s'", givenName)
+	}
+	return nil
+}
+
+// refuseAnsweredPort refuses the start of an instance that is off when a
+// program already answers on its published port: that program would pass the
+// startup check, whatever Docker does with the mapping (Docker Desktop
+// publishes a port that WSL already uses).
+func refuseAnsweredPort(givenName string) error {
+	if url, server, answered := PortAnswered(givenName); answered {
+		who := "another program"
+		if server != "" {
+			who = "a server announcing itself as '" + server + "'"
+		}
+		return core.Failure(&core.OpError{Op: "startup check", OpID: core.CurrentOpID(), Instance: givenName, Output: server,
+			Err: core.ToError("%s already answers at %s before the instance was started", who, url)},
+			"Refusing to start the instance '%s': %s already answers at %s, the port the instance is published on, so the startup check could not tell the two apart. Stop that program, or change the instance's port.", givenName, who, url)
+	}
+	return nil
+}
+
+// startContainers runs `compose up` for the instance whose folder is
+// instanceDir, again where that can help.
+func startContainers(givenName, instanceDir string) error {
 	composeUp := func(flags ...string) error {
 		timedUp := core.TimeStep(givenName, "compose up")
 		// the services that wait for eln keep compose here while it prepares
@@ -191,13 +219,12 @@ func InstanceStart(givenName string) (err error) {
 	if errUp != nil {
 		return core.Failure(errUp, "Could not start the instance '%s'. Details are in %s; '%s instance check logs' shows the container logs", givenName, core.LogFilename, core.CommandForCLI)
 	}
-	// networks left behind by a switch of its networks (per-link/shared)
-	compose.PruneStaleNetworks(givenName)
-	proxy.LeftProxyNetwork(givenName)
-	// compose does not wait when no service depends on eln's health
-	compose.WaitWhileStarting(givenName)
-	timedWait := core.TimeStep(givenName, "wait for the instance to answer")
-	var lastResponse string
+	return nil
+}
+
+// waitForAnswer waits up to waitFor until the instance answers, and longer
+// while its ELN prepares its start. lastResponse is what it said last.
+func waitForAnswer(givenName string, waitFor time.Duration) (lastResponse string, err error) {
 	ping := func() error {
 		ctx := context.WithValue(context.Background(), pingInstanceKey, givenName)
 		ctx = context.WithValue(ctx, pingLastResponseKey, &lastResponse)
@@ -212,25 +239,24 @@ func InstanceStart(givenName string) (err error) {
 	for errors.Is(err, context.DeadlineExceeded) && compose.WaitWhilePreparing(givenName) {
 		err = ping()
 	}
+	return lastResponse, err
+}
 
-	waitTime := int(time.Since(startTime).Seconds())
-	timedWait(err)
-	if err != nil {
-		if err.Error() == "ping failed because: certificate signed by unknown authority" {
-			core.LogWarn(nil, "Ping failed because of an SSL error. This might be because the instance is using a self-signed certificate. Please check if you can access the instance at %s. If you can, then you can ignore this warning.", accessAddr)
-		} else if errors.Is(err, context.DeadlineExceeded) {
-			return core.Failure(&core.OpError{Op: "startup check", OpID: core.CurrentOpID(), Instance: givenName, Output: lastResponse, Err: core.ToError("no answer within %d seconds: %w", waitTime, err)},
-				"The instance '%s' did not respond in time. Please try accessing it in your browser or run '%s instance check logs' to inspect the container logs", givenName, core.CommandForCLI)
-		} else {
-			// Not a timeout (e.g. the progress display couldn't start): report
-			// what actually failed instead of claiming the instance didn't answer.
-			return core.Failure(&core.OpError{Op: "startup check", OpID: core.CurrentOpID(), Instance: givenName, Output: lastResponse, Err: core.ToError("ping failed after %d seconds: %w", waitTime, err)},
-				"The startup check of the instance '%s' failed", givenName)
-		}
-		return nil
+// startupCheckError is what a failed startup check (err, after waitTime
+// seconds) ends the start with: nil for a certificate of the instance's own,
+// which is only a warning.
+func startupCheckError(givenName, accessAddr, lastResponse string, waitTime int, err error) error {
+	if errors.Is(err, errUnknownAuthority) {
+		core.LogWarn(nil, "Ping failed because of an SSL error. This might be because the instance is using a self-signed certificate. Please check if you can access the instance at %s. If you can, then you can ignore this warning.", accessAddr)
+	} else if errors.Is(err, context.DeadlineExceeded) {
+		return core.Failure(&core.OpError{Op: "startup check", OpID: core.CurrentOpID(), Instance: givenName, Output: lastResponse, Err: core.ToError("no answer within %d seconds: %w", waitTime, err)},
+			"The instance '%s' did not respond in time. Please try accessing it in your browser or run '%s instance check logs' to inspect the container logs", givenName, core.CommandForCLI)
+	} else {
+		// Not a timeout (e.g. the progress display couldn't start): report
+		// what actually failed instead of claiming the instance didn't answer.
+		return core.Failure(&core.OpError{Op: "startup check", OpID: core.CurrentOpID(), Instance: givenName, Output: lastResponse, Err: core.ToError("ping failed after %d seconds: %w", waitTime, err)},
+			"The startup check of the instance '%s' failed", givenName)
 	}
-
-	core.LogDone("Successfully started instance called %s in %d seconds at %s.", "start the instance called %s (then wait %d seconds for it at %s)", givenName, waitTime, accessAddr)
 	return nil
 }
 

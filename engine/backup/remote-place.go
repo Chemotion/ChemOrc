@@ -513,10 +513,10 @@ func sameStorage(a, b RemotePlace) bool {
 	return server(a) == server(b)
 }
 
-// CheckLocation tries the location as the remote place of the backups of
+// CheckPlace tries the location as the remote place of the backups of
 // kind with the archive password of the instance (or password, for archives
 // that are there already), and changes nothing, here or there.
-func CheckLocation(givenName, kind string, l RemotePlace, password string) (res PlaceCheck, err error) {
+func CheckPlace(givenName, kind string, l RemotePlace, password string) (res PlaceCheck, err error) {
 	done := core.ActionStart(kind+" location check", givenName)
 	defer func() { done(err, recover()) }()
 	if err := validKind(kind); err != nil {
@@ -621,15 +621,15 @@ func locationUser(givenName, kind, location string) (who, what string) {
 	return "", ""
 }
 
-// SetLocation makes l the remote place of the backups of kind; l.Local says
+// SetPlace makes l the remote place of the backups of kind; l.Local says
 // whether they are kept on this computer too. It is tried first
-// (CheckLocation); where there is no repository, one is made, with the
+// (CheckPlace); where there is no repository, one is made, with the
 // instance's archive password. password opens backups that are there already,
 // and becomes the instance's. takeOver accepts archives of another instance
 // as this one's. What is in the folder stays there. Nothing is stored unless
 // all of it worked. A snapshot place is a restic repository opened with the
 // instance's archive password, as its archives are.
-func SetLocation(givenName, kind string, l RemotePlace, password string, takeOver bool) (res PlaceCheck, err error) {
+func SetPlace(givenName, kind string, l RemotePlace, password string, takeOver bool) (res PlaceCheck, err error) {
 	done := core.ActionStart(kind+" location", givenName)
 	defer func() { done(err, recover()) }()
 	if err := validKind(kind); err != nil {
@@ -834,21 +834,14 @@ func setArchiveStamp(name string, at *time.Time) {
 	}
 }
 
-// RemoveLocation keeps the backups of kind only on this computer again (see
-// RemoveLocationKeeping).
-func RemoveLocation(givenName, kind string) error {
-	_, err := RemoveLocationKeeping(givenName, kind)
-	return err
-}
-
-// RemoveLocationKeeping keeps the backups of kind only on this computer
+// RemovePlace keeps the backups of kind only on this computer
 // again. The backups at the former place stay there, and so do the logins
 // that reach them: they move out of the instance's entry of the credentials
 // file into a kept one (core.Credentials.KeepAside), with the password that
 // opens that place and, for snapshots, the backup keys, so that
 // `system maintain credentials forget` drops them once that data is gone.
 // It returns the kept key ("" when nothing was kept: no place, a dry run).
-func RemoveLocationKeeping(givenName, kind string) (keptKey string, err error) {
+func RemovePlace(givenName, kind string) (keptKey string, err error) {
 	defer ForgetSharedListings()
 	done := core.ActionStart(kind+" location local", givenName)
 	defer func() { done(err, recover()) }()

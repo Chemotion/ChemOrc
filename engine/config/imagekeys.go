@@ -7,18 +7,9 @@ import (
 	"github.com/Chemotion/chemOrc/core"
 )
 
-// ImageStructuredKeys are the keys (dotted, a dot inside a key part written
-// `\.`, as GetStructuredConfig's map is flattened by the editor) the eln
-// image's own file has for a structured kind. A key not among them has
-// nothing to be reset to: removing it is all "reset" can do. A file the
-// image doesn't have gives no keys.
-func ImageStructuredKeys(givenName, kind string) ([]string, error) {
-	k, err := ImageStructuredKeySections(givenName, kind)
-	return k.Keys, err
-}
-
-// ImageKeySections are the keys of the image's own file: those the ELN reads
-// (Keys) and those each section has, for resetting a key in its own section.
+// ImageKeySections are the keys of the image's own file, dotted, a dot inside
+// a key part written `\.` (as the editor flattens GetStructuredConfig's map):
+// those the ELN reads (Keys) and those each section has, for resetting a key in its own section.
 // .env has no sections.
 type ImageKeySections struct {
 	Keys       []string `json:"keys"`
@@ -26,8 +17,10 @@ type ImageKeySections struct {
 	Production []string `json:"production"`
 }
 
-// ImageStructuredKeySections is ImageStructuredKeys with the keys per section.
-func ImageStructuredKeySections(givenName, kind string) (ImageKeySections, error) {
+// ImageStructuredKeys are the keys the eln image's own file has for a
+// structured kind. A key not among them has nothing to be reset to: removing
+// it is all "reset" can do. A file the image doesn't have gives no keys.
+func ImageStructuredKeys(givenName, kind string) (ImageKeySections, error) {
 	out := ImageKeySections{Keys: []string{}, Shared: []string{}, Production: []string{}}
 	f, err := editableByKind(kind)
 	if err != nil {

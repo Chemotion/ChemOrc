@@ -41,7 +41,7 @@ func TestConfigureProxyApache(t *testing.T) {
 	instDir := core.WorkPath(core.InstancesWord, "inst1-name")
 	_ = core.MkdirAllDefault(instDir)
 
-	if err := ConfigureProxy("apache", 80, 443, "self-signed", "", false, "", 0); err != nil {
+	if err := ConfigureProxy(ProxySettings{Type: "apache", HTTPPort: 80, HTTPSPort: 443, SSL: "self-signed"}, nil); err != nil {
 		t.Fatalf("ConfigureProxy failed: %v", err)
 	}
 
@@ -144,7 +144,7 @@ func TestConfigureProxyApacheShibboleth(t *testing.T) {
 	_ = core.MkdirAllDefault(instDir)
 
 	// Enabling Shibboleth without IdP metadata must fail clearly.
-	if err := ConfigureProxy("apache", 80, 443, "none", "", true, "", 0); err == nil {
+	if err := ConfigureProxy(ProxySettings{Type: "apache", HTTPPort: 80, HTTPSPort: 443, SSL: "none", Shibboleth: true}, nil); err == nil {
 		t.Error("expected an error when Shibboleth is enabled without IdP metadata")
 	}
 
@@ -158,7 +158,7 @@ func TestConfigureProxyApacheShibboleth(t *testing.T) {
 	}
 	defer func() { core.CallVirtualizerDir = origCallVirtualizerDir }()
 
-	if err := ConfigureProxy("apache", 80, 443, "none", "", true, "https://idp.example.org/metadata", 0); err != nil {
+	if err := ConfigureProxy(ProxySettings{Type: "apache", HTTPPort: 80, HTTPSPort: 443, SSL: "none", Shibboleth: true, IdpMetadata: "https://idp.example.org/metadata"}, nil); err != nil {
 		t.Fatalf("ConfigureProxy with Shibboleth failed: %v", err)
 	}
 	if len(dockerCalls) != 1 || strings.Join(dockerCalls[0], " ") != "compose build --pull --no-cache apache" {
@@ -176,17 +176,17 @@ func TestConfigureProxyApacheShibboleth(t *testing.T) {
 	core.Conf.Set(core.JoinKey(core.StateWord, "airgap"), true)
 	_ = os.RemoveAll(proxyDir)
 	dockerCalls = nil
-	if err := ConfigureProxy("apache", 80, 443, "none", "", true, "https://idp.example.org/metadata", 0); !errors.Is(err, ErrShibbolethAirgapped) {
+	if err := ConfigureProxy(ProxySettings{Type: "apache", HTTPPort: 80, HTTPSPort: 443, SSL: "none", Shibboleth: true, IdpMetadata: "https://idp.example.org/metadata"}, nil); !errors.Is(err, ErrShibbolethAirgapped) {
 		t.Errorf("expected ErrShibbolethAirgapped while air-gapped, got %v", err)
 	}
 	if _, err := os.Stat(proxyDir); !os.IsNotExist(err) || len(dockerCalls) != 0 {
 		t.Errorf("an air-gapped Shibboleth configure must write and build nothing (stat: %v, docker: %v)", err, dockerCalls)
 	}
-	if err := ConfigureProxy("apache", 80, 443, "none", "", false, "", 0); err != nil {
+	if err := ConfigureProxy(ProxySettings{Type: "apache", HTTPPort: 80, HTTPSPort: 443, SSL: "none"}, nil); err != nil {
 		t.Errorf("plain Apache must still configure while air-gapped: %v", err)
 	}
 	core.Conf.Set(core.JoinKey(core.StateWord, "airgap"), false)
-	if err := ConfigureProxy("apache", 80, 443, "none", "", true, "https://idp.example.org/metadata", 0); err != nil {
+	if err := ConfigureProxy(ProxySettings{Type: "apache", HTTPPort: 80, HTTPSPort: 443, SSL: "none", Shibboleth: true, IdpMetadata: "https://idp.example.org/metadata"}, nil); err != nil {
 		t.Fatalf("ConfigureProxy with Shibboleth failed: %v", err)
 	}
 	composeBytes, _ = os.ReadFile(filepath.Join(proxyDir, core.ComposeFilename))
@@ -297,7 +297,7 @@ func TestConfigureProxyApacheShibboleth(t *testing.T) {
 	}
 
 	// Disabling Shibboleth afterward must clean up the generated artifacts.
-	if err := ConfigureProxy("apache", 80, 443, "none", "", false, "", 0); err != nil {
+	if err := ConfigureProxy(ProxySettings{Type: "apache", HTTPPort: 80, HTTPSPort: 443, SSL: "none"}, nil); err != nil {
 		t.Fatalf("ConfigureProxy disabling Shibboleth failed: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(proxyDir, "apache-shib")); !os.IsNotExist(err) {

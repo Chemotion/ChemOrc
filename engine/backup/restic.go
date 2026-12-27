@@ -73,10 +73,10 @@ func resticRepoExists(name string) bool {
 	return core.ExistingFile(filepath.Join(resticRepoDir(name), "config"))
 }
 
-// archivePrimaryLocation is the place the archives of the instance folder
+// archivePrimaryPlace is the place the archives of the instance folder
 // name are made at: nil for its archive folder, also when they are copied to
 // a remote place from there.
-func archivePrimaryLocation(name string) (*RemotePlace, error) {
+func archivePrimaryPlace(name string) (*RemotePlace, error) {
 	l, err := placeIn(name, core.BackupKindArchive)
 	if l != nil && l.Local {
 		return nil, nil
@@ -242,7 +242,7 @@ func runRestic(givenName string, createRepo bool, resticArgs []string, customMou
 	if err != nil {
 		return "", err
 	}
-	location, err := archivePrimaryLocation(name)
+	location, err := archivePrimaryPlace(name)
 	if err != nil {
 		return "", err
 	}
@@ -368,6 +368,7 @@ func resticVolumeSource(instanceDir, name, key string) (source string, isVolume 
 //   - ResticArchiveInstallation: a copy of the installation's key;
 //   - ResticArchiveCompose: the compose files and `docker compose config`
 //     (WriteComposeArchive), as a snapshot set holds them;
+//   - ResticArchiveLogs: the tails of the containers' logs;
 //   - ResticArchiveSettings, ResticArchiveSecrets: the instance's section of
 //     chem_orc.yml and the keys of the dump: an archive holds what a full
 //     snapshot holds.
@@ -387,35 +388,12 @@ func ResticBackup(givenName string) (err error) {
 	}
 	instanceDir := core.WorkPath(core.InstancesWord, name)
 
-	dataSource, isVolume, err := resticDataSource(instanceDir, name)
+	dataSource, err := archivedDataSource(givenName, instanceDir, name)
 	if err != nil {
-		return core.ToError("cannot archive the user data: %w", err)
-	}
-	if isVolume {
-		if _, errInspect := core.ExecCommand(nil, core.Virtualizer, "volume", "inspect", "--format", "{{.Name}}", dataSource); errInspect != nil {
-			return core.ToError("the data volume %s of %s does not exist; start the instance once before archiving it: %w", dataSource, givenName, errInspect)
-		}
-	}
-
-	// an archive kept elsewhere takes only the dump here
-	primary, _ := archivePrimaryLocation(name)
-	elsewhere := primary != nil
-	if err := requireSnapshotSpace(givenName, "an archive of "+givenName, resticRepoDir(name), !elsewhere, false); err != nil {
 		return err
 	}
-
-	if err := ensureResticRepoInitialized(givenName); err != nil {
-		return core.ToError("failed to initialize restic repository: %w", err)
-	}
-	if elsewhere && !core.DryRun() {
-		// before the dump, not after it
-		repo, err := InstanceResticRepo(givenName)
-		if err == nil {
-			err = repo.answers()
-		}
-		if err != nil {
-			return core.ToError("no archive of %s was made: %w", givenName, err)
-		}
+	if err := prepareArchiveRepo(givenName, name); err != nil {
+		return err
 	}
 
 	// 1. A database dump, written by a one-off eln container into the /backup mount
@@ -451,20 +429,9 @@ func ResticBackup(givenName string) (err error) {
 			stopDB()
 		})()
 	}
-	if err := startDB(instanceDir, running[core.ServiceDB]); err != nil {
-		return core.ToError("failed to start the database container: %w", err)
-	}
-	if err := waitDBReady(instanceDir); err != nil {
+	dump, err := dumpForArchive(instanceDir, backupDir, before, running[core.ServiceDB])
+	if err != nil {
 		return err
-	}
-	if err := core.CallVirtualizerDir(instanceDir, compose.ElnOneOffArgv([]string{"-e", "BACKUP_WHAT=db"}, "chemotion", "backup")); err != nil {
-		return core.ToError("failed to create database dump for archive: %w", err)
-	}
-	dump := resticNewDump(before, resticListDumps(backupDir))
-	if core.DryRun() {
-		dump = "backup-<timestamp>.sql.gz"
-	} else if dump == "" {
-		return core.ToError("the database dump for the archive was not written to %s", backupDir)
 	}
 	// The dump is only needed inside the archive: remove it (and the
 	// backup.sql.gz link to it) whatever happens next. The one-off eln container removes
@@ -482,9 +449,6 @@ func ResticBackup(givenName string) (err error) {
 
 	// 2. restic backup of ResticArchiveRoot, each part mounted read-only
 	core.LogInfo("Running incremental restic archive for %s...", givenName)
-	if !isVolume {
-		dataSource = resticAbs(dataSource)
-	}
 	mounts := []string{
 		"-v", core.ToSprintf("%s:%s:ro", resticAbs(instanceDir), core.ResticArchiveInstance),
 		"-v", core.ToSprintf("%s:%s:ro", resticAbs(dumpPath), core.ResticArchiveDBDump),
@@ -503,47 +467,14 @@ func ResticBackup(givenName string) (err error) {
 			return core.ToError("could not prepare the compose files for the archive: %w", errScratch)
 		}
 		defer os.RemoveAll(scratch)
-		composeArchive := filepath.Join(scratch, "compose"+core.SnapshotComposeSuffix)
-		if err := WriteComposeArchive(givenName, instanceDir, composeArchive); err != nil {
-			return core.ToError("could not prepare the compose files for the archive: %w", err)
+		private, err := archivePrivateFiles(givenName, instanceDir, scratch)
+		if err != nil {
+			return err
 		}
-		mounts = append(mounts, "-v", core.ToSprintf("%s:%s:ro", resticAbs(composeArchive), core.ResticArchiveCompose))
-		// and the tails of the containers' logs (an archive doesn't fail for them)
-		logsArchive := filepath.Join(scratch, "logs"+core.SnapshotLogsSuffix)
-		if written, err := WriteLogsArchive(givenName, logsArchive); err != nil {
-			core.LogWarn(err, "Could not store the containers' logs of %s with the archive; it is complete without them", givenName)
-		} else if written {
-			mounts = append(mounts, "-v", core.ToSprintf("%s:%s:ro", resticAbs(logsArchive), core.ResticArchiveLogs))
-		}
-		// and, as in a full snapshot, the instance's settings and the keys
-		// of the dump
-		settings := filepath.Join(scratch, "settings"+core.SnapshotSettingsSuffix)
-		if err := WriteSettingsFile(givenName, settings); err != nil {
-			return core.ToError("could not prepare the settings for the archive: %w", err)
-		}
-		mounts = append(mounts, "-v", core.ToSprintf("%s:%s:ro", resticAbs(settings), core.ResticArchiveSettings))
-		if secrets, errSecrets := InstanceSecrets(givenName); errSecrets != nil {
-			return core.ToError("could not read the keys of %s for the archive: %w", givenName, errSecrets)
-		} else if len(secrets) > 0 {
-			secretsFile := filepath.Join(scratch, "keys"+core.SnapshotSecretsSuffix)
-			if err := WriteSecretsFile(secretsFile, secrets); err != nil {
-				return core.ToError("could not prepare the keys for the archive: %w", err)
-			}
-			mounts = append(mounts, "-v", core.ToSprintf("%s:%s:ro", resticAbs(secretsFile), core.ResticArchiveSecrets))
-		}
+		mounts = append(mounts, private...)
 	}
-	// a fixed --host lets restic find the previous snapshot as its parent
-	// never the backups themselves (BackupExcludedFolders), nor the logs
-	resticArgs := []string{"backup", "--host", core.ArchiveHostPrefix + name, "--exclude", core.ResticArchiveInstance + "/shared/log"}
-	for _, folder := range core.BackupExcludedFolders {
-		resticArgs = append(resticArgs, "--exclude", core.ResticArchiveInstance+"/"+folder)
-	}
-	if rel, errRel := filepath.Rel(instanceDir, backupDir); errRel == nil && rel != "." && rel != core.InstanceBackupFolder && !strings.HasPrefix(rel, "..") {
-		resticArgs = append(resticArgs, "--exclude", core.ResticArchiveInstance+"/"+filepath.ToSlash(rel))
-	}
-	resticArgs = append(resticArgs, core.ResticArchiveRoot)
 
-	if _, err := RunResticCommand(givenName, resticArgs, mounts); err != nil {
+	if _, err := RunResticCommand(givenName, archiveArgs(name, instanceDir, backupDir), mounts); err != nil {
 		return core.ToError("restic backup failed: %w", err)
 	}
 
@@ -560,6 +491,121 @@ func ResticBackup(givenName string) (err error) {
 
 	core.LogDone("Restic backup completed successfully for %s.", "complete the restic backup of %s", givenName)
 	return nil
+}
+
+// archivedDataSource is the source of the user data for a mount
+// (resticDataSource): a volume that exists, or an absolute path.
+func archivedDataSource(givenName, instanceDir, name string) (string, error) {
+	dataSource, isVolume, err := resticDataSource(instanceDir, name)
+	if err != nil {
+		return "", core.ToError("cannot archive the user data: %w", err)
+	}
+	if !isVolume {
+		return resticAbs(dataSource), nil
+	}
+	if _, errInspect := core.ExecCommand(nil, core.Virtualizer, "volume", "inspect", "--format", "{{.Name}}", dataSource); errInspect != nil {
+		return "", core.ToError("the data volume %s of %s does not exist; start the instance once before archiving it: %w", dataSource, givenName, errInspect)
+	}
+	return dataSource, nil
+}
+
+// prepareArchiveRepo makes sure that there is room for an archive, and a
+// repository that answers.
+func prepareArchiveRepo(givenName, name string) error {
+	// an archive kept elsewhere takes only the dump here
+	primary, _ := archivePrimaryPlace(name)
+	elsewhere := primary != nil
+	if err := requireSnapshotSpace(givenName, "an archive of "+givenName, resticRepoDir(name), !elsewhere, false); err != nil {
+		return err
+	}
+
+	if err := ensureResticRepoInitialized(givenName); err != nil {
+		return core.ToError("failed to initialize restic repository: %w", err)
+	}
+	if elsewhere && !core.DryRun() {
+		// before the dump, not after it
+		repo, err := InstanceResticRepo(givenName)
+		if err == nil {
+			err = repo.answers()
+		}
+		if err != nil {
+			return core.ToError("no archive of %s was made: %w", givenName, err)
+		}
+	}
+	return nil
+}
+
+// dumpForArchive writes a database dump into backupDir, which held before,
+// with a one-off eln container; dbRunning says that the database needs no
+// start. It returns the name of the file.
+func dumpForArchive(instanceDir, backupDir string, before map[string]os.FileInfo, dbRunning bool) (string, error) {
+	if err := startDB(instanceDir, dbRunning); err != nil {
+		return "", core.ToError("failed to start the database container: %w", err)
+	}
+	if err := waitDBReady(instanceDir); err != nil {
+		return "", err
+	}
+	if err := core.CallVirtualizerDir(instanceDir, compose.ElnOneOffArgv([]string{"-e", "BACKUP_WHAT=db"}, "chemotion", "backup")); err != nil {
+		return "", core.ToError("failed to create database dump for archive: %w", err)
+	}
+	dump := resticNewDump(before, resticListDumps(backupDir))
+	if core.DryRun() {
+		dump = "backup-<timestamp>.sql.gz"
+	} else if dump == "" {
+		return "", core.ToError("the database dump for the archive was not written to %s", backupDir)
+	}
+	return dump, nil
+}
+
+// archivePrivateFiles writes into scratch what an archive holds besides the
+// files that are there: the compose files, the containers' logs, the
+// settings and the keys, as in a full snapshot. It returns their mounts.
+func archivePrivateFiles(givenName, instanceDir, scratch string) ([]string, error) {
+	var mounts []string
+	composeArchive := filepath.Join(scratch, "compose"+core.SnapshotComposeSuffix)
+	if err := WriteComposeArchive(givenName, instanceDir, composeArchive); err != nil {
+		return nil, core.ToError("could not prepare the compose files for the archive: %w", err)
+	}
+	mounts = append(mounts, "-v", core.ToSprintf("%s:%s:ro", resticAbs(composeArchive), core.ResticArchiveCompose))
+	// and the tails of the containers' logs (an archive doesn't fail for them)
+	logsArchive := filepath.Join(scratch, "logs"+core.SnapshotLogsSuffix)
+	if written, err := WriteLogsArchive(givenName, logsArchive); err != nil {
+		core.LogWarn(err, "Could not store the containers' logs of %s with the archive; it is complete without them", givenName)
+	} else if written {
+		mounts = append(mounts, "-v", core.ToSprintf("%s:%s:ro", resticAbs(logsArchive), core.ResticArchiveLogs))
+	}
+	// and, as in a full snapshot, the instance's settings and the keys
+	// of the dump
+	settings := filepath.Join(scratch, "settings"+core.SnapshotSettingsSuffix)
+	if err := WriteSettingsFile(givenName, settings); err != nil {
+		return nil, core.ToError("could not prepare the settings for the archive: %w", err)
+	}
+	mounts = append(mounts, "-v", core.ToSprintf("%s:%s:ro", resticAbs(settings), core.ResticArchiveSettings))
+	if secrets, errSecrets := InstanceSecrets(givenName); errSecrets != nil {
+		return nil, core.ToError("could not read the keys of %s for the archive: %w", givenName, errSecrets)
+	} else if len(secrets) > 0 {
+		secretsFile := filepath.Join(scratch, "keys"+core.SnapshotSecretsSuffix)
+		if err := WriteSecretsFile(secretsFile, secrets); err != nil {
+			return nil, core.ToError("could not prepare the keys for the archive: %w", err)
+		}
+		mounts = append(mounts, "-v", core.ToSprintf("%s:%s:ro", resticAbs(secretsFile), core.ResticArchiveSecrets))
+	}
+	return mounts, nil
+}
+
+// archiveArgs are the arguments of restic for an archive of the instance
+// whose folder name is name; backupDir is where its dumps are written.
+func archiveArgs(name, instanceDir, backupDir string) []string {
+	// a fixed --host lets restic find the previous snapshot as its parent
+	// never the backups themselves (BackupExcludedFolders), nor the logs
+	resticArgs := []string{"backup", "--host", core.ArchiveHostPrefix + name, "--exclude", core.ResticArchiveInstance + "/shared/log"}
+	for _, folder := range core.BackupExcludedFolders {
+		resticArgs = append(resticArgs, "--exclude", core.ResticArchiveInstance+"/"+folder)
+	}
+	if rel, errRel := filepath.Rel(instanceDir, backupDir); errRel == nil && rel != "." && rel != core.InstanceBackupFolder && !strings.HasPrefix(rel, "..") {
+		resticArgs = append(resticArgs, "--exclude", core.ResticArchiveInstance+"/"+filepath.ToSlash(rel))
+	}
+	return append(resticArgs, core.ResticArchiveRoot)
 }
 
 // resticAbs makes a bind-mount source absolute (WorkDir is relative): docker
@@ -740,7 +786,7 @@ func InstanceResticRepo(givenName string) (ResticRepo, error) {
 	if err != nil {
 		return ResticRepo{}, err
 	}
-	location, err := archivePrimaryLocation(name)
+	location, err := archivePrimaryPlace(name)
 	if err != nil {
 		return ResticRepo{}, err
 	}
@@ -840,7 +886,7 @@ func (r ResticRepo) runOnce(ctx context.Context, seconds int, resticArgs []strin
 		cmdArgs = append(cmdArgs, core.ImageRestic)
 	}
 	cmdArgs = append(append(cmdArgs, "-r", where, "--password-file", core.ResticPasswordMount), options...)
-	if r.ReadOnly {
+	if r.ReadOnly && !slices.Contains(resticArgs, "--no-lock") {
 		cmdArgs = append(cmdArgs, "--no-lock")
 	}
 	cmdArgs = append(cmdArgs, resticArgs...)
@@ -1021,8 +1067,7 @@ type ArchiveSetTarget struct {
 // ArchiveToSet turns the archive snapshotID of repo into a full snapshot
 // set in target.Dir: the archive is restored into a staging folder beside
 // the instance folders, checked (compose file, data, a valid dump), and its
-// parts written as the set's files under a new stamp, with a copy of the
-// repository's password. The staging folder goes afterwards; a failure
+// parts written as the set's files under a new stamp. The staging folder goes afterwards; a failure
 // leaves no partial set. It returns the set's stamp.
 func ArchiveToSet(repo ResticRepo, snapshotID string, target ArchiveSetTarget) (stamp string, err error) {
 	instances, err := filepath.Abs(core.WorkPath(core.InstancesWord))

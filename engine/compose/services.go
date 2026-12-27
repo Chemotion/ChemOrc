@@ -2,6 +2,7 @@ package compose
 
 import (
 	"cmp"
+	"fmt"
 	"maps"
 	"net/url"
 	"slices"
@@ -11,11 +12,28 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
+// OrcInput is what WriteOverrideCompose is told of an instance.
+type OrcInput struct {
+	Name          string // the internal name
+	AccessAddress string
+	Keys          InstanceKeys
+}
+
+// InstanceKeys are the secret keys given to an instance; "" is none given.
+type InstanceKeys struct {
+	SecretKeyBase   string // SECRET_KEY_BASE of the ELN
+	OTPSecretKey    string // OTP_SECRET_KEY of the ELN
+	ConverterSecret string // SECRET_KEY of the converter
+}
+
+// Format keeps the keys out of whatever prints a struct that holds them.
+func (InstanceKeys) Format(f fmt.State, _ rune) { _, _ = f.Write([]byte("[keys]")) }
+
 // WriteOverrideCompose writes compose.orc.yml, everything chemOrc sets for
 // an instance (labels, environment, secrets, volume names), keeping the
 // service toggles; it also makes sure the folder has the other files its
 // COMPOSE_FILE names (EnsureComposeLayout).
-func WriteOverrideCompose(givenName string, details map[string]string) error {
+func WriteOverrideCompose(givenName string, input OrcInput) error {
 	name := core.GetInternalName(givenName)
 	ensureSharedLogFolder(name)
 	orc, err := readOrcFile(givenName, name)
@@ -24,13 +42,13 @@ func WriteOverrideCompose(givenName string, details map[string]string) error {
 	}
 	root, compServicesNode := orc.root, orc.compServices
 
-	project := details["name"]
+	project := input.Name
 	setOrcHeader(root, project)
 	dropDefunctServices(core.FindMapValue(root, "services"), compServicesNode)
 	kept := keptOrcValues(core.FindMapValue(root, "services"))
-	key := keptOrNew(kept.secretKey, details["secret_key_base"])
-	otp := keptOrNew(kept.otpSecretKey, details["otp_secret_key"])
-	accessAddress := orcAccessAddress(givenName, details["accessAddress"], kept.publicURL)
+	key := keptOrNew(kept.secretKey, input.Keys.SecretKeyBase)
+	otp := keptOrNew(kept.otpSecretKey, input.Keys.OTPSecretKey)
+	accessAddress := orcAccessAddress(givenName, input.AccessAddress, kept.publicURL)
 	envVars := elnEnvironment(givenName, accessAddress, key, otp)
 	route := proxyRouteOf(givenName)
 	servicesNode, models := applyServiceModels(givenName, root, compServicesNode)
@@ -39,7 +57,7 @@ func WriteOverrideCompose(givenName string, details map[string]string) error {
 		givenName: givenName, internalName: name, project: project,
 		root: root, compServices: compServicesNode, services: servicesNode,
 		route: route, accessAddress: accessAddress, environment: envVars,
-		converterSecret: cmp.Or(kept.converterSecret, details["converter_secret"]),
+		converterSecret: cmp.Or(kept.converterSecret, input.Keys.ConverterSecret),
 	}
 	entries.write()
 
@@ -51,6 +69,16 @@ func WriteOverrideCompose(givenName string, details map[string]string) error {
 	writeNetworks(givenName, project, core.WorkPath(core.InstancesWord, name), root, compServicesNode, servicesNode, route)
 	writeVolumes(root, orc.compRoot, project)
 	return orc.save()
+}
+
+// RewriteOrcFile writes compose.orc.yml of an instance again, from what is
+// recorded of it now. An instance without a compose.yml has none.
+func RewriteOrcFile(givenName string) error {
+	name := core.GetInternalName(givenName)
+	if !core.ExistingFile(core.WorkPath(core.InstancesWord, name, core.ComposeFilename)) {
+		return nil
+	}
+	return WriteOverrideCompose(givenName, OrcInput{Name: name, AccessAddress: core.AccessAddressOf(givenName)})
 }
 
 // ServiceStatus is one service of an instance as the service model sees it.
@@ -132,12 +160,6 @@ func ListInstanceServices(givenName string) ([]ServiceStatus, error) {
 		services = append(services, s)
 	}
 	return services, nil
-}
-
-// ConfigureService is ToggleService without its result.
-func ConfigureService(givenName string, serviceName string, enable bool) error {
-	_, err := ToggleService(givenName, serviceName, enable)
-	return err
 }
 
 // ToggleService turns a service of an instance on or off for the ELN. On, the
@@ -365,16 +387,10 @@ func writeServiceUses(givenName, internalName string, changes []*serviceUseChang
 				core.SetServiceModel(givenName, service, m)
 			}
 		}
-		var accessAddr string
-		if inst, errInst := core.GetInstance(givenName); errInst == nil {
-			accessAddr = inst.AccessAddress
-		} else {
-			accessAddr = core.Conf.GetString(core.JoinKey(core.InstancesWord, givenName, "accessAddress"))
-		}
 		if err := c.KeepFile(core.WorkPath(core.InstancesWord, internalName, core.OrcComposeFilename)); err != nil {
 			return err
 		}
-		return WriteOverrideCompose(givenName, map[string]string{"name": internalName, "accessAddress": accessAddr})
+		return RewriteOrcFile(givenName)
 	})
 	if err == nil && core.DryRun() {
 		for service, m := range previous { // nothing was written: nothing stays recorded

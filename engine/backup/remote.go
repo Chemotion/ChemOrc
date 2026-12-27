@@ -74,9 +74,12 @@ func remoteSetsOf(list []ResticSnapshotInfo) []RemoteSet {
 		}
 		// the set's own time, as here: a set sent by a later run than the
 		// one that took it is as old as its stamp says
-		if t, err := time.ParseInLocation(core.FileStampLayout, s.Stamp, time.Local); err == nil {
-			s.Time = t
+		t, err := time.ParseInLocation(core.FileStampLayout, s.Stamp, time.Local)
+		if err != nil {
+			core.LogDebug("Passing over the snapshot %q at a snapshot place: its stamp %q is none of chemOrc's", s.ID, s.Stamp)
+			continue
 		}
+		s.Time = t
 		re := SnapshotFileRegexp(s.Instance)
 		parts := map[string]bool{}
 		for _, p := range a.Paths {
@@ -216,7 +219,7 @@ func (r ResticRepo) snapshotsWithin(d time.Duration) ([]ResticSnapshotInfo, erro
 	case a := <-done:
 		if a.err != nil {
 			if endedByTimeout(a.err) {
-				return nil, WhereTimeoutError{Seconds: seconds}
+				return nil, r.gaveUp(d)
 			}
 			return nil, core.ToError("failed to run restic snapshots: %w", a.err)
 		}

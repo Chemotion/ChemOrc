@@ -138,7 +138,7 @@ func TestDryRunConfigureProxy(t *testing.T) {
 	coretest.CoreTestFixture(t)
 	core.Conf.Set(core.JoinKey(core.StateWord, "dry-run"), true)
 
-	if err := proxy.ConfigureProxy("nginx", 80, 443, "none", "", false, "", 0); err != nil {
+	if err := proxy.ConfigureProxy(proxy.ProxySettings{Type: "nginx", HTTPPort: 80, HTTPSPort: 443, SSL: "none"}, nil); err != nil {
 		t.Fatalf("dry-run ConfigureProxy returned error: %v", err)
 	}
 	if exists, _ := core.PathExists(core.JoinPath(core.WorkDir, "proxy")); exists {
@@ -201,7 +201,7 @@ func TestDryRunParcelImportAndUpgradeChangeNothing(t *testing.T) {
 	}
 	*loadCalled = false
 
-	details := map[string]string{"givenName": "gamma", "name": "gamma-0a0b0c", "accessAddress": "http://localhost"}
+	details := &NewInstance{GivenName: "gamma", Name: "gamma-0a0b0c", AccessAddress: "http://localhost"}
 	assertDryRunNoChanges(t, func() error { return ImportParcel(parcel, details) })
 	assertDryRunNoChanges(t, func() error { return UpgradeFromParcel(parcel, "alpha") })
 	if *loadCalled {
@@ -217,9 +217,9 @@ func TestDryRunExportParcelChangesNothing(t *testing.T) {
 	})
 }
 
-// TestDryRunProxyCertificatesNotWritten: generateSelfSignedCert is only
-// reached through ConfigureProxy and RefreshProxy, which must not write it
-// under dry-run - not even when the certificate is missing.
+// TestDryRunProxyCertificatesNotWritten: GenerateSelfSignedCert is only
+// reached through what configures, refreshes or starts the proxy, which must
+// not write it under dry-run - not even when the certificate is missing.
 func TestDryRunProxyCertificatesNotWritten(t *testing.T) {
 	dryRunGapsFixture(t)
 	// the real configure below would make the routed instances' networks
@@ -227,10 +227,10 @@ func TestDryRunProxyCertificatesNotWritten(t *testing.T) {
 	t.Cleanup(func() { core.ExecCommand = orig })
 	core.ExecCommand = func(stdin io.Reader, name string, args ...string) ([]byte, error) { return nil, nil }
 	assertDryRunNoChanges(t, func() error {
-		return proxy.ConfigureProxy("nginx", 80, 443, "self-signed", "", false, "", 0)
+		return proxy.ConfigureProxy(proxy.ProxySettings{Type: "nginx", HTTPPort: 80, HTTPSPort: 443, SSL: "self-signed"}, nil)
 	})
 
-	if err := proxy.ConfigureProxy("nginx", 80, 443, "self-signed", "", false, "", 0); err != nil {
+	if err := proxy.ConfigureProxy(proxy.ProxySettings{Type: "nginx", HTTPPort: 80, HTTPSPort: 443, SSL: "self-signed"}, nil); err != nil {
 		t.Fatalf("failed to configure the proxy: %v", err)
 	}
 	cert := core.WorkPath("proxy", "ssl", "cert.pem")
@@ -241,6 +241,8 @@ func TestDryRunProxyCertificatesNotWritten(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertDryRunNoChanges(t, func() error { proxy.RefreshProxy(); return nil })
+	assertDryRunNoChanges(t, proxy.StartProxy)
+	assertDryRunNoChanges(t, proxy.RestartProxy)
 }
 
 // TestDryRunResticCommandChangesNothing: runResticCommand creates neither
@@ -320,7 +322,7 @@ func TestDryRunInstanceSnapshotChangesNothing(t *testing.T) {
 	}
 }
 
-// RestoreDB verifies the dump (read-only), then restoreDBFromFile stops at
+// RestoreDB verifies the dump (read-only), then RestoreDBFromFile stops at
 // its dry-run line before any docker call or write.
 func TestDryRunRestoreDBChangesNothing(t *testing.T) {
 	dryRunGapsFixture(t)
@@ -498,11 +500,11 @@ func TestDryRunInstanceCreateChangesNothing(t *testing.T) {
 	if err := os.WriteFile(compose, []byte("services:\n  eln:\n    image: eln:1\n    ports:\n      - \"4000:4000\"\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	details := map[string]string{
-		"givenName":     "gamma",
-		"name":          "gamma-0a0b0c",
-		"accessAddress": "http://localhost",
-		"use":           compose,
+	details := &NewInstance{
+		GivenName:     "gamma",
+		Name:          "gamma-0a0b0c",
+		AccessAddress: "http://localhost",
+		Use:           compose,
 	}
 	assertDryRunNoChanges(t, func() error { return InstanceCreate(details) })
 	if core.Conf.IsSet(core.JoinKey(core.InstancesWord, "gamma")) {

@@ -28,10 +28,15 @@ func TestCronFailuresAreRememberedUntilShown(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	must(RecordCronFailure("instance backup snapshot", "main", "run1/op1", errors.New("disk full")))
-	must(RecordCronFailure("instance backup snapshot", "main", "run2/op2", errors.New("restic said RESTIC_PASSWORD=CRONfake01")))
-	must(RecordCronFailure("instance backup archive", "main", "run3/op3", errors.New("no network")))
-	must(RecordCronFailure("system telemetry send", "", "run4/op4", errors.New("offline")))
+	record := func(job, instance, ref string, failure error) {
+		t.Helper()
+		_, err := RecordCronFailure(job, instance, ref, failure)
+		must(err)
+	}
+	record("instance backup snapshot", "main", "run1/op1", errors.New("disk full"))
+	record("instance backup snapshot", "main", "run2/op2", errors.New("restic said RESTIC_PASSWORD=CRONfake01"))
+	record("instance backup archive", "main", "run3/op3", errors.New("no network"))
+	record("system telemetry send", "", "run4/op4", errors.New("offline"))
 	info, err := os.Stat(CronFailuresPath())
 	if err != nil || info.Mode().Perm() != PrivateFileMode {
 		t.Fatalf("file %v, %v: want mode %v", info, err, PrivateFileMode)

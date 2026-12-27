@@ -19,11 +19,11 @@ func TestReservedNamesRefusedInCore(t *testing.T) {
 	core.CallVirtualizerDir = func(_ string, args []string) error { docker = append(docker, strings.Join(args, " ")); return nil }
 
 	for _, name := range []string{"dozzle", "NMRium", "retired-main-2026-12-07"} {
-		err := InstanceCreate(map[string]string{"givenName": name, "name": name + "-1", "accessAddress": "http://localhost", "use": "embedded"})
+		err := InstanceCreate(&NewInstance{GivenName: name, Name: name + "-1", AccessAddress: "http://localhost", Use: "embedded"})
 		if err == nil || !strings.Contains(err.Error(), "reserved name") {
 			t.Errorf("InstanceCreate(%s): %v", name, err)
 		}
-		err = InstanceRestore(map[string]string{"givenName": name, "name": name + "-1"}, "x.sql.gz", "x.tar.gz", "")
+		err = InstanceRestore(&NewInstance{GivenName: name, Name: name + "-1"}, "x.sql.gz", "x.tar.gz", "")
 		if err == nil || !strings.Contains(err.Error(), "reserved name") {
 			t.Errorf("InstanceRestore(%s): %v, want the refusal before the files are looked at", name, err)
 		}
@@ -47,7 +47,7 @@ func TestReservedNamesRefusedInCore(t *testing.T) {
 	// the name a replacement takes over is not a new one
 	core.Conf.Set(core.JoinKey(core.StateWord, "dry-run"), true)
 	t.Cleanup(func() { core.Conf.Set(core.JoinKey(core.StateWord, "dry-run"), false) })
-	if err := InstanceCreate(map[string]string{"givenName": "dozzle", "name": "dozzle-2", "accessAddress": "http://localhost", "use": "embedded", DetailKeepsName: "true"}); err != nil {
+	if err := InstanceCreate(&NewInstance{GivenName: "dozzle", Name: "dozzle-2", AccessAddress: "http://localhost", Use: "embedded", KeepsName: true}); err != nil {
 		t.Errorf("a kept reserved name refused: %v", err)
 	}
 }

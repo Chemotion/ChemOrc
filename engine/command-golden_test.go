@@ -363,11 +363,15 @@ func TestWriteYamlNode_TwoSpaceIndent(t *testing.T) {
 		t.Fatalf("failed to parse fixture YAML: %v", err)
 	}
 
-	if err := core.WriteYamlNode(filePath, &doc); err != nil {
+	content, err := core.EncodeYaml(&doc)
+	if err == nil {
+		err = os.WriteFile(filePath, content, 0o644)
+	}
+	if err != nil {
 		t.Fatalf("writeYamlNode failed: %v", err)
 	}
 
-	content, err := os.ReadFile(filePath)
+	content, err = os.ReadFile(filePath)
 	if err != nil {
 		t.Fatalf("failed to read written file: %v", err)
 	}

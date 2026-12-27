@@ -5,7 +5,6 @@ package takeover
 // chemCLI takeover").
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"os"
@@ -460,16 +459,7 @@ func rootOf(doc *yaml.Node) *yaml.Node {
 
 // encodeYaml writes a node as a document, indented by 2.
 func encodeYaml(node *yaml.Node) ([]byte, error) {
-	var buf bytes.Buffer
-	enc := yaml.NewEncoder(&buf)
-	enc.SetIndent(2)
-	if err := enc.Encode(&yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{node}}); err != nil {
-		return nil, err
-	}
-	if err := enc.Close(); err != nil {
-		return nil, err
-	}
-	return buf.Bytes(), nil
+	return core.EncodeYaml(&yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{node}})
 }
 
 // adminFile is the admin's new compose.override.yml: the explanation of

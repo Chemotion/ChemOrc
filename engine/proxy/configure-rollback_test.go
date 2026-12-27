@@ -28,7 +28,7 @@ func TestConfigureProxyAtRestoresFilesOnFailure(t *testing.T) {
 	defer func() { config.DefaultConfigsFS = origFS }()
 	stubIdpMetadata(t, testIdpMetadata("https://idp.example.org/idp/shibboleth"))
 
-	if err := ConfigureProxy("apache", 80, 443, "none", "", false, "", 0); err != nil {
+	if err := ConfigureProxy(ProxySettings{Type: "apache", HTTPPort: 80, HTTPSPort: 443, SSL: "none"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	read := func() map[string]string {
@@ -47,7 +47,7 @@ func TestConfigureProxyAtRestoresFilesOnFailure(t *testing.T) {
 	origCall := core.CallVirtualizerDir
 	core.CallVirtualizerDir = func(string, []string) error { return errors.New("build failed") }
 	defer func() { core.CallVirtualizerDir = origCall }()
-	if err := ConfigureProxy("apache", 80, 443, "none", "", true, "https://idp.example.org/metadata", 0); err == nil {
+	if err := ConfigureProxy(ProxySettings{Type: "apache", HTTPPort: 80, HTTPSPort: 443, SSL: "none", Shibboleth: true, IdpMetadata: "https://idp.example.org/metadata"}, nil); err == nil {
 		t.Fatal("the failed build should fail the configuration")
 	}
 	after := read()

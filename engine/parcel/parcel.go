@@ -395,7 +395,7 @@ func saveParcel(images []string, manifest ParcelManifest, outPath, format string
 		return core.ToError("failed to write parcel archive: %w", err)
 	}
 	sumLine := core.ToSprintf("%s  %s\n", parcelSum, filepath.Base(outPath))
-	if err := writeNewFile(outPath+core.ParcelChecksumSuffix, []byte(sumLine), 0644); err != nil {
+	if err := core.WriteNewFile(outPath+core.ParcelChecksumSuffix, []byte(sumLine), 0644); err != nil {
 		return core.ToError("parcel written to %s, but failed to write its checksum file: %w", outPath, err)
 	}
 	what := "ELN " + manifest.ElnVersion
@@ -610,11 +610,9 @@ func parcelReadError(parcelPath string, err error) error {
 }
 
 // resolveComposeSpec resolves a --use-style spec ("embedded" / local file
-// path / URL) to a real, standalone compose file on disk, mirroring
-// InstanceCreate/InstanceUpgrade's identical resolution block. Kept as its
-// own helper here since ExportParcel needs it without any of the
-// instance-creation side effects those functions also perform. isTemp says
-// whether chemOrc wrote the file (embedded template, download) and the
+// path / URL) to a real, standalone compose file on disk, as the
+// engine's fetchComposeFile does for a new instance, but without copying a
+// local file. isTemp says whether chemOrc wrote the file (embedded template, download) and the
 // caller must remove it; a local --use file is returned as is and belongs to
 // the user - it must never be removed. Dry-run: its only caller,
 // ExportParcel, returns before calling it.

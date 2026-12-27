@@ -95,7 +95,7 @@ func TestGUIStateFileDelegatesToSharedState(t *testing.T) {
 }
 
 // TestWriteStateSectionConcurrentWritesDontLoseUpdates is the regression
-// test: writeStateSection/removeStateSection must not do
+// test: writeStateSection/RemoveStateSection must not do
 // an unlocked read-modify-write: two concurrent writers (e.g. a GUI
 // headless start racing a Dozzle configure) could read the same "before"
 // state and each write back a version missing the other's section. Fires

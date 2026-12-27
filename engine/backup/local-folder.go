@@ -157,7 +157,7 @@ func SetLocalFolder(givenName, kind, path string, move bool) (change LocalFolder
 		_ = os.Remove(change.From)
 	}
 	if kind == core.BackupKindSnapshot {
-		if errCompose := rewriteOrcCompose(givenName, name); errCompose != nil {
+		if errCompose := compose.RewriteOrcFile(givenName); errCompose != nil {
 			core.LogWarn(errCompose, "Could not write %s of %s again; the next `on` or snapshot writes it with the new folder", core.OrcComposeFilename, givenName)
 		}
 	}
@@ -522,19 +522,6 @@ func recordLocalFolder(givenName, kind string, change LocalFolderChange) error {
 		}
 		return nil
 	})
-}
-
-// rewriteOrcCompose writes compose.orc.yml of the instance again, when it
-// has a compose.yml.
-func rewriteOrcCompose(givenName, name string) error {
-	if !core.ExistingFile(core.WorkPath(core.InstancesWord, name, core.ComposeFilename)) {
-		return nil
-	}
-	inst, err := core.GetInstance(givenName)
-	if err != nil {
-		return err
-	}
-	return compose.WriteOverrideCompose(givenName, map[string]string{"name": name, "accessAddress": inst.AccessAddress})
 }
 
 // isLostAndFound: the folder of a disk mounted there belongs to the disk, not

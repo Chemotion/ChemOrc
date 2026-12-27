@@ -276,8 +276,7 @@ func syncProxyRouting() {
 		if routedAs(core.JoinPath(dir, core.OrcComposeFilename), want) {
 			continue
 		}
-		details := map[string]string{"name": inst.Instance.Name, "accessAddress": inst.AccessAddress}
-		if err := compose.WriteOverrideCompose(inst.Name, details); err != nil {
+		if err := compose.RewriteOrcFile(inst.Name); err != nil {
 			core.LogWarn(err, "Could not update the proxy routing (%s) of %s", core.OrcComposeFilename, inst.Name)
 		}
 	}

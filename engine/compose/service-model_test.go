@@ -73,7 +73,7 @@ func TestWriteOverrideFollowsTheModel(t *testing.T) {
 	core.SetServiceModel("m", "spectra", core.ServiceModel{Enabled: false})
 	core.SetServiceModel("m", "converter", core.ServiceModel{Enabled: true})
 	core.SetServiceModel("m", "db", core.ServiceModel{Enabled: false})
-	if err := WriteOverrideCompose("m", map[string]string{"name": "m-1"}); err != nil {
+	if err := WriteOverrideCompose("m", OrcInput{Name: "m-1"}); err != nil {
 		t.Fatal(err)
 	}
 	doc, err := core.ReadYamlNode(core.JoinPath(dir, core.OrcComposeFilename))
@@ -104,7 +104,7 @@ func TestWriteOverrideLogFolderIsSticky(t *testing.T) {
 	if err := os.WriteFile(core.JoinPath(dir, core.ComposeFilename), []byte("services:\n  eln:\n    image: complat/chemotion:eln-4.0.2\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := WriteOverrideCompose("s", map[string]string{"name": "s-1"}); err != nil {
+	if err := WriteOverrideCompose("s", OrcInput{Name: "s-1"}); err != nil {
 		t.Fatal(err)
 	}
 	info, err := os.Stat(core.JoinPath(dir, "shared", "log"))
